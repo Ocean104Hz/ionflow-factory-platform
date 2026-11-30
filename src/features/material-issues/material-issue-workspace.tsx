@@ -632,7 +632,7 @@ export function MaterialIssueWorkspace() {
                         {editingRecord && (
                             <DocumentEditBanner
                                 label="กำลังแก้ไขใบเบิกจ่ายวัสดุ:"
-                                documentNo={editingRecord.documentNo}
+                                documentNumber={editingRecord.documentNo}
                                 disabled={saving}
                                 onCancel={requestNewDocument}
                             />

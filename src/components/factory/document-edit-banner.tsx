@@ -3,19 +3,21 @@
 
 type DocumentEditBannerProps = {
   documentNumber: string;
+  label?: string;
   onCancel: () => void;
   disabled?: boolean;
 };
 
 export function DocumentEditBanner({
   documentNumber,
+  label = "กำลังแก้ไขเอกสาร:",
   onCancel,
   disabled = false,
 }: DocumentEditBannerProps) {
   return (
     <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800 dark:border-amber-800 dark:bg-amber-950/30 dark:text-amber-300">
       <p role="status">
-        กำลังแก้ไขเอกสาร:{" "}
+        {label}{" "}
         <strong>{documentNumber}</strong>
       </p>
 
