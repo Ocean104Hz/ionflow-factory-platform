@@ -351,6 +351,7 @@ export function FactoryDataTable<T>({
   columns,
   rows,
   rowKey,
+  rowState,
   pagination,
   state = "normal",
   retry,
@@ -361,6 +362,7 @@ export function FactoryDataTable<T>({
   columns: Column<T>[];
   rows: T[];
   rowKey: (row: T) => string;
+  rowState?: (row: T) => "selected" | undefined;
   pagination?: ReactNode;
   state?: "normal" | "loading" | "error";
   retry?: () => void;
@@ -554,7 +556,7 @@ export function FactoryDataTable<T>({
         <TableBody>
           {state === "normal" && rows.length > 0 ? (
             rows.map((row, index) => (
-              <TableRow key={rowKey(row)} className="hover:bg-surface-muted">
+              <TableRow key={rowKey(row)} data-state={rowState?.(row)} className="hover:bg-surface-muted">
                 {visibleColumns.map((c) => (
                   <TableCell
                     key={c.key}

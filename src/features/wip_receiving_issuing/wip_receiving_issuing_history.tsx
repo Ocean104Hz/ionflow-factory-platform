@@ -1,14 +1,10 @@
 "use client";
 
-import { RowActionItem, RowActionMenu } from "@/src/components/factory/row-action-menu";
+import { DocumentHistoryActions } from "@/src/components/factory/row-action-menu";
 import { useState } from "react";
 
 import {
-  Eye,
-  Pencil,
-  Printer,
   Search,
-  Trash2,
 } from "lucide-react";
 
 import { Button } from "@/src/components/ui/button";
@@ -296,24 +292,7 @@ export function WipReceivingIssuingHistory({
             key: "actions",
             label: "จัดการ",
             render: (sheet) => (
-              <RowActionMenu>
-                <RowActionItem type="button" onClick={() => onView(sheet)}>
-                  <Eye className="size-4" aria-hidden="true" />
-                  ดู
-                </RowActionItem>
-                <RowActionItem type="button" onClick={() => onPrint(sheet)}>
-                  <Printer className="size-4" aria-hidden="true" />
-                  พิมพ์
-                </RowActionItem>
-                <RowActionItem type="button" onClick={() => onEdit(sheet)}>
-                  <Pencil className="size-4" aria-hidden="true" />
-                  แก้ไข
-                </RowActionItem>
-                <RowActionItem type="button" onClick={() => onDelete(sheet)} className="w-full justify-start text-destructive">
-                  <Trash2 className="size-4" aria-hidden="true" />
-                  ลบ
-                </RowActionItem>
-              </RowActionMenu>
+              <DocumentHistoryActions onView={() => onView(sheet)} onPrint={() => onPrint(sheet)} onEdit={() => onEdit(sheet)} onDelete={() => onDelete(sheet)} />
             ),
           },
         ]}

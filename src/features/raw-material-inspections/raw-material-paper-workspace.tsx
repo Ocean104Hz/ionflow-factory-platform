@@ -1,7 +1,9 @@
 "use client";
+import { DocumentHistoryActions } from "@/src/components/factory/row-action-menu";
+import { FactoryDataTable } from "@/src/components/factory/patterns";
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { ClipboardList, FileText, Users, Clock, Lock, Info, Save, Pencil, Trash2, ChevronDown, Printer, FileSpreadsheet } from "lucide-react";
+import { ClipboardList, FileText, Users, Clock, Lock, Info, Save, Printer, FileSpreadsheet } from "lucide-react";
 import { Input } from "@/src/components/ui/input";
 import { Button } from "@/src/components/ui/button";
 import ThaiBuddhistDatePicker from "@/src/components/ui/thai-buddhist-date-picker";
@@ -13,7 +15,7 @@ import { formatThaiDate, todayInBangkok } from "@/src/lib/date/thai-date";
 
 import { PaperPrintPreview } from "./paper-print-preview";
 import { Checkbox } from "@/src/components/ui/checkbox";
-import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem } from "@/src/components/ui/dropdown-menu";
+
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "@/src/components/ui/dialog";
 import { useBranding } from "@/src/components/factory/branding-provider";
 import { buildPaperPrintHtml } from "./paper-print";
@@ -387,34 +389,16 @@ export function RawMaterialPaperWorkspace({ children }: { children: ReactNode })
             onClear={()=>{setSearch("");setFromDate("");setToDate("");setPage(1);setSelectedIds([]);}}
           />
           {selectedRecords.length > 0 && <div className="flex flex-wrap items-center justify-between gap-2 text-xs"><span>เลือก {selectedRecords.length} เอกสาร</span><div className="flex gap-2"><Button size="sm" type="button" variant="outline" onClick={() => exportRecords(selectedRecords)}><FileSpreadsheet />นำออก Excel</Button><Button type="button" size="sm" variant="ghost" onClick={() => setSelectedIds([])}>ล้างการเลือก</Button></div></div>}
-          <div className="min-w-0 overflow-hidden rounded-xl border bg-card shadow-sm">
-          <Table containerProps={{className:"nan-qc-history-scroll", role: "region", "aria-label": "ตารางประวัติการตรวจสอบ", tabIndex: 0 }} className="nan-qc-history-table">
-            <TableHeader variant="history"><TableRow>
-              <TableHead scope="col"><Checkbox aria-label="เลือกเอกสารทั้งหมดในหน้านี้" disabled={!visibleRecords.length || busy} checked={allVisibleSelected ? true : someVisibleSelected ? "indeterminate" : false} onCheckedChange={value => setSelectedIds(previous => value === true ? [...new Set([...previous, ...visibleRecords.map(record => record.id)])] : previous.filter(id => !visibleRecords.some(record => record.id === id)))} className="rounded-sm border-white bg-white text-[#173b63]" /></TableHead>
-              {['#', 'เลขที่เอกสาร', 'วันที่', 'รหัสวัตถุดิบ', 'รหัส Supplier', 'จำนวนรายการ', ...paperChecks.map(check => check.label), 'ผลตรวจ', 'จัดการ'].map(label => <TableHead key={label} scope="col">{label}</TableHead>)}
-            </TableRow></TableHeader>
-            <TableBody>{visibleRecords.map((record, index) => <TableRow key={record.id} data-state={selectedIds.includes(record.id) ? "selected" : undefined}>
-              <TableCell><Checkbox aria-label={`เลือกเอกสาร ${record.number}`} checked={selectedIds.includes(record.id)} disabled={busy} onCheckedChange={value => setSelectedIds(previous => value === true ? [...new Set([...previous, record.id])] : previous.filter(id => id !== record.id))} className="rounded-sm" /></TableCell>
-              <TableCell>{(currentPage - 1) * pageSize + index + 1}</TableCell>
-              <TableCell className="font-semibold"><Button type="button" variant="ghost" className="h-auto px-0 py-0 text-[#173b63] hover:underline" disabled={busy} onClick={() => requestOpen(record, true)}>{record.number}</Button></TableCell>
-              <TableCell>{formatThaiDate(record.date)}</TableCell>
-              <TableCell className="nan-qc-code-cell">{[...new Set(record.lines.map(line => line.materialCode))].join(", ")}</TableCell>
-              <TableCell className="nan-qc-code-cell">{[...new Set(record.lines.map(line => line.supplierCode))].join(", ")}</TableCell>
-              <TableCell>{record.lines.length}</TableCell>
-              {paperChecks.map(check => <TableCell key={check.key}><HistoryResult record={record} check={check.key} /></TableCell>)}
-              <TableCell><span className={`nan-qc-count ${paperStatus(record.lines) === "ไม่ผ่าน" ? "nan-qc-fail" : paperStatus(record.lines) === "ยอมรับได้" ? "nan-qc-acceptable" : "nan-qc-pass"}`}>{paperStatus(record.lines)}</span></TableCell>
-              <TableCell><DropdownMenu modal={false}><DropdownMenuTrigger asChild><Button type="button" size="sm" variant="outline" disabled={busy} aria-label={`จัดการ ${record.number}`} className="nan-qc-manage">จัดการ<ChevronDown className="size-3.5" /></Button></DropdownMenuTrigger>
-                <DropdownMenuContent align="end" sideOffset={6} className="nan-qc-history-menu w-48 rounded-xl border-[#e2e8f0] bg-white p-1.5 text-[#172033] shadow-lg">
-                  <DropdownMenuItem onSelect={() => requestOpen(record, true)}><FileText />ดูรายละเอียด</DropdownMenuItem>
-                  <DropdownMenuItem onSelect={() => setPrintRecord(record)}><Printer />พิมพ์เอกสาร</DropdownMenuItem>
-                  <DropdownMenuItem onSelect={() => requestOpen(record, false)}><Pencil />แก้ไข</DropdownMenuItem>
-                  <DropdownMenuItem onSelect={() => exportRecords([record])}><FileSpreadsheet />นำออก Excel</DropdownMenuItem>
-                  <DropdownMenuItem variant="destructive" onSelect={() => setPending({ kind: "archive", record })}><Trash2 />ลบเอกสาร</DropdownMenuItem>
-                </DropdownMenuContent></DropdownMenu></TableCell>
-            </TableRow>)}{loaded && !visibleRecords.length && <TableRow><TableCell colSpan={13} className="py-12 text-center text-[#64748b]">ไม่พบเอกสาร</TableCell></TableRow>}{!loaded && <TableRow><TableCell colSpan={13} className="py-12 text-center text-[#64748b]">{loadError ? "โหลดข้อมูลไม่สำเร็จ" : "กำลังโหลดข้อมูล..."}</TableCell></TableRow>}</TableBody>
-          </Table>
-          <Pagination variant="history" page={currentPage} pageSize={pageSize} total={filtered.length} onChange={setPage} summary={<>ทั้งหมด <strong>{filtered.length}</strong> รายการ</>} />
-          </div>
+          <FactoryDataTable variant="history" rows={visibleRecords} rowKey={record=>record.id} rowState={record=>selectedIds.includes(record.id)?"selected":undefined} minWidth={1500} state={!loaded&&!loadError?"loading":"normal"} emptyMessage={loadError?"โหลดข้อมูลไม่สำเร็จ":"ไม่พบเอกสาร"} columns={[{key:"select",label:"เลือก",width:64,header:(<Checkbox aria-label="เลือกเอกสารทั้งหมดในหน้านี้" disabled={!visibleRecords.length || busy} checked={allVisibleSelected ? true : someVisibleSelected ? "indeterminate" : false} onCheckedChange={value => setSelectedIds(previous => value === true ? [...new Set([...previous, ...visibleRecords.map(record => record.id)])] : previous.filter(id => !visibleRecords.some(record => record.id === id)))} className="rounded-sm border-white bg-white text-[#173b63]" />),textOverflow:"wrap",render:(record)=>(<><Checkbox aria-label={`เลือกเอกสาร ${record.number}`} checked={selectedIds.includes(record.id)} disabled={busy} onCheckedChange={value => setSelectedIds(previous => value === true ? [...new Set([...previous, record.id])] : previous.filter(id => id !== record.id))} className="rounded-sm" /></>)},
+{key:"number",label:"#",width:64,textOverflow:"wrap",render:(record)=>(<>{(currentPage - 1) * pageSize + visibleRecords.indexOf(record) + 1}</>)},
+{key:"document_no",label:"เลขที่เอกสาร",width:160,textOverflow:"wrap",render:(record)=>(<><Button type="button" variant="ghost" className="h-auto px-0 py-0 text-[#173b63] hover:underline" disabled={busy} onClick={() => requestOpen(record, true)}>{record.number}</Button></>)},
+{key:"date",label:"วันที่",width:130,textOverflow:"wrap",render:(record)=>(<>{formatThaiDate(record.date)}</>)},
+{key:"material_code",label:"รหัสวัตถุดิบ",width:160,textOverflow:"wrap",render:(record)=>(<>{[...new Set(record.lines.map(line => line.materialCode))].join(", ")}</>)},
+{key:"supplier_code",label:"รหัส Supplier",width:160,textOverflow:"wrap",render:(record)=>(<>{[...new Set(record.lines.map(line => line.supplierCode))].join(", ")}</>)},
+{key:"line_count",label:"จำนวนรายการ",width:120,textOverflow:"wrap",render:(record)=>(<>{record.lines.length}</>)},
+...paperChecks.map(check => ({key:check.key,label:check.label,width:120,textOverflow:"wrap" as const,render:(record:PaperRecord)=><HistoryResult record={record} check={check.key} />})),
+{key:"result",label:"ผลตรวจ",width:130,textOverflow:"wrap",render:(record)=>(<><span className={`nan-qc-count ${paperStatus(record.lines) === "ไม่ผ่าน" ? "nan-qc-fail" : paperStatus(record.lines) === "ยอมรับได้" ? "nan-qc-acceptable" : "nan-qc-pass"}`}>{paperStatus(record.lines)}</span></>)},
+{key:"actions",label:"จัดการ",width:140,render:(record)=><DocumentHistoryActions label={`จัดการ ${record.number}`} disabled={busy} onView={()=>requestOpen(record,true)} onPrint={()=>setPrintRecord(record)} onEdit={()=>requestOpen(record,false)} onExport={()=>exportRecords([record])} onDelete={()=>setPending({kind:"archive",record})} />}]} pagination={<Pagination page={currentPage} pageSize={pageSize} total={filtered.length} onChange={setPage} />} />
           <div className="flex flex-wrap gap-4 text-xs text-[#64748b]"><span>✓ ผ่าน</span><span>O ยอมรับได้</span><span>X ไม่ผ่าน</span><span>ตัวเลข = จำนวนผลตรวจประเภทนั้น / จำนวนรายการ</span></div>
         </div>}
       </section>}

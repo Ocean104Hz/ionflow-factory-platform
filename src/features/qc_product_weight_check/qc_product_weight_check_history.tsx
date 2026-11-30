@@ -1,14 +1,9 @@
 "use client";
+import { DocumentHistoryActions } from "@/src/components/factory/row-action-menu";
 
 import { useState } from "react";
 
-import {
-  Download,
-  FileText,
-  Pencil,
-  Printer,
-  Trash2,
-} from "lucide-react";
+
 
 import { Button } from "@/src/components/ui/button";
 
@@ -16,19 +11,12 @@ import { Button } from "@/src/components/ui/button";
 
 
 
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/src/components/ui/table";
 
-import { DropdownMenuItem } from "@/src/components/ui/dropdown-menu";
-import { RowActionMenu } from "@/src/components/factory/row-action-menu";
 
-import { HistoryFilterBar, Pagination } from "@/src/components/factory/patterns";
+
+
+
+import { FactoryDataTable, HistoryFilterBar, Pagination } from "@/src/components/factory/patterns";
 
 import {
   emptyQcWeightFilters,
@@ -39,11 +27,6 @@ import {
   type QcProductWeightCheckDocument,
   type QcWeightHistoryFilters,
 } from "./qc_product_weight_check_domain";
-
-const headClass = "whitespace-nowrap px-4 py-3";
-
-const cellClass =
-  "px-4 py-3 align-top text-sm";
 
 /* ---------------- types ---------------- */
 
@@ -143,13 +126,7 @@ export function QcProductWeightCheckHistory({
       pageSize,
     );
 
-  const activeFilter = Boolean(
-    filters.search ||
-    filters.from ||
-    filters.to,
-  );
-
-  /* ---------------- live search ---------------- */
+/* ---------------- live search ---------------- */
 
   function updateFilter<
     K extends keyof QcWeightHistoryFilters,
@@ -185,67 +162,12 @@ export function QcProductWeightCheckHistory({
           onToChange={(value) => updateFilter("to", value)}
           onPageSizeChange={(value) => { setPageSize(value); setPage(1); }}
         />
-        <div className="min-w-0 overflow-hidden rounded-xl border bg-card shadow-sm">
-        <Table
-          className="min-w-275 table-fixed text-foreground"
-          containerProps={{
-            className: "rounded-lg border",
-            role: "region",
-            "aria-label":
-              "ตารางประวัติการตรวจเช็คน้ำหนักผลิตภัณฑ์ เลื่อนแนวนอนเพื่อดูข้อมูล",
-            tabIndex: 0,
-          }}
-        >
-          <TableHeader variant="history">
-            <TableRow className="border-0">
-              <TableHead className={`${headClass} w-[14%]`}>
-                เลขที่เอกสาร
-              </TableHead>
-
-              <TableHead className={`${headClass} w-[12%]`}>
-                วันที่เอกสาร
-              </TableHead>
-
-              <TableHead className={`${headClass} w-[17%]`}>
-                ชื่อผลิตภัณฑ์
-              </TableHead>
-
-              <TableHead className={`${headClass} w-[11%]`}>
-                หมายเลขบ็อกซ์
-              </TableHead>
-
-              <TableHead className={`${headClass} w-[11%] text-center`}>
-                จำนวนรอบตรวจ
-              </TableHead>
-
-              <TableHead className={`${headClass} w-[13%]`}>
-                ผลการตรวจสอบ
-              </TableHead>
-
-              <TableHead className={`${headClass} w-[12%]`}>
-                แก้ไขล่าสุด
-              </TableHead>
-
-              <TableHead className={`${headClass} w-[10%] text-center`}>
-                จัดการ
-              </TableHead>
-            </TableRow>
-          </TableHeader>
-
-          <TableBody>
-            {paginated.items.map((document) => {
-              const counts =
-                getResultCounts(document);
-
-              return (
-                <TableRow
-                  key={document.id}
-                  className="border-border/60 hover:bg-muted/40"
-                >
-                  {/* Document Number */}
-
-                  <TableCell className={cellClass}>
-                    <Button
+        <FactoryDataTable variant="history" rows={paginated.items} rowKey={(document) => document.id} minWidth={1100} emptyMessage={filterError
+                    ? "กรุณาตรวจสอบช่วงวันที่"
+                    : records.length
+                      ? "ไม่พบข้อมูลตามตัวกรอง"
+                      : "ยังไม่มีข้อมูลในประวัติ"} columns={[
+{ key: "doc_no", label: "เลขที่เอกสาร", width: 154, textOverflow: "wrap", render: (document) => (<><Button
                       type="button"
                       variant="link"
                       onClick={() => onView(document)}
@@ -253,53 +175,30 @@ export function QcProductWeightCheckHistory({
                       title={document.doc_no}
                     >
                       {document.doc_no || "-"}
-                    </Button>
-                  </TableCell>
-
-                  {/* Document Date */}
-
-                  <TableCell className={cellClass}>
-                    <span className="whitespace-nowrap">
+                    </Button></>) },
+{ key: "doc_date", label: "วันที่เอกสาร", width: 132, textOverflow: "wrap", render: (document) => (<><span className="whitespace-nowrap">
                       {formatQcWeightDate(
                         document.doc_date,
                       ) || "-"}
-                    </span>
-                  </TableCell>
-
-                  {/* Product Name */}
-
-                  <TableCell className={cellClass}>
-                    <p
+                    </span></>) },
+{ key: "product_name", label: "ชื่อผลิตภัณฑ์", width: 187, textOverflow: "wrap", render: (document) => (<><p
                       className="truncate font-medium"
                       title={document.product_name}
                     >
                       {document.product_name || "-"}
-                    </p>
-                  </TableCell>
-
-                  {/* Box Number */}
-
-                  <TableCell className={cellClass}>
-                    <p
+                    </p></>) },
+{ key: "lot_no", label: "หมายเลขบ็อกซ์", width: 121, textOverflow: "wrap", render: (document) => (<><p
                       className="truncate"
                       title={document.lot_no}
                     >
                       {document.lot_no || "-"}
-                    </p>
-                  </TableCell>
-
-                  {/* Check Count */}
-
-                  <TableCell className={`${cellClass} text-center`}>
-                    <span className="font-medium tabular-nums">
+                    </p></>) },
+{ key: "round_count", label: "จำนวนรอบตรวจ", width: 121, textOverflow: "wrap", render: (document) => (<><span className="font-medium tabular-nums">
                       {document.rows.length}
-                    </span>
-                  </TableCell>
-
-                  {/* Check Results */}
-
-                  <TableCell className={cellClass}>
-                    <div className="flex min-w-0 flex-col gap-1 text-xs">
+                    </span></>) },
+{ key: "results", label: "ผลการตรวจสอบ", width: 143, textOverflow: "wrap", render: (document) => { const counts =
+                getResultCounts(document);
+return (<><div className="flex min-w-0 flex-col gap-1 text-xs">
                       <span className="text-success">
                         ผ่าน {counts.passed} รอบ
                       </span>
@@ -311,114 +210,18 @@ export function QcProductWeightCheckHistory({
                       <span className="text-muted-foreground">
                         ยังไม่ระบุ {counts.pending} รอบ
                       </span>
-                    </div>
-                  </TableCell>
-
-                  {/* Updated Date */}
-
-                  <TableCell className={cellClass}>
-                    <span className="whitespace-normal wrap-break-word">
+                    </div></>); } },
+{ key: "updated_at", label: "แก้ไขล่าสุด", width: 132, textOverflow: "wrap", render: (document) => (<><span className="whitespace-normal wrap-break-word">
                       {formatUpdatedAt(
                         document.updated_at,
                       )}
-                    </span>
-                  </TableCell>
-
-
-                  {/* Actions */}
-
-                  <TableCell className={`${cellClass} text-center`}>
-                    <RowActionMenu appearance="itech" label={`จัดการ ${document.doc_no}`}>
-                        <DropdownMenuItem
-                                                    onSelect={() => onView(document)}
-                        >
-                          <FileText
-                            aria-hidden="true"
-                            className="text-current"
-                          />
-                          ดูรายงาน
-                        </DropdownMenuItem>
-
-                        <DropdownMenuItem
-                                                    onSelect={() => onPrint(document)}
-                        >
-                          <Printer
-                            aria-hidden="true"
-                            className="text-current"
-                          />
-                          พิมพ์เอกสาร
-                        </DropdownMenuItem>
-
-                        <DropdownMenuItem
-                                                    onSelect={() => onEdit(document)}
-                        >
-                          <Pencil
-                            aria-hidden="true"
-                            className="text-current"
-                          />
-                          แก้ไข
-                        </DropdownMenuItem>
-
-                        <DropdownMenuItem
-                                                    disabled
-                          title="ยังไม่เปิดใช้งานการนำออก Excel"
-                        >
-                          <Download
-                            aria-hidden="true"
-                            className="text-current"
-                          />
-                          นำออก Excel
-                        </DropdownMenuItem>
-
-                        <DropdownMenuItem
-                                                    variant="destructive"
-                          onSelect={() => onDelete(document)}
-                        >
-                          <Trash2 aria-hidden="true" />
-                          ลบเอกสาร
-                        </DropdownMenuItem>
-                      </RowActionMenu>
-                  </TableCell>
-                </TableRow>
-              );
-            })}
-
-            {/* Empty State */}
-
-            {!paginated.items.length && (
-              <TableRow>
-                <TableCell
-                  colSpan={8}
-                  className="py-12 text-center text-sm text-muted-foreground"
-                >
-                  {filterError
-                    ? "กรุณาตรวจสอบช่วงวันที่"
-                    : records.length
-                      ? "ไม่พบข้อมูลตามตัวกรอง"
-                      : "ยังไม่มีข้อมูลในประวัติ"}
-                </TableCell>
-              </TableRow>
-            )}
-          </TableBody>
-        </Table>
-
-        <Pagination
-          variant="history"
+                    </span></>) },
+{ key: "actions", label: "จัดการ", width: 140, textOverflow: "wrap", render: (document) => (<><DocumentHistoryActions label={`จัดการ ${document.doc_no}`} onView={() => onView(document)} onPrint={() => onPrint(document)} onEdit={() => onEdit(document)} onDelete={() => onDelete(document)} /></>) }
+]} pagination={<Pagination
           page={paginated.page}
           pageSize={pageSize}
           total={filteredRecords.length}
-          onChange={setPage}
-          summary={<>ทั้งหมด{" "}
-            <strong>{filteredRecords.length}</strong>{" "}
-            รายการ
-
-            {activeFilter && (
-              <span className="ml-1 text-muted-foreground">
-                (จาก {records.length})
-              </span>
-            )}</>}
-        />
-      </div>
+          onChange={setPage} />} />
     </div>
   );
 }
