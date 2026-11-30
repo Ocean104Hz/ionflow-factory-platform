@@ -672,6 +672,9 @@ export function HistoryFilterBar({
   onToChange,
   onPageSizeChange,
   onClear,
+  title,
+  filteredCount,
+  totalCount,
 }: {
   search: string;
   from: string;
@@ -685,36 +688,58 @@ export function HistoryFilterBar({
   onToChange: (value: string) => void;
   onPageSizeChange: (value: number) => void;
   onClear?: () => void;
+  title?: string;
+  filteredCount?: number;
+  totalCount?: number;
 }) {
   const id = useId();
+  const [draft, setDraft] = useState({ search, from, to });
+  const invalid = Boolean(draft.from && draft.to && draft.from > draft.to);
+  function apply() {
+    if (invalid) return;
+    onSearchChange(draft.search);
+    onFromChange(draft.from);
+    onToChange(draft.to);
+  }
+  function clear() {
+    setDraft({ search: "", from: "", to: "" });
+    if (onClear) onClear();
+    else { onSearchChange(""); onFromChange(""); onToChange(""); }
+  }
   return (
-    <div className="min-w-0 space-y-2">
-      <div className="grid items-start gap-3 sm:grid-cols-2 @[900px]/main:grid-cols-[1.35fr_1fr_1fr_0.65fr]">
-        <div className="min-w-0 space-y-2">
-          <Label htmlFor={`${id}-search`}>ค้นหา</Label>
-          <Input id={`${id}-search`} className="h-9 rounded-lg" value={search} placeholder={searchPlaceholder} onChange={(event) => onSearchChange(event.currentTarget.value)} />
-        </div>
-        <div className="factory-itech-date-filter min-w-0">
-          <ThaiBuddhistDatePicker label="จากวันที่" value={from} onChange={onFromChange} />
-        </div>
-        <div className="factory-itech-date-filter min-w-0">
-          <ThaiBuddhistDatePicker label="ถึงวันที่" value={to} onChange={onToChange} error={dateError} />
-        </div>
-        <div className="min-w-0 space-y-2">
-          <Label htmlFor={`${id}-size`}>ต่อหน้า</Label>
+    <div className="min-w-0 space-y-4">
+      <SectionCard title={title ?? "ประวัติเอกสาร"} subtitle={filteredCount !== undefined && totalCount !== undefined ? `พบ ${filteredCount} จาก ${totalCount} เอกสาร` : undefined}>
+        <form className="space-y-3" onSubmit={(event) => { event.preventDefault(); apply(); }}>
+          <div className="grid items-end gap-4 sm:grid-cols-2 xl:grid-cols-[1.35fr_1fr_1fr_auto]">
+            <div className="min-w-0 space-y-2">
+              <Label htmlFor={`${id}-search`}>ค้นหา</Label>
+              <Input id={`${id}-search`} value={draft.search} placeholder={searchPlaceholder} onChange={(event) => setDraft((current) => ({ ...current, search: event.currentTarget.value }))} />
+            </div>
+            <div className="factory-itech-date-filter min-w-0">
+              <ThaiBuddhistDatePicker label="จากวันที่เอกสาร" value={draft.from} onChange={(value) => setDraft((current) => ({ ...current, from: value }))} />
+            </div>
+            <div className="factory-itech-date-filter min-w-0">
+              <ThaiBuddhistDatePicker label="ถึงวันที่เอกสาร" value={draft.to} onChange={(value) => setDraft((current) => ({ ...current, to: value }))} error={invalid ? "วันที่สิ้นสุดต้องไม่น้อยกว่าวันที่เริ่มต้น" : undefined} />
+            </div>
+            <div className="flex flex-wrap items-end gap-2">
+              <Button type="submit" disabled={invalid}>ค้นหา</Button>
+              <Button type="button" variant="outline" onClick={clear}>ล้างตัวกรอง</Button>
+            </div>
+          </div>
+          {invalid && <p role="alert" className="text-sm text-danger">กรุณาตรวจสอบช่วงวันที่</p>}
+          {!invalid && dateError && <p role="alert" className="text-sm text-danger">{dateError}</p>}
+        </form>
+      </SectionCard>
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <p role="status" className="text-sm text-muted-foreground">ทั้งหมด <strong className="text-foreground">{filteredCount ?? 0}</strong> เอกสาร</p>
+        <div className="min-w-36 space-y-2">
+          <Label htmlFor={`${id}-size`}>แสดงต่อหน้า</Label>
           <Select value={String(pageSize)} onValueChange={(value) => onPageSizeChange(Number(value))}>
-            <SelectTrigger id={`${id}-size`} className="h-9 w-full rounded-lg"><SelectValue /></SelectTrigger>
-            <SelectContent>
-              {pageSizeOptions.map((size) => <SelectItem key={size} value={String(size)}>{size} รายการ</SelectItem>)}
-            </SelectContent>
+            <SelectTrigger id={`${id}-size`} className="w-full bg-surface"><SelectValue /></SelectTrigger>
+            <SelectContent>{pageSizeOptions.map((size) => <SelectItem key={size} value={String(size)}>{size} รายการ</SelectItem>)}</SelectContent>
           </Select>
         </div>
       </div>
-      {onClear && (
-        <div className="flex justify-end">
-          <Button type="button" variant="outline" size="sm" onClick={onClear}>ล้างตัวกรอง</Button>
-        </div>
-      )}
     </div>
   );
 }

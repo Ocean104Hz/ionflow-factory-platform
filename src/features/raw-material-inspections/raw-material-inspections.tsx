@@ -29,7 +29,8 @@ import {
   TableCell,
 } from "@/src/components/ui/table";
 import { Card, CardContent } from "@/src/components/ui/card";
-import { DocumentViewActions,
+import {
+  DocumentViewActions,
   PageHeader,
   SectionCard,
   FactoryDataTable,
@@ -434,12 +435,12 @@ export function RawMaterialInspections() {
           {/* ดูรายละเอียด */}
           <RowActionItem type="button" title="ดูรายละเอียด" aria-label="ดูรายละเอียด" onClick={() => setOpened({ row: r, mode: "view" })}>
             <Eye className="size-4" />
-           ดูรายละเอียด</RowActionItem>
+            ดูรายละเอียด</RowActionItem>
 
           {/* แก้ไข */}
           <RowActionItem type="button" title="แก้ไข" aria-label="แก้ไข" disabled={savingDocument || deleting} onClick={() => void handleEditRecord(r)}>
             <Pencil className="size-4" />
-           แก้ไข</RowActionItem>
+            แก้ไข</RowActionItem>
 
           {/* พิมพ์เอกสาร */}
           <InspectionPrintPreview
@@ -452,7 +453,7 @@ export function RawMaterialInspections() {
             <AlertDialogTrigger asChild>
               <RowActionItem type="button" title="ลบเอกสาร" aria-label="ลบเอกสาร" disabled={deleting || savingDocument} className="w-full justify-start text-destructive">
                 <Trash2 className="size-4" />
-               ลบเอกสาร</RowActionItem>
+                ลบเอกสาร</RowActionItem>
             </AlertDialogTrigger>
 
             <AlertDialogContent className="bg-surface">
@@ -488,11 +489,19 @@ export function RawMaterialInspections() {
     },
   ];
   return (
-    <div className="space-y-5">
+    <div className="min-w-0 space-y-5">
       <PageHeader
         title="ใบตรวจสอบคุณภาพวัตถุดิบ"
         description="บันทึกผลตรวจรับวัตถุดิบและติดตามคุณภาพราย Lot"
-        actions={<DocumentViewActions showingForm={tab === "form"} createLabel="สร้างใบตรวจสอบ" disabled={loadState !== "ready" || savingDocument} onCreate={requestNewDocument} onHistory={() => setTab("history")} />}
+        actions={
+          <DocumentViewActions
+            showingForm={tab === "form"}
+            createLabel="สร้างใบตรวจสอบ"
+            disabled={loadState !== "ready" || savingDocument || deleting}
+            onCreate={requestNewDocument}
+            onHistory={() => setTab("history")}
+          />
+        }
       />
       {loadState !== "ready" && (
         <p role={loadState === "error" ? "alert" : "status"} className="text-sm text-muted-foreground">

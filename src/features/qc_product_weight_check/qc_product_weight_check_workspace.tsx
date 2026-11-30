@@ -231,8 +231,20 @@ export function QcProductWeightCheckWorkspace() {
       {loading && <p role="status">กำลังโหลดเอกสาร…</p>}
       {loadError && <p role="alert" className="text-danger">{loadError} กรุณารีเฟรชหน้าเพื่อโหลดอีกครั้ง</p>}
       <fieldset disabled={busy} className="min-w-0">
-        <PageHeader title="ใบบันทึกการตรวจเช็คน้ำหนักผลิตภัณฑ์" actions={<DocumentViewActions showingForm={tab === "form"} createLabel="สร้างเอกสาร" disabled={busy || loading || !!loadError} onCreate={handleNew} onHistory={() => setTab("history")} />} />
-      <div className="min-w-0 space-y-4">
+        <PageHeader
+          title="ใบบันทึกการตรวจเช็คน้ำหนักผลิตภัณฑ์"
+          description="จัดการเอกสารการตรวจเช็คน้ำหนักผลิตภัณฑ์"
+          actions={
+            <DocumentViewActions
+              showingForm={tab === "form"}
+              createLabel="สร้างเอกสาร"
+              disabled={busy || loading || !!loadError}
+              onCreate={handleNew}
+              onHistory={() => setTab("history")}
+            />
+          }
+        />
+        <div className="min-w-0 space-y-4">
 
           {/* Status Message */}
 

@@ -15,12 +15,7 @@ import {
 
 import { Button } from "@/src/components/ui/button";
 
-import {
-  Card,
-  CardContent,
-  CardHeader,
-  CardTitle,
-} from "@/src/components/ui/card";
+
 
 
 
@@ -151,17 +146,11 @@ export function LabSampleReceivingHistory({
   }
 
   return (
-    <Card className="min-w-0 gap-0 rounded-xl border bg-card py-0 shadow-sm">
-      <CardHeader className="border-b px-4 py-3 [.border-b]:pb-3">
-        <CardTitle className="text-base font-semibold">
-          <h2>ข้อมูลที่บันทึก</h2>
-        </CardTitle>
-      </CardHeader>
-
-      <CardContent className="min-w-0 space-y-3 p-4">
-        {/* Search and Filters */}
-
+    <div className="factory-itech-theme min-w-0 space-y-4">
         <HistoryFilterBar
+          title="ประวัติแบบบันทึกรับตัวอย่าง"
+          filteredCount={filteredRecords.length}
+          totalCount={records.length}
           search={filters.search}
           from={filters.from}
           to={filters.to}
@@ -173,15 +162,7 @@ export function LabSampleReceivingHistory({
           onToChange={(value) => updateFilter("to", value)}
           onPageSizeChange={(value) => { setPageSize(value); setPage(1); }}
         />
-
-        {filterError && (
-          <p role="alert" className="text-sm text-danger">
-            {filterError}
-          </p>
-        )}
-
-        {/* History Table */}
-
+        <div className="min-w-0 overflow-hidden rounded-xl border bg-card shadow-sm">
         <Table
           className="min-w-225 table-fixed text-foreground"
           containerProps={{
@@ -401,7 +382,7 @@ export function LabSampleReceivingHistory({
               </span>
             )}</>}
         />
-      </CardContent>
-    </Card>
+      </div>
+    </div>
   );
 }

@@ -364,9 +364,11 @@ export function ProductionReceiptV1Workspace() {
           </div>
         </div>)}
 
-        {tab === "history" && (<div>
-          <SectionCard title="ข้อมูลที่บันทึก" contentClassName="min-w-0 space-y-3">
+        {tab === "history" && (<div className="min-w-0 space-y-4">
             <HistoryFilterBar
+              title="ประวัติใบรับยอดผลิต"
+              filteredCount={history.total}
+              totalCount={data?.documents.length ?? 0}
               search={historyFilters.search}
               from={historyFilters.from}
               to={historyFilters.to}
@@ -396,7 +398,7 @@ export function ProductionReceiptV1Workspace() {
                 { key: "action", label: "จัดการ", render: (row) => <RowActionMenu readOnly appearance="itech"><RowActionItem onClick={() => setView(row)}><Eye aria-hidden="true" />ดูรายละเอียด</RowActionItem></RowActionMenu> },
               ]}
             />
-          </SectionCard>
+
         </div>)}
       </div>
       </div>

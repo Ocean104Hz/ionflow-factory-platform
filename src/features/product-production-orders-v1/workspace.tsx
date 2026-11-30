@@ -4,7 +4,7 @@ import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { AlertCircle, Eye, FileSpreadsheet, Link2, LockKeyhole, Pencil, Plus, Printer, Search, Trash2 } from "lucide-react";
 import { Button } from "@/src/components/ui/button";
 import { DocumentEditBanner } from "@/src/components/factory/document-edit-banner";
-import { Card, CardContent, CardHeader, CardTitle } from "@/src/components/ui/card";
+// import { Card, CardContent, CardHeader, CardTitle } from "@/src/components/ui/card";
 import { DropdownMenuItem } from "@/src/components/ui/dropdown-menu";
 import { RowActionMenu } from "@/src/components/factory/row-action-menu";
 import ThaiBuddhistDatePicker from "@/src/components/ui/thai-buddhist-date-picker";
@@ -393,7 +393,19 @@ export function ProductProductionOrdersV1Workspace() {
           disabled={saving || deleting}
         />
       )}
-      <PageHeader title="ใบสั่งผลิตสินค้า" actions={<DocumentViewActions showingForm={tab === "form"} createLabel="สร้างใบสั่งผลิตสินค้า" disabled={loading || saving || deleting || prdBusy} onCreate={() => setTab("form")} onHistory={() => setTab("history")} />} />
+      <PageHeader
+        title="ใบสั่งผลิตสินค้า"
+        description="จัดการเอกสารใบสั่งผลิตสินค้า"
+        actions={
+          <DocumentViewActions
+            showingForm={tab === "form"}
+            createLabel="สร้างใบสั่งผลิตสินค้า"
+            disabled={loading || saving || deleting || prdBusy}
+            onCreate={() => setTab("form")}
+            onHistory={() => setTab("history")}
+          />
+        }
+      />
       <div className="min-w-0 space-y-4">
         {tab === "form" && (<div className="min-w-0 space-y-4">
           <DocumentSection
@@ -641,24 +653,23 @@ export function ProductProductionOrdersV1Workspace() {
         </div>)}
 
         {tab === "history" && (<div className="min-w-0">
-          <Card className="factory-itech-theme min-w-0 gap-0 rounded-xl border bg-card py-0 text-foreground shadow-sm">
-            <CardHeader className="border-b px-4 py-3 [.border-b]:pb-3">
-              <CardTitle className="text-base font-semibold"><h2>ข้อมูลที่บันทึก</h2></CardTitle>
-            </CardHeader>
-            <CardContent className="min-w-0 space-y-3 p-4">
-              <HistoryFilterBar
-                search={historySearch}
-                from={historyFrom}
-                to={historyTo}
-                pageSize={Number(pageSize)}
-                searchPlaceholder="ค้นหา (เลขที่เอกสาร/โรงงาน/สูตรปุ๋ย)"
-                dateError={historyDateError ? "วันที่สิ้นสุดต้องไม่น้อยกว่าวันที่เริ่มต้น" : undefined}
-                onSearchChange={(value) => { setHistorySearch(value); setPage(1); }}
-                onFromChange={(value) => { setHistoryFrom(value); setPage(1); }}
-                onToChange={(value) => { setHistoryTo(value); setPage(1); }}
-                onPageSizeChange={(value) => { setPageSize(String(value)); setPage(1); }}
-              />
-
+          <div className="factory-itech-theme min-w-0 space-y-4">
+            <HistoryFilterBar
+              title="ประวัติใบสั่งผลิตสินค้า"
+              filteredCount={filtered.length}
+              totalCount={data?.documents.length ?? 0}
+              search={historySearch}
+              from={historyFrom}
+              to={historyTo}
+              pageSize={Number(pageSize)}
+              searchPlaceholder="ค้นหา (เลขที่เอกสาร/โรงงาน/สูตรปุ๋ย)"
+              dateError={historyDateError ? "วันที่สิ้นสุดต้องไม่น้อยกว่าวันที่เริ่มต้น" : undefined}
+              onSearchChange={(value) => { setHistorySearch(value); setPage(1); }}
+              onFromChange={(value) => { setHistoryFrom(value); setPage(1); }}
+              onToChange={(value) => { setHistoryTo(value); setPage(1); }}
+              onPageSizeChange={(value) => { setPageSize(String(value)); setPage(1); }}
+            />
+            <div className="min-w-0 overflow-hidden rounded-xl border bg-card shadow-sm">
               <Table className="min-w-[1780px] table-fixed text-foreground" containerProps={{ className: "rounded-lg border", role: "region", "aria-label": "ตารางประวัติใบสั่งผลิตสินค้า เลื่อนแนวนอนเพื่อดูข้อมูล", tabIndex: 0 }}>
                 <TableHeader variant="history">
                   <TableRow className="border-0">
@@ -699,19 +710,19 @@ export function ProductProductionOrdersV1Workspace() {
                         ))}
                         <TableCell className="px-4 py-3 text-center align-top text-sm">
                           <RowActionMenu appearance="itech" label={`จัดการ ${order.documentNumber}`}>
-                              <DropdownMenuItem onSelect={() => openOrderDetails(order)}>
-                                <Eye aria-hidden="true" className="size-4 text-current" />ดูรายละเอียด
-                              </DropdownMenuItem>
-                              <DropdownMenuItem disabled={saving || deleting || prdBusy} onSelect={() => beginEdit(order)}>
-                                <Pencil aria-hidden="true" className="size-4 text-current" />แก้ไข
-                              </DropdownMenuItem>
-                              <DropdownMenuItem onSelect={() => openOrderDetails(order, true)}>
-                                <Printer aria-hidden="true" className="size-4 text-current" />พิมพ์เอกสาร
-                              </DropdownMenuItem>
-                              <DropdownMenuItem variant="destructive" disabled={saving || deleting || prdBusy} onSelect={() => { setDeleteError(""); setDeleteTarget(order); }}>
-                                <Trash2 aria-hidden="true" className="size-4 text-current" />ลบเอกสาร
-                              </DropdownMenuItem>
-                            </RowActionMenu>
+                            <DropdownMenuItem onSelect={() => openOrderDetails(order)}>
+                              <Eye aria-hidden="true" className="size-4 text-current" />ดูรายละเอียด
+                            </DropdownMenuItem>
+                            <DropdownMenuItem disabled={saving || deleting || prdBusy} onSelect={() => beginEdit(order)}>
+                              <Pencil aria-hidden="true" className="size-4 text-current" />แก้ไข
+                            </DropdownMenuItem>
+                            <DropdownMenuItem onSelect={() => openOrderDetails(order, true)}>
+                              <Printer aria-hidden="true" className="size-4 text-current" />พิมพ์เอกสาร
+                            </DropdownMenuItem>
+                            <DropdownMenuItem variant="destructive" disabled={saving || deleting || prdBusy} onSelect={() => { setDeleteError(""); setDeleteTarget(order); }}>
+                              <Trash2 aria-hidden="true" className="size-4 text-current" />ลบเอกสาร
+                            </DropdownMenuItem>
+                          </RowActionMenu>
                         </TableCell>
                       </TableRow>
                     );
@@ -731,8 +742,8 @@ export function ProductProductionOrdersV1Workspace() {
                 onChange={setPage}
                 summary={<>ทั้งหมด <strong>{filtered.length}</strong> รายการ{activeHistoryFilter && <span className="ml-1 text-muted-foreground">(จาก {data?.documents.length ?? 0})</span>}</>}
               />
-            </CardContent>
-          </Card>
+            </div>
+          </div>
         </div>)}
       </div>
       <Dialog open={view !== null} onOpenChange={(open) => { if (!open) setView(null); }}>

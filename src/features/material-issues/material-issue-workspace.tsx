@@ -1,10 +1,10 @@
+
 "use client";
 
 import { useEffect, useRef, useState } from "react";
 import { Save } from "lucide-react";
-
 import { Button } from "@/src/components/ui/button";
-import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/src/components/ui/tabs";
+import { PageHeader, DocumentViewActions } from "@/src/components/factory/patterns";
 import { DocumentEditBanner } from "@/src/components/factory/document-edit-banner";
 
 import {
@@ -21,7 +21,6 @@ import {
 import { MaterialIssueHeader } from "./material-issue-header";
 import { MaterialIssueItems } from "./material-issue-items";
 import { MaterialIssueSigners } from "./material-issue-signers";
-
 import { MaterialIssueHistory } from "./material-issue-history";
 import { MaterialIssueDetailModal } from "./material-issue-detail-modal";
 
@@ -36,135 +35,175 @@ import {
 } from "./material-issue-domain";
 
 type PendingFormAction =
-    | {
-        type: "new";
-    }
-    | {
-        type: "edit";
-        record: MaterialIssueRecord;
-    };
+    | { type: "new" }
+    | { type: "edit"; record: MaterialIssueRecord };
 
 function isObject(value: unknown): value is Record<string, unknown> {
-    return typeof value === "object" && value !== null && !Array.isArray(value);
+    return (
+        typeof value === "object" &&
+        value !== null &&
+        !Array.isArray(value)
+    );
 }
 
-function hasStringFields(value: unknown, fields: readonly string[]): boolean {
-    return isObject(value) && fields.every((field) => typeof value[field] === "string");
+function hasStringFields(
+    value: unknown,
+    fields: readonly string[],
+): boolean {
+    return (
+        isObject(value) &&
+        fields.every((field) => typeof value[field] === "string")
+    );
 }
 
-function isMaterialIssueRecord(value: unknown): value is MaterialIssueRecord {
-    return isObject(value) &&
+function isMaterialIssueRecord(
+    value: unknown,
+): value is MaterialIssueRecord {
+    return (
+        isObject(value) &&
         typeof value.id === "string" &&
         typeof value.documentNo === "string" &&
         typeof value.version === "string" &&
         /^[1-9]\d*$/.test(value.version) &&
-        hasStringFields(value.header, ["location", "productName", "quantity", "issueDate", "department"]) &&
-        hasStringFields(value.signers, ["requestedBy", "issuedBy", "inspectedBy"]) &&
+        hasStringFields(value.header, [
+            "location",
+            "productName",
+            "quantity",
+            "issueDate",
+            "department",
+        ]) &&
+        hasStringFields(value.signers, [
+            "requestedBy",
+            "issuedBy",
+            "inspectedBy",
+        ]) &&
         Array.isArray(value.items) &&
-        value.items.every((item: unknown) => hasStringFields(item, ["id", "materialCode", "materialName", "quantity", "unit", "damagedQuantity", "additionalQuantity"]));
+        value.items.every((item: unknown) =>
+            hasStringFields(item, [
+                "id",
+                "materialCode",
+                "materialName",
+                "quantity",
+                "unit",
+                "damagedQuantity",
+                "additionalQuantity",
+            ]),
+        )
+    );
 }
 
-async function readApiData<T>(response: Response, validate: (value: unknown) => value is T, fallback: string): Promise<T> {
+async function readApiData<T>(
+    response: Response,
+    validate: (value: unknown) => value is T,
+    fallback: string,
+): Promise<T> {
     const result: unknown = await response.json();
+
     if (!response.ok || !isObject(result) || result.ok !== true) {
-        throw new Error(isObject(result) && typeof result.message === "string" ? result.message : fallback);
+        throw new Error(
+            isObject(result) && typeof result.message === "string"
+                ? result.message
+                : fallback,
+        );
     }
+
     if (!validate(result.data)) {
-        throw new Error("ข้อมูลตอบกลับจากระบบไม่ถูกต้อง กรุณาโหลดหน้าใหม่");
+        throw new Error(
+            "ข้อมูลตอบกลับจากระบบไม่ถูกต้อง กรุณาโหลดหน้าใหม่",
+        );
     }
+
     return result.data;
 }
 
 async function getCsrfToken(): Promise<string> {
-    const response = await fetch("/api/auth/csrf", { cache: "no-store" });
+    const response = await fetch("/api/auth/csrf", {
+        cache: "no-store",
+    });
+
     const result: unknown = await response.json();
-    if (!response.ok || !isObject(result) || result.ok !== true || typeof result.csrfToken !== "string" || !result.csrfToken) {
+
+    if (
+        !response.ok ||
+        !isObject(result) ||
+        result.ok !== true ||
+        typeof result.csrfToken !== "string" ||
+        !result.csrfToken
+    ) {
         throw new Error("ไม่สามารถยืนยันคำขอได้");
     }
+
     return result.csrfToken;
 }
 
-async function fetchRecord(id: string): Promise<MaterialIssueRecord> {
-    const response = await fetch(`/api/material-issues?id=${encodeURIComponent(id)}`, { cache: "no-store" });
-    return readApiData(response, (value): value is MaterialIssueRecord => isMaterialIssueRecord(value) && value.id === id, "โหลดเอกสารไม่สำเร็จ");
+async function fetchRecord(
+    id: string,
+): Promise<MaterialIssueRecord> {
+    const response = await fetch(
+        `/api/material-issues?id=${encodeURIComponent(id)}`,
+        { cache: "no-store" },
+    );
+
+    return readApiData(
+        response,
+        (value): value is MaterialIssueRecord =>
+            isMaterialIssueRecord(value) && value.id === id,
+        "โหลดเอกสารไม่สำเร็จ",
+    );
 }
 
 export function MaterialIssueWorkspace() {
-    const [tab, setTab] = useState("form");
-
-    const [records, setRecords] = useState<
-        MaterialIssueRecord[]
-    >([]);
-
+    const [tab, setTab] = useState("history");
+    const [records, setRecords] = useState<MaterialIssueRecord[]>([]);
     const [saving, setSaving] = useState(false);
-
     const [connected, setConnected] = useState(false);
 
     const savingRef = useRef(false);
 
-    const [header, setHeader] =
-        useState<MaterialIssueHeaderValues>(
-            () =>
-                createEmptyMaterialIssueDraft()
-                    .header,
-        );
-
-    const [items, setItems] = useState<
-        MaterialIssueItem[]
-    >(
-        () =>
-            createEmptyMaterialIssueDraft()
-                .items,
+    const [header, setHeader] = useState<MaterialIssueHeaderValues>(
+        () => createEmptyMaterialIssueDraft().header,
     );
 
-    const [signers, setSigners] =
-        useState<MaterialIssueSignersValues>(
-            () =>
-                createEmptyMaterialIssueDraft()
-                    .signers,
-        );
+    const [items, setItems] = useState<MaterialIssueItem[]>(
+        () => createEmptyMaterialIssueDraft().items,
+    );
 
-    const [editingId, setEditingId] =
-        useState<string | null>(null);
+    const [signers, setSigners] = useState<MaterialIssueSignersValues>(
+        () => createEmptyMaterialIssueDraft().signers,
+    );
 
+    const [editingId, setEditingId] = useState<string | null>(null);
     const [editingVersion, setEditingVersion] = useState<string | null>(null);
     const [documentNo, setDocumentNo] = useState("");
     const [baselineDocumentNo, setBaselineDocumentNo] = useState("");
 
-    const [viewRecordId, setViewRecordId] =
-        useState<string | null>(null);
-
-    const [pendingAction, setPendingAction] =
-        useState<PendingFormAction | null>(null);
+    const [viewRecordId, setViewRecordId] = useState<string | null>(null);
+    const [pendingAction, setPendingAction] = useState<PendingFormAction | null>(null);
 
     const [message, setMessage] = useState("");
-
     const [error, setError] = useState("");
 
-    const [baseline, setBaseline] =
-        useState(() =>
-            JSON.stringify(
-                createEmptyMaterialIssueDraft(),
-            ),
-        );
+    const [baseline, setBaseline] = useState(
+        () => JSON.stringify(createEmptyMaterialIssueDraft()),
+    );
 
     const nextRowId = useRef(4);
+
     useEffect(() => {
         const controller = new AbortController();
 
         async function loadRecords() {
             try {
-                const response = await fetch(
-                    "/api/material-issues",
-                    {
-                        cache: "no-store",
-                        signal: controller.signal,
-                    },
-                );
+                const response = await fetch("/api/material-issues", {
+                    cache: "no-store",
+                    signal: controller.signal,
+                });
 
                 const data = await readApiData(
                     response,
-                    (value): value is MaterialIssueRecord[] => Array.isArray(value) && value.every(isMaterialIssueRecord),
+                    (value): value is MaterialIssueRecord[] =>
+                        Array.isArray(value) &&
+                        value.every(isMaterialIssueRecord),
                     "โหลดประวัติไม่สำเร็จ",
                 );
 
@@ -190,11 +229,11 @@ export function MaterialIssueWorkspace() {
         return () => controller.abort();
     }, []);
 
-
     async function handleSave(): Promise<void> {
         if (savingRef.current) return;
 
         clearMessages();
+
         const requiredFields = [
             { label: "เลขที่เอกสาร", value: documentNo },
             { label: "วันที่", value: header.issueDate },
@@ -241,8 +280,11 @@ export function MaterialIssueWorkspace() {
 
         try {
             const csrfToken = await getCsrfToken();
+
             const response = await fetch(
-                editingId ? `/api/material-issues?id=${encodeURIComponent(editingId)}` : "/api/material-issues",
+                editingId
+                    ? `/api/material-issues?id=${encodeURIComponent(editingId)}`
+                    : "/api/material-issues",
                 {
                     method: editingId ? "PUT" : "POST",
                     headers: {
@@ -261,23 +303,24 @@ export function MaterialIssueWorkspace() {
 
             const record = await readApiData(
                 response,
-                (value): value is MaterialIssueRecord => isMaterialIssueRecord(value) && (!editingId || value.id === editingId),
+                (value): value is MaterialIssueRecord =>
+                    isMaterialIssueRecord(value) &&
+                    (!editingId || value.id === editingId),
                 "บันทึกเอกสารไม่สำเร็จ",
             );
 
             setRecords((previous) => [
                 record,
-                ...previous.filter(
-                    (entry) => entry.id !== record.id,
-                ),
+                ...previous.filter((entry) => entry.id !== record.id),
             ]);
 
             resetForm();
-
             setConnected(true);
 
             setMessage(
-                editingId ? "แก้ไขใบเบิกจ่ายวัสดุสำเร็จ" : "บันทึกใบเบิกจ่ายวัสดุสำเร็จ",
+                editingId
+                    ? "แก้ไขใบเบิกจ่ายวัสดุสำเร็จ"
+                    : "บันทึกใบเบิกจ่ายวัสดุสำเร็จ",
             );
 
             setTab("history");
@@ -316,10 +359,6 @@ export function MaterialIssueWorkspace() {
         setError("");
     }
 
-    /* ==============================
-       Header
-    ============================== */
-
     function handleHeaderChange(
         field: keyof MaterialIssueHeaderValues,
         value: string,
@@ -334,16 +373,9 @@ export function MaterialIssueWorkspace() {
         clearMessages();
     }
 
-    /* ==============================
-       Material Items
-    ============================== */
-
     function handleItemChange(
         id: string,
-        field: Exclude<
-            keyof MaterialIssueItem,
-            "id"
-        >,
+        field: Exclude<keyof MaterialIssueItem, "id">,
         value: string,
     ): void {
         if (savingRef.current) return;
@@ -351,10 +383,7 @@ export function MaterialIssueWorkspace() {
         setItems((previous) =>
             previous.map((item) =>
                 item.id === id
-                    ? {
-                        ...item,
-                        [field]: value,
-                    }
+                    ? { ...item, [field]: value }
                     : item,
             ),
         );
@@ -377,9 +406,7 @@ export function MaterialIssueWorkspace() {
         clearMessages();
     }
 
-    function handleRemoveItem(
-        id: string,
-    ): void {
+    function handleRemoveItem(id: string): void {
         if (savingRef.current) return;
 
         setItems((previous) => {
@@ -387,17 +414,11 @@ export function MaterialIssueWorkspace() {
                 return previous;
             }
 
-            return previous.filter(
-                (item) => item.id !== id,
-            );
+            return previous.filter((item) => item.id !== id);
         });
 
         clearMessages();
     }
-
-    /* ==============================
-       Signers
-    ============================== */
 
     function handleSignersChange(
         field: keyof MaterialIssueSignersValues,
@@ -413,13 +434,8 @@ export function MaterialIssueWorkspace() {
         clearMessages();
     }
 
-    /* ==============================
-       Reset / Open Document
-    ============================== */
-
     function resetForm(): void {
-        const draft =
-            createEmptyMaterialIssueDraft();
+        const draft = createEmptyMaterialIssueDraft();
 
         setHeader(draft.header);
         setItems(draft.items);
@@ -435,26 +451,18 @@ export function MaterialIssueWorkspace() {
         nextRowId.current = 4;
 
         setTab("form");
-
         clearMessages();
     }
 
-    function openRecord(
-        record: MaterialIssueRecord,
-    ): void {
-        const copiedRecord =
-            structuredClone(record);
+    function openRecord(record: MaterialIssueRecord): void {
+        const copiedRecord = structuredClone(record);
 
         const draft: MaterialIssueDraft = {
             header: copiedRecord.header,
             items:
                 copiedRecord.items.length > 0
                     ? copiedRecord.items
-                    : [
-                        createEmptyMaterialIssueItem(
-                            "row-1",
-                        ),
-                    ],
+                    : [createEmptyMaterialIssueItem("row-1")],
             signers: copiedRecord.signers,
         };
 
@@ -472,19 +480,14 @@ export function MaterialIssueWorkspace() {
         const highestRowId = Math.max(
             0,
             ...draft.items.map((item) => {
-                const match =
-                    /^row-(\d+)$/.exec(item.id);
-
-                return match
-                    ? Number(match[1])
-                    : 0;
+                const match = /^row-(\d+)$/.exec(item.id);
+                return match ? Number(match[1]) : 0;
             }),
         );
 
         nextRowId.current = highestRowId + 1;
 
         setTab("form");
-
         clearMessages();
     }
 
@@ -492,31 +495,48 @@ export function MaterialIssueWorkspace() {
         if (savingRef.current) return;
 
         if (hasUnsavedChanges) {
-            setPendingAction({
-                type: "new",
-            });
-
+            setPendingAction({ type: "new" });
             return;
         }
 
         resetForm();
     }
 
-    async function handleEditRecord(record: MaterialIssueRecord): Promise<void> {
+    async function handleEditRecord(
+        record: MaterialIssueRecord,
+    ): Promise<void> {
         if (savingRef.current) return;
+
         clearMessages();
+
         savingRef.current = true;
         setSaving(true);
+
         try {
             const latest = await fetchRecord(record.id);
-            setRecords((previous) => previous.map((entry) => entry.id === latest.id ? latest : entry));
+
+            setRecords((previous) =>
+                previous.map((entry) =>
+                    entry.id === latest.id ? latest : entry,
+                ),
+            );
+
             if (hasUnsavedChanges) {
-                setPendingAction({ type: "edit", record: latest });
+                setPendingAction({
+                    type: "edit",
+                    record: latest,
+                });
+
                 return;
             }
+
             openRecord(latest);
         } catch (error: unknown) {
-            setError(error instanceof Error ? error.message : "เปิดเอกสารไม่สำเร็จ");
+            setError(
+                error instanceof Error
+                    ? error.message
+                    : "เปิดเอกสารไม่สำเร็จ",
+            );
         } finally {
             savingRef.current = false;
             setSaving(false);
@@ -524,9 +544,7 @@ export function MaterialIssueWorkspace() {
     }
 
     function confirmPendingAction(): void {
-        if (savingRef.current) return;
-
-        if (!pendingAction) return;
+        if (savingRef.current || !pendingAction) return;
 
         if (pendingAction.type === "new") {
             resetForm();
@@ -537,54 +555,97 @@ export function MaterialIssueWorkspace() {
         setPendingAction(null);
     }
 
-    /* ==============================
-       History Actions
-    ============================== */
-
-    async function handleViewRecord(record: MaterialIssueRecord): Promise<void> {
+    async function handleViewRecord(
+        record: MaterialIssueRecord,
+    ): Promise<void> {
         if (savingRef.current) return;
+
         clearMessages();
+
         savingRef.current = true;
         setSaving(true);
+
         try {
             const latest = await fetchRecord(record.id);
-            setRecords((previous) => previous.map((entry) => entry.id === latest.id ? latest : entry));
+
+            setRecords((previous) =>
+                previous.map((entry) =>
+                    entry.id === latest.id ? latest : entry,
+                ),
+            );
+
             setViewRecordId(latest.id);
         } catch (error: unknown) {
-            setError(error instanceof Error ? error.message : "โหลดรายละเอียดไม่สำเร็จ");
+            setError(
+                error instanceof Error
+                    ? error.message
+                    : "โหลดรายละเอียดไม่สำเร็จ",
+            );
         } finally {
             savingRef.current = false;
             setSaving(false);
         }
     }
 
-    async function handleDeleteRecord(record: MaterialIssueRecord): Promise<void> {
+    async function handleDeleteRecord(
+        record: MaterialIssueRecord,
+    ): Promise<void> {
         if (savingRef.current) return;
+
         clearMessages();
+
         if (editingId === record.id && hasUnsavedChanges) {
             setError("กรุณายกเลิกข้อมูลที่กำลังแก้ไขก่อนลบเอกสาร");
             return;
         }
+
         savingRef.current = true;
         setSaving(true);
+
         try {
             const csrfToken = await getCsrfToken();
-            const response = await fetch(`/api/material-issues?id=${encodeURIComponent(record.id)}`, {
-                method: "DELETE",
-                headers: {
-                    "Content-Type": "application/json",
-                    "x-csrf-token": csrfToken,
+
+            const response = await fetch(
+                `/api/material-issues?id=${encodeURIComponent(record.id)}`,
+                {
+                    method: "DELETE",
+                    headers: {
+                        "Content-Type": "application/json",
+                        "x-csrf-token": csrfToken,
+                    },
+                    body: JSON.stringify({
+                        version: record.version,
+                    }),
                 },
-                body: JSON.stringify({ version: record.version }),
-            });
-            await readApiData(response, (value): value is { id: string } => isObject(value) && value.id === record.id, "ลบเอกสารไม่สำเร็จ");
-            setRecords((previous) => previous.filter((entry) => entry.id !== record.id));
-            if (viewRecordId === record.id) setViewRecordId(null);
-            if (editingId === record.id) resetForm();
+            );
+
+            await readApiData(
+                response,
+                (value): value is { id: string } =>
+                    isObject(value) && value.id === record.id,
+                "ลบเอกสารไม่สำเร็จ",
+            );
+
+            setRecords((previous) =>
+                previous.filter((entry) => entry.id !== record.id),
+            );
+
+            if (viewRecordId === record.id) {
+                setViewRecordId(null);
+            }
+
+            if (editingId === record.id) {
+                resetForm();
+            }
+
             setTab("history");
             setMessage("ลบใบเบิกจ่ายวัสดุสำเร็จ");
         } catch (error: unknown) {
-            setError(error instanceof Error ? error.message : "ลบเอกสารไม่สำเร็จ");
+            setError(
+                error instanceof Error
+                    ? error.message
+                    : "ลบเอกสารไม่สำเร็จ",
+            );
         } finally {
             savingRef.current = false;
             setSaving(false);
@@ -593,52 +654,52 @@ export function MaterialIssueWorkspace() {
 
     return (
         <div className="factory-itech-theme min-w-0 space-y-5">
+            <PageHeader
+                title="ใบเบิกจ่ายวัสดุ"
+                description="จัดการเอกสารใบเบิกจ่ายวัสดุ"
+                actions={
+                    <DocumentViewActions
+                        showingForm={tab === "form"}
+                        createLabel="สร้างใบเบิกจ่ายวัสดุ"
+                        disabled={saving}
+                        onCreate={requestNewDocument}
+                        onHistory={() => {
+                            if (savingRef.current || saving) return;
+                            setTab("history");
+                        }}
+                    />
+                }
+            />
 
-            <Tabs value={tab} activationMode="manual" className="min-w-0 gap-3" onValueChange={(value) => {
-                if (savingRef.current || saving) return;
-                if (value === "form" || value === "history") setTab(value);
-            }}>
-                <TabsList aria-label="ใบเบิกจ่ายวัสดุ" className="factory-itech-tabs">
-                    <TabsTrigger value="form" disabled={saving}>กรอกข้อมูล</TabsTrigger>
-                    <TabsTrigger value="history" disabled={saving}>ดูประวัติ</TabsTrigger>
-                </TabsList>
+            {message && (
+                <div
+                    role="status"
+                    className="rounded-lg border border-primary/20 bg-primary/5 px-4 py-3 text-sm text-primary"
+                >
+                    {message}
+                </div>
+            )}
 
-                {/* Messages */}
-                {message && (
-                    <div
-                        role="status"
-                        className="rounded-lg border border-primary/20 bg-primary/5 px-4 py-3 text-sm text-primary"
-                    >
-                        {message}
-                    </div>
-                )}
+            {error && (
+                <div
+                    role="alert"
+                    className="rounded-lg border border-destructive/30 bg-destructive/5 px-4 py-3 text-sm text-destructive"
+                >
+                    {error}
+                </div>
+            )}
 
-                {error && (
-                    <div
-                        role="alert"
-                        className="rounded-lg border border-destructive/30 bg-destructive/5 px-4 py-3 text-sm text-destructive"
-                    >
-                        {error}
-                    </div>
-                )}
-
-                {/* ==========================
-            Tab: Form
-        ========================== */}
-
-                <TabsContent value="form" className="mt-3 min-w-0">
-                    <div className="space-y-5">
-
+            <div className="min-w-0 space-y-4">
+                {tab === "form" && (
+                    <div className="min-w-0 space-y-5">
                         {editingRecord && (
                             <DocumentEditBanner
-                                label="กำลังแก้ไขใบเบิกจ่ายวัสดุ:"
-                                documentNo={editingRecord.documentNo}
+                                documentNumber={editingRecord.documentNo}
                                 disabled={saving}
                                 onCancel={requestNewDocument}
                             />
                         )}
 
-                        {/* ฟอร์มเดิม */}
                         <MaterialIssueHeader
                             documentNo={documentNo}
                             onDocumentNoChange={(value) => {
@@ -647,9 +708,7 @@ export function MaterialIssueWorkspace() {
                                 clearMessages();
                             }}
                             values={header}
-                            onChange={
-                                handleHeaderChange
-                            }
+                            onChange={handleHeaderChange}
                         />
 
                         <MaterialIssueItems
@@ -661,12 +720,9 @@ export function MaterialIssueWorkspace() {
 
                         <MaterialIssueSigners
                             values={signers}
-                            onChange={
-                                handleSignersChange
-                            }
+                            onChange={handleSignersChange}
                         />
 
-                        {/* Save */}
                         <div className="no-print flex flex-wrap items-center justify-end gap-3">
                             <Button
                                 type="button"
@@ -678,29 +734,22 @@ export function MaterialIssueWorkspace() {
                             </Button>
                         </div>
                     </div>
-                </TabsContent>
+                )}
 
-                {/* ==========================
-            Tab: History
-        ========================== */}
-
-                <TabsContent value="history" className="mt-3 min-w-0">
+                {tab === "history" && (
                     <MaterialIssueHistory
                         records={records}
                         onView={handleViewRecord}
                         onEdit={handleEditRecord}
                         onDelete={handleDeleteRecord}
                     />
-                </TabsContent>
-            </Tabs>
+                )}
+            </div>
 
-            {/* Confirm Unsaved Changes */}
             <AlertDialog
                 open={pendingAction !== null}
                 onOpenChange={(open) => {
-                    if (!open) {
-                        setPendingAction(null);
-                    }
+                    if (!open) setPendingAction(null);
                 }}
             >
                 <AlertDialogContent>
@@ -721,25 +770,18 @@ export function MaterialIssueWorkspace() {
                             กลับไปแก้ไข
                         </AlertDialogCancel>
 
-                        <AlertDialogAction
-                            onClick={
-                                confirmPendingAction
-                            }
-                        >
+                        <AlertDialogAction onClick={confirmPendingAction}>
                             ยืนยันละทิ้งข้อมูล
                         </AlertDialogAction>
                     </AlertDialogFooter>
                 </AlertDialogContent>
             </AlertDialog>
 
-            {/* Detail Modal */}
             {viewedRecord && (
                 <MaterialIssueDetailModal
                     key={viewedRecord.id}
                     record={viewedRecord}
-                    onClose={() =>
-                        setViewRecordId(null)
-                    }
+                    onClose={() => setViewRecordId(null)}
                 />
             )}
         </div>

@@ -1,14 +1,8 @@
+
 "use client";
 
 import { useState } from "react";
-
-import {
-  Tabs,
-  TabsList,
-  TabsTrigger,
-  TabsContent,
-} from "@/src/components/ui/tabs";
-
+import { PageHeader, DocumentViewActions } from "@/src/components/factory/patterns";
 import { useLocalTablePreview } from "@/src/components/factory/use-local-table-preview";
 import { localNCExamples } from "@/src/features/qc-documents/local-history-examples";
 
@@ -24,17 +18,8 @@ import {
 } from "@/src/components/ui/alert-dialog";
 
 import { useQcDocuments } from "@/src/features/qc-documents/use-qc-documents";
-
-import {
-  blankNC,
-  validateNC,
-} from "./nc-report-mock-helpers";
-
-import type {
-  NCReport,
-  NCErrors,
-} from "./nc-report-types";
-
+import { blankNC, validateNC } from "./nc-report-mock-helpers";
+import type { NCReport, NCErrors } from "./nc-report-types";
 import { NCReportForm } from "./nc-report-form";
 import { NCReportHistory } from "./nc-report-history";
 import { NCReportDetail } from "./nc-report-detail";
@@ -66,24 +51,14 @@ export function NCReportWorkspace() {
     () => JSON.stringify(blankNC()),
   );
 
-  const [tab, setTab] = useState("form");
-
-  const [errors, setErrors] =
-    useState<NCErrors>({});
-
+  const [tab, setTab] = useState("history");
+  const [errors, setErrors] = useState<NCErrors>({});
   const [message, setMessage] = useState("");
+  const [pending, setPending] = useState<NCReport | null>(null);
+  const [viewId, setViewId] = useState<string | null>(null);
+  const [printId, setPrintId] = useState<string | null>(null);
 
-  const [pending, setPending] =
-    useState<NCReport | null>(null);
-
-  const [viewId, setViewId] =
-    useState<string | null>(null);
-
-  const [printId, setPrintId] =
-    useState<string | null>(null);
-
-  const dirty =
-    JSON.stringify(report) !== baseline;
+  const dirty = JSON.stringify(report) !== baseline;
 
   function open(r: NCReport) {
     setReport(structuredClone(r));
@@ -104,23 +79,20 @@ export function NCReportWorkspace() {
   function changeTab(value: string) {
     if (busy || loading || loadError) return;
 
-    if (value === "form" && tab !== "form") request(blankNC());
-    else if (value === "history") setTab("history");
+    if (value === "form" && tab !== "form") {
+      request(blankNC());
+    } else if (value === "history") {
+      setTab("history");
+    }
   }
 
   async function save() {
-    const nextErrors = validateNC(
-      report,
-      records,
-    );
+    const nextErrors = validateNC(report, records);
 
     setErrors(nextErrors);
 
     if (Object.keys(nextErrors).length) {
-      setMessage(
-        "กรุณาแก้ไขข้อมูลที่ระบุก่อนบันทึก",
-      );
-
+      setMessage("กรุณาแก้ไขข้อมูลที่ระบุก่อนบันทึก");
       return;
     }
 
@@ -144,11 +116,23 @@ export function NCReportWorkspace() {
   }
 
   return (
-    <div className="min-w-0 space-y-3 pt-3">
+    <div className="min-w-0 space-y-5 pt-3">
+      <PageHeader
+        title="ใบรายงาน NC"
+        description="จัดการเอกสารรายงานผลิตภัณฑ์ที่ไม่เป็นไปตามข้อกำหนด"
+        actions={
+          <DocumentViewActions
+            showingForm={tab === "form"}
+            createLabel="สร้างเอกสาร"
+            disabled={busy || loading || !!loadError}
+            onCreate={() => changeTab("form")}
+            onHistory={() => changeTab("history")}
+          />
+        }
+      />
+
       {loading && (
-        <p role="status">
-          กำลังโหลดเอกสาร…
-        </p>
+        <p role="status">กำลังโหลดเอกสาร…</p>
       )}
 
       {loadError && (
@@ -157,49 +141,8 @@ export function NCReportWorkspace() {
         </p>
       )}
 
-      <fieldset
-        disabled={busy}
-        className="min-w-0"
-      >
-        <Tabs
-          value={tab}
-          onValueChange={changeTab}
-          activationMode="manual"
-          className="min-w-0 gap-3"
-        >
-          <TabsList
-            aria-label="ใบ NC"
-            className="mx-auto w-full max-w-xl rounded-full border bg-card p-1 shadow-sm group-data-[orientation=horizontal]/tabs:h-11"
-          >
-            <TabsTrigger value="form" disabled={busy || loading || !!loadError}
-              className="rounded-full px-4"
-              style={
-                tab === "form"
-                  ? {
-                      backgroundColor: "#173b63",
-                      color: "#ffffff",
-                    }
-                  : undefined
-              }
-            >
-              สร้างเอกสาร
-            </TabsTrigger>
-
-            <TabsTrigger value="history" disabled={busy || loading || !!loadError}
-              className="rounded-full px-4"
-              style={
-                tab === "history"
-                  ? {
-                      backgroundColor: "#173b63",
-                      color: "#ffffff",
-                    }
-                  : undefined
-              }
-            >
-              ประวัติ
-            </TabsTrigger>
-          </TabsList>
-
+      <fieldset disabled={busy} className="min-w-0">
+        <div className="min-w-0 space-y-4">
           <p
             role="status"
             className="text-sm text-primary empty:hidden"
@@ -207,11 +150,7 @@ export function NCReportWorkspace() {
             {message}
           </p>
 
-          {/* หน้าสร้างและแก้ไขเอกสาร */}
-          <TabsContent
-            value="form"
-            className="min-w-0"
-          >
+          {tab === "form" && (
             <NCReportForm
               report={report}
               errors={errors}
@@ -223,72 +162,63 @@ export function NCReportWorkspace() {
               onSave={save}
               onCancel={() => request(blankNC())}
             />
-          </TabsContent>
+          )}
 
-          {/* หน้าประวัติ */}
-          <TabsContent
-            value="history"
-            className="min-w-0"
-          >
-            {localPreview && (
-              <p className="mb-3 text-sm text-muted-foreground">
-                ข้อมูลทดสอบบนเครื่อง · ดูและพิมพ์ตัวอย่างได้
-              </p>
-            )}
+          {tab === "history" && (
+            <div className="min-w-0">
+              {localPreview && (
+                <p className="mb-3 text-sm text-muted-foreground">
+                  ข้อมูลทดสอบบนเครื่อง · ดูและพิมพ์ตัวอย่างได้
+                </p>
+              )}
 
-            <NCReportHistory
-              records={historyRecords}
-              readOnly={localPreview}
-              onEdit={(r) => {
-                if (localPreview) return;
+              <NCReportHistory
+                records={historyRecords}
+                readOnly={localPreview}
+                onEdit={(r) => {
+                  if (localPreview) return;
+                  request(r);
+                }}
+                onView={(r) => setViewId(r.id)}
+                onPrint={(r) => setPrintId(r.id)}
+                onDelete={async (r) => {
+                  if (localPreview) return;
 
-                request(r);
-              }}
-              onView={(r) => setViewId(r.id)}
-              onPrint={(r) => setPrintId(r.id)}
-              onDelete={async (r) => {
-                if (localPreview) return;
+                  try {
+                    await remove(r.id);
+                  } catch (error) {
+                    setMessage(
+                      error instanceof Error
+                        ? error.message
+                        : "ลบเอกสารไม่สำเร็จ",
+                    );
+                    return;
+                  }
 
-                try {
-                  await remove(r.id);
-                } catch (error) {
-                  setMessage(
-                    error instanceof Error
-                      ? error.message
-                      : "ลบเอกสารไม่สำเร็จ",
-                  );
+                  if (report.id === r.id) {
+                    open(blankNC());
+                  }
 
-                  return;
-                }
+                  if (viewId === r.id) {
+                    setViewId(null);
+                  }
 
-                if (report.id === r.id) {
-                  open(blankNC());
-                }
+                  if (printId === r.id) {
+                    setPrintId(null);
+                  }
 
-                if (viewId === r.id) {
-                  setViewId(null);
-                }
-
-                if (printId === r.id) {
-                  setPrintId(null);
-                }
-
-                setMessage(
-                  "ลบเอกสารจากรายการแล้ว",
-                );
-              }}
-            />
-          </TabsContent>
-        </Tabs>
+                  setMessage("ลบเอกสารจากรายการแล้ว");
+                }}
+              />
+            </div>
+          )}
+        </div>
       </fieldset>
 
-      {/* แจ้งเตือนข้อมูลที่ยังไม่บันทึก */}
       <AlertDialog
         open={!!pending}
         onOpenChange={(v) => {
-          if (!v) {
-            setPending(null);
-          }
+          if (!v) setPending(null);
         }}
       >
         <AlertDialogContent>
@@ -311,10 +241,7 @@ export function NCReportWorkspace() {
 
             <AlertDialogAction
               onClick={() => {
-                if (pending) {
-                  open(pending);
-                }
-
+                if (pending) open(pending);
                 setPending(null);
               }}
             >
@@ -324,22 +251,16 @@ export function NCReportWorkspace() {
         </AlertDialogContent>
       </AlertDialog>
 
-      {/* รายละเอียดเอกสาร */}
       <NCReportDetail
         report={
-          historyRecords.find(
-            (r) => r.id === viewId,
-          ) ?? null
+          historyRecords.find((r) => r.id === viewId) ?? null
         }
         onClose={() => setViewId(null)}
       />
 
-      {/* ตัวอย่างก่อนพิมพ์ */}
       <NCReportPrintPreview
         report={
-          historyRecords.find(
-            (r) => r.id === printId,
-          ) ?? null
+          historyRecords.find((r) => r.id === printId) ?? null
         }
         onClose={() => setPrintId(null)}
       />
