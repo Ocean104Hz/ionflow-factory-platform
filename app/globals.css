@@ -600,23 +600,24 @@
   flex-shrink: 0;
 }
 
-.factory-sidebar-itech .factory-itech-scroll {
+
+.factory-itech-scroll {
   overflow-x: hidden;
   overflow-y: auto;
   scrollbar-width: thin;
   scrollbar-color: #cbd5e1 transparent;
 }
 
-.factory-sidebar-itech .factory-itech-scroll::-webkit-scrollbar {
+.factory-itech-scroll::-webkit-scrollbar {
   width: 5px;
   height: 5px;
 }
 
-.factory-sidebar-itech .factory-itech-scroll::-webkit-scrollbar-track {
+.factory-itech-scroll::-webkit-scrollbar-track {
   background: transparent;
 }
 
-.factory-sidebar-itech .factory-itech-scroll::-webkit-scrollbar-thumb {
+.factory-itech-scroll::-webkit-scrollbar-thumb {
   background-color: #cbd5e1;
   border-radius: 9999px;
 }

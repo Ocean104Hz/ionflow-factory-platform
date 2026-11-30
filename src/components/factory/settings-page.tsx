@@ -63,7 +63,9 @@ export function SettingsPage() {
             หมวดการตั้งค่า
           </SidebarHeader>
           <SidebarContent>
-            <SettingsSidebar selected={selected} onSelect={select} />
+            <SidebarContent className="factory-itech-scroll">
+              <SettingsSidebar selected={selected} onSelect={select} />
+            </SidebarContent>
           </SidebarContent>
         </Sidebar>
         <section
@@ -92,7 +94,7 @@ export function SettingsPage() {
                 <SheetTitle>หมวดการตั้งค่า</SheetTitle>
                 <SheetDescription>เลือกส่วนที่ต้องการจัดการ</SheetDescription>
               </SheetHeader>
-              <div className="min-h-0 overflow-y-auto">
+              <div className="factory-itech-scroll min-h-0 overflow-y-auto">
                 <SettingsSidebar selected={selected} onSelect={select} />
               </div>
             </SheetContent>

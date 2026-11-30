@@ -158,213 +158,230 @@ export function ProductionReceiptV1Workspace() {
   }
 
   return (
-    <div className="factory-itech-theme mx-auto w-full max-w-[1500px] space-y-5 pb-10 [&_.factory-page-header_h1]:text-primary [&_.factory-page-header_h1]:font-bold [&_[data-slot=card-title]]:text-primary">
+    <div className="factory-itech-theme mx-auto w-full max-w-375 space-y-5 pb-10 [&_.factory-page-header_h1]:text-primary [&_.factory-page-header_h1]:font-bold **:data-[slot=card-title]:text-primary">
       <PageHeader title="ใบรับยอดผลิต V1" actions={<DocumentViewActions showingForm={tab === "form"} createLabel="สร้างใบรับยอดผลิต" disabled={loading || saving} onCreate={() => setTab("form")} onHistory={() => setTab("history")} />} />
       <div className="min-w-0 space-y-4">
-      {notice && <p role="status">{notice}</p>}
-      {saveError && <p role="alert" className="text-danger">{saveError}</p>}
-      {error && <div><p role="alert">{error}</p><Button onClick={refresh}>ลองใหม่</Button></div>}
+        {notice && <p role="status">{notice}</p>}
+        {saveError && <p role="alert" className="text-danger">{saveError}</p>}
+        {error && <div><p role="alert">{error}</p><Button onClick={refresh}>ลองใหม่</Button></div>}
 
-      <div className="space-y-5">
+        <div className="space-y-5">
 
 
-        {tab === "form" && (<div className="space-y-5">
-          <SectionCard title="ใบรับยอดผลิต">
-            <div className="grid gap-4 md:grid-cols-3">
-              <Field
-                label="สถานที่"
-                value={doc.location}
-                onChange={(location) => updateDocument({ location })}
-                placeholder="เลือกสถานที่ผลิต"
-              />
-              <Field
-                label="วันที่เอกสาร"
-                type="date"
-                value={doc.documentDate}
-                onChange={(documentDate) => updateDocument({ documentDate })}
-              />
-              <Field
-                label="เอกสารเลขที่"
-                value={doc.documentNumber}
-                readOnly
-                placeholder="ระบบออกเลขเมื่อบันทึก"
-              />
-            </div>
-          </SectionCard>
+          {tab === "form" && (<div className="space-y-5">
+            <SectionCard title="ส่วนหัวเอกสาร">
+              <div className="grid gap-4 md:grid-cols-3">
+                <Field
+                  label="สถานที่"
+                  value={doc.location}
+                  onChange={(location) => updateDocument({ location })}
+                  placeholder="เลือกสถานที่ผลิต"
+                />
+                <Field
+                  label="วันที่เอกสาร"
+                  type="date"
+                  value={doc.documentDate}
+                  onChange={(documentDate) => updateDocument({ documentDate })}
+                />
+                <Field
+                  label="เอกสารเลขที่"
+                  value={doc.documentNumber}
+                  readOnly
+                  placeholder="ระบบออกเลขเมื่อบันทึก"
+                />
+              </div>
+            </SectionCard>
 
-          <SectionCard
-            title="เอกสารอ้างอิง"
-            subtitle="เลือกจากใบสั่งผลิต V1 ที่บันทึกแล้ว"
-          >
-            <SelectField
-              label="ใบสั่งผลิตที่อ้างอิง"
-              value={orderId}
-              options={[{ value: "none", label: loading ? "กำลังโหลด…" : "เลือกใบสั่งผลิต" }, ...(data?.orders ?? []).map((row) => ({
-                value: row.id, label: `${row.documentNumber} · ${row.location}`,
-              }))]}
-              onChange={(id) => {
-                setOrderId(id);
-                const row = data?.orders.find((order) => order.id === id);
-                updateDocument({ productionOrderNumber: row?.documentNumber ?? "", ...(row && { location: row.location }) });
-              }}
-            />
-          </SectionCard>
-
-          {unitsLoading && (
-            <div
-              role="status"
-              className="rounded-lg border border-border bg-muted/30 px-4 py-3 text-sm text-muted-foreground"
+            <SectionCard
+              title="เอกสารอ้างอิง"
+              subtitle="เลือกจากใบสั่งผลิต V1 ที่บันทึกแล้ว"
             >
-              กำลังโหลดหน่วยนับจากตั้งค่าระบบ...
-            </div>
-          )}
+              <SelectField
+                label="ใบสั่งผลิตที่อ้างอิง"
+                value={orderId}
+                options={[{ value: "none", label: loading ? "กำลังโหลด…" : "เลือกใบสั่งผลิต" }, ...(data?.orders ?? []).map((row) => ({
+                  value: row.id, label: `${row.documentNumber} · ${row.location}`,
+                }))]}
+                onChange={(id) => {
+                  setOrderId(id);
+                  const row = data?.orders.find((order) => order.id === id);
+                  updateDocument({ productionOrderNumber: row?.documentNumber ?? "", ...(row && { location: row.location }) });
+                }}
+              />
+            </SectionCard>
 
-          {unitsError && (
-            <div
-              role="alert"
-              className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-destructive/30 bg-destructive/5 px-4 py-3"
-            >
-              <p className="text-sm text-destructive">
-                โหลดหน่วยนับไม่สำเร็จ: {unitsError}
-              </p>
-
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                className="factory-itech-button-outline"
-                onClick={retryUnits}
+            {unitsLoading && (
+              <div
+                role="status"
+                className="rounded-lg border border-border bg-muted/30 px-4 py-3 text-sm text-muted-foreground"
               >
-                ลองใหม่
+                กำลังโหลดหน่วยนับจากตั้งค่าระบบ...
+              </div>
+            )}
+
+            {unitsError && (
+              <div
+                role="alert"
+                className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-destructive/30 bg-destructive/5 px-4 py-3"
+              >
+                <p className="text-sm text-destructive">
+                  โหลดหน่วยนับไม่สำเร็จ: {unitsError}
+                </p>
+
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="factory-itech-button-outline"
+                  onClick={retryUnits}
+                >
+                  ลองใหม่
+                </Button>
+              </div>
+            )}
+
+            {!unitsLoading && !unitsError && unitOptions.length === 0 && (
+              <p
+                role="status"
+                className="rounded-lg border p-3 text-sm text-muted-foreground"
+              >
+                ยังไม่มีหน่วยนับที่เปิดใช้งาน กรุณาเพิ่มข้อมูลในตั้งค่าระบบ
+              </p>
+            )}
+
+            <ProductionReceiptV1Table
+              title="กระสอบปุ๋ยอินทรีย์ / สารปรับสภาพดิน (P1)"
+              items={doc.p1Items}
+              unitOptions={unitOptions}
+              onAdd={() => addItem("P1")}
+              onRemove={(id) => removeItem("P1", id)}
+              onUpdate={(id, patch) => updateItem("P1", id, patch)}
+            />
+
+
+            <SectionCard title="รายการรับยอดการผลิต">
+              <div className="min-w-0 space-y-5">
+                <ProductionReceiptV1Table
+                  title="กระสอบปุ๋ยอินทรีย์ / สารปรับสภาพดิน (P1)"
+                  items={doc.p1Items}
+                  unitOptions={unitOptions}
+                  sourceLabel="เลือกจากใบแพ็คสินค้า"
+                  onAdd={() => addItem("P1")}
+                  onRemove={(id) => removeItem("P1", id)}
+                  onUpdate={(id, patch) => updateItem("P1", id, patch)}
+                />
+
+                <ProductionReceiptV1Table
+                  title="กระสอบปุ๋ยอินทรีย์ / สารปรับสภาพดิน (P2)"
+                  items={doc.p2Items}
+                  unitOptions={unitOptions}
+                  sourceLabel="เลือกจากใบแพ็คสินค้า"
+                  onAdd={() => addItem("P2")}
+                  onRemove={(id) => removeItem("P2", id)}
+                  onUpdate={(id, patch) => updateItem("P2", id, patch)}
+                />
+
+                <ProductionReceiptV1Table
+                  title="ยอดผลิตปั้น"
+                  items={doc.moldingItems}
+                  unitOptions={unitOptions}
+                  sourceLabel="เลือกจากใบสั่งผลิต"
+                  onAdd={() => addItem("MOLDING")}
+                  onRemove={(id) => removeItem("MOLDING", id)}
+                  onUpdate={(id, patch) => updateItem("MOLDING", id, patch)}
+                />
+              </div>
+            </SectionCard>
+
+            <SectionCard title="สรุปรวม">
+              <div className="grid gap-4 md:grid-cols-3">
+                {(
+                  [
+                    {
+                      label: "P1 รวม",
+                      items: doc.p1Items,
+                    },
+                    {
+                      label: "P2 รวม",
+                      items: doc.p2Items,
+                    },
+                    {
+                      label: "ยอดผลิตปั้น รวม",
+                      items: doc.moldingItems,
+                    },
+                  ] as const
+                ).map(({ label, items }) => {
+                  const total = items.reduce((sum, item) => {
+                    const qty = Number(item.quantity);
+
+                    return sum + (Number.isFinite(qty) && qty > 0 ? qty : 0);
+                  }, 0);
+
+                  return (
+                    <div
+                      key={label}
+                      className="rounded-xl border border-border bg-muted/30 p-4 shadow-sm"
+                    >
+                      <p className="text-sm text-muted-foreground">{label}</p>
+
+                      <p className="mt-3 text-2xl font-bold tabular-nums text-primary dark:text-foreground">
+                        {total.toLocaleString("th-TH")}
+                      </p>
+
+                      <p className="mt-1 text-xs text-muted-foreground">
+                        รวมจำนวนตามรายการที่กรอก
+                      </p>
+                    </div>
+                  );
+                })}
+              </div>
+            </SectionCard>
+
+            <SectionCard title="รายชื่อผู้ลงนาม">
+              <div className="grid gap-4 md:grid-cols-2">
+                <Field
+                  label="เจ้าหน้าที่คลังสินค้า / จ่ายสินค้า"
+                  value={doc.warehouseOfficer}
+                  onChange={(warehouseOfficer) =>
+                    updateDocument({ warehouseOfficer })
+                  }
+                  placeholder="ชื่อผู้รับผิดชอบ"
+                />
+                <Field
+                  label="ผู้ตรวจสอบ (เจ้าหน้าที่คลังสินค้า)"
+                  value={doc.inspector}
+                  onChange={(inspector) => updateDocument({ inspector })}
+                  placeholder="ชื่อผู้ตรวจสอบ"
+                />
+              </div>
+            </SectionCard>
+
+            <SectionCard title="หมายเหตุ">
+              <Label htmlFor="production-receipt-v1-note" className="sr-only">
+                หมายเหตุ
+              </Label>
+              <Textarea
+                id="production-receipt-v1-note"
+                value={doc.note}
+                onChange={(event) => updateDocument({ note: event.target.value })}
+                placeholder="รายละเอียดเพิ่มเติม..."
+                className="min-h-28 rounded-xl"
+              />
+            </SectionCard>
+
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-card p-4">
+              <p className="flex items-center gap-2 text-xs text-muted-foreground">
+                <AlertCircle aria-hidden="true" className="size-4" />
+                บันทึกเอกสารรับยอดผลิต โดยยังไม่ลงสต็อก
+              </p>
+              <Button type="button" className="factory-itech-button-primary h-11 rounded-xl px-5" disabled={saving || loading || unitsLoading || Boolean(unitsError)} onClick={() => void save()}>
+                <FileText aria-hidden="true" className="size-4" />
+                {saving ? "กำลังบันทึก…" : "บันทึก"}
               </Button>
             </div>
-          )}
+          </div>)}
 
-          {!unitsLoading && !unitsError && unitOptions.length === 0 && (
-            <p
-              role="status"
-              className="rounded-lg border p-3 text-sm text-muted-foreground"
-            >
-              ยังไม่มีหน่วยนับที่เปิดใช้งาน กรุณาเพิ่มข้อมูลในตั้งค่าระบบ
-            </p>
-          )}
-
-          <ProductionReceiptV1Table
-            title="กระสอบปุ๋ยอินทรีย์ / สารปรับสภาพดิน (P1)"
-            items={doc.p1Items}
-            unitOptions={unitOptions}
-            onAdd={() => addItem("P1")}
-            onRemove={(id) => removeItem("P1", id)}
-            onUpdate={(id, patch) => updateItem("P1", id, patch)}
-          />
-
-          <ProductionReceiptV1Table
-            title="กระสอบปุ๋ยอินทรีย์ / สารปรับสภาพดิน (P2)"
-            items={doc.p2Items}
-            unitOptions={unitOptions}
-            onAdd={() => addItem("P2")}
-            onRemove={(id) => removeItem("P2", id)}
-            onUpdate={(id, patch) => updateItem("P2", id, patch)}
-          />
-
-          <ProductionReceiptV1Table
-            title="ยอดผลิตปั้น"
-            items={doc.moldingItems}
-            unitOptions={unitOptions}
-            onAdd={() => addItem("MOLDING")}
-            onRemove={(id) => removeItem("MOLDING", id)}
-            onUpdate={(id, patch) => updateItem("MOLDING", id, patch)}
-          />
-
-          <SectionCard title="สรุปรายการรับยอดผลิต">
-            <div className="grid gap-4 md:grid-cols-3">
-              {(
-                [
-                  {
-                    label: "P1 รวม",
-                    items: doc.p1Items,
-                  },
-                  {
-                    label: "P2 รวม",
-                    items: doc.p2Items,
-                  },
-                  {
-                    label: "ยอดผลิตปั้น รวม",
-                    items: doc.moldingItems,
-                  },
-                ] as const
-              ).map(({ label, items }) => {
-                const total = items.reduce((sum, item) => {
-                  const qty = Number(item.quantity);
-
-                  return sum + (Number.isFinite(qty) && qty > 0 ? qty : 0);
-                }, 0);
-
-                return (
-                  <div
-                    key={label}
-                    className="rounded-2xl border border-primary/15 bg-primary/5 p-5"
-                  >
-                    <p className="text-sm text-muted-foreground">{label}</p>
-
-                    <p className="mt-3 text-2xl font-bold tabular-nums text-primary dark:text-foreground">
-                      {total.toLocaleString("th-TH")}
-                    </p>
-
-                    <p className="mt-1 text-xs text-muted-foreground">
-                      รวมจำนวนตามรายการที่กรอก
-                    </p>
-                  </div>
-                );
-              })}
-            </div>
-          </SectionCard>
-
-          <SectionCard title="รายชื่อผู้ลงนาม">
-            <div className="grid gap-4 md:grid-cols-2">
-              <Field
-                label="เจ้าหน้าที่คลังสินค้า / จ่ายสินค้า"
-                value={doc.warehouseOfficer}
-                onChange={(warehouseOfficer) =>
-                  updateDocument({ warehouseOfficer })
-                }
-                placeholder="ชื่อผู้รับผิดชอบ"
-              />
-              <Field
-                label="ผู้ตรวจสอบ (เจ้าหน้าที่คลังสินค้า)"
-                value={doc.inspector}
-                onChange={(inspector) => updateDocument({ inspector })}
-                placeholder="ชื่อผู้ตรวจสอบ"
-              />
-            </div>
-          </SectionCard>
-
-          <SectionCard title="หมายเหตุ">
-            <Label htmlFor="production-receipt-v1-note" className="sr-only">
-              หมายเหตุ
-            </Label>
-            <Textarea
-              id="production-receipt-v1-note"
-              value={doc.note}
-              onChange={(event) => updateDocument({ note: event.target.value })}
-              placeholder="รายละเอียดเพิ่มเติม..."
-              className="min-h-28 rounded-xl"
-            />
-          </SectionCard>
-
-          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-card p-4">
-            <p className="flex items-center gap-2 text-xs text-muted-foreground">
-              <AlertCircle aria-hidden="true" className="size-4" />
-              บันทึกเอกสารรับยอดผลิต โดยยังไม่ลงสต็อก
-            </p>
-            <Button type="button" className="factory-itech-button-primary h-11 rounded-xl px-5" disabled={saving || loading || unitsLoading || Boolean(unitsError)} onClick={() => void save()}>
-              <FileText aria-hidden="true" className="size-4" />
-              {saving ? "กำลังบันทึก…" : "บันทึก"}
-            </Button>
-          </div>
-        </div>)}
-
-        {tab === "history" && (<div className="min-w-0 space-y-4">
+          {tab === "history" && (<div className="min-w-0 space-y-4">
             <HistoryFilterBar
               title="ประวัติใบรับยอดผลิต"
               filteredCount={history.total}
@@ -399,11 +416,11 @@ export function ProductionReceiptV1Workspace() {
               ]}
             />
 
-        </div>)}
-      </div>
+          </div>)}
+        </div>
       </div>
       <Dialog open={view !== null} onOpenChange={(open) => { if (!open) setView(null); }}>
-        <DialogContent className="factory-itech-theme factory-itech-form-table max-h-[90dvh] overflow-y-auto rounded-3xl sm:max-w-4xl [&_[data-slot=dialog-title]]:text-primary">
+        <DialogContent className="factory-itech-theme factory-itech-form-table max-h-[90dvh] overflow-y-auto rounded-3xl sm:max-w-4xl **:data-[slot=dialog-title]:text-primary">
           <DialogHeader><DialogTitle>{view?.documentNumber}</DialogTitle>
             <DialogDescription>อ้างอิง {view?.productionOrderNumber} · {view?.location} · {view?.documentDate}</DialogDescription>
           </DialogHeader>
