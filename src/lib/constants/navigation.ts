@@ -48,7 +48,7 @@ export const navigation: FactoryNavigationItem[] = [
     href: "/audit_log",
   },
   {
-    group: "SYSTEM",
+    group: "OVERVIEW",
     title: "ตั้งค่าระบบ",
     href: "/settings",
     icon: Wrench,
