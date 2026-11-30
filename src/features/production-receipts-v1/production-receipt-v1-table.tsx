@@ -34,23 +34,29 @@ export function ProductionReceiptV1Table({
   }, 0);
 
   return (
-    <section className="overflow-hidden rounded-xl border border-border bg-card shadow-sm">
+    <section className="overflow-hidden rounded-2xl border border-border bg-card shadow-sm">
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border px-5 py-4">
         <div>
-          <h2 className="text-base font-semibold">{title}</h2>
+          <h2 className="text-base font-bold text-primary dark:text-foreground">{title}</h2>
           <p className="mt-1 text-xs text-muted-foreground">
             จำนวนรายการ {items.length} รายการ
           </p>
         </div>
-        <Button type="button" variant="outline" size="sm" onClick={onAdd}>
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          className="border-border text-primary"
+          onClick={onAdd}
+        >
           <Plus className="size-4" />
           เพิ่มรายการ
         </Button>
       </div>
 
       <div className="w-full overflow-x-auto">
-        <table className="w-full min-w-[1050px] border-collapse text-sm">
-          <thead className="bg-muted/50">
+        <table className="w-full min-w-262.5 border-collapse text-sm">
+          <thead className="bg-[#173b63] text-white [&_th]:border-white/20">
             <tr className="border-b border-border">
               <th rowSpan={2} className="w-14 border-r p-3 text-center">
                 No.
@@ -129,7 +135,7 @@ export function ProductionReceiptV1Table({
                         unit: event.target.value,
                       })
                     }
-                    className="h-9 w-full min-w-32 rounded-md border border-input bg-background px-3 text-sm text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    className="h-9 w-full min-w-32 rounded-lg border border-input bg-background px-3 text-sm text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring"
                   >
                     <option value="">เลือกหน่วยนับ</option>
 
@@ -168,6 +174,7 @@ export function ProductionReceiptV1Table({
                     type="button"
                     variant="ghost"
                     size="icon"
+                    className="text-destructive hover:bg-destructive/10 hover:text-destructive"
                     aria-label={`ลบ ${title} รายการ ${index + 1}`}
                     disabled={items.length === 1}
                     onClick={() => onRemove(item.id)}
@@ -179,7 +186,7 @@ export function ProductionReceiptV1Table({
             ))}
           </tbody>
 
-          <tfoot className="border-t border-border bg-muted/30">
+          <tfoot className="border-t border-border bg-primary/5 text-primary dark:text-foreground">
             <tr>
               <td colSpan={3} className="p-3 text-right font-semibold">
                 รวมจำนวน

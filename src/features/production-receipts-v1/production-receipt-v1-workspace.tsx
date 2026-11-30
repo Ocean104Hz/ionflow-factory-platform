@@ -2,10 +2,11 @@
 
 import { RowActionItem, RowActionMenu } from "@/src/components/factory/row-action-menu";
 import { useId, useState, type HTMLInputTypeAttribute } from "react";
-import { AlertCircle, ClipboardList, FileText } from "lucide-react";
-import { DocumentViewActions, PageHeader, FactoryDataTable, SectionCard, SelectField } from "@/src/components/factory/patterns";
+import { AlertCircle, FileText, Eye } from "lucide-react";
+import { FactoryDataTable, SectionCard, SelectField } from "@/src/components/factory/patterns";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/src/components/ui/dialog";
 import { Button } from "@/src/components/ui/button";
+import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/src/components/ui/tabs";
 import { Input } from "@/src/components/ui/input";
 import { Label } from "@/src/components/ui/label";
 import { useSettingsPostgres } from "@/src/components/factory/use-settings-postgres";
@@ -49,14 +50,14 @@ function Field({
         placeholder={placeholder}
         readOnly={readOnly}
         onChange={(event) => onChange?.(event.target.value)}
-        className={readOnly ? "bg-muted/40" : "bg-background"}
+        className={readOnly ? "rounded-xl bg-muted/40" : "rounded-xl bg-background"}
       />
     </div>
   );
 }
 
 export function ProductionReceiptV1Workspace() {
-  const [tab, setTab] = useState<"form" | "history">("history");
+  const [tab, setTab] = useState<"form" | "history">("form");
   const [doc, setDoc] = useState<ReceiptDocumentV1>(newReceiptDocumentV1);
   const [orderId, setOrderId] = useState("none");
   const [saving, setSaving] = useState(false);
@@ -145,8 +146,15 @@ export function ProductionReceiptV1Workspace() {
   }
 
   return (
-    <div className="mx-auto w-full max-w-[1500px] space-y-5 pb-10">
-      <PageHeader title="ใบรับยอดผลิต V1" description="Production Receipt · รูปแบบเอกสาร iTECH" actions={<DocumentViewActions showingForm={tab === "form"} createLabel="สร้างใบรับยอดผลิต" disabled={loading || saving} onCreate={() => setTab("form")} onHistory={() => setTab("history")} />} />
+    <div className="factory-itech-theme mx-auto w-full max-w-[1500px] space-y-5 pb-10 [&_.factory-page-header_h1]:text-primary [&_.factory-page-header_h1]:font-bold [&_[data-slot=card-title]]:text-primary">
+      {/* NAN_RECEIPT_V1_TABS */}
+      <Tabs value={tab} onValueChange={(value) => {
+        if (!saving && (value === "form" || value === "history")) setTab(value);
+      }} className="gap-5">
+        <TabsList aria-label="ใบรับยอดการผลิต" className="factory-itech-tabs mt-3 sm:mt-4">
+          <TabsTrigger value="form" disabled={saving} className="min-w-0 whitespace-normal px-2 text-[11px] sm:text-sm">แบบฟอร์มใบรับยอดการผลิต</TabsTrigger>
+          <TabsTrigger value="history" disabled={saving} className="min-w-0 whitespace-normal px-2 text-[11px] sm:text-sm">ประวัติใบรับยอดการผลิต</TabsTrigger>
+        </TabsList>
       {notice && <p role="status">{notice}</p>}
       {saveError && <p role="alert" className="text-danger">{saveError}</p>}
       {error && <div><p role="alert">{error}</p><Button onClick={refresh}>ลองใหม่</Button></div>}
@@ -154,7 +162,7 @@ export function ProductionReceiptV1Workspace() {
       <div className="space-y-5">
 
 
-        {tab === "form" && (<div className="space-y-5">
+        <TabsContent value="form" className="space-y-5">
           <SectionCard title="ใบรับยอดผลิต">
             <div className="grid gap-4 md:grid-cols-3">
               <Field
@@ -218,6 +226,7 @@ export function ProductionReceiptV1Workspace() {
                 type="button"
                 variant="outline"
                 size="sm"
+                className="factory-itech-button-outline"
                 onClick={retryUnits}
               >
                 ลองใหม่
@@ -288,11 +297,11 @@ export function ProductionReceiptV1Workspace() {
                 return (
                   <div
                     key={label}
-                    className="rounded-xl border border-border bg-muted/20 p-5"
+                    className="rounded-2xl border border-primary/15 bg-primary/5 p-5"
                   >
                     <p className="text-sm text-muted-foreground">{label}</p>
 
-                    <p className="mt-3 text-2xl font-semibold tabular-nums">
+                    <p className="mt-3 text-2xl font-bold tabular-nums text-primary dark:text-foreground">
                       {total.toLocaleString("th-TH")}
                     </p>
 
@@ -333,7 +342,7 @@ export function ProductionReceiptV1Workspace() {
               value={doc.note}
               onChange={(event) => updateDocument({ note: event.target.value })}
               placeholder="รายละเอียดเพิ่มเติม..."
-              className="min-h-28"
+              className="min-h-28 rounded-xl"
             />
           </SectionCard>
 
@@ -342,29 +351,30 @@ export function ProductionReceiptV1Workspace() {
               <AlertCircle aria-hidden="true" className="size-4" />
               บันทึกเอกสารรับยอดผลิต โดยยังไม่ลงสต็อก
             </p>
-            <Button type="button" disabled={saving || loading || unitsLoading || Boolean(unitsError)} onClick={() => void save()}>
+            <Button type="button" className="factory-itech-button-primary h-11 rounded-xl px-5" disabled={saving || loading || unitsLoading || Boolean(unitsError)} onClick={() => void save()}>
               <FileText aria-hidden="true" className="size-4" />
               {saving ? "กำลังบันทึก…" : "บันทึก"}
             </Button>
           </div>
-        </div>)}
+        </TabsContent>
 
-        {tab === "history" && (<div>
-          <SectionCard title="ประวัติใบรับยอดผลิต V1">
+        <TabsContent value="history">
+          <SectionCard title="ประวัติใบรับยอดผลิต V1" className="factory-itech-form-table">
             <FactoryDataTable variant="history" rows={data?.documents ?? []} rowKey={(row) => row.id} state={loading ? "loading" : "normal"} minWidth={720}
               columns={[
                 { key: "number", label: "เลขที่เอกสาร", render: (row) => row.documentNumber },
                 { key: "date", label: "วันที่", render: (row) => row.documentDate },
                 { key: "location", label: "สถานที่", render: (row) => row.location },
                 { key: "order", label: "ใบสั่งผลิต", render: (row) => row.productionOrderNumber },
-                { key: "action", label: "จัดการ", render: (row) => <RowActionMenu readOnly><RowActionItem onClick={() => setView(row)}>ดูรายละเอียด</RowActionItem></RowActionMenu> },
+                { key: "action", label: "จัดการ", render: (row) => <RowActionMenu readOnly appearance="itech"><RowActionItem onClick={() => setView(row)}><Eye aria-hidden="true" />ดูรายละเอียด</RowActionItem></RowActionMenu> },
               ]}
             />
           </SectionCard>
-        </div>)}
+        </TabsContent>
       </div>
+      </Tabs>
       <Dialog open={view !== null} onOpenChange={(open) => { if (!open) setView(null); }}>
-        <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-4xl">
+        <DialogContent className="factory-itech-theme factory-itech-form-table max-h-[90dvh] overflow-y-auto rounded-3xl sm:max-w-4xl [&_[data-slot=dialog-title]]:text-primary">
           <DialogHeader><DialogTitle>{view?.documentNumber}</DialogTitle>
             <DialogDescription>อ้างอิง {view?.productionOrderNumber} · {view?.location} · {view?.documentDate}</DialogDescription>
           </DialogHeader>

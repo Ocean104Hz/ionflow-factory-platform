@@ -195,7 +195,7 @@ export const navigation: FactoryNavigationItem[] = [
   },
   {
     group: "PRODUCTION",
-    title: "ใบรับยอดผลิต V1",
+    title: "ใบรับยอดผลิต",
     href: "/production-receipts-v1",
     icon: ClipboardList,
   },
