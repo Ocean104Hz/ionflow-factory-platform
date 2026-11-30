@@ -1,13 +1,14 @@
 
 "use client";
 
-import { RowActionItem, RowActionMenu } from "@/src/components/factory/row-action-menu";
 import { useMemo, useState } from "react";
 import { Plus, Trash2, Upload, PackageSearch, Link2 } from "lucide-react";
-import { DocumentViewActions,
+import {
+  DocumentViewActions,
   PageHeader,
   SectionCard,
   FactoryDataTable,
+  HistoryFilterBar,
   Pagination,
 } from "@/src/components/factory/patterns";
 import { Button } from "@/src/components/ui/button";
@@ -19,6 +20,7 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { PackagingLoadStatus, usePackagingData } from "../packaging-reports/packaging-client";
 import { thaiDate } from "../packaging-reports/packaging-domain";
 import type { PackingItem, PackingSummary, PackingSummaryData } from "./packing-summary-domain";
+import { DocumentHistoryActions } from "@/src/components/factory/row-action-menu";
 
 function emptyItem(id = crypto.randomUUID()): PackingItem {
   return {
@@ -67,7 +69,7 @@ export function PackingSummaryWorkspace() {
     [record.documentNo, record.location, ...record.items.map((item) => item.productName), ...record.reportIds.map(nameFor)]
       .some((value) => value.toLowerCase().includes(search.trim().toLowerCase())),
   );
-  const pageSize = 10;
+  const [pageSize, setPageSize] = useState(10);
   const activePage = Math.min(page, Math.max(1, Math.ceil(filtered.length / pageSize)));
 
   function open(record: PackingSummary | null) {
@@ -101,7 +103,7 @@ export function PackingSummaryWorkspace() {
       setTab("history");
       source.retry();
     } catch (issue) {
-      setSaveError(issue instanceof Error ? issue.message : "บันทึกใบแจ้งสั่งแพ็คไม่สำเร็จ");
+      setSaveError(issue instanceof Error ? issue.message : "บันทึกไม่สำเร็จ");
     }
   }
 
@@ -133,7 +135,7 @@ export function PackingSummaryWorkspace() {
   }
 
   return (
-    <div className="min-w-0 space-y-5">
+    <div className="factory-itech-theme min-w-0 space-y-5">
       <PageHeader
         title="ใบแจ้งสั่งแพ็คสินค้า"
         description="บันทึกรายการสินค้าและผูกรายงานการบรรจุ iTech ได้ตามต้องการ"
@@ -146,347 +148,411 @@ export function PackingSummaryWorkspace() {
 
         {tab === "form" && (<div className="space-y-5">
           <form onSubmit={(event) => { event.preventDefault(); void save(); }}>
-          <fieldset disabled={busy} className="min-w-0 space-y-5">
-          <SectionCard
-            title="ส่วนหัวเอกสาร"
-            action={
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                disabled
-                title="รอเชื่อมระบบนำเข้า Excel"
-              >
-                <Upload className="size-4" />
-                นำเข้า Excel
-              </Button>
-            }
-          >
-            <div className="grid gap-4 md:grid-cols-3">
-              <div className="space-y-2">
-                <Label htmlFor="pack-location">สถานที่</Label>
-                <Input
-                  id="pack-location"
-                  value={location}
-                  onChange={(e) =>
-                    setLocation(e.target.value)
-                  }
-                  placeholder="เลือกหรือกรอกสถานที่"
-                />
-              </div>
-
-              <div className="space-y-2">
-                <Label htmlFor="pack-date">วันที่</Label>
-                <Input
-                  id="pack-date"
-                  type="date"
-                  value={date}
-                  onChange={(e) =>
-                    setDate(e.target.value)
-                  }
-                />
-              </div>
-
-              <div className="space-y-2">
-                <Label htmlFor="pack-number">
-                  เลขที่เอกสาร IT
-                </Label>
-                <Input
-                  id="pack-number"
-                  value={documentNo}
-                  onChange={(e) => {
-                    const digits = e.target.value
-                      .replace(/^IT-/i, "")
-                      .replace(/\D/g, "");
-                    setDocumentNo(`IT-${digits}`);
-                  }}
-                  placeholder="IT-456"
-                />
-              </div>
-
-              <div className="space-y-2 md:col-span-3">
-                <Label htmlFor="pack-report-refs">
-                  อ้างอิงเอกสาร ใบรายงานการบรรจุปุ๋ยอินทรีย์
-                </Label>
-
-                <div className="flex flex-wrap gap-2">
-                  <Input
-                    id="pack-report-refs"
-                    readOnly
-                    value={reportIds.map(nameFor).join(", ")}
-                    placeholder="ยังไม่ได้เลือกเอกสารอ้างอิง"
-                    className="min-w-44 flex-1"
-                  />
-                  <Button
-                    type="button"
-                    disabled={loading || Boolean(error)}
-                    onClick={() => setSelectReports(true)}
-                  >
-                    <Link2 className="size-4" />
-                    ผูกกับใบรายงานการบรรจุ
-                  </Button>
+            <fieldset disabled={busy} className="min-w-0 space-y-5">
+              <SectionCard
+                title="ส่วนหัวเอกสาร"
+                action={
                   <Button
                     type="button"
                     variant="outline"
-                    disabled={!reportIds.length}
-                    onClick={() => setReportIds([])}
+                    size="sm"
+                    disabled
+                    title="รอเชื่อมระบบนำเข้า Excel"
                   >
-                    ล้างการผูก
+                    <Upload className="size-4" />
+                    นำเข้า Excel
                   </Button>
-                </div>
-              </div>
-            </div>
-          </SectionCard>
+                }
+              >
+                <div className="grid gap-4 md:grid-cols-3">
+                  <div className="space-y-2">
+                    <Label htmlFor="pack-location">สถานที่</Label>
+                    <Input
+                      id="pack-location"
+                      value={location}
+                      onChange={(e) =>
+                        setLocation(e.target.value)
+                      }
+                      placeholder="เลือกหรือกรอกสถานที่"
+                    />
+                  </div>
 
-          <SectionCard
-            title="รายการสินค้า"
-            contentClassName="space-y-4 px-0"
-            action={
-              <div className="flex flex-wrap gap-2">
-                <Button
-                  type="button"
-                  size="sm"
-                  onClick={() =>
-                    setItems((current) => [
-                      ...current,
-                      emptyItem(),
-                    ])
-                  }
-                >
-                  <Plus className="size-4" />
-                  เพิ่มรายการ
-                </Button>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  disabled
-                  title="รอเชื่อมคลังวัตถุดิบ"
-                >
-                  <PackageSearch className="size-4" />
-                  เลือกจากสต๊อกวัตถุดิบ
-                </Button>
-              </div>
-            }
-          >
-            <div
-              role="region"
-              tabIndex={0}
-              aria-label="ตารางรายการสินค้า"
-              className="overflow-x-auto"
-            >
-              <table className="w-full min-w-[1050px] text-sm">
-                <thead className="bg-muted/40">
-                  <tr className="border-b">
-                    {[
-                      "ลำดับ",
-                      "รายการสินค้า",
-                      "ขนาด (kg)",
-                      "จำนวน",
-                      "หน่วยนับ",
-                      "หมายเหตุ",
-                      "Action",
-                    ].map((heading) => (
-                      <th
-                        key={heading}
-                        className="px-3 py-3 text-left font-medium"
+                  <div className="space-y-2">
+                    <Label htmlFor="pack-date">วันที่</Label>
+                    <Input
+                      id="pack-date"
+                      type="date"
+                      value={date}
+                      onChange={(e) =>
+                        setDate(e.target.value)
+                      }
+                    />
+                  </div>
+
+                  <div className="space-y-2">
+                    <Label htmlFor="pack-number">
+                      เลขที่เอกสาร IT
+                    </Label>
+                    <Input
+                      id="pack-number"
+                      value={documentNo}
+                      onChange={(e) => {
+                        const digits = e.target.value
+                          .replace(/^IT-/i, "")
+                          .replace(/\D/g, "");
+                        setDocumentNo(`IT-${digits}`);
+                      }}
+                      placeholder="IT-456"
+                    />
+                  </div>
+
+                  <div className="space-y-2 md:col-span-3">
+                    <Label htmlFor="pack-report-refs">
+                      อ้างอิงเอกสาร ใบรายงานการบรรจุปุ๋ยอินทรีย์
+                    </Label>
+
+                    <div className="flex flex-wrap gap-2">
+                      <Input
+                        id="pack-report-refs"
+                        readOnly
+                        value={reportIds.map(nameFor).join(", ")}
+                        placeholder="ยังไม่ได้เลือกเอกสารอ้างอิง"
+                        className="min-w-44 flex-1"
+                      />
+                      <Button
+                        type="button"
+                        disabled={loading || Boolean(error)}
+                        onClick={() => setSelectReports(true)}
                       >
-                        {heading}
-                      </th>
-                    ))}
-                  </tr>
-                </thead>
-
-                <tbody>
-                  {items.map((item, index) => (
-                    <tr
-                      key={item.id}
-                      className="border-b last:border-0"
-                    >
-                      <td className="px-3 py-2 text-center">
-                        {index + 1}
-                      </td>
-                      <td className="min-w-64 p-2">
-                        <Input
-                          aria-label={`สินค้า ${index + 1}`}
-                          value={item.productName}
-                          onChange={(e) =>
-                            updateItem(item.id, {
-                              productName: e.target.value,
-                            })
-                          }
-                          placeholder="รายการสินค้า"
-                        />
-                      </td>
-
-                      <td className="min-w-28 p-2">
-                        <Input
-                          type="number"
-                          min="0"
-                          step="any"
-                          aria-label={`ขนาด ${index + 1}`}
-                          value={item.sizeKg}
-                          onChange={(e) =>
-                            updateItem(item.id, {
-                              sizeKg: e.target.value,
-                            })
-                          }
-                          placeholder="kg"
-                        />
-                      </td>
-
-                      <td className="min-w-32 p-2">
-                        <Input
-                          type="number"
-                          min="0"
-                          step="any"
-                          aria-label={`จำนวน ${index + 1}`}
-                          value={item.quantity}
-                          onChange={(e) =>
-                            updateItem(item.id, {
-                              quantity: e.target.value,
-                            })
-                          }
-                          placeholder="จำนวน"
-                        />
-                      </td>
-
-                      <td className="min-w-36 p-2">
-                        <Input
-                          aria-label={`หน่วยนับ ${index + 1}`}
-                          value={item.unit}
-                          onChange={(e) =>
-                            updateItem(item.id, {
-                              unit: e.target.value,
-                            })
-                          }
-                          placeholder="เช่น ใบ"
-                        />
-                      </td>
-
-                      <td className="min-w-48 p-2">
-                        <Input
-                          aria-label={`หมายเหตุ ${index + 1}`}
-                          value={item.remark}
-                          onChange={(e) =>
-                            updateItem(item.id, {
-                              remark: e.target.value,
-                            })
-                          }
-                          placeholder="หมายเหตุ"
-                        />
-                      </td>
-
-                      <td className="p-2 text-center">
-                        <Button
-                          type="button"
-                          size="icon"
-                          variant="outline"
-                          className="text-destructive"
-                          disabled={items.length === 1}
-                          onClick={() =>
-                            removeItem(item.id)
-                          }
-                          aria-label={`ลบรายการ ${index + 1}`}
-                        >
-                          <Trash2 className="size-4" />
-                        </Button>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-
-            <div className="flex justify-end px-5 text-sm font-semibold">
-              รวมจำนวน:{" "}
-              <span className="ml-2 tabular-nums">
-                {total.toLocaleString("th-TH", {
-                  minimumFractionDigits: 2,
-                  maximumFractionDigits: 2,
-                })}
-              </span>
-            </div>
-          </SectionCard>
-
-          <SectionCard title="รายชื่อผู้ลงนาม">
-            <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
-              {signerFields.map((field) => (
-                <div key={field.key} className="space-y-2">
-                  <Label htmlFor={`signer-${field.key}`}>
-                    {field.label}
-                  </Label>
-                  <Input
-                    id={`signer-${field.key}`}
-                    value={signers[field.key]}
-                    onChange={(e) =>
-                      setSigners((current) => ({
-                        ...current,
-                        [field.key]: e.target.value,
-                      }))
-                    }
-                    placeholder="ชื่อ-สกุล"
-                  />
+                        <Link2 className="size-4" />
+                        ผูกกับใบรายงานการบรรจุ
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        disabled={!reportIds.length}
+                        onClick={() => setReportIds([])}
+                      >
+                        ล้างการผูก
+                      </Button>
+                    </div>
+                  </div>
                 </div>
-              ))}
-            </div>
-          </SectionCard>
+              </SectionCard>
 
-          <div className="flex flex-wrap items-center justify-end gap-3">
-            {saveError && <p role="alert" className="mr-auto text-sm text-danger">{saveError}</p>}
-            <Button type="submit" disabled={loading || Boolean(error)}>
-              {busy ? "กำลังบันทึก…" : editing ? "บันทึกการแก้ไข" : "บันทึกใบแจ้งสั่งแพ็ค"}
-            </Button>
-          </div>
-          </fieldset>
+              <SectionCard
+                title="รายการสินค้า"
+                contentClassName="space-y-4 px-0"
+                action={
+                  <div className="flex flex-wrap gap-2">
+                    <Button
+                      type="button"
+                      size="sm"
+                      onClick={() =>
+                        setItems((current) => [
+                          ...current,
+                          emptyItem(),
+                        ])
+                      }
+                    >
+                      <Plus className="size-4" />
+                      เพิ่มรายการ
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      disabled
+                      title="รอเชื่อมคลังวัตถุดิบ"
+                    >
+                      <PackageSearch className="size-4" />
+                      เลือกจากสต๊อกวัตถุดิบ
+                    </Button>
+                  </div>
+                }
+              >
+                <div
+                  role="region"
+                  tabIndex={0}
+                  aria-label="ตารางรายการสินค้า"
+                  className="overflow-x-auto"
+                >
+                  <table className="w-full min-w-262.5 text-sm">
+                    <thead className="bg-muted/40">
+                      <tr className="border-b">
+                        {[
+                          "ลำดับ",
+                          "รายการสินค้า",
+                          "ขนาด (kg)",
+                          "จำนวน",
+                          "หน่วยนับ",
+                          "หมายเหตุ",
+                          "Action",
+                        ].map((heading) => (
+                          <th
+                            key={heading}
+                            className="px-3 py-3 text-left font-medium"
+                          >
+                            {heading}
+                          </th>
+                        ))}
+                      </tr>
+                    </thead>
+
+                    <tbody>
+                      {items.map((item, index) => (
+                        <tr
+                          key={item.id}
+                          className="border-b last:border-0"
+                        >
+                          <td className="px-3 py-2 text-center">
+                            {index + 1}
+                          </td>
+                          <td className="min-w-64 p-2">
+                            <Input
+                              aria-label={`สินค้า ${index + 1}`}
+                              value={item.productName}
+                              onChange={(e) =>
+                                updateItem(item.id, {
+                                  productName: e.target.value,
+                                })
+                              }
+                              placeholder="รายการสินค้า"
+                            />
+                          </td>
+
+                          <td className="min-w-28 p-2">
+                            <Input
+                              type="number"
+                              min="0"
+                              step="any"
+                              aria-label={`ขนาด ${index + 1}`}
+                              value={item.sizeKg}
+                              onChange={(e) =>
+                                updateItem(item.id, {
+                                  sizeKg: e.target.value,
+                                })
+                              }
+                              placeholder="kg"
+                            />
+                          </td>
+
+                          <td className="min-w-32 p-2">
+                            <Input
+                              type="number"
+                              min="0"
+                              step="any"
+                              aria-label={`จำนวน ${index + 1}`}
+                              value={item.quantity}
+                              onChange={(e) =>
+                                updateItem(item.id, {
+                                  quantity: e.target.value,
+                                })
+                              }
+                              placeholder="จำนวน"
+                            />
+                          </td>
+
+                          <td className="min-w-36 p-2">
+                            <Input
+                              aria-label={`หน่วยนับ ${index + 1}`}
+                              value={item.unit}
+                              onChange={(e) =>
+                                updateItem(item.id, {
+                                  unit: e.target.value,
+                                })
+                              }
+                              placeholder="เช่น ใบ"
+                            />
+                          </td>
+
+                          <td className="min-w-48 p-2">
+                            <Input
+                              aria-label={`หมายเหตุ ${index + 1}`}
+                              value={item.remark}
+                              onChange={(e) =>
+                                updateItem(item.id, {
+                                  remark: e.target.value,
+                                })
+                              }
+                              placeholder="หมายเหตุ"
+                            />
+                          </td>
+
+                          <td className="p-2 text-center">
+                            <Button
+                              type="button"
+                              size="icon"
+                              variant="outline"
+                              className="text-destructive"
+                              disabled={items.length === 1}
+                              onClick={() =>
+                                removeItem(item.id)
+                              }
+                              aria-label={`ลบรายการ ${index + 1}`}
+                            >
+                              <Trash2 className="size-4" />
+                            </Button>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+
+                <div className="flex justify-end px-5 text-sm font-semibold">
+                  รวมจำนวน:{" "}
+                  <span className="ml-2 tabular-nums">
+                    {total.toLocaleString("th-TH", {
+                      minimumFractionDigits: 2,
+                      maximumFractionDigits: 2,
+                    })}
+                  </span>
+                </div>
+              </SectionCard>
+
+              <SectionCard title="รายชื่อผู้ลงนาม">
+                <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
+                  {signerFields.map((field) => (
+                    <div key={field.key} className="space-y-2">
+                      <Label htmlFor={`signer-${field.key}`}>
+                        {field.label}
+                      </Label>
+                      <Input
+                        id={`signer-${field.key}`}
+                        value={signers[field.key]}
+                        onChange={(e) =>
+                          setSigners((current) => ({
+                            ...current,
+                            [field.key]: e.target.value,
+                          }))
+                        }
+                        placeholder="ชื่อ-สกุล"
+                      />
+                    </div>
+                  ))}
+                </div>
+              </SectionCard>
+
+              <div className="flex flex-wrap items-center justify-end gap-3">
+                {saveError && <p role="alert" className="mr-auto text-sm text-danger">{saveError}</p>}
+                <Button type="submit" disabled={loading || Boolean(error)}>
+                  {busy ? "กำลังบันทึก…" : editing ? "บันทึกการแก้ไข" : "บันทึก"}
+                </Button>
+              </div>
+            </fieldset>
           </form>
         </div>)}
 
-        {tab === "history" && (<div>
-          <SectionCard
-            title="ข้อมูลที่บันทึก"
-            subtitle="ประวัติใบแจ้งสั่งแพ็คสินค้า"
-          >
-            <div className="space-y-4">
-              <div className="grid gap-3 md:grid-cols-3">
-                <Input
-                  aria-label="ค้นหาประวัติใบแจ้งสั่งแพ็ค"
-                  placeholder="ค้นหาเอกสาร / สถานที่ / สินค้า"
-                  value={search}
-                  onChange={(event) => { setSearch(event.target.value); setPage(1); }}
-                />
-                <Input type="date" aria-label="จากวันที่" value={from} onChange={(event) => { setFrom(event.target.value); setPage(1); }} />
-                <Input type="date" aria-label="ถึงวันที่" value={to} onChange={(event) => { setTo(event.target.value); setPage(1); }} />
-              </div>
 
-              {!loading && !error && <FactoryDataTable variant="history"
-                rows={filtered.slice((activePage - 1) * pageSize, activePage * pageSize)}
+        {tab === "history" && (
+          <div className="min-w-0 space-y-4">
+            <HistoryFilterBar
+              title="ประวัติใบแจ้งสั่งแพ็คสินค้า"
+              search={search}
+              from={from}
+              to={to}
+              pageSize={pageSize}
+              pageSizeOptions={[5, 10, 20, 50, 100]}
+              filteredCount={filtered.length}
+              totalCount={data?.records.length ?? 0}
+              searchPlaceholder="ค้นหา (เลขที่เอกสาร/สถานที่/สินค้า/รายงานอ้างอิง)"
+              dateError={
+                from && to && from > to
+                  ? "วันที่สิ้นสุดต้องไม่น้อยกว่าวันที่เริ่มต้น"
+                  : undefined
+              }
+              onSearchChange={(value) => {
+                setSearch(value);
+                setPage(1);
+              }}
+              onFromChange={(value) => {
+                setFrom(value);
+                setPage(1);
+              }}
+              onToChange={(value) => {
+                setTo(value);
+                setPage(1);
+              }}
+              onPageSizeChange={(value) => {
+                setPageSize(value);
+                setPage(1);
+              }}
+              onClear={() => {
+                setSearch("");
+                setFrom("");
+                setTo("");
+                setPage(1);
+              }}
+            />
+
+            {!loading && !error && (
+              <FactoryDataTable
+                variant="history"
+                rows={filtered.slice(
+                  (activePage - 1) * pageSize,
+                  activePage * pageSize,
+                )}
                 rowKey={(record) => record.id}
                 minWidth={760}
                 columns={[
-                  { key: "no", label: "เลขที่เอกสาร", render: (record) => record.documentNo },
-                  { key: "date", label: "วันที่", render: (record) => thaiDate(record.date) },
-                  { key: "location", label: "สถานที่", render: (record) => record.location },
-                  { key: "items", label: "รายการสินค้า", render: (record) => record.items.length },
-                  { key: "reports", label: "รายงานอ้างอิง", render: (record) => record.reportIds.map(nameFor).join(", ") || "—" },
-                  { key: "actions", label: "จัดการ", render: (record) => (
-                    <RowActionMenu>
-                      <RowActionItem onClick={() => setView(record)}>ดูรายละเอียด</RowActionItem>
-                      <RowActionItem disabled={busy} onClick={() => open(record)}>แก้ไข</RowActionItem>
-                    </RowActionMenu>
-                  ) },
+                  {
+                    key: "no",
+                    label: "เลขที่เอกสาร",
+                    render: (record) => record.documentNo,
+                  },
+                  {
+                    key: "date",
+                    label: "วันที่",
+                    render: (record) => thaiDate(record.date),
+                  },
+                  {
+                    key: "location",
+                    label: "สถานที่",
+                    render: (record) => record.location,
+                  },
+                  {
+                    key: "items",
+                    label: "รายการสินค้า",
+                    render: (record) => record.items.length,
+                  },
+                  {
+                    key: "reports",
+                    label: "รายงานอ้างอิง",
+                    render: (record) =>
+                      record.reportIds.map(nameFor).join(", ") || "—",
+                  },
+                  {
+                    key: "actions",
+                    label: "จัดการ",
+                    render: (record) => (
+                      <DocumentHistoryActions
+                        onView={() => setView(record)}
+                        onEdit={
+                          busy ? undefined : () => open(record)
+                        }
+                      />
+                    ),
+                  },
                 ]}
-                pagination={<Pagination page={activePage} pageSize={pageSize} total={filtered.length} onChange={setPage} />}
-              />}
-            </div>
-          </SectionCard>
-        </div>)}
+                pagination={
+                  <Pagination
+                    page={activePage}
+                    pageSize={pageSize}
+                    total={filtered.length}
+                    onChange={setPage}
+                  />
+                }
+              />
+            )}
+          </div>
+        )}
       </div>
       <Dialog open={selectReports} onOpenChange={setSelectReports}>
         <DialogContent className="sm:max-w-xl">
           <DialogHeader>
             <DialogTitle>ผูกกับใบรายงานการบรรจุ</DialogTitle>
-            <DialogDescription>เลือกได้หลายรายงานของ iTech ระบบจะบันทึกการผูกเมื่อกดบันทึกใบแจ้งสั่งแพ็ค</DialogDescription>
+            <DialogDescription>เลือกได้หลายรายงานของ iTech ระบบจะบันทึกการผูกเมื่อกดบันทึก</DialogDescription>
           </DialogHeader>
           <div className="max-h-[50dvh] space-y-2 overflow-auto">
             {available.length === 0 && <p className="text-sm text-muted-foreground">ไม่มีรายงาน iTech ที่พร้อมให้เลือก</p>}
