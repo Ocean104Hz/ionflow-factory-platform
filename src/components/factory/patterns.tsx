@@ -11,6 +11,10 @@ import {
   Search,
   Columns3,
   RotateCcw,
+  ChevronLeft,
+  ChevronRight,
+  ChevronsLeft,
+  ChevronsRight,
   Plus,
 } from "lucide-react";
 import { Button } from "../ui/button";
@@ -50,6 +54,7 @@ import {
   CardDescription,
 } from "../ui/card";
 import { Input } from "../ui/input";
+import ThaiBuddhistDatePicker from "../ui/thai-buddhist-date-picker";
 import { Label } from "../ui/label";
 import {
   Select,
@@ -485,7 +490,7 @@ export function FactoryDataTable<T>({
             {visibleColumns.map((column) => <col key={column.key} style={{ width: fittedWidths[column.key] }} />)}
           </colgroup>
         )}
-        <TableHeader className="bg-surface-muted">
+        <TableHeader variant={variant} className="bg-surface-muted">
           <TableRow>
             {visibleColumns.map((c) => (
               <TableHead
@@ -597,13 +602,32 @@ export function Pagination({
   pageSize,
   total,
   onChange,
+  variant = "default",
+  summary,
 }: {
   page: number;
   pageSize: number;
   total: number;
   onChange: (page: number) => void;
+  variant?: "default" | "history";
+  summary?: ReactNode;
 }) {
   const pages = Math.max(1, Math.ceil(total / pageSize));
+  if (variant === "history") {
+    const current = Math.min(Math.max(page, 1), pages);
+    return (
+      <div className="factory-history-pagination flex flex-wrap items-center justify-between gap-3 border-t px-4 py-3 text-xs text-muted-foreground">
+        <p role="status">{summary ?? (total === 0 ? "0 รายการ" : `${(current - 1) * pageSize + 1}–${Math.min(current * pageSize, total)} / ${total} รายการ`)}</p>
+        <nav aria-label="แบ่งหน้าตาราง" className="flex flex-wrap items-center gap-2">
+          <Button type="button" variant="outline" size="icon-sm" className="rounded-lg" aria-label="หน้าแรก" disabled={current <= 1} onClick={() => onChange(1)}><ChevronsLeft aria-hidden="true" /></Button>
+          <Button type="button" variant="outline" size="icon-sm" className="rounded-lg" aria-label="หน้าก่อนหน้า" disabled={current <= 1} onClick={() => onChange(current - 1)}><ChevronLeft aria-hidden="true" /></Button>
+          <span className="rounded-lg bg-itech-primary/5 px-3 py-2 font-semibold tabular-nums text-itech-primary dark:text-foreground" aria-live="polite">{current} / {pages}</span>
+          <Button type="button" variant="outline" size="icon-sm" className="rounded-lg" aria-label="หน้าถัดไป" disabled={current >= pages} onClick={() => onChange(current + 1)}><ChevronRight aria-hidden="true" /></Button>
+          <Button type="button" variant="outline" size="icon-sm" className="rounded-lg" aria-label="หน้าสุดท้าย" disabled={current >= pages} onClick={() => onChange(pages)}><ChevronsRight aria-hidden="true" /></Button>
+        </nav>
+      </div>
+    );
+  }
   return (
     <div className="flex flex-wrap items-center justify-between gap-3 border-t px-4 py-4 text-xs text-muted-foreground">
       <p>
@@ -635,6 +659,66 @@ export function Pagination({
     </div>
   );
 }
+export function HistoryFilterBar({
+  search,
+  from,
+  to,
+  pageSize,
+  pageSizeOptions = [5, 10, 20, 50, 100],
+  searchPlaceholder,
+  dateError,
+  onSearchChange,
+  onFromChange,
+  onToChange,
+  onPageSizeChange,
+  onClear,
+}: {
+  search: string;
+  from: string;
+  to: string;
+  pageSize: number;
+  pageSizeOptions?: readonly number[];
+  searchPlaceholder: string;
+  dateError?: string;
+  onSearchChange: (value: string) => void;
+  onFromChange: (value: string) => void;
+  onToChange: (value: string) => void;
+  onPageSizeChange: (value: number) => void;
+  onClear?: () => void;
+}) {
+  const id = useId();
+  return (
+    <div className="min-w-0 space-y-2">
+      <div className="grid items-start gap-3 sm:grid-cols-2 @[900px]/main:grid-cols-[1.35fr_1fr_1fr_0.65fr]">
+        <div className="min-w-0 space-y-2">
+          <Label htmlFor={`${id}-search`}>ค้นหา</Label>
+          <Input id={`${id}-search`} className="h-9 rounded-lg" value={search} placeholder={searchPlaceholder} onChange={(event) => onSearchChange(event.currentTarget.value)} />
+        </div>
+        <div className="factory-itech-date-filter min-w-0">
+          <ThaiBuddhistDatePicker label="จากวันที่" value={from} onChange={onFromChange} />
+        </div>
+        <div className="factory-itech-date-filter min-w-0">
+          <ThaiBuddhistDatePicker label="ถึงวันที่" value={to} onChange={onToChange} error={dateError} />
+        </div>
+        <div className="min-w-0 space-y-2">
+          <Label htmlFor={`${id}-size`}>ต่อหน้า</Label>
+          <Select value={String(pageSize)} onValueChange={(value) => onPageSizeChange(Number(value))}>
+            <SelectTrigger id={`${id}-size`} className="h-9 w-full rounded-lg"><SelectValue /></SelectTrigger>
+            <SelectContent>
+              {pageSizeOptions.map((size) => <SelectItem key={size} value={String(size)}>{size} รายการ</SelectItem>)}
+            </SelectContent>
+          </Select>
+        </div>
+      </div>
+      {onClear && (
+        <div className="flex justify-end">
+          <Button type="button" variant="outline" size="sm" onClick={onClear}>ล้างตัวกรอง</Button>
+        </div>
+      )}
+    </div>
+  );
+}
+
 export interface Filters {
   search: string;
   status: string;

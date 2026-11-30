@@ -23,10 +23,15 @@ function Table({
   );
 }
 
-function TableHeader({ className, ...props }: React.ComponentProps<"thead">) {
+function TableHeader({
+  className,
+  variant = "default",
+  ...props
+}: React.ComponentProps<"thead"> & { variant?: "default" | "history" }) {
   return (
     <thead
       data-slot="table-header"
+      data-variant={variant}
       className={cn("[&_tr]:border-b", className)}
       {...props}
     />

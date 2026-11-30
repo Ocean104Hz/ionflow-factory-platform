@@ -3,7 +3,6 @@
 import { useState } from "react";
 
 import {
-  ChevronDown,
   Download,
   FileText,
   Pencil,
@@ -20,16 +19,7 @@ import {
   CardTitle,
 } from "@/src/components/ui/card";
 
-import { Input } from "@/src/components/ui/input";
-import { Label } from "@/src/components/ui/label";
 
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/src/components/ui/select";
 
 import {
   Table,
@@ -40,14 +30,10 @@ import {
   TableRow,
 } from "@/src/components/ui/table";
 
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from "@/src/components/ui/dropdown-menu";
+import { DropdownMenuItem } from "@/src/components/ui/dropdown-menu";
+import { RowActionMenu } from "@/src/components/factory/row-action-menu";
 
-import ThaiBuddhistDatePicker from "@/src/components/ui/thai-buddhist-date-picker";
+import { HistoryFilterBar, Pagination } from "@/src/components/factory/patterns";
 
 import {
   emptyQcWeightFilters,
@@ -59,14 +45,10 @@ import {
   type QcWeightHistoryFilters,
 } from "./qc_product_weight_check_domain";
 
-const headClass =
-  "h-11 whitespace-nowrap px-4 py-3 text-sm font-semibold text-white";
+const headClass = "whitespace-nowrap px-4 py-3";
 
 const cellClass =
   "px-4 py-3 align-top text-sm";
-
-const menuItemClass =
-  "min-h-10 cursor-pointer gap-2.5 rounded-lg px-3 py-2 text-sm focus:bg-muted focus:text-foreground";
 
 /* ---------------- types ---------------- */
 
@@ -166,11 +148,6 @@ export function QcProductWeightCheckHistory({
       pageSize,
     );
 
-  const pages = Math.max(
-    1,
-    Math.ceil(filteredRecords.length / pageSize),
-  );
-
   const activeFilter = Boolean(
     filters.search ||
     filters.from ||
@@ -206,87 +183,19 @@ export function QcProductWeightCheckHistory({
       <CardContent className="min-w-0 space-y-3 p-4">
         {/* Search and Filters */}
 
-        <div className="grid items-start gap-3 sm:grid-cols-2 @[900px]/main:grid-cols-[1.35fr_1fr_1fr_0.65fr]">
-          {/* Search */}
-
-          <div className="min-w-0 space-y-2">
-            <Label htmlFor="qc-weight-history-search">
-              ค้นหา
-            </Label>
-
-            <Input
-              id="qc-weight-history-search"
-              className="h-9 rounded-lg"
-              value={filters.search}
-              placeholder="ค้นหา (เลขที่เอกสาร/ผลิตภัณฑ์/หมายเลขบ็อกซ์)"
-              onChange={(event) =>
-                updateFilter(
-                  "search",
-                  event.currentTarget.value,
-                )
-              }
-            />
-          </div>
-
-          {/* From Date */}
-
-          <div className="min-w-0 [&>div>label]:leading-none">
-            <ThaiBuddhistDatePicker
-              label="จากวันที่"
-              value={filters.from}
-              onChange={(value) =>
-                updateFilter("from", value)
-              }
-            />
-          </div>
-
-          {/* To Date */}
-
-          <div className="min-w-0 [&>div>label]:leading-none">
-            <ThaiBuddhistDatePicker
-              label="ถึงวันที่"
-              value={filters.to}
-              onChange={(value) =>
-                updateFilter("to", value)
-              }
-              error={filterError || undefined}
-            />
-          </div>
-
-          {/* Page Size */}
-
-          <div className="min-w-0 space-y-2">
-            <Label htmlFor="qc-weight-history-page-size">
-              ต่อหน้า
-            </Label>
-
-            <Select
-              value={String(pageSize)}
-              onValueChange={(value) => {
-                setPageSize(Number(value));
-                setPage(1);
-              }}
-            >
-              <SelectTrigger
-                id="qc-weight-history-page-size"
-                className="h-9 w-full rounded-lg"
-              >
-                <SelectValue />
-              </SelectTrigger>
-
-              <SelectContent>
-                {[5, 10, 20, 50].map((number) => (
-                  <SelectItem
-                    key={number}
-                    value={String(number)}
-                  >
-                    {number} รายการ
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
-        </div>
+        <HistoryFilterBar
+          search={filters.search}
+          from={filters.from}
+          to={filters.to}
+          pageSize={pageSize}
+          pageSizeOptions={[5, 10, 20, 50]}
+          searchPlaceholder="ค้นหา (เลขที่เอกสาร/ผลิตภัณฑ์/หมายเลขบ็อกซ์)"
+          dateError={filterError || undefined}
+          onSearchChange={(value) => updateFilter("search", value)}
+          onFromChange={(value) => updateFilter("from", value)}
+          onToChange={(value) => updateFilter("to", value)}
+          onPageSizeChange={(value) => { setPageSize(value); setPage(1); }}
+        />
 
         {/* Filter Error */}
 
@@ -312,8 +221,8 @@ export function QcProductWeightCheckHistory({
             tabIndex: 0,
           }}
         >
-          <TableHeader>
-            <TableRow className="border-0 bg-[#173b63] hover:bg-[#173b63]">
+          <TableHeader variant="history">
+            <TableRow className="border-0">
               <TableHead className={`${headClass} w-[14%]`}>
                 เลขที่เอกสาร
               </TableHead>
@@ -444,31 +353,9 @@ export function QcProductWeightCheckHistory({
                   {/* Actions */}
 
                   <TableCell className={`${cellClass} text-center`}>
-                    <DropdownMenu modal={false}>
-                      <DropdownMenuTrigger asChild>
-                        <Button
-                          type="button"
-                          variant="outline"
-                          size="sm"
-                          className="h-9 gap-1.5 rounded-xl border-[#a6bf49] bg-muted/40 px-2.5 text-xs font-medium text-[#173b63]! shadow-none hover:bg-muted hover:text-[#173b63]! data-[state=open]:border-[#a6bf49] data-[state=open]:bg-muted dark:text-foreground! dark:hover:text-foreground!"
-                          aria-label={`จัดการ ${document.doc_no}`}
-                        >
-                          จัดการ
-                          <ChevronDown
-                            aria-hidden="true"
-                            className="size-3.5"
-                          />
-                        </Button>
-                      </DropdownMenuTrigger>
-
-                      <DropdownMenuContent
-                        align="end"
-                        sideOffset={8}
-                        className="w-52 max-w-[calc(100vw-24px)] rounded-xl border bg-card p-1.5 text-foreground shadow-md"
-                      >
+                    <RowActionMenu appearance="itech" label={`จัดการ ${document.doc_no}`}>
                         <DropdownMenuItem
-                          className={menuItemClass}
-                          onSelect={() => onView(document)}
+                                                    onSelect={() => onView(document)}
                         >
                           <FileText
                             aria-hidden="true"
@@ -478,8 +365,7 @@ export function QcProductWeightCheckHistory({
                         </DropdownMenuItem>
 
                         <DropdownMenuItem
-                          className={menuItemClass}
-                          onSelect={() => onPrint(document)}
+                                                    onSelect={() => onPrint(document)}
                         >
                           <Printer
                             aria-hidden="true"
@@ -489,8 +375,7 @@ export function QcProductWeightCheckHistory({
                         </DropdownMenuItem>
 
                         <DropdownMenuItem
-                          className={menuItemClass}
-                          onSelect={() => onEdit(document)}
+                                                    onSelect={() => onEdit(document)}
                         >
                           <Pencil
                             aria-hidden="true"
@@ -500,8 +385,7 @@ export function QcProductWeightCheckHistory({
                         </DropdownMenuItem>
 
                         <DropdownMenuItem
-                          className={menuItemClass}
-                          disabled
+                                                    disabled
                           title="ยังไม่เปิดใช้งานการนำออก Excel"
                         >
                           <Download
@@ -512,15 +396,13 @@ export function QcProductWeightCheckHistory({
                         </DropdownMenuItem>
 
                         <DropdownMenuItem
-                          className={`${menuItemClass} data-[variant=destructive]:focus:bg-destructive/10 data-[variant=destructive]:focus:text-destructive`}
-                          variant="destructive"
+                                                    variant="destructive"
                           onSelect={() => onDelete(document)}
                         >
                           <Trash2 aria-hidden="true" />
                           ลบเอกสาร
                         </DropdownMenuItem>
-                      </DropdownMenuContent>
-                    </DropdownMenu>
+                      </RowActionMenu>
                   </TableCell>
                 </TableRow>
               );
@@ -545,11 +427,13 @@ export function QcProductWeightCheckHistory({
           </TableBody>
         </Table>
 
-        {/* Pagination */}
-
-        <div className="flex flex-wrap items-center justify-between gap-3 text-sm">
-          <p role="status">
-            ทั้งหมด{" "}
+        <Pagination
+          variant="history"
+          page={paginated.page}
+          pageSize={pageSize}
+          total={filteredRecords.length}
+          onChange={setPage}
+          summary={<>ทั้งหมด{" "}
             <strong>{filteredRecords.length}</strong>{" "}
             รายการ
 
@@ -557,39 +441,8 @@ export function QcProductWeightCheckHistory({
               <span className="ml-1 text-muted-foreground">
                 (จาก {records.length})
               </span>
-            )}
-          </p>
-
-          <div className="flex items-center gap-2">
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              disabled={paginated.page <= 1}
-              onClick={() =>
-                setPage(paginated.page - 1)
-              }
-            >
-              ก่อนหน้า
-            </Button>
-
-            <span className="whitespace-nowrap">
-              หน้า {paginated.page} / {pages}
-            </span>
-
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              disabled={paginated.page >= pages}
-              onClick={() =>
-                setPage(paginated.page + 1)
-              }
-            >
-              ถัดไป
-            </Button>
-          </div>
-        </div>
+            )}</>}
+        />
       </CardContent>
     </Card>
   );

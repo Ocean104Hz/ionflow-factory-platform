@@ -56,7 +56,7 @@ export function ProductionReceiptV1Table({
 
       <div className="w-full overflow-x-auto">
         <table className="w-full min-w-262.5 border-collapse text-sm">
-          <thead className="bg-[#173b63] text-white [&_th]:border-white/20">
+          <thead className="bg-itech-primary text-itech-on-primary [&_th]:border-white/20">
             <tr className="border-b border-border">
               <th rowSpan={2} className="w-14 border-r p-3 text-center">
                 No.

@@ -17,6 +17,15 @@
 }
 
 :root {
+  /* iTech palette: shared by opted-in UI, history headers and portals. */
+  --factory-itech-navy: #173b63;
+  --factory-itech-lime: #9ec23a;
+  --factory-itech-on-primary: #ffffff;
+  --factory-history-header: var(--factory-itech-navy);
+  --factory-history-header-foreground: var(--factory-itech-on-primary);
+  --factory-history-header-height: 2.75rem;
+  --factory-history-header-font-size: 0.875rem;
+  --factory-history-hover: color-mix(in srgb, var(--factory-itech-navy) 20%, white);
   --background: #eef2f6;
   --foreground: #20313f;
   --sidebar: color-mix(in srgb, var(--primary) 2%, white);
@@ -165,14 +174,19 @@
   font-weight: 600;
   font-size: 0.8125rem;
 }
-.factory-table[data-variant="history"] [data-slot="table-header"],
-.factory-table[data-variant="history"] [data-slot="table-header"] tr:hover {
-  background: var(--primary);
+[data-slot="table-header"][data-variant="history"],
+[data-slot="table-header"][data-variant="history"] [data-slot="table-row"],
+[data-slot="table-header"][data-variant="history"] [data-slot="table-row"]:hover {
+  background: var(--factory-history-header);
 }
-.factory-table[data-variant="history"] th {
-  height: 2.875rem;
-  color: var(--primary-foreground);
-  font-size: 0.75rem;
+[data-slot="table-header"][data-variant="history"] [data-slot="table-head"] {
+  height: var(--factory-history-header-height);
+  color: var(--factory-history-header-foreground);
+  font-size: var(--factory-history-header-font-size);
+  font-weight: 600;
+}
+[data-slot="table-header"][data-variant="history"] [data-slot="table-head"] button:not([role="checkbox"]) {
+  color: inherit;
 }
 .factory-table[data-variant="history"] tbody tr:nth-child(even):not(:has([aria-checked="true"], [aria-pressed="true"])) {
   background: color-mix(in srgb, var(--muted) 42%, var(--surface));
@@ -332,6 +346,10 @@
 }
 
 @theme inline {
+  --color-itech-primary: var(--factory-itech-navy);
+  --color-itech-accent: var(--factory-itech-lime);
+  --color-itech-on-primary: var(--factory-itech-on-primary);
+  --color-history-hover: var(--factory-history-hover);
   --color-chart-1: var(--chart-1);
   --color-chart-2: var(--chart-2);
   --color-chart-3: var(--chart-3);
@@ -415,8 +433,8 @@
 /* Main Factory sidebar only: i-Tech visual reference. */
 .factory-sidebar.factory-sidebar-itech {
   font-family: Arial, Helvetica, sans-serif;
-  --sidebar-itech-primary: #173b63;
-  --sidebar-itech-accent: #9ec23a;
+  --sidebar-itech-primary: var(--factory-itech-navy);
+  --sidebar-itech-accent: var(--factory-itech-lime);
   --sidebar-itech-border: #e2e8f0;
   --sidebar: #ffffff;
   --sidebar-foreground: #475569;
@@ -613,12 +631,12 @@
   font-family: Arial, Helvetica, sans-serif;
   font-size: 0.75rem;
   line-height: 1rem;
-  background: #173b63;
+  background: var(--factory-itech-navy);
   color: #fff;
   border-radius: 8px;
   font-weight: 600;
 }
-.factory-itech-tooltip svg { fill: #173b63; background: #173b63; }
+.factory-itech-tooltip svg { fill: var(--factory-itech-navy); background: var(--factory-itech-navy); }
 @media (prefers-reduced-motion: reduce) {
   [data-slot="sidebar-container"].factory-sidebar-itech,
   [data-slot="sidebar"]:has(> .factory-sidebar-itech) > [data-slot="sidebar-gap"],
@@ -645,14 +663,9 @@
 }
 
 /* NAN_LAB_ITECH_THEME_V1: opt-in iTech visual system. Do not apply to :root. */
-.factory-itech-theme,
-.factory-itech-action-menu {
-  --factory-itech-navy: #173b63;
-  --factory-itech-lime: #9ec23a;
-}
 .factory-itech-theme {
   --primary: var(--factory-itech-navy);
-  --primary-foreground: #ffffff;
+  --primary-foreground: var(--factory-itech-on-primary);
   --primary-ink: var(--factory-itech-navy);
   --ring: var(--factory-itech-lime);
   --accent: color-mix(in srgb, var(--factory-itech-navy) 6%, var(--surface));
@@ -679,7 +692,7 @@
 }
 .factory-itech-tabs [data-slot="tabs-trigger"][data-state="active"] {
   background: var(--factory-itech-navy);
-  color: white;
+  color: var(--factory-itech-on-primary);
   border-color: transparent;
 }
 .factory-itech-theme .factory-section {
@@ -695,8 +708,8 @@
 }
 .factory-itech-theme .factory-section > [data-slot="card-content"] { padding: 1rem; }
 .factory-itech-form-table [data-slot="table-head"] {
-  background: var(--factory-itech-navy, #173b63);
-  border-color: color-mix(in srgb, white 22%, var(--factory-itech-navy, #173b63));
+  background: var(--factory-itech-navy);
+  border-color: color-mix(in srgb, white 22%, var(--factory-itech-navy));
   color: #ffffff;
 }
 .factory-itech-form-table [data-slot="table-head"] .text-danger { color: #fecaca; }
@@ -724,9 +737,9 @@
   height: 2.25rem;
   gap: .25rem;
   padding-inline: .625rem;
-  border-color: var(--factory-itech-lime, #9ec23a);
+  border-color: var(--factory-itech-lime);
   border-radius: .625rem;
-  color: var(--factory-itech-navy, #173b63);
+  color: var(--factory-itech-navy);
   background: var(--surface);
   box-shadow: none;
   font-size: .75rem;
@@ -735,8 +748,8 @@
 .dark .factory-itech-action-trigger[data-slot="button"][data-variant="outline"] { color: var(--foreground); }
 .factory-itech-action-trigger[data-slot="button"][data-variant="outline"]:hover:not(:disabled),
 .factory-itech-action-trigger[data-slot="button"][data-state="open"] {
-  border-color: var(--factory-itech-lime, #9ec23a);
-  background: color-mix(in srgb, var(--factory-itech-navy, #173b63) 6%, var(--surface));
+  border-color: var(--factory-itech-lime);
+  background: color-mix(in srgb, var(--factory-itech-navy) 6%, var(--surface));
 }
 .factory-itech-action-menu {
   width: 13rem;
@@ -758,27 +771,27 @@
   cursor: pointer;
 }
 .factory-itech-action-menu [role="menuitem"] svg { color: currentColor; }
-.factory-itech-action-menu [role="menuitem"]:not(.text-destructive):not([data-disabled]) { color: var(--foreground); }
+.factory-itech-action-menu [role="menuitem"]:not(.text-destructive):not([data-variant="destructive"]):not([data-disabled]) { color: var(--foreground); }
 .factory-itech-action-menu [role="menuitem"][data-highlighted] { background: color-mix(in srgb, var(--factory-itech-navy) 6%, var(--surface)); }
-.factory-itech-action-menu [role="menuitem"].text-destructive { color: var(--destructive); }
-.factory-itech-action-menu [role="menuitem"].text-destructive[data-highlighted] { background: color-mix(in srgb, var(--destructive) 10%, var(--surface)); }
+.factory-itech-action-menu [role="menuitem"]:is(.text-destructive, [data-variant="destructive"]) { color: var(--destructive); }
+.factory-itech-action-menu [role="menuitem"]:is(.text-destructive, [data-variant="destructive"])[data-highlighted] { background: color-mix(in srgb, var(--destructive) 10%, var(--surface)); }
 .factory-itech-action-menu [role="menuitem"][data-disabled] { opacity: .4; cursor: not-allowed; }
 /* NAN_ITECH_BUTTON_COLORS_V1: reusable opt-in button colors, including portal dialogs. */
 .factory-itech-button-primary[data-slot="button"][data-variant="default"] {
-  background-color: var(--factory-itech-navy, #173b63);
+  background-color: var(--factory-itech-navy);
   color: #ffffff;
 }
 .factory-itech-button-primary[data-slot="button"][data-variant="default"]:hover:not(:disabled) {
-  background-color: color-mix(in srgb, var(--factory-itech-navy, #173b63) 88%, black);
+  background-color: color-mix(in srgb, var(--factory-itech-navy) 88%, black);
   color: #ffffff;
 }
 .factory-itech-button-outline[data-slot="button"][data-variant="outline"] {
-  border-color: var(--factory-itech-lime, #9ec23a);
+  border-color: var(--factory-itech-lime);
   background-color: var(--surface);
-  color: var(--factory-itech-navy, #173b63);
+  color: var(--factory-itech-navy);
 }
 .factory-itech-button-outline[data-slot="button"][data-variant="outline"]:hover:not(:disabled) {
-  background-color: color-mix(in srgb, var(--factory-itech-navy, #173b63) 6%, var(--surface));
+  background-color: color-mix(in srgb, var(--factory-itech-navy) 6%, var(--surface));
 }
 .dark .factory-itech-button-outline[data-slot="button"][data-variant="outline"] {
   color: var(--foreground);

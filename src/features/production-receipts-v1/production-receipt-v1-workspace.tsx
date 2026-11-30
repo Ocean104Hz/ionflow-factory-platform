@@ -3,10 +3,10 @@
 import { RowActionItem, RowActionMenu } from "@/src/components/factory/row-action-menu";
 import { useId, useState, type HTMLInputTypeAttribute } from "react";
 import { AlertCircle, FileText, Eye } from "lucide-react";
-import { FactoryDataTable, SectionCard, SelectField } from "@/src/components/factory/patterns";
+import { PageHeader, DocumentViewActions, FactoryDataTable, HistoryFilterBar, Pagination, SectionCard, SelectField } from "@/src/components/factory/patterns";
+import { formatThaiDate } from "@/src/lib/date/thai-date";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/src/components/ui/dialog";
 import { Button } from "@/src/components/ui/button";
-import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/src/components/ui/tabs";
 import { Input } from "@/src/components/ui/input";
 import { Label } from "@/src/components/ui/label";
 import { useSettingsPostgres } from "@/src/components/factory/use-settings-postgres";
@@ -19,6 +19,7 @@ import {
   type ReceiptGroupV1,
 } from "./production-receipt-v1-types";
 import { ProductionReceiptV1Table } from "./production-receipt-v1-table";
+import { filterReceiptHistory, paginateReceiptHistory, type ReceiptHistoryFilters } from "./production-receipt-v1-history";
 import { productionRequest, useProductionV1Data } from "../production-flow/production-v1-client";
 
 type SavedReceipt = ReceiptDocumentV1 & { id: string; orderId: string; createdAt: string };
@@ -57,7 +58,7 @@ function Field({
 }
 
 export function ProductionReceiptV1Workspace() {
-  const [tab, setTab] = useState<"form" | "history">("form");
+  const [tab, setTab] = useState<"form" | "history">("history");
   const [doc, setDoc] = useState<ReceiptDocumentV1>(newReceiptDocumentV1);
   const [orderId, setOrderId] = useState("none");
   const [saving, setSaving] = useState(false);
@@ -68,6 +69,17 @@ export function ProductionReceiptV1Workspace() {
     documents: SavedReceipt[];
     orders: { id: string; documentNumber: string; location: string }[];
   }>("receipt");
+  const [historyFilters, setHistoryFilters] = useState<ReceiptHistoryFilters>({ search: "", from: "", to: "" });
+  const [historyPage, setHistoryPage] = useState(1);
+  const [historyPageSize, setHistoryPageSize] = useState(10);
+  const historyDateError = Boolean(historyFilters.from && historyFilters.to && historyFilters.to < historyFilters.from);
+  const filteredHistory = filterReceiptHistory(data?.documents ?? [], historyFilters);
+  const history = paginateReceiptHistory(filteredHistory, historyPage, historyPageSize);
+
+  function updateHistoryFilter(key: keyof ReceiptHistoryFilters, value: string) {
+    setHistoryFilters((current) => ({ ...current, [key]: value }));
+    setHistoryPage(1);
+  }
 
   function updateDocument(patch: Partial<ReceiptDocumentV1>) {
     setDoc((current) => ({ ...current, ...patch }));
@@ -147,14 +159,8 @@ export function ProductionReceiptV1Workspace() {
 
   return (
     <div className="factory-itech-theme mx-auto w-full max-w-[1500px] space-y-5 pb-10 [&_.factory-page-header_h1]:text-primary [&_.factory-page-header_h1]:font-bold [&_[data-slot=card-title]]:text-primary">
-      {/* NAN_RECEIPT_V1_TABS */}
-      <Tabs value={tab} onValueChange={(value) => {
-        if (!saving && (value === "form" || value === "history")) setTab(value);
-      }} className="gap-5">
-        <TabsList aria-label="ใบรับยอดการผลิต" className="factory-itech-tabs mt-3 sm:mt-4">
-          <TabsTrigger value="form" disabled={saving} className="min-w-0 whitespace-normal px-2 text-[11px] sm:text-sm">แบบฟอร์มใบรับยอดการผลิต</TabsTrigger>
-          <TabsTrigger value="history" disabled={saving} className="min-w-0 whitespace-normal px-2 text-[11px] sm:text-sm">ประวัติใบรับยอดการผลิต</TabsTrigger>
-        </TabsList>
+      <PageHeader title="ใบรับยอดผลิต V1" actions={<DocumentViewActions showingForm={tab === "form"} createLabel="สร้างใบรับยอดผลิต" disabled={loading || saving} onCreate={() => setTab("form")} onHistory={() => setTab("history")} />} />
+      <div className="min-w-0 space-y-4">
       {notice && <p role="status">{notice}</p>}
       {saveError && <p role="alert" className="text-danger">{saveError}</p>}
       {error && <div><p role="alert">{error}</p><Button onClick={refresh}>ลองใหม่</Button></div>}
@@ -162,7 +168,7 @@ export function ProductionReceiptV1Workspace() {
       <div className="space-y-5">
 
 
-        <TabsContent value="form" className="space-y-5">
+        {tab === "form" && (<div className="space-y-5">
           <SectionCard title="ใบรับยอดผลิต">
             <div className="grid gap-4 md:grid-cols-3">
               <Field
@@ -356,23 +362,44 @@ export function ProductionReceiptV1Workspace() {
               {saving ? "กำลังบันทึก…" : "บันทึก"}
             </Button>
           </div>
-        </TabsContent>
+        </div>)}
 
-        <TabsContent value="history">
-          <SectionCard title="ประวัติใบรับยอดผลิต V1" className="factory-itech-form-table">
-            <FactoryDataTable variant="history" rows={data?.documents ?? []} rowKey={(row) => row.id} state={loading ? "loading" : "normal"} minWidth={720}
+        {tab === "history" && (<div>
+          <SectionCard title="ข้อมูลที่บันทึก" contentClassName="min-w-0 space-y-3">
+            <HistoryFilterBar
+              search={historyFilters.search}
+              from={historyFilters.from}
+              to={historyFilters.to}
+              pageSize={historyPageSize}
+              searchPlaceholder="ค้นหา (เลขที่เอกสาร/สถานที่/ใบสั่งผลิต)"
+              dateError={historyDateError ? "วันที่สิ้นสุดต้องไม่น้อยกว่าวันที่เริ่มต้น" : undefined}
+              onSearchChange={(value) => updateHistoryFilter("search", value)}
+              onFromChange={(value) => updateHistoryFilter("from", value)}
+              onToChange={(value) => updateHistoryFilter("to", value)}
+              onPageSizeChange={(value) => { setHistoryPageSize(value); setHistoryPage(1); }}
+              onClear={() => { setHistoryFilters({ search: "", from: "", to: "" }); setHistoryPage(1); }}
+            />
+            <FactoryDataTable
+              variant="history"
+              rows={history.rows}
+              rowKey={(row) => row.id}
+              state={loading ? "loading" : error ? "error" : "normal"}
+              retry={refresh}
+              minWidth={720}
+              emptyMessage={historyDateError ? "กรุณาตรวจสอบช่วงวันที่" : data?.documents.length ? "ไม่พบข้อมูลตามตัวกรอง" : "ยังไม่มีข้อมูลในประวัติ"}
+              pagination={<Pagination variant="history" page={history.page} pageSize={historyPageSize} total={history.total} onChange={setHistoryPage} />}
               columns={[
                 { key: "number", label: "เลขที่เอกสาร", render: (row) => row.documentNumber },
-                { key: "date", label: "วันที่", render: (row) => row.documentDate },
+                { key: "date", label: "วันที่", render: (row) => formatThaiDate(row.documentDate) || row.documentDate || "-" },
                 { key: "location", label: "สถานที่", render: (row) => row.location },
                 { key: "order", label: "ใบสั่งผลิต", render: (row) => row.productionOrderNumber },
                 { key: "action", label: "จัดการ", render: (row) => <RowActionMenu readOnly appearance="itech"><RowActionItem onClick={() => setView(row)}><Eye aria-hidden="true" />ดูรายละเอียด</RowActionItem></RowActionMenu> },
               ]}
             />
           </SectionCard>
-        </TabsContent>
+        </div>)}
       </div>
-      </Tabs>
+      </div>
       <Dialog open={view !== null} onOpenChange={(open) => { if (!open) setView(null); }}>
         <DialogContent className="factory-itech-theme factory-itech-form-table max-h-[90dvh] overflow-y-auto rounded-3xl sm:max-w-4xl [&_[data-slot=dialog-title]]:text-primary">
           <DialogHeader><DialogTitle>{view?.documentNumber}</DialogTitle>
