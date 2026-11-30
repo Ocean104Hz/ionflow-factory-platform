@@ -54,7 +54,7 @@ export function SettingsPage() {
   }
   return (
     <>
-      <div className="grid min-w-0 items-start lg:grid-cols-[260px_minmax(0,1fr)]">
+      <div className="factory-itech-theme grid min-w-0 items-start lg:grid-cols-[260px_minmax(0,1fr)]">
         <Sidebar
           collapsible="none"
           className="hidden w-full min-w-0 border-r border-sidebar-border lg:sticky lg:top-14 lg:flex lg:h-[calc(100dvh-3.5rem)]"
@@ -88,7 +88,7 @@ export function SettingsPage() {
             </SheetTrigger>
             <SheetContent
               side="left"
-              className="w-[min(320px,90vw)] gap-0 motion-reduce:animate-none motion-reduce:transition-none"
+              className="factory-itech-theme w-[min(320px,90vw)] gap-0 motion-reduce:animate-none motion-reduce:transition-none"
             >
               <SheetHeader className="border-b">
                 <SheetTitle>หมวดการตั้งค่า</SheetTitle>
@@ -152,7 +152,7 @@ export function SettingsPage() {
           if (!open) setPending(null);
         }}
       >
-        <AlertDialogContent className="motion-reduce:animate-none">
+        <AlertDialogContent className="factory-itech-theme motion-reduce:animate-none">
           <AlertDialogHeader>
             <AlertDialogTitle>มีข้อมูลที่ยังไม่ได้บันทึก</AlertDialogTitle>
             <AlertDialogDescription>

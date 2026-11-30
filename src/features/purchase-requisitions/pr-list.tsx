@@ -445,7 +445,11 @@ export function PRList() {
               >
                 ล้างตัวกรอง
               </Button>
-              <Button type="submit" disabled={invalidRange}>
+              <Button
+                type="submit"
+                className="factory-itech-button-primary"
+                disabled={invalidRange}
+              >
                 ค้นหา
               </Button>
             </div>

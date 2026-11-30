@@ -944,7 +944,10 @@ export function FilterBar({
         >
           ล้างตัวกรอง
         </Button>
-        <Button type="submit">
+        <Button
+          type="submit"
+          className="factory-itech-button-primary"
+        >
           <Search />
           ค้นหา
         </Button>

@@ -5,7 +5,6 @@ import Image from "next/image";
 import { Separator } from "../ui/separator";
 import { Card, CardContent } from "../ui/card";
 import { Badge } from "../ui/badge";
-import type { CSSProperties } from "react";
 import { useEffect, useId, useState } from "react";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
@@ -14,7 +13,6 @@ import {
   defaultBranding,
   isLogoDataUrl,
   logoFileLimit,
-  themeVariables,
   type FactoryBranding,
 } from "@/src/lib/branding";
 import { useBranding } from "./branding-provider";
@@ -150,7 +148,7 @@ function BrandingForm({
 
   return (
     <form
-      className="max-w-3xl space-y-4"
+      className="factory-itech-theme max-w-3xl space-y-4"
       onSubmit={(e) => {
         e.preventDefault();
 
@@ -244,6 +242,7 @@ function BrandingForm({
             <Button
               type="button"
               variant="outline"
+              className="factory-itech-button-outline"
               disabled={busy}
               onClick={() =>
                 setDraft({
@@ -303,6 +302,7 @@ function BrandingForm({
             <Button
               type="button"
               variant="outline"
+              className="factory-itech-button-outline"
               disabled={busy}
               onClick={() =>
                 setDraft({
@@ -324,11 +324,7 @@ function BrandingForm({
         ตัวอย่าง
       </h3>
 
-      <div
-        style={
-          themeVariables(draft.primaryColor) as CSSProperties
-        }
-      >
+      <div className="factory-itech-theme">
         <Card className="py-4 shadow-none">
           <CardContent className="flex items-center justify-between gap-3 px-4">
             <p className="text-sm font-medium">
@@ -375,6 +371,7 @@ function BrandingForm({
         <Button
           type="button"
           variant="outline"
+          className="factory-itech-button-outline"
           disabled={busy}
           onClick={() => {
             setDraft(branding);
@@ -384,7 +381,11 @@ function BrandingForm({
           ยกเลิกการแก้ไข
         </Button>
 
-        <Button type="submit" disabled={busy}>
+        <Button
+          type="submit"
+          className="factory-itech-button-primary"
+          disabled={busy}
+        >
           {busy ? "กำลังอ่านโลโก้…" : "บันทึกการปรับแต่ง"}
         </Button>
       </div>
