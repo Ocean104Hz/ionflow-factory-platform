@@ -1,27 +1,22 @@
-
 "use client";
+import { DocumentHistoryActions } from "@/src/components/factory/row-action-menu";
 
-import { RowActionItem, RowActionMenu } from "@/src/components/factory/row-action-menu";
 import { useState } from "react";
 
-import {
-  Eye,
-  Pencil,
-  Printer,
-  Search,
-  Trash2,
-} from "lucide-react";
+
 
 import { Button } from "@/src/components/ui/button";
-import { Input } from "@/src/components/ui/input";
-import { Label } from "@/src/components/ui/label";
 
-import {
-  FactoryDataTable,
-  Pagination,
-  SectionCard,
-  SelectField,
-} from "@/src/components/factory/patterns";
+
+
+
+
+
+
+
+
+
+import { FactoryDataTable, HistoryFilterBar, Pagination } from "@/src/components/factory/patterns";
 
 import {
   emptyQcWeightFilters,
@@ -90,6 +85,7 @@ function formatUpdatedAt(value: string): string {
     hour: "2-digit",
     minute: "2-digit",
     timeZone: "Asia/Bangkok",
+    hourCycle: "h23",
   }).format(new Date(value));
 }
 
@@ -104,18 +100,10 @@ export function QcProductWeightCheckHistory({
 }: Props) {
   /* ---------------- filter state ---------------- */
 
-  const [draftFilters, setDraftFilters] =
-    useState<QcWeightHistoryFilters>(() => ({
-      ...emptyQcWeightFilters,
-    }));
-
   const [filters, setFilters] =
     useState<QcWeightHistoryFilters>(() => ({
       ...emptyQcWeightFilters,
     }));
-
-  const [filterError, setFilterError] =
-    useState("");
 
   /* ---------------- pagination ---------------- */
 
@@ -124,11 +112,12 @@ export function QcProductWeightCheckHistory({
 
   /* ---------------- derived data ---------------- */
 
-  const filteredRecords =
-    filterQcWeightDocuments(
-      records,
-      filters,
-    );
+  const filterError =
+    qcWeightFilterError(filters);
+
+  const filteredRecords = filterError
+    ? []
+    : filterQcWeightDocuments(records, filters);
 
   const paginated =
     paginateQcWeightDocuments(
@@ -137,376 +126,102 @@ export function QcProductWeightCheckHistory({
       pageSize,
     );
 
-  /* ---------------- search ---------------- */
+/* ---------------- live search ---------------- */
 
-  function handleSearch() {
-    const error = qcWeightFilterError(
-      draftFilters,
-    );
+  function updateFilter<
+    K extends keyof QcWeightHistoryFilters,
+  >(
+    key: K,
+    value: QcWeightHistoryFilters[K],
+  ) {
+    setFilters((previous) => ({
+      ...previous,
+      [key]: value,
+    }));
 
-    setFilterError(error);
-
-    if (error) {
-      return;
-    }
-
-    setFilters({ ...draftFilters });
-    setPage(1);
-  }
-
-  /* ---------------- reset filters ---------------- */
-
-  function handleResetFilters() {
-    setDraftFilters({
-      ...emptyQcWeightFilters,
-    });
-
-    setFilters({
-      ...emptyQcWeightFilters,
-    });
-
-    setFilterError("");
     setPage(1);
   }
 
   /* ---------------- render ---------------- */
 
   return (
-    <div className="min-w-0 space-y-4">
-      {/* Search And Filters */}
-
-      <SectionCard
-        title="ประวัติการตรวจเช็ค QC น้ำหนักผลิตภัณฑ์"
-        subtitle={`พบ ${filteredRecords.length} จาก ${records.length} เอกสาร`}
-      >
-        <form
-          className="space-y-4"
-          onSubmit={(event) => {
-            event.preventDefault();
-            handleSearch();
-          }}
-        >
-          <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-            {/* Search */}
-
-            <div className="grid min-w-0 content-start gap-2">
-              <Label htmlFor="qc-weight-history-search">
-                ค้นหาเอกสาร
-              </Label>
-
-              <Input
-                id="qc-weight-history-search"
-                value={draftFilters.search}
-                placeholder="เลขที่เอกสาร / ผลิตภัณฑ์ / หมายเลขบ็อกซ์"
-                onChange={(event) => {
-                  setDraftFilters((current) => ({
-                    ...current,
-                    search: event.currentTarget.value,
-                  }));
-
-                  setFilterError("");
-                }}
-              />
-            </div>
-
-            {/* From Date */}
-
-            <div className="grid min-w-0 content-start gap-2">
-              <Label htmlFor="qc-weight-history-from">
-                จากวันที่เอกสาร
-              </Label>
-
-              <Input
-                id="qc-weight-history-from"
-                type="date"
-                value={draftFilters.from}
-                aria-invalid={Boolean(filterError)}
-                aria-describedby={
-                  filterError
-                    ? "qc-weight-history-filter-error"
-                    : undefined
-                }
-                onChange={(event) => {
-                  setDraftFilters((current) => ({
-                    ...current,
-                    from: event.currentTarget.value,
-                  }));
-
-                  setFilterError("");
-                }}
-              />
-            </div>
-
-            {/* To Date */}
-
-            <div className="grid min-w-0 content-start gap-2">
-              <Label htmlFor="qc-weight-history-to">
-                ถึงวันที่เอกสาร
-              </Label>
-
-              <Input
-                id="qc-weight-history-to"
-                type="date"
-                value={draftFilters.to}
-                aria-invalid={Boolean(filterError)}
-                aria-describedby={
-                  filterError
-                    ? "qc-weight-history-filter-error"
-                    : undefined
-                }
-                onChange={(event) => {
-                  setDraftFilters((current) => ({
-                    ...current,
-                    to: event.currentTarget.value,
-                  }));
-
-                  setFilterError("");
-                }}
-              />
-            </div>
-
-            {/* Filter Buttons */}
-
-            <div className="flex flex-wrap items-end gap-2">
-              <Button type="submit">
-                <Search
-                  className="size-4"
-                  aria-hidden="true"
-                />
-                ค้นหา
-              </Button>
-
-              <Button
-                type="button"
-                variant="outline"
-                onClick={handleResetFilters}
-              >
-                ล้างตัวกรอง
-              </Button>
-            </div>
-          </div>
-
-          {/* Filter Error */}
-
-          {filterError && (
-            <p
-              id="qc-weight-history-filter-error"
-              role="alert"
-              className="text-sm text-danger"
-            >
-              {filterError}
-            </p>
-          )}
-        </form>
-      </SectionCard>
-
-      {/* Page Size */}
-
-      <div className="flex flex-wrap items-end justify-between gap-3">
-        <p className="text-sm text-muted-foreground">
-          ทั้งหมด{" "}
-          <span className="font-semibold text-foreground">
-            {filteredRecords.length}
-          </span>{" "}
-          เอกสาร
-        </p>
-
-        <div className="w-40">
-          <SelectField
-            label="แสดงต่อหน้า"
-            value={String(pageSize)}
-            onChange={(value) => {
-              setPageSize(Number(value));
-              setPage(1);
-            }}
-            options={[5, 10, 20, 50].map(
-              (number) => ({
-                value: String(number),
-                label: `${number} รายการ`,
-              }),
-            )}
-          />
-        </div>
-      </div>
-
-      {/* History Table */}
-
-      <FactoryDataTable variant="history"
-        rows={paginated.items}
-        rowKey={(document) => document.id}
-        minWidth={1350}
-        columns={[
-          /* Document Number */
-
-          {
-            key: "doc_no",
-            label: "เลขที่เอกสาร",
-            render: (document) => (
-              <Button
-                type="button"
-                variant="link"
-                className="h-auto max-w-44 justify-start whitespace-normal break-all p-0 text-left"
-                onClick={() => onView(document)}
-              >
-                {document.doc_no}
-              </Button>
-            ),
-          },
-
-          /* Document Date */
-
-          {
-            key: "doc_date",
-            label: "วันที่เอกสาร",
-            render: (document) => (
-              <span className="whitespace-nowrap">
-                {formatQcWeightDate(
-                  document.doc_date,
-                ) || "-"}
-              </span>
-            ),
-          },
-
-          /* Product */
-
-          {
-            key: "product_name",
-            label: "ชื่อผลิตภัณฑ์",
-            render: (document) => (
-              <span
-                className="block max-w-52 whitespace-normal wrap-break-word"
-                title={document.product_name}
-              >
-                {document.product_name || "-"}
-              </span>
-            ),
-          },
-
-          /* Box Number */
-
-          {
-            key: "box_no",
-            label: "หมายเลขบ็อกซ์",
-            render: (document) => (
-              <span className="block max-w-36 wrap-break-word">
-                {document.lot_no || "-"}
-              </span>
-            ),
-          },
-
-          /* Check Count */
-
-          {
-            key: "row_count",
-            label: "จำนวนรอบตรวจ",
-            numeric: true,
-            render: (document) => (
-              <span className="font-medium tabular-nums">
-                {document.rows.length}
-              </span>
-            ),
-          },
-
-          /* Check Results */
-
-          {
-            key: "results",
-            label: "ผลการตรวจสอบ",
-            render: (document) => {
-              const counts =
+    <div className="factory-itech-theme min-w-0 space-y-4">
+        <HistoryFilterBar
+          title="ประวัติการตรวจเช็คน้ำหนักผลิตภัณฑ์"
+          filteredCount={filteredRecords.length}
+          totalCount={records.length}
+          search={filters.search}
+          from={filters.from}
+          to={filters.to}
+          pageSize={pageSize}
+          pageSizeOptions={[5, 10, 20, 50]}
+          searchPlaceholder="ค้นหา (เลขที่เอกสาร/ผลิตภัณฑ์/หมายเลขบ็อกซ์)"
+          dateError={filterError || undefined}
+          onSearchChange={(value) => updateFilter("search", value)}
+          onFromChange={(value) => updateFilter("from", value)}
+          onToChange={(value) => updateFilter("to", value)}
+          onPageSizeChange={(value) => { setPageSize(value); setPage(1); }}
+        />
+        <FactoryDataTable variant="history" rows={paginated.items} rowKey={(document) => document.id} minWidth={1100} emptyMessage={filterError
+                    ? "กรุณาตรวจสอบช่วงวันที่"
+                    : records.length
+                      ? "ไม่พบข้อมูลตามตัวกรอง"
+                      : "ยังไม่มีข้อมูลในประวัติ"} columns={[
+{ key: "doc_no", label: "เลขที่เอกสาร", width: 154, textOverflow: "wrap", render: (document) => (<><Button
+                      type="button"
+                      variant="link"
+                      onClick={() => onView(document)}
+                      className="block h-auto w-full overflow-hidden text-ellipsis whitespace-nowrap p-0 text-left font-medium text-foreground"
+                      title={document.doc_no}
+                    >
+                      {document.doc_no || "-"}
+                    </Button></>) },
+{ key: "doc_date", label: "วันที่เอกสาร", width: 132, textOverflow: "wrap", render: (document) => (<><span className="whitespace-nowrap">
+                      {formatQcWeightDate(
+                        document.doc_date,
+                      ) || "-"}
+                    </span></>) },
+{ key: "product_name", label: "ชื่อผลิตภัณฑ์", width: 187, textOverflow: "wrap", render: (document) => (<><p
+                      className="truncate font-medium"
+                      title={document.product_name}
+                    >
+                      {document.product_name || "-"}
+                    </p></>) },
+{ key: "lot_no", label: "หมายเลขบ็อกซ์", width: 121, textOverflow: "wrap", render: (document) => (<><p
+                      className="truncate"
+                      title={document.lot_no}
+                    >
+                      {document.lot_no || "-"}
+                    </p></>) },
+{ key: "round_count", label: "จำนวนรอบตรวจ", width: 121, textOverflow: "wrap", render: (document) => (<><span className="font-medium tabular-nums">
+                      {document.rows.length}
+                    </span></>) },
+{ key: "results", label: "ผลการตรวจสอบ", width: 143, textOverflow: "wrap", render: (document) => { const counts =
                 getResultCounts(document);
+return (<><div className="flex min-w-0 flex-col gap-1 text-xs">
+                      <span className="text-success">
+                        ผ่าน {counts.passed} รอบ
+                      </span>
 
-              return (
-                <div className="flex min-w-36 flex-col gap-1 text-xs">
-                  <span className="text-success">
-                    ผ่าน {counts.passed} รอบ
-                  </span>
+                      <span className="text-danger">
+                        ไม่ผ่าน {counts.failed} รอบ
+                      </span>
 
-                  <span className="text-danger">
-                    ไม่ผ่าน {counts.failed} รอบ
-                  </span>
-
-                  <span className="text-muted-foreground">
-                    ยังไม่ระบุ {counts.pending} รอบ
-                  </span>
-                </div>
-              );
-            },
-          },
-
-          /* Updated Date */
-
-          {
-            key: "updated_at",
-            label: "แก้ไขล่าสุด",
-            render: (document) => (
-              <span className="whitespace-nowrap">
-                {formatUpdatedAt(
-                  document.updated_at,
-                )}
-              </span>
-            ),
-          },
-
-          /* Actions */
-
-          {
-            key: "actions",
-            label: "จัดการ",
-            render: (document) => (
-              <RowActionMenu>
-                {/* View */}
-
-                <RowActionItem type="button" onClick={() => onView(document)}>
-                  <Eye
-                    className="size-4"
-                    aria-hidden="true"
-                  />
-                  ดู
-                </RowActionItem>
-
-                {/* Print Preview */}
-
-                <RowActionItem type="button" onClick={() => onPrint(document)}>
-                  <Printer
-                    className="size-4"
-                    aria-hidden="true"
-                  />
-                  พรีวิว
-                </RowActionItem>
-
-                {/* Edit */}
-
-                <RowActionItem type="button" onClick={() => onEdit(document)}>
-                  <Pencil
-                    className="size-4"
-                    aria-hidden="true"
-                  />
-                  แก้ไข
-                </RowActionItem>
-
-                {/* Delete */}
-
-                <RowActionItem type="button" onClick={() => onDelete(document)} className="w-full justify-start text-destructive">
-                  <Trash2
-                    className="size-4"
-                    aria-hidden="true"
-                  />
-                  ลบ
-                </RowActionItem>
-              </RowActionMenu>
-            ),
-          },
-        ]}
-        pagination={
-          <Pagination
-            page={paginated.page}
-            pageSize={pageSize}
-            total={filteredRecords.length}
-            onChange={setPage}
-          />
-        }
-      />
+                      <span className="text-muted-foreground">
+                        ยังไม่ระบุ {counts.pending} รอบ
+                      </span>
+                    </div></>); } },
+{ key: "updated_at", label: "แก้ไขล่าสุด", width: 132, textOverflow: "wrap", render: (document) => (<><span className="whitespace-normal wrap-break-word">
+                      {formatUpdatedAt(
+                        document.updated_at,
+                      )}
+                    </span></>) },
+{ key: "actions", label: "จัดการ", width: 140, textOverflow: "wrap", render: (document) => (<><DocumentHistoryActions label={`จัดการ ${document.doc_no}`} onView={() => onView(document)} onPrint={() => onPrint(document)} onEdit={() => onEdit(document)} onDelete={() => onDelete(document)} /></>) }
+]} pagination={<Pagination
+          page={paginated.page}
+          pageSize={pageSize}
+          total={filteredRecords.length}
+          onChange={setPage} />} />
     </div>
   );
 }

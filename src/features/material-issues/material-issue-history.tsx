@@ -1,30 +1,25 @@
+
 "use client";
 
 import { RowActionItem, RowActionMenu } from "@/src/components/factory/row-action-menu";
 import { useState } from "react";
+
 import {
     Eye,
     Pencil,
     Printer,
-    Search,
     Trash2,
 } from "lucide-react";
 
 import { Button } from "@/src/components/ui/button";
-import { Input } from "@/src/components/ui/input";
-import { Label } from "@/src/components/ui/label";
-
-import ThaiBuddhistDatePicker from "@/src/components/ui/thai-buddhist-date-picker";
 
 import {
-    SectionCard,
     FactoryDataTable,
     Pagination,
-    SelectField,
+    HistoryFilterBar,
 } from "@/src/components/factory/patterns";
 
 import { ConfirmDialog } from "@/src/components/factory/confirm-dialog";
-
 import { formatThaiDate } from "@/src/lib/date/thai-date";
 
 import {
@@ -52,181 +47,83 @@ export function MaterialIssueHistory({
             ...EMPTY_MATERIAL_ISSUE_FILTERS,
         });
 
-    const [filters, setFilters] =
-        useState<MaterialIssueHistoryFilters>({
-            ...EMPTY_MATERIAL_ISSUE_FILTERS,
-        });
-
     const [page, setPage] = useState(1);
-    const [pageSize, setPageSize] = useState(5);
-    const [error, setError] = useState("");
+    const [pageSize, setPageSize] = useState(10);
 
-    const filteredRecords =
-        filterMaterialIssueRecords(
-            records,
-            filters,
-        );
+    const error =
+        draft.dateFrom &&
+        draft.dateTo &&
+        draft.dateFrom > draft.dateTo
+            ? "วันที่เริ่มต้นต้องไม่มากกว่าวันที่สิ้นสุด"
+            : "";
+
+    const filteredRecords = error
+        ? []
+        : filterMaterialIssueRecords(records, draft);
 
     const totalPages = Math.max(
         1,
-        Math.ceil(
-            filteredRecords.length / pageSize,
-        ),
+        Math.ceil(filteredRecords.length / pageSize),
     );
 
-    const currentPage = Math.min(
-        page,
-        totalPages,
+    const currentPage = Math.min(page, totalPages);
+
+    const visibleRecords = filteredRecords.slice(
+        (currentPage - 1) * pageSize,
+        currentPage * pageSize,
     );
-
-    const visibleRecords =
-        filteredRecords.slice(
-            (currentPage - 1) * pageSize,
-            currentPage * pageSize,
-        );
-
-    function handleSearch(): void {
-        if (
-            draft.dateFrom &&
-            draft.dateTo &&
-            draft.dateFrom > draft.dateTo
-        ) {
-            setError(
-                "วันที่เริ่มต้นต้องไม่มากกว่าวันที่สิ้นสุด",
-            );
-
-            return;
-        }
-
-        setFilters({ ...draft });
-        setPage(1);
-        setError("");
-    }
-
-    function handleClearFilters(): void {
-        setDraft({
-            ...EMPTY_MATERIAL_ISSUE_FILTERS,
-        });
-
-        setFilters({
-            ...EMPTY_MATERIAL_ISSUE_FILTERS,
-        });
-
-        setPage(1);
-        setError("");
-    }
 
     return (
-        <div className="min-w-0 space-y-4">
+        <div className="factory-itech-theme min-w-0 space-y-4">
 
             {/* ตัวกรองประวัติ */}
-            <SectionCard
+            <HistoryFilterBar
                 title="ประวัติใบเบิกจ่ายวัสดุ"
-                subtitle={`พบ ${filteredRecords.length} จาก ${records.length} เอกสารสาธิต`}
-            >
-                <form
-                    className="space-y-3"
-                    onSubmit={(event) => {
-                        event.preventDefault();
-                        handleSearch();
-                    }}
-                >
-                    <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-
-                        {/* ค้นหา */}
-                        <div className="grid content-start gap-2">
-                            <Label htmlFor="material-issue-history-search">
-                                ค้นหาใบเบิกจ่ายวัสดุ
-                            </Label>
-
-                            <Input
-                                id="material-issue-history-search"
-                                value={draft.search}
-                                placeholder="เลขที่เอกสาร ชื่อผลิตภัณฑ์ หรือผู้เบิก"
-                                onChange={(event) =>
-                                    setDraft((previous) => ({
-                                        ...previous,
-                                        search: event.target.value,
-                                    }))
-                                }
-                            />
-                        </div>
-
-                        {/* ตั้งแต่วันที่ */}
-                        <ThaiBuddhistDatePicker
-                            label="ตั้งแต่วันที่"
-                            value={draft.dateFrom}
-                            onChange={(value) =>
-                                setDraft((previous) => ({
-                                    ...previous,
-                                    dateFrom: value,
-                                }))
-                            }
-                        />
-
-                        {/* ถึงวันที่ */}
-                        <ThaiBuddhistDatePicker
-                            label="ถึงวันที่"
-                            value={draft.dateTo}
-                            onChange={(value) =>
-                                setDraft((previous) => ({
-                                    ...previous,
-                                    dateTo: value,
-                                }))
-                            }
-                        />
-
-                        {/* ปุ่มค้นหา */}
-                        <div className="flex flex-wrap items-end gap-2">
-                            <Button
-                                type="button"
-                                variant="outline"
-                                onClick={handleClearFilters}
-                            >
-                                ล้างตัวกรอง
-                            </Button>
-
-                            <Button type="submit">
-                                <Search
-                                    className="size-4"
-                                    aria-hidden="true"
-                                />
-                                ค้นหา
-                            </Button>
-                        </div>
-                    </div>
-
-                    {error && (
-                        <p
-                            role="alert"
-                            className="text-sm text-destructive"
-                        >
-                            {error}
-                        </p>
-                    )}
-                </form>
-            </SectionCard>
-
-            {/* จำนวนต่อหน้า */}
-            <div className="ml-auto w-36">
-                <SelectField
-                    label="จำนวนต่อหน้า"
-                    value={String(pageSize)}
-                    onChange={(value) => {
-                        setPageSize(Number(value));
-                        setPage(1);
-                    }}
-                    options={[5, 10, 20].map(
-                        (size) => ({
-                            value: String(size),
-                            label: `${size} รายการ`,
-                        }),
-                    )}
-                />
-            </div>
+                filteredCount={filteredRecords.length}
+                totalCount={records.length}
+                search={draft.search}
+                from={draft.dateFrom}
+                to={draft.dateTo}
+                pageSize={pageSize}
+                pageSizeOptions={[5, 10, 20]}
+                searchPlaceholder="ค้นหา (เลขที่เอกสาร/ชื่อผลิตภัณฑ์/ผู้เบิก)"
+                dateError={error || undefined}
+                onSearchChange={(value) => {
+                    setDraft((previous) => ({
+                        ...previous,
+                        search: value,
+                    }));
+                    setPage(1);
+                }}
+                onFromChange={(value) => {
+                    setDraft((previous) => ({
+                        ...previous,
+                        dateFrom: value,
+                    }));
+                    setPage(1);
+                }}
+                onToChange={(value) => {
+                    setDraft((previous) => ({
+                        ...previous,
+                        dateTo: value,
+                    }));
+                    setPage(1);
+                }}
+                onPageSizeChange={(value) => {
+                    setPageSize(value);
+                    setPage(1);
+                }}
+                onClear={() => {
+                    setDraft({
+                        ...EMPTY_MATERIAL_ISSUE_FILTERS,
+                    });
+                    setPage(1);
+                }}
+            />
 
             {/* ตารางประวัติ */}
-            <FactoryDataTable variant="history"
+            <FactoryDataTable
+                variant="history"
                 rows={visibleRecords}
                 rowKey={(record) => record.id}
                 minWidth={1100}
@@ -298,32 +195,61 @@ export function MaterialIssueHistory({
                         key: "actions",
                         label: "จัดการ",
                         render: (record) => (
-                            <RowActionMenu containsDialog>
+                            <RowActionMenu
+                                appearance="itech"
+                                containsDialog
+                            >
                                 {/* ดูรายละเอียด */}
-                                <RowActionItem type="button" title="ดูรายละเอียด" aria-label="ดูรายละเอียด" onClick={() => onView(record)}>
+                                <RowActionItem
+                                    type="button"
+                                    title="ดูรายละเอียด"
+                                    aria-label="ดูรายละเอียด"
+                                    onClick={() => onView(record)}
+                                >
                                     <Eye className="size-4" />
-                                 ดูรายละเอียด</RowActionItem>
+                                    ดูรายละเอียด
+                                </RowActionItem>
 
                                 {/* แก้ไข */}
-                                <RowActionItem type="button" title="แก้ไข" aria-label="แก้ไข" onClick={() => onEdit(record)}>
+                                <RowActionItem
+                                    type="button"
+                                    title="แก้ไข"
+                                    aria-label="แก้ไข"
+                                    onClick={() => onEdit(record)}
+                                >
                                     <Pencil className="size-4" />
-                                 แก้ไข</RowActionItem>
+                                    แก้ไข
+                                </RowActionItem>
 
                                 {/* พิมพ์เอกสาร */}
-                                <RowActionItem type="button" title="พิมพ์เอกสาร" aria-label="พิมพ์เอกสาร" onClick={() => {
-                                        window.alert("ยังไม่ได้พัฒนาระบบพิมพ์เอกสาร");
-                                    }}>
+                                <RowActionItem
+                                    type="button"
+                                    title="พิมพ์เอกสาร"
+                                    aria-label="พิมพ์เอกสาร"
+                                    onClick={() => {
+                                        window.alert(
+                                            "ยังไม่ได้พัฒนาระบบพิมพ์เอกสาร",
+                                        );
+                                    }}
+                                >
                                     <Printer className="size-4" />
-                                 พิมพ์เอกสาร</RowActionItem>
+                                    พิมพ์เอกสาร
+                                </RowActionItem>
 
                                 {/* ลบเอกสาร */}
                                 <ConfirmDialog
                                     title={`ลบ ${record.documentNo}?`}
                                     description="เป็นการลบข้อมูลใบเบิกจ่ายวัสดุตัวอย่างเท่านั้น ไม่มีผลต่อฐานข้อมูลหรือสต็อกจริง"
                                     trigger={
-                                        <RowActionItem type="button" title="ลบเอกสาร" aria-label="ลบเอกสาร" className="w-full justify-start text-destructive">
+                                        <RowActionItem
+                                            type="button"
+                                            title="ลบเอกสาร"
+                                            aria-label="ลบเอกสาร"
+                                            className="w-full justify-start text-destructive"
+                                        >
                                             <Trash2 className="size-4" />
-                                         ลบเอกสาร</RowActionItem>
+                                            ลบเอกสาร
+                                        </RowActionItem>
                                     }
                                     onConfirm={() => onDelete(record)}
                                 />

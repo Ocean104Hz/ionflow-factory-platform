@@ -232,7 +232,7 @@ export function WipReceivingIssuingWorkspace() {
   /* ---------------- render ---------------- */
 
   return (
-    <div className="min-w-0 space-y-5">
+    <div className="factory-itech-theme min-w-0 space-y-5">
       <OrganicLoadStatus {...documents} />
       {/* Page Header */}
 
@@ -344,7 +344,7 @@ export function WipReceivingIssuingWorkspace() {
           }
         }}
       >
-        <AlertDialogContent>
+        <AlertDialogContent className="factory-itech-theme">
           <AlertDialogHeader>
             <AlertDialogTitle>
               ต้องการละทิ้งข้อมูลที่ยังไม่ได้บันทึก?
@@ -387,7 +387,7 @@ export function WipReceivingIssuingWorkspace() {
           }
         }}
       >
-        <AlertDialogContent>
+        <AlertDialogContent className="factory-itech-theme">
           <AlertDialogHeader>
             <AlertDialogTitle>
               ต้องการลบแบบบันทึกนี้หรือไม่?

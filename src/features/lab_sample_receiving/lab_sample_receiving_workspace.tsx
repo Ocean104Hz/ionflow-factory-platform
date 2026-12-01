@@ -1,8 +1,10 @@
+// NAN_LAB_ITECH_THEME_V1
 
 "use client";
 
 import { useRef, useState } from "react";
 
+import { PageHeader, DocumentViewActions } from "@/src/components/factory/patterns";
 import { Button } from "@/src/components/ui/button";
 
 import {
@@ -16,9 +18,6 @@ import {
   AlertDialogCancel,
 } from "@/src/components/ui/alert-dialog";
 
-import { DocumentViewActions,
-  PageHeader,
-} from "@/src/components/factory/patterns";
 
 import { useQcDocuments } from "@/src/features/qc-documents/use-qc-documents";
 
@@ -91,8 +90,8 @@ export function LabSampleReceivingWorkspace() {
 
   const activeSheet = activeView
     ? records.find(
-        (sheet) => sheet.id === activeView.id,
-      ) ?? null
+      (sheet) => sheet.id === activeView.id,
+    ) ?? null
     : null;
 
   /* ---------------- open document ---------------- */
@@ -231,107 +230,111 @@ export function LabSampleReceivingWorkspace() {
   /* ---------------- render ---------------- */
 
   return (
-    <div className="min-w-0 space-y-5">
-      {/* Page Header */}
-
-      <PageHeader
-        title="i-Lab แบบบันทึกรับตัวอย่าง"
-        description="จัดการข้อมูลการรับตัวอย่างเพื่อตรวจวิเคราะห์"
-        actions={<DocumentViewActions showingForm={tab === "form"} createLabel="สร้างแบบบันทึกรับตัวอย่าง" disabled={busy || loading || !!loadError} onCreate={handleNew} onHistory={() => setTab("history")} />}
-      />
-
+    <div className="factory-itech-theme min-w-0 space-y-3 pt-3">
       {loading && <p role="status">กำลังโหลดเอกสาร…</p>}
       {loadError && <p role="alert" className="text-danger">{loadError} กรุณารีเฟรชหน้าเพื่อโหลดอีกครั้ง</p>}
       <fieldset disabled={busy} className="min-w-0">
-      <div className="min-w-0">
+        <PageHeader
+          title="แบบบันทึกรับตัวอย่าง"
+          description="จัดการเอกสารบันทึกการรับตัวอย่าง"
+          actions={
+            <DocumentViewActions
+              showingForm={tab === "form"}
+              createLabel="สร้างแบบบันทึก"
+              disabled={busy || loading || !!loadError}
+              onCreate={handleNew}
+              onHistory={() => setTab("history")}
+            />
+          }
+        />
+        <div className="min-w-0 space-y-4">
 
+          {/* Message */}
 
-        {/* Message */}
-
-        {message && (
-          <p
-            role="status"
-            className="text-sm text-primary"
-          >
-            {message}
-          </p>
-        )}
-
-        {/* Form Tab */}
-
-        {tab === "form" && (<div className="mt-3 min-w-0 space-y-4">
-          {isEditing && (
-            <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-warning/30 bg-warning/5 px-4 py-3">
-              <div className="text-sm text-foreground">
-                กำลังแก้ไขแบบบันทึก
-                <span className="ml-2 font-semibold">
-                  {draft.id}
-                </span>
-              </div>
-
-              <Button
-                type="button"
-                variant="outline"
-                onClick={handleNew}
-              >
-                สร้างแบบบันทึกใหม่
-              </Button>
-            </div>
-          )}
-
-          {/* Error Summary */}
-
-          {Object.keys(errors).length > 0 && (
-            <div
-              ref={errorSummaryRef}
-              tabIndex={-1}
-              role="alert"
-              className="scroll-mt-20 rounded-lg border border-danger/30 bg-danger/5 p-4 outline-none"
+          {message && (
+            <p
+              role="status"
+              className="text-sm text-primary"
             >
-              <p className="font-medium text-danger">
-                กรุณาตรวจสอบข้อมูลต่อไปนี้
-              </p>
-
-              <ul className="mt-2 list-inside list-disc space-y-1 text-sm text-danger">
-                {Object.entries(errors).map(
-                  ([key, error]) => (
-                    <li key={key}>
-                      {error}
-                    </li>
-                  ),
-                )}
-              </ul>
-            </div>
+              {message}
+            </p>
           )}
 
-          {/* Form Component */}
+          {/* Form Tab */}
 
-          <LabSampleReceivingForm
-            sheet={draft}
-            errors={errors}
-            onChange={(nextSheet) => {
-              setDraft(nextSheet);
-              setMessage("");
-            }}
-            onSave={handleSave}
-            onReset={handleNew}
-          />
-        </div>)}
+          {tab === "form" && (<div className="min-w-0 space-y-4">
+            {isEditing && (
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-warning/30 bg-warning/5 px-4 py-3">
+                <div className="text-sm text-foreground">
+                  กำลังแก้ไขแบบบันทึก
+                  <span className="ml-2 font-semibold">
+                    {draft.id}
+                  </span>
+                </div>
 
-        {/* History Tab */}
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={handleNew}
+                >
+                  สร้างแบบบันทึกใหม่
+                </Button>
+              </div>
+            )}
 
-        {tab === "history" && (<div className="mt-3 min-w-0">
-          <LabSampleReceivingHistory
-            records={records}
-            onEdit={handleEdit}
-            onView={handleView}
-            onPrint={handlePrint}
-            onDelete={(sheet) =>
-              setDeleteSheet(sheet)
-            }
-          />
-        </div>)}
-      </div>
+            {/* Error Summary */}
+
+            {Object.keys(errors).length > 0 && (
+              <div
+                ref={errorSummaryRef}
+                tabIndex={-1}
+                role="alert"
+                className="scroll-mt-20 rounded-lg border border-danger/30 bg-danger/5 p-4 outline-none"
+              >
+                <p className="font-medium text-danger">
+                  กรุณาตรวจสอบข้อมูลต่อไปนี้
+                </p>
+
+                <ul className="mt-2 list-inside list-disc space-y-1 text-sm text-danger">
+                  {Object.entries(errors).map(
+                    ([key, error]) => (
+                      <li key={key}>
+                        {error}
+                      </li>
+                    ),
+                  )}
+                </ul>
+              </div>
+            )}
+
+            {/* Form Component */}
+
+            <LabSampleReceivingForm
+              sheet={draft}
+              errors={errors}
+              onChange={(nextSheet) => {
+                setDraft(nextSheet);
+                setMessage("");
+              }}
+              onSave={handleSave}
+            // onReset={handleNew}
+            />
+          </div>)}
+
+          {/* History Tab */}
+
+          {tab === "history" && (<div className="min-w-0">
+            <LabSampleReceivingHistory
+              records={records}
+              onEdit={handleEdit}
+              onView={handleView}
+              onPrint={handlePrint}
+              onDelete={(sheet) =>
+                setDeleteSheet(sheet)
+              }
+            />
+          </div>)}
+        </div>
       </fieldset>
 
       {/* Confirm Unsaved Changes */}

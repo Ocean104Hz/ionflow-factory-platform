@@ -362,7 +362,7 @@ export function OrganicExtractionTemperatureForm({
           className="min-w-0 space-y-4"
         >
           <div className="min-w-0 overflow-x-auto">
-            <TabsList aria-label="เลือกรอบการผลิต">
+            <TabsList className="factory-itech-tabs" aria-label="เลือกรอบการผลิต">
               {roundNumbers.map((roundNumber) => {
                 const round = sheet.rounds.find(
                   (item) => item.round_number === roundNumber,
@@ -502,7 +502,7 @@ export function OrganicExtractionTemperatureForm({
                       )}
 
                       <div className="w-full min-w-0 overflow-x-auto rounded-lg border border-border">
-                        <Table className="w-full min-w-[1680px] table-fixed border-collapse text-sm">
+                        <Table className="factory-itech-form-table w-full min-w-[1680px] table-fixed border-collapse text-sm">
                           <colgroup>
                             <col className="w-14" />
                             <col className="w-36" />
@@ -700,7 +700,7 @@ export function OrganicExtractionTemperatureForm({
                         </p>
                       )}
                       <div className="w-full min-w-0 overflow-x-auto rounded-lg border border-border">
-                        <Table className="w-full min-w-330 table-fixed border-collapse text-sm">
+                        <Table className="factory-itech-form-table w-full min-w-330 table-fixed border-collapse text-sm">
                           <colgroup>
                             <col className="w-28" />
                             <col className="w-28" />
@@ -922,7 +922,7 @@ export function OrganicExtractionTemperatureForm({
         <Button type="button" variant="outline" onClick={onReset}>
           {sheet.id ? labels.cancel : labels.reset}
         </Button>
-        <Button type="submit">
+        <Button type="submit" className="factory-itech-button-primary">
           {sheet.id ? labels.saveEdit : labels.save}
         </Button>
       </div>

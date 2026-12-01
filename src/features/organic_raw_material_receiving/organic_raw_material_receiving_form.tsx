@@ -282,7 +282,7 @@ export function OrganicRawMaterialReceivingForm({
           )}
 
           <div className="w-full min-w-0 overflow-x-auto rounded-lg border border-border">
-            <Table className="w-full min-w-370 table-fixed border-collapse text-sm">
+            <Table className="factory-itech-form-table w-full min-w-370 table-fixed border-collapse text-sm">
               <colgroup>
                 <col className="w-14" />
                 <col className="w-48" />
@@ -497,7 +497,7 @@ export function OrganicRawMaterialReceivingForm({
         <Button type="button" variant="outline" onClick={onReset}>
           {sheet.id ? labels.cancel : labels.reset}
         </Button>
-        <Button type="submit">
+        <Button type="submit" className="factory-itech-button-primary">
           {sheet.id ? labels.saveEdit : labels.save}
         </Button>
       </div>
