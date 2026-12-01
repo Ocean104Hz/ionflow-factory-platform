@@ -118,7 +118,7 @@ export function EffervescentMaterialLedgerDetail({
       <DialogContent
         showCloseButton={false}
         className={
-          "flex max-h-[94dvh] w-[96vw] max-w-none " +
+          "factory-itech-theme flex max-h-[94dvh] w-[96vw] max-w-none " +
           "flex-col gap-4 overflow-hidden p-4 " +
           "sm:max-w-350 sm:p-6"
         }

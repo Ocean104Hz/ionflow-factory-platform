@@ -304,7 +304,7 @@ export function OrganicExtractionTemperatureDetail({
         }
       }}
     >
-      <DialogContent variant={print ? "preview" : "default"} className="flex max-h-[94dvh] w-[96vw] max-w-none flex-col gap-4 overflow-hidden p-4 sm:max-w-350 sm:p-6">
+      <DialogContent variant={print ? "preview" : "default"} className="factory-itech-theme flex max-h-[94dvh] w-[96vw] max-w-none flex-col gap-4 overflow-hidden p-4 sm:max-w-350 sm:p-6">
         <DialogHeader className="shrink-0 pr-8">
           <DialogTitle>
             {print
@@ -361,7 +361,7 @@ export function OrganicExtractionTemperatureDetail({
 
                 <Tabs key={sheet.id} defaultValue="1" className="min-w-0 space-y-4">
                   <div className="max-w-full overflow-x-auto">
-                    <TabsList aria-label="เลือกรอบการผลิตที่ต้องการดู">
+                    <TabsList className="factory-itech-tabs" aria-label="เลือกรอบการผลิตที่ต้องการดู">
                       {roundNumbers.map((roundNumber) => {
                         const round = sheet.rounds.find(
                           (entry) => entry.round_number === roundNumber,

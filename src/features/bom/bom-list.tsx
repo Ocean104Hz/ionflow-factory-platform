@@ -4,10 +4,6 @@ import {
   Plus,
   Filter,
   Settings2,
-  ChevronLeft,
-  ChevronRight,
-  ChevronsLeft,
-  ChevronsRight,
   Search,
   ArrowRight,
   PackagePlus,
@@ -40,6 +36,7 @@ import {
   PageHeader,
   SelectField,
   FactoryDataTable,
+  Pagination,
   EmptyState,
   type Column,
 } from "@/src/components/factory/patterns";
@@ -212,7 +209,7 @@ export function BOMList() {
             type="button"
             variant="outline"
             size="icon"
-            className="size-9 shrink-0 rounded-lg border-[#173b63] bg-card text-[#173b63] shadow-none hover:bg-primary/5 dark:text-foreground"
+            className="size-9 shrink-0 rounded-lg border-itech-primary bg-card text-itech-primary shadow-none hover:bg-primary/5 dark:text-foreground"
             aria-label={`ดูรายละเอียด ${m.code}`}
             title="ดูรายละเอียด"
             onClick={() =>
@@ -227,7 +224,7 @@ export function BOMList() {
             variant="outline"
             size="icon"
             disabled={m.id.startsWith("settings-")}
-            className="size-9 shrink-0 rounded-lg bg-card text-[#173b63] shadow-none hover:border-[#173b63] hover:bg-primary/5 dark:text-foreground"
+            className="size-9 shrink-0 rounded-lg bg-card text-itech-primary shadow-none hover:border-itech-primary hover:bg-primary/5 dark:text-foreground"
             aria-label={`แก้ไข ${m.code}`}
             title="แก้ไขข้อมูลหลัก"
             onClick={() =>
@@ -242,7 +239,7 @@ export function BOMList() {
             variant="outline"
             size="icon"
             disabled={!canHaveFormula(m)}
-            className="size-9 shrink-0 rounded-lg bg-card text-[#173b63] shadow-none hover:border-[#173b63] hover:bg-primary/5 dark:text-foreground"
+            className="size-9 shrink-0 rounded-lg bg-card text-itech-primary shadow-none hover:border-itech-primary hover:bg-primary/5 dark:text-foreground"
             aria-label={`เพิ่มสูตร ${m.code}`}
             title="เพิ่มสูตร"
             onClick={() =>
@@ -398,7 +395,7 @@ export function BOMList() {
             <div key={title} className={`flex gap-3 rounded-2xl border p-4 ${index === 0 ? "lg:col-start-1" : index === 1 ? "lg:col-start-3" : "lg:col-start-5"} ${index === 1 ? "border-teal-200 bg-teal-50 text-teal-800 dark:border-teal-900 dark:bg-teal-950/30 dark:text-teal-300" : "border-primary/20 bg-primary/5 text-primary dark:text-foreground"}`}>
               <div className="relative flex size-12 shrink-0 items-center justify-center rounded-xl bg-card shadow-sm">
                 <Icon aria-hidden="true" className="size-6" />
-                <span className="absolute -left-1 -top-1 flex size-5 items-center justify-center rounded-full bg-[#173b63] text-[10px] font-bold text-white">{index + 1}</span>
+                <span className="absolute -left-1 -top-1 flex size-5 items-center justify-center rounded-full bg-itech-primary text-[10px] font-bold text-white">{index + 1}</span>
               </div>
               <div><h2 className="font-bold">{title}</h2><p className="mt-1 text-xs leading-5 text-muted-foreground">{description}</p></div>
             </div>
@@ -517,25 +514,23 @@ export function BOMList() {
             </Popover>
           </div>
         </div>
-        <div className="min-w-0 [&>.factory-table]:rounded-none [&>.factory-table]:border-0 [&>.factory-table>div:first-child]:px-4 [&>.factory-table>div:first-child]:py-4 [&>.factory-table>div:first-child_button]:rounded-xl [&_thead]:bg-[#173b63] [&_th]:h-12 [&_th]:bg-[#173b63] [&_th]:font-semibold [&_th]:text-white [&_th_button]:text-white [&_tbody_tr]:h-16 [&_tbody_tr]:bg-card [&_tbody_tr:hover]:bg-[#d0d9e1] dark:[&_tbody_tr:hover]:bg-muted [&_td]:py-3 [&_td]:text-sm [&_th[data-column-key=count]]:text-center [&_th[data-column-key=actions]]:text-right">
+        <div className="min-w-0 [&>.factory-table]:rounded-none [&>.factory-table]:border-0 [&>.factory-table>div:first-child]:px-4 [&>.factory-table>div:first-child]:py-4 [&>.factory-table>div:first-child_button]:rounded-xl [&_tbody_tr]:h-16 [&_tbody_tr]:bg-card [&_tbody_tr:hover]:bg-history-hover dark:[&_tbody_tr:hover]:bg-muted [&_td]:py-3 [&_td]:text-sm [&_th[data-column-key=count]]:text-center [&_th[data-column-key=actions]]:text-right">
           <FactoryDataTable variant="history"
             columns={columns}
             rows={rows}
             rowKey={(m) => m.id}
             minWidth={1500}
             state={loading ? "loading" : "normal"}
-        pagination={
-          <div className="flex flex-wrap items-center justify-between gap-3 border-t px-5 py-3">
-            <p className="text-xs text-muted-foreground">แสดง {rows.length} จาก {total.toLocaleString("th-TH")} รายการ · {pageSize} รายการต่อหน้า</p>
-            <div className="flex items-center gap-2">
-              <Button type="button" variant="outline" size="icon" className="size-8 rounded-lg" aria-label="หน้าแรก" disabled={current <= 1} onClick={() => setPage(1)}><ChevronsLeft /></Button>
-              <Button type="button" variant="outline" size="icon" className="size-8 rounded-lg" aria-label="หน้าก่อนหน้า" disabled={current <= 1} onClick={() => setPage(current - 1)}><ChevronLeft /></Button>
-              <span className="rounded-lg bg-primary/5 px-4 py-2 text-xs font-bold tabular-nums text-primary dark:text-foreground" aria-live="polite">{current} / {Math.max(1, Math.ceil(total / Number(pageSize)))}</span>
-              <Button type="button" variant="outline" size="icon" className="size-8 rounded-lg" aria-label="หน้าถัดไป" disabled={current >= Math.ceil(total / Number(pageSize))} onClick={() => setPage(current + 1)}><ChevronRight /></Button>
-              <Button type="button" variant="outline" size="icon" className="size-8 rounded-lg" aria-label="หน้าสุดท้าย" disabled={current >= Math.ceil(total / Number(pageSize))} onClick={() => setPage(Math.max(1, Math.ceil(total / Number(pageSize))))}><ChevronsRight /></Button>
-            </div>
-          </div>
-        }
+            pagination={
+              <Pagination
+                variant="history"
+                page={current}
+                pageSize={Number(pageSize)}
+                total={total}
+                onChange={setPage}
+                summary={<>แสดง {rows.length} จาก {total.toLocaleString("th-TH")} รายการ · {pageSize} รายการต่อหน้า</>}
+              />
+            }
           />
         </div>
       </section>

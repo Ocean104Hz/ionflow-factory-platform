@@ -1,12 +1,12 @@
 "use client";
 
 import { useEffect, useId, useMemo, useRef, useState } from "react";
-import { AlertCircle, ChevronDown, Eye, FileSpreadsheet, Link2, LockKeyhole, Pencil, Plus, Printer, Search, Trash2 } from "lucide-react";
+import { AlertCircle, Eye, FileSpreadsheet, Link2, LockKeyhole, Pencil, Plus, Printer, Search, Trash2 } from "lucide-react";
 import { Button } from "@/src/components/ui/button";
 import { DocumentEditBanner } from "@/src/components/factory/document-edit-banner";
-import { Card, CardContent, CardHeader, CardTitle } from "@/src/components/ui/card";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/src/components/ui/dropdown-menu";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/src/components/ui/tabs";
+// import { Card, CardContent, CardHeader, CardTitle } from "@/src/components/ui/card";
+import { DropdownMenuItem } from "@/src/components/ui/dropdown-menu";
+import { RowActionMenu } from "@/src/components/factory/row-action-menu";
 import ThaiBuddhistDatePicker from "@/src/components/ui/thai-buddhist-date-picker";
 import { formatThaiDate, todayInBangkok } from "@/src/lib/date/thai-date";
 import { Checkbox } from "@/src/components/ui/checkbox";
@@ -22,13 +22,6 @@ import {
 import { Input } from "@/src/components/ui/input";
 import { Label } from "@/src/components/ui/label";
 import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/src/components/ui/select";
-import {
   Table,
   TableBody,
   TableCell,
@@ -37,7 +30,7 @@ import {
   TableRow,
 } from "@/src/components/ui/table";
 import { Textarea } from "@/src/components/ui/textarea";
-// import { PageHeader } from "@/src/components/factory/patterns";
+import { PageHeader, DocumentViewActions, HistoryFilterBar, Pagination } from "@/src/components/factory/patterns";
 import { useBOM } from "../bom/bom-provider";
 import { productionRequest, useProductionV1Data } from "../production-flow/production-v1-client";
 import type { ProductionOrderV1 } from "./types";
@@ -176,7 +169,7 @@ function DocumentSection({
 }
 
 export function ProductProductionOrdersV1Workspace() {
-  const [tab, setTab] = useState("form");
+  const [tab, setTab] = useState("history");
   const [date, setDate] = useState<string>(() => todayInBangkok());
   const [location, setLocation] = useState("");
   const draftBaseline = useRef({ date, location });
@@ -400,12 +393,21 @@ export function ProductProductionOrdersV1Workspace() {
           disabled={saving || deleting}
         />
       )}
-      <Tabs value={tab} onValueChange={setTab} className="mt-3 min-w-0 space-y-3">
-        <TabsList aria-label="ใบสั่งผลิตสินค้า" className="factory-itech-theme factory-itech-tabs">
-          <TabsTrigger value="form" disabled={loading || saving || deleting}>{editing ? "แก้ไขข้อมูล" : "กรอกข้อมูล"}</TabsTrigger>
-          <TabsTrigger value="history" disabled={loading || saving || deleting}>ดูประวัติ</TabsTrigger>
-        </TabsList>
-        <TabsContent value="form" className="min-w-0 space-y-4">
+      <PageHeader
+        title="ใบสั่งผลิตสินค้า"
+        description="จัดการเอกสารใบสั่งผลิตสินค้า"
+        actions={
+          <DocumentViewActions
+            showingForm={tab === "form"}
+            createLabel="สร้างใบสั่งผลิตสินค้า"
+            disabled={loading || saving || deleting || prdBusy}
+            onCreate={() => setTab("form")}
+            onHistory={() => setTab("history")}
+          />
+        }
+      />
+      <div className="min-w-0 space-y-4">
+        {tab === "form" && (<div className="min-w-0 space-y-4">
           <DocumentSection
             title={editing ? `แก้ไขใบสั่งงาน ${editing.documentNumber}` : "ใบสั่งงาน"}
             subtitle="ข้อมูลหัวเอกสารและแผนการผลิต"
@@ -648,48 +650,31 @@ export function ProductProductionOrdersV1Workspace() {
               </Button>
             </div>
           </div>
-        </TabsContent>
+        </div>)}
 
-        <TabsContent value="history" className="min-w-0">
-          <Card className="factory-itech-theme min-w-0 gap-0 rounded-xl border bg-card py-0 text-foreground shadow-sm">
-            <CardHeader className="border-b px-4 py-3 [.border-b]:pb-3">
-              <CardTitle className="text-base font-semibold"><h2>ข้อมูลที่บันทึก</h2></CardTitle>
-            </CardHeader>
-            <CardContent className="min-w-0 space-y-3 p-4">
-              <div className="grid items-start gap-3 sm:grid-cols-2 @[900px]/main:grid-cols-[1.35fr_1fr_1fr_0.65fr]">
-                <div className="min-w-0 space-y-2">
-                  <Label htmlFor="history-search" className="leading-relaxed">ค้นหา</Label>
-                  <Input id="history-search" className="h-9 rounded-lg" value={historySearch}
-                    onChange={(event) => { setHistorySearch(event.target.value); setPage(1); }}
-                    placeholder="ค้นหา (เลขที่เอกสาร/โรงงาน/สูตรปุ๋ย)" />
-                </div>
-                <div className="min-w-0 [&>div>label]:leading-relaxed [&>div>button]:h-9 [&>div>button]:rounded-lg">
-                  <ThaiBuddhistDatePicker label="จากวันที่" value={historyFrom}
-                    onChange={(value) => { setHistoryFrom(value); setPage(1); }} />
-                </div>
-                <div className="min-w-0 [&>div>label]:leading-relaxed [&>div>button]:h-9 [&>div>button]:rounded-lg">
-                  <ThaiBuddhistDatePicker label="ถึงวันที่" value={historyTo}
-                    onChange={(value) => { setHistoryTo(value); setPage(1); }}
-                    error={historyDateError ? "วันที่สิ้นสุดต้องไม่น้อยกว่าวันที่เริ่มต้น" : undefined} />
-                </div>
-                <div className="min-w-0 space-y-2">
-                  <Label htmlFor="history-page-size" className="leading-relaxed">ต่อหน้า</Label>
-                  <Select value={pageSize} onValueChange={(value) => { setPageSize(value); setPage(1); }}>
-                    <SelectTrigger id="history-page-size" className="h-9 w-full rounded-lg"><SelectValue /></SelectTrigger>
-                    <SelectContent>
-                      {["5", "10", "20", "50", "100"].map((size) => (
-                        <SelectItem key={size} value={size}>{size} รายการ</SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                </div>
-              </div>
-
+        {tab === "history" && (<div className="min-w-0">
+          <div className="factory-itech-theme min-w-0 space-y-4">
+            <HistoryFilterBar
+              title="ประวัติใบสั่งผลิตสินค้า"
+              filteredCount={filtered.length}
+              totalCount={data?.documents.length ?? 0}
+              search={historySearch}
+              from={historyFrom}
+              to={historyTo}
+              pageSize={Number(pageSize)}
+              searchPlaceholder="ค้นหา (เลขที่เอกสาร/โรงงาน/สูตรปุ๋ย)"
+              dateError={historyDateError ? "วันที่สิ้นสุดต้องไม่น้อยกว่าวันที่เริ่มต้น" : undefined}
+              onSearchChange={(value) => { setHistorySearch(value); setPage(1); }}
+              onFromChange={(value) => { setHistoryFrom(value); setPage(1); }}
+              onToChange={(value) => { setHistoryTo(value); setPage(1); }}
+              onPageSizeChange={(value) => { setPageSize(String(value)); setPage(1); }}
+            />
+            <div className="min-w-0 overflow-hidden rounded-xl border bg-card shadow-sm">
               <Table className="min-w-[1780px] table-fixed text-foreground" containerProps={{ className: "rounded-lg border", role: "region", "aria-label": "ตารางประวัติใบสั่งผลิตสินค้า เลื่อนแนวนอนเพื่อดูข้อมูล", tabIndex: 0 }}>
-                <TableHeader>
-                  <TableRow className="border-0 bg-[#173b63] hover:bg-[#173b63]">
+                <TableHeader variant="history">
+                  <TableRow className="border-0">
                     {historyColumns.map((label, index) => (
-                      <TableHead key={label} className={`h-11 whitespace-nowrap px-4 py-3 text-sm font-semibold text-white ${index === 0 ? "w-20" : index === historyColumns.length - 1 ? "w-28 text-center" : index >= 5 && index <= 7 ? "text-right" : ""}`}>
+                      <TableHead key={label} className={`whitespace-nowrap px-4 py-3 ${index === 0 ? "w-20" : index === historyColumns.length - 1 ? "w-28 text-center" : index >= 5 && index <= 7 ? "text-right" : ""}`}>
                         {index === 0 ? <span className="flex items-center gap-3"><Checkbox disabled aria-label="เลือกทั้งหมด" />{label}</span> : label}
                       </TableHead>
                     ))}
@@ -724,27 +709,20 @@ export function ProductProductionOrdersV1Workspace() {
                           </TableCell>
                         ))}
                         <TableCell className="px-4 py-3 text-center align-top text-sm">
-                          <DropdownMenu modal={false}>
-                            <DropdownMenuTrigger asChild>
-                              <Button type="button" variant="outline" size="sm" className="h-9 gap-1.5 rounded-xl border-[#a6bf49] bg-muted/40 px-2.5 text-xs font-medium text-[#173b63]! shadow-none hover:bg-muted hover:text-[#173b63]! data-[state=open]:border-[#a6bf49] data-[state=open]:bg-muted dark:text-foreground! dark:hover:text-foreground!" aria-label={`จัดการ ${order.documentNumber}`}>
-                                จัดการ <ChevronDown aria-hidden="true" className="size-3.5" />
-                              </Button>
-                            </DropdownMenuTrigger>
-                            <DropdownMenuContent align="end" sideOffset={8} className="w-52 max-w-[calc(100vw-24px)] rounded-xl border bg-card p-1.5 text-foreground shadow-md">
-                              <DropdownMenuItem className="min-h-10 cursor-pointer gap-2.5 rounded-lg px-3 py-2 text-sm focus:bg-muted focus:text-foreground" onSelect={() => openOrderDetails(order)}>
-                                <Eye aria-hidden="true" className="size-4 text-current" />ดูรายละเอียด
-                              </DropdownMenuItem>
-                              <DropdownMenuItem className="min-h-10 cursor-pointer gap-2.5 rounded-lg px-3 py-2 text-sm focus:bg-muted focus:text-foreground" disabled={saving || deleting || prdBusy} onSelect={() => beginEdit(order)}>
-                                <Pencil aria-hidden="true" className="size-4 text-current" />แก้ไข
-                              </DropdownMenuItem>
-                              <DropdownMenuItem className="min-h-10 cursor-pointer gap-2.5 rounded-lg px-3 py-2 text-sm focus:bg-muted focus:text-foreground" onSelect={() => openOrderDetails(order, true)}>
-                                <Printer aria-hidden="true" className="size-4 text-current" />พิมพ์เอกสาร
-                              </DropdownMenuItem>
-                              <DropdownMenuItem className="min-h-10 cursor-pointer gap-2.5 rounded-lg px-3 py-2 text-sm text-destructive focus:bg-destructive/10 focus:text-destructive" disabled={saving || deleting || prdBusy} onSelect={() => { setDeleteError(""); setDeleteTarget(order); }}>
-                                <Trash2 aria-hidden="true" className="size-4 text-current" />ลบเอกสาร
-                              </DropdownMenuItem>
-                            </DropdownMenuContent>
-                          </DropdownMenu>
+                          <RowActionMenu appearance="itech" label={`จัดการ ${order.documentNumber}`}>
+                            <DropdownMenuItem onSelect={() => openOrderDetails(order)}>
+                              <Eye aria-hidden="true" className="size-4 text-current" />ดูรายละเอียด
+                            </DropdownMenuItem>
+                            <DropdownMenuItem disabled={saving || deleting || prdBusy} onSelect={() => beginEdit(order)}>
+                              <Pencil aria-hidden="true" className="size-4 text-current" />แก้ไข
+                            </DropdownMenuItem>
+                            <DropdownMenuItem onSelect={() => openOrderDetails(order, true)}>
+                              <Printer aria-hidden="true" className="size-4 text-current" />พิมพ์เอกสาร
+                            </DropdownMenuItem>
+                            <DropdownMenuItem variant="destructive" disabled={saving || deleting || prdBusy} onSelect={() => { setDeleteError(""); setDeleteTarget(order); }}>
+                              <Trash2 aria-hidden="true" className="size-4 text-current" />ลบเอกสาร
+                            </DropdownMenuItem>
+                          </RowActionMenu>
                         </TableCell>
                       </TableRow>
                     );
@@ -756,18 +734,18 @@ export function ProductProductionOrdersV1Workspace() {
                   )}
                 </TableBody>
               </Table>
-              <div className="flex flex-wrap items-center justify-between gap-3 text-sm">
-                <p role="status">ทั้งหมด <strong>{filtered.length}</strong> รายการ{activeHistoryFilter && <span className="ml-1 text-muted-foreground">(จาก {data?.documents.length ?? 0})</span>}</p>
-                <div className="flex items-center gap-2">
-                  <Button className="factory-itech-button-outline" type="button" variant="outline" size="sm" disabled={currentPage <= 1} onClick={() => setPage(currentPage - 1)}>ก่อนหน้า</Button>
-                  <span className="whitespace-nowrap">หน้า {currentPage} / {historyPages}</span>
-                  <Button className="factory-itech-button-outline" type="button" variant="outline" size="sm" disabled={currentPage >= historyPages} onClick={() => setPage(currentPage + 1)}>ถัดไป</Button>
-                </div>
-              </div>
-            </CardContent>
-          </Card>
-        </TabsContent>
-      </Tabs>
+              <Pagination
+                variant="history"
+                page={currentPage}
+                pageSize={Number(pageSize)}
+                total={filtered.length}
+                onChange={setPage}
+                summary={<>ทั้งหมด <strong>{filtered.length}</strong> รายการ{activeHistoryFilter && <span className="ml-1 text-muted-foreground">(จาก {data?.documents.length ?? 0})</span>}</>}
+              />
+            </div>
+          </div>
+        </div>)}
+      </div>
       <Dialog open={view !== null} onOpenChange={(open) => { if (!open) setView(null); }}>
         <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-4xl">
           <DialogHeader><DialogTitle>{printPreview ? "พิมพ์เอกสาร · " : ""}{view?.documentNumber}</DialogTitle>

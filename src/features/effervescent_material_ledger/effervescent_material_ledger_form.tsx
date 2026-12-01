@@ -170,7 +170,7 @@ export function EffervescentMaterialLedgerForm({
             และยอดคงเหลือเป็นช่องกรอกด้วยตนเอง
           </p>
           <div className="min-w-0 overflow-hidden rounded-lg border border-border">
-            <Table className="min-w-[1660px] table-fixed border-collapse text-sm">
+            <Table className="factory-itech-form-table min-w-[1660px] table-fixed border-collapse text-sm">
               <colgroup>
                 <col className="w-14" />
                 <col className="w-36" />
@@ -341,7 +341,7 @@ export function EffervescentMaterialLedgerForm({
         <Button type="button" variant="outline" onClick={onReset}>
           {sheet.id ? "ยกเลิกการแก้ไข / เริ่มใหม่" : "ล้างข้อมูล"}
         </Button>
-        <Button type="submit">
+        <Button type="submit" className="factory-itech-button-primary">
           {sheet.id ? "บันทึกการแก้ไข" : "บันทึกข้อมูล"}
         </Button>
       </div>

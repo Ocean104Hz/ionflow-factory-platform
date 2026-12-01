@@ -97,7 +97,7 @@ export const salesHubColumns: Column<ProductionOrder>[] = [
     key: "actions",
     label: "จัดการ",
     render: (r) => (
-      <RowActionMenu readOnly><RowActionItem asChild>
+      <RowActionMenu readOnly appearance="itech"><RowActionItem asChild>
         <Link href={`/production-orders/${r.id}`} aria-label={`ดู ${r.number}`}>
           ดูรายละเอียด
           <ArrowUpRight />
@@ -196,6 +196,7 @@ export function ProductionOrderList() {
         minWidth={source === "Sales Hub" ? 1900 : 1250}
         pagination={
           <Pagination
+            variant="history"
             page={currentPage}
             pageSize={filters.pageSize}
             total={count}

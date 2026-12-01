@@ -239,7 +239,7 @@ export function OrganicExtractionMaterialLedgerForm({
             </p>
           )}
           <div className="w-full min-w-0 overflow-x-auto rounded-lg border border-border">
-            <Table className="w-full min-w-[1600px] table-fixed border-collapse text-sm">
+            <Table className="factory-itech-form-table w-full min-w-[1600px] table-fixed border-collapse text-sm">
               <colgroup>
                 <col className="w-14" />
                 <col className="w-30" />
@@ -447,7 +447,7 @@ export function OrganicExtractionMaterialLedgerForm({
         <Button type="button" variant="outline" onClick={onReset}>
           {sheet.id ? labels.cancel : labels.reset}
         </Button>
-        <Button type="submit">{sheet.id ? labels.saveEdit : labels.save}</Button>
+        <Button type="submit" className="factory-itech-button-primary">{sheet.id ? labels.saveEdit : labels.save}</Button>
       </div>
       <p className="text-center text-xs text-muted-foreground">
         {labels.mock}

@@ -8,7 +8,7 @@ import {
   type ReactNode,
 } from "react";
 
-import { ChevronDown, Eye, Pencil } from "lucide-react";
+import { ChevronDown, Download, Eye, FileText, Pencil, Printer, Trash2 } from "lucide-react";
 import { Button } from "../ui/button";
 
 import {
@@ -148,5 +148,43 @@ export function RowActionItem({
         {children}
       </Button>
     </DropdownMenuItem>
+  );
+}
+
+/** Standard document-history actions. Omitted handlers stay disabled. */
+export function DocumentHistoryActions({
+  label = "จัดการเอกสาร", disabled = false, readOnly = false,
+  onView, onPrint, onEdit, onExport, onDelete, triggerRef, onCloseAutoFocus,
+}: {
+  label?: string;
+  disabled?: boolean;
+  readOnly?: boolean;
+  onView?: () => void;
+  onPrint?: () => void;
+  onEdit?: () => void;
+  onExport?: () => void;
+  onDelete?: () => void;
+  triggerRef?: (node: HTMLButtonElement | null) => void;
+  onCloseAutoFocus?: ComponentProps<typeof DropdownMenuContent>["onCloseAutoFocus"];
+}) {
+  const itemClass = "min-h-10 cursor-pointer gap-2.5 rounded-lg px-3 py-2 text-sm focus:bg-muted focus:text-foreground";
+  return (
+    <DropdownMenu modal={false}>
+      <DropdownMenuTrigger asChild>
+        <Button ref={triggerRef} type="button" variant="outline" size="sm"
+          className="h-8 gap-1.5 rounded-lg px-2.5 text-xs font-medium" aria-label={label} disabled={disabled}>
+          จัดการ <ChevronDown className="size-3.5" aria-hidden="true" />
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" sideOffset={8}
+        className="w-52 max-w-[calc(100vw-24px)] rounded-xl border bg-popover p-1.5 text-popover-foreground shadow-md"
+        onCloseAutoFocus={onCloseAutoFocus}>
+        <DropdownMenuItem className={itemClass} disabled={!onView} onSelect={onView}><FileText className="text-current" aria-hidden="true" />ดูรายงาน</DropdownMenuItem>
+        <DropdownMenuItem className={itemClass} disabled={!onPrint} onSelect={onPrint}><Printer className="text-current" aria-hidden="true" />พิมพ์เอกสาร</DropdownMenuItem>
+        {!readOnly && <DropdownMenuItem className={itemClass} disabled={!onEdit} onSelect={onEdit}><Pencil className="text-current" aria-hidden="true" />แก้ไข</DropdownMenuItem>}
+        <DropdownMenuItem className={itemClass} disabled={!onExport} onSelect={onExport} title={!onExport ? "ยังไม่เปิดใช้งานการนำออก Excel" : undefined}><Download className="text-current" aria-hidden="true" />นำออก Excel</DropdownMenuItem>
+        {!readOnly && <DropdownMenuItem className={itemClass} variant="destructive" disabled={!onDelete} onSelect={onDelete}><Trash2 aria-hidden="true" />ลบเอกสาร</DropdownMenuItem>}
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
 }

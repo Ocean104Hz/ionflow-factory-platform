@@ -1,5 +1,7 @@
+import { Suspense } from "react";
+import { LoadingState } from "@/src/components/factory/patterns";
 import { ProductionOrderDetail } from "@/src/features/production-orders/production-order-detail";
-export default async function Page({
+async function AuthenticatedRouteContent({
   params,
 }: {
   params: Promise<{ productionOrderId: string }>;
@@ -7,5 +9,13 @@ export default async function Page({
   const { productionOrderId } = await params;
   return (
     <ProductionOrderDetail key={productionOrderId} id={productionOrderId} />
+  );
+}
+
+export default function Page(props: Parameters<typeof AuthenticatedRouteContent>[0]) {
+  return (
+    <Suspense fallback={<LoadingState />}>
+      <AuthenticatedRouteContent {...props} />
+    </Suspense>
   );
 }

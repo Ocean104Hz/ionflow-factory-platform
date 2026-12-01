@@ -205,7 +205,7 @@ export function EffervescentMaterialLedgerWorkspace() {
   }
 
   return (
-    <div className="min-w-0 space-y-5">
+    <div className="factory-itech-theme min-w-0 space-y-5">
       <OrganicLoadStatus {...documents} />
       <PageHeader
         title="บันทึกการรับ - จ่าย วัตถุดิบเม็ดฟู่"
@@ -270,7 +270,7 @@ export function EffervescentMaterialLedgerWorkspace() {
         <DialogContent
           showCloseButton={false}
           variant="preview"
-          className="sm:max-w-330"
+          className="factory-itech-theme sm:max-w-330"
         >
           <DialogHeader className="shrink-0">
             <DialogTitle>ตัวอย่างเอกสารก่อนพิมพ์</DialogTitle>
@@ -305,7 +305,7 @@ export function EffervescentMaterialLedgerWorkspace() {
           }
         }}
       >
-        <AlertDialogContent>
+        <AlertDialogContent className="factory-itech-theme">
           <AlertDialogHeader>
             <AlertDialogTitle>ต้องการละทิ้งข้อมูลที่ยังไม่ได้บันทึก?</AlertDialogTitle>
             <AlertDialogDescription>หากดำเนินการต่อ ข้อมูลที่กำลังแก้ไขและยังไม่ได้บันทึกจะหายไป</AlertDialogDescription>
@@ -334,7 +334,7 @@ export function EffervescentMaterialLedgerWorkspace() {
           }
         }}
       >
-        <AlertDialogContent>
+        <AlertDialogContent className="factory-itech-theme">
           <AlertDialogHeader>
             <AlertDialogTitle>ต้องการลบเอกสารนี้หรือไม่?</AlertDialogTitle>
             <AlertDialogDescription>เอกสารนี้จะไม่แสดงในประวัติ</AlertDialogDescription>

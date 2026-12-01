@@ -153,7 +153,7 @@ export function OrganicExtractionTemperatureHistory({
             handleSearch();
           }}
         >
-          <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+          <div className="grid items-end gap-4 sm:grid-cols-2 xl:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)_minmax(0,1fr)_auto]">
             <div className="grid min-w-0 content-start gap-2">
               <Label htmlFor="organic-extraction-history-search">ค้นหา</Label>
               <Input
@@ -208,8 +208,8 @@ export function OrganicExtractionTemperatureHistory({
                 }
               />
             </div>
-            <div className="flex flex-wrap items-end gap-2">
-              <Button type="submit">
+            <div className="flex flex-wrap items-end gap-2 xl:flex-nowrap xl:justify-end">
+              <Button type="submit" className="factory-itech-button-primary">
                 <Search className="size-4" aria-hidden="true" />
                 ค้นหา
               </Button>
@@ -330,7 +330,7 @@ export function OrganicExtractionTemperatureHistory({
               } รหัส ${sheet.id}`;
 
               return (
-                <RowActionMenu>
+                <RowActionMenu appearance="itech">
                   <RowActionItem type="button" aria-label={`ดู${documentLabel}`} onClick={() => onView(sheet)}>
                     <Eye className="size-4" aria-hidden="true" />
                     ดู
@@ -354,6 +354,7 @@ export function OrganicExtractionTemperatureHistory({
         ]}
         pagination={
           <Pagination
+            variant="history"
             page={paginated.page}
             pageSize={pageSize}
             total={filteredRecords.length}

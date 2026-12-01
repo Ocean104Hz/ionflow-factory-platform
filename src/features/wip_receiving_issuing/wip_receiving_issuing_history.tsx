@@ -1,14 +1,10 @@
 "use client";
 
-import { RowActionItem, RowActionMenu } from "@/src/components/factory/row-action-menu";
+import { DocumentHistoryActions } from "@/src/components/factory/row-action-menu";
 import { useState } from "react";
 
 import {
-  Eye,
-  Pencil,
-  Printer,
   Search,
-  Trash2,
 } from "lucide-react";
 
 import { Button } from "@/src/components/ui/button";
@@ -115,7 +111,7 @@ export function WipReceivingIssuingHistory({
             handleSearch();
           }}
         >
-          <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+          <div className="grid items-end gap-4 sm:grid-cols-2 xl:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)_minmax(0,1fr)_auto]">
             {/* Search */}
             <div className="grid min-w-0 content-start gap-2">
               <Label htmlFor="wip-history-search">ค้นหา</Label>
@@ -173,8 +169,8 @@ export function WipReceivingIssuingHistory({
             </div>
 
             {/* Actions */}
-            <div className="flex flex-wrap items-end gap-2">
-              <Button type="submit">
+            <div className="flex flex-wrap items-end gap-2 xl:flex-nowrap xl:justify-end">
+              <Button type="submit" className="factory-itech-button-primary">
                 <Search className="size-4" aria-hidden="true" />
                 ค้นหา
               </Button>
@@ -296,29 +292,13 @@ export function WipReceivingIssuingHistory({
             key: "actions",
             label: "จัดการ",
             render: (sheet) => (
-              <RowActionMenu>
-                <RowActionItem type="button" onClick={() => onView(sheet)}>
-                  <Eye className="size-4" aria-hidden="true" />
-                  ดู
-                </RowActionItem>
-                <RowActionItem type="button" onClick={() => onPrint(sheet)}>
-                  <Printer className="size-4" aria-hidden="true" />
-                  พิมพ์
-                </RowActionItem>
-                <RowActionItem type="button" onClick={() => onEdit(sheet)}>
-                  <Pencil className="size-4" aria-hidden="true" />
-                  แก้ไข
-                </RowActionItem>
-                <RowActionItem type="button" onClick={() => onDelete(sheet)} className="w-full justify-start text-destructive">
-                  <Trash2 className="size-4" aria-hidden="true" />
-                  ลบ
-                </RowActionItem>
-              </RowActionMenu>
+              <DocumentHistoryActions onView={() => onView(sheet)} onPrint={() => onPrint(sheet)} onEdit={() => onEdit(sheet)} onDelete={() => onDelete(sheet)} />
             ),
           },
         ]}
         pagination={
           <Pagination
+            variant="history"
             page={paginated.page}
             pageSize={pageSize}
             total={filteredRecords.length}
