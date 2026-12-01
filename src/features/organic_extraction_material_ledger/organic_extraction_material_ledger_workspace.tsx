@@ -162,7 +162,7 @@ export function OrganicExtractionMaterialLedgerWorkspace() {
   }
 
   return (
-    <div className="min-w-0 space-y-5">
+    <div className="factory-itech-theme min-w-0 space-y-5">
       <OrganicLoadStatus {...documents} />
       <PageHeader
         title={ORGANIC_EXTRACTION_MATERIAL_LEDGER_TITLE}
@@ -255,7 +255,7 @@ export function OrganicExtractionMaterialLedgerWorkspace() {
           }
         }}
       >
-        <AlertDialogContent>
+        <AlertDialogContent className="factory-itech-theme">
           <AlertDialogHeader>
             <AlertDialogTitle>
               ต้องการละทิ้งข้อมูลที่ยังไม่ได้บันทึก?
@@ -288,7 +288,7 @@ export function OrganicExtractionMaterialLedgerWorkspace() {
           }
         }}
       >
-        <AlertDialogContent>
+        <AlertDialogContent className="factory-itech-theme">
           <AlertDialogHeader>
             <AlertDialogTitle>
               ต้องการลบบันทึกการรับ-จ่ายวัตถุดิบต้มสกัดนี้หรือไม่?

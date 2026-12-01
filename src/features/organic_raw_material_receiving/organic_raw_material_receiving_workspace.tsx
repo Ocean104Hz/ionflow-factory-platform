@@ -233,7 +233,7 @@ export function OrganicRawMaterialReceivingWorkspace() {
   /* ---------------- render ---------------- */
 
   return (
-    <div className="min-w-0 space-y-5">
+    <div className="factory-itech-theme min-w-0 space-y-5">
       <OrganicLoadStatus {...documents} />
       {/* Page Header */}
 
@@ -345,7 +345,7 @@ export function OrganicRawMaterialReceivingWorkspace() {
           }
         }}
       >
-        <AlertDialogContent>
+        <AlertDialogContent className="factory-itech-theme">
           <AlertDialogHeader>
             <AlertDialogTitle>
               ต้องการละทิ้งข้อมูลที่ยังไม่ได้บันทึก?
@@ -388,7 +388,7 @@ export function OrganicRawMaterialReceivingWorkspace() {
           }
         }}
       >
-        <AlertDialogContent>
+        <AlertDialogContent className="factory-itech-theme">
           <AlertDialogHeader>
             <AlertDialogTitle>
               ต้องการลบใบตรวจรับวัตถุดิบนี้หรือไม่?
