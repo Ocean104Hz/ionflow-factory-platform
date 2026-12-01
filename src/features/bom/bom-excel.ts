@@ -32,7 +32,9 @@ export async function readBOMGrid(file: File): Promise<string[][]> {
   let grid: string[][];
   if (/\.csv$/i.test(file.name)) grid = parseCsv(await file.text());
   else if (/\.xlsx$/i.test(file.name)) {
-    const ExcelJS = await import("exceljs"); const wb = new ExcelJS.Workbook(); await wb.xlsx.load(await file.arrayBuffer());
+    const { default: ExcelJS } = await import("exceljs");
+    const wb = new ExcelJS.Workbook();
+    await wb.xlsx.load(await file.arrayBuffer());
     const sheet = wb.worksheets[0]; if (!sheet) throw new Error("ไม่พบแผ่นงาน");
     if (sheet.rowCount > 2001 || sheet.columnCount > 64) throw new Error("ไฟล์มีแถวหรือคอลัมน์เกินกำหนด");
     grid = Array.from({ length: sheet.rowCount }, (_, i) => Array.from({ length: sheet.columnCount }, (_, j) => cellText(sheet.getCell(i + 1, j + 1).value)));
@@ -98,7 +100,9 @@ export function previewBOM(grid: string[][], mode: ImportMode, state: BOMState, 
   });
 }
 export async function downloadBOMTemplate(mode: ImportMode) {
-  const ExcelJS=await import("exceljs"); const wb=new ExcelJS.Workbook(); const sheet=wb.addWorksheet(mode==="master"?"รายการหลัก":"สูตร BOM");
+  const { default: ExcelJS } = await import("exceljs");
+  const wb = new ExcelJS.Workbook();
+  const sheet = wb.addWorksheet(mode === "master" ? "รายการหลัก" : "สูตร BOM");
   const headers=mode==="master"?masterHeaders:formulaHeaders;
   sheet.columns=headers.map(header=>({header,width:Math.max(18,header.length+6)}));
   sheet.getRow(1).font={bold:true,color:{argb:"FFFFFFFF"}}; sheet.getRow(1).fill={type:"pattern",pattern:"solid",fgColor:{argb:"FF173B63"}};
