@@ -186,6 +186,12 @@ export const navigation: FactoryNavigationItem[] = [
     href: "/product-production-orders-v1",
     icon: Factory,
   },
+  {
+    group: "PRODUCTION",
+    title: "ใบสั่งผลิตสินค้าสำเร็จรูป",
+    href: "/finished-goods-orders",
+    icon: Factory,
+  },
   { group: "PRODUCTION", title: "สูตรผสมวัตถุดิบ", href: "/bom", icon: Beaker },
   {
     group: "PRODUCTION",
