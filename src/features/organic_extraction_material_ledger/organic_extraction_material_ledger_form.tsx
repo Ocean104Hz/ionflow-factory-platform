@@ -65,7 +65,7 @@ const labels = {
   remark: "หมายเหตุ",
   prepared: "ผู้จัดทำ",
   inspected: "ผู้ตรวจสอบ",
-  save: "บันทึกข้อมูล",
+  save: "บันทึก",
   saveEdit: "บันทึกการแก้ไข",
   reset: "ล้างข้อมูล",
   cancel: "ยกเลิกการแก้ไข / เริ่มใหม่",
@@ -438,9 +438,11 @@ export function OrganicExtractionMaterialLedgerForm({
       </SectionCard>
 
       <div className="flex flex-wrap items-center justify-end gap-3">
-        <Button type="button" variant="outline" onClick={onReset}>
-          {sheet.id ? labels.cancel : labels.reset}
-        </Button>
+        {sheet.id && (
+          <Button type="button" variant="outline" onClick={onReset}>
+            {labels.cancel}
+          </Button>
+        )}
         <Button type="submit" className="factory-itech-button-primary">{sheet.id ? labels.saveEdit : labels.save}</Button>
       </div>
       <p className="text-center text-xs text-muted-foreground">

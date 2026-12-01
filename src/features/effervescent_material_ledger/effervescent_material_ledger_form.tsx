@@ -133,7 +133,6 @@ export function EffervescentMaterialLedgerForm({
           <div className="grid gap-4 sm:grid-cols-2">
             {/* วันที่บันทึก */}
             <div className="min-w-0 space-y-2">
-              <Label htmlFor="effervescent-record-date">วันที่บันทึก</Label>
               <ThaiBuddhistDatePicker
                 label="วันที่บันทึก"
                 value={sheet.record_date}
@@ -336,11 +335,13 @@ export function EffervescentMaterialLedgerForm({
       </SectionCard>
 
       <div className="flex flex-wrap justify-end gap-3">
-        <Button type="button" variant="outline" onClick={onReset}>
-          {sheet.id ? "ยกเลิกการแก้ไข / เริ่มใหม่" : "ล้างข้อมูล"}
-        </Button>
+        {sheet.id && (
+          <Button type="button" variant="outline" onClick={onReset}>
+            ยกเลิกการแก้ไข / เริ่มใหม่
+          </Button>
+        )}
         <Button type="submit" className="factory-itech-button-primary">
-          {sheet.id ? "บันทึกการแก้ไข" : "บันทึกข้อมูล"}
+          {sheet.id ? "บันทึกการแก้ไข" : "บันทึก"}
         </Button>
       </div>
     </form>

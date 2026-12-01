@@ -85,7 +85,7 @@ const labels = {
   machineGroup: "เครื่องผลิต",
   preparedBy: "ผู้จัดทำ",
   inspectedBy: "ผู้ตรวจสอบ",
-  save: "บันทึกข้อมูล",
+  save: "บันทึก",
   saveEdit: "บันทึกการแก้ไข",
   reset: "ล้างข้อมูล",
   cancel: "ยกเลิกการแก้ไข / เริ่มใหม่",
@@ -300,12 +300,6 @@ export function OrganicExtractionTemperatureForm({
         <div className="space-y-4">
           <div className="grid gap-4 sm:grid-cols-2">
             <div className="min-w-0 space-y-2">
-              <label
-                htmlFor="organic-extraction-document-date"
-                className="block text-sm font-medium leading-5"
-              >
-                {labels.documentDate} <span className="text-danger">*</span>
-              </label>
               <ThaiBuddhistDatePicker
                 label={`${labels.documentDate} *`}
                 value={sheet.document_date}
@@ -317,15 +311,6 @@ export function OrganicExtractionTemperatureForm({
                 }
                 error={errors.document_date}
               />
-              {errors.document_date && (
-                <p
-                  id="organic-extraction-document-date-error"
-                  role="alert"
-                  className="text-xs text-danger"
-                >
-                  {errors.document_date}
-                </p>
-              )}
             </div>
             <div className="min-w-0 space-y-2">
               <p className="block text-sm font-medium leading-5">
@@ -349,7 +334,7 @@ export function OrganicExtractionTemperatureForm({
         </div>
       </SectionCard>
 
-      <SectionCard title="บันทึกข้อมูลรอบการผลิต">
+      <SectionCard title="บันทึกรอบการผลิต">
         <Tabs
           value={String(activeRound)}
           onValueChange={(value) => setActiveRound(value === "2" ? 2 : 1)}
@@ -913,9 +898,11 @@ export function OrganicExtractionTemperatureForm({
       </SectionCard>
 
       <div className="flex flex-wrap items-center justify-end gap-3">
-        <Button type="button" variant="outline" onClick={onReset}>
-          {sheet.id ? labels.cancel : labels.reset}
-        </Button>
+        {sheet.id && (
+          <Button type="button" variant="outline" onClick={onReset}>
+            {labels.cancel}
+          </Button>
+        )}
         <Button type="submit" className="factory-itech-button-primary">
           {sheet.id ? labels.saveEdit : labels.save}
         </Button>

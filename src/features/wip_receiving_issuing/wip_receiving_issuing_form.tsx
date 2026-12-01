@@ -69,7 +69,7 @@ const text = {
   fixed: "",
   uncertain: "",
   missing: "",
-  save: "บันทึกข้อมูล",
+  save: "บันทึก",
   saveEdit: "บันทึกการแก้ไข",
   reset: "ล้างข้อมูล",
   cancel: "ยกเลิกการแก้ไข / เริ่มใหม่",
@@ -168,12 +168,6 @@ export function WipReceivingIssuingForm({
         <div className="space-y-4">
           <div className="grid gap-4 sm:grid-cols-2">
             <div className="min-w-0 space-y-2">
-              <label
-                htmlFor="wip-document-date"
-                className="block text-sm font-medium leading-5"
-              >
-                {text.date} <span className="text-danger">*</span>
-              </label>
               <ThaiBuddhistDatePicker
                 label={`${text.date} *`}
                 value={sheet.document_date}
@@ -185,15 +179,6 @@ export function WipReceivingIssuingForm({
                 }
                 error={errors.document_date}
               />
-              {errors.document_date && (
-                <p
-                  id="wip-document-date-error"
-                  role="alert"
-                  className="text-xs text-danger"
-                >
-                  {errors.document_date}
-                </p>
-              )}
             </div>
             <div className="min-w-0 space-y-2">
               <p className="text-sm font-medium leading-5">{text.code}</p>
@@ -411,9 +396,11 @@ export function WipReceivingIssuingForm({
       </SectionCard>
 
       <div className="flex flex-wrap items-center justify-end gap-3">
-        <Button type="button" variant="outline" onClick={onReset}>
-          {sheet.id ? text.cancel : text.reset}
-        </Button>
+        {sheet.id && (
+          <Button type="button" variant="outline" onClick={onReset}>
+            {text.cancel}
+          </Button>
+        )}
         <Button type="submit" className="factory-itech-button-primary">{sheet.id ? text.saveEdit : text.save}</Button>
       </div>
       <p className="text-center text-xs text-muted-foreground">{text.mock}</p>
