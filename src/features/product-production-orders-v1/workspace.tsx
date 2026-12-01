@@ -35,6 +35,7 @@ import { useBOM } from "../bom/bom-provider";
 import { productionRequest, useProductionV1Data } from "../production-flow/production-v1-client";
 import type { ProductionOrderV1 } from "./types";
 import { ProductionFormulaDocument } from "../production-flow/production-formula-sheet";
+import { MasterSelect } from "@/src/features/master-data/master-select";
 
 type ManagedProductionOrder = ProductionOrderV1 & { revision?: string };
 
@@ -440,11 +441,12 @@ export function ProductProductionOrdersV1Workspace() {
                   </Button>
                 </div>
               </div>
-              <Field
+              <MasterSelect
+                kind="sites"
                 label="สถานที่"
                 value={location}
                 onChange={setLocation}
-                placeholder="เลือกหรือพิมพ์สถานที่ผลิต"
+                optional={false}
               />
               <div className="min-w-0 space-y-2">
                 <Label>ผลิตปุ๋ย</Label>

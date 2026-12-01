@@ -45,6 +45,7 @@ import {
 } from "./production-quality-domain";
 import { QualityMatrix } from "./production-quality-matrix";
 import { useProductionQuality } from "./production-quality-provider";
+import { MasterSelect } from "@/src/features/master-data/master-select";
 
 function Field({
   label,
@@ -111,7 +112,7 @@ export function QualityCalculations({
             });
           return (
             <div key={f.id} className="space-y-4 rounded-lg border p-4">
-              <h3 className="font-medium break-words">
+              <h3 className="font-medium wrap-break-word">
                 {f.formulaName || "สูตรยังไม่ระบุ"} ·{" "}
                 {f.lotCode || "ยังไม่มี Lot"}
               </h3>
@@ -190,8 +191,8 @@ export function QualityCalculations({
                           : avg === null
                             ? "—"
                             : avg.toLocaleString("th-TH", {
-                                maximumFractionDigits: 3,
-                              })}
+                              maximumFractionDigits: 3,
+                            })}
                       </dd>
                     </div>
                   );
@@ -321,12 +322,20 @@ export function QualityForm({
             onChange={(documentNumber) => patch({ documentNumber })}
             error={errors.documentNumber}
           />
-          <Field
-            label="สถานที่ผลิต *"
-            value={row.productionSite}
-            onChange={(productionSite) => patch({ productionSite })}
-            error={errors.productionSite}
-          />
+          <div className="min-w-0 space-y-2">
+            <MasterSelect
+              kind="sites"
+              label="สถานที่ผลิต *"
+              value={row.productionSite}
+              onChange={(productionSite) => patch({ productionSite })}
+              optional={false}
+            />
+            {errors.productionSite && (
+              <p role="alert" className="text-sm text-danger">
+                {errors.productionSite}
+              </p>
+            )}
+          </div>
           <div className="space-y-2">
             <SelectField
               label="สายการผลิต *"

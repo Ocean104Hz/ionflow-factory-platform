@@ -1,4 +1,4 @@
-
+import { todayInBangkok } from "@/src/lib/date/thai-date";
 export type ReceiptGroupV1 = "P1" | "P2" | "MOLDING";
 
 export type ReceiptItemV1 = {
@@ -41,7 +41,7 @@ export function newReceiptItemV1(): ReceiptItemV1 {
 export function newReceiptDocumentV1(): ReceiptDocumentV1 {
   return {
     location: "",
-    documentDate: new Date().toLocaleDateString("en-CA"),
+    documentDate: todayInBangkok(),
     documentNumber: "",
     productionOrderNumber: "",
 

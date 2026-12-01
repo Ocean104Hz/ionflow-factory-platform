@@ -43,7 +43,7 @@ export function ProductionReceiptDocument({ receipt }: { receipt: ProductionRece
           ].map(([label, value]) => (
             <div key={label}>
               <dt className="text-xs text-muted-foreground">{label}</dt>
-              <dd className="mt-1 break-words font-medium">{value || "—"}</dd>
+              <dd className="mt-1 wrap-break-word font-medium">{value || "—"}</dd>
             </div>
           ))}
         </dl>
@@ -51,7 +51,7 @@ export function ProductionReceiptDocument({ receipt }: { receipt: ProductionRece
 
       <section className="overflow-hidden rounded-xl border">
         <h3 className="border-b bg-surface-muted px-4 py-3 text-sm font-semibold">รายการรับยอดการผลิต</h3>
-        <Table className="min-w-[720px]">
+        <Table className="min-w-180">
           <TableHeader className="bg-surface-muted/70">
             <TableRow>
               <TableHead className="w-16 text-center">No.</TableHead>
@@ -86,7 +86,7 @@ export function ProductionReceiptDocument({ receipt }: { receipt: ProductionRece
           ].map(([label, value]) => (
             <div key={label}>
               <dt className="text-xs text-muted-foreground">{label}</dt>
-              <dd className="mt-1 break-words">{value || "—"}</dd>
+              <dd className="mt-1 wrap-break-word">{value || "—"}</dd>
             </div>
           ))}
         </dl>
@@ -94,7 +94,7 @@ export function ProductionReceiptDocument({ receipt }: { receipt: ProductionRece
 
       <section className="rounded-xl border p-4">
         <h3 className="text-sm font-semibold">หมายเหตุ</h3>
-        <p className="mt-2 min-h-12 whitespace-pre-wrap break-words text-sm text-muted-foreground">
+        <p className="mt-2 min-h-12 whitespace-pre-wrap wrap-break-word text-sm text-muted-foreground">
           {receipt.note || "—"}
         </p>
       </section>

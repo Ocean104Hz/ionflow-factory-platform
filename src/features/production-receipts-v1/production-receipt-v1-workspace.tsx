@@ -11,6 +11,9 @@ import { Input } from "@/src/components/ui/input";
 import { Label } from "@/src/components/ui/label";
 import { useSettingsPostgres } from "@/src/components/factory/use-settings-postgres";
 import { Textarea } from "@/src/components/ui/textarea";
+import { MasterSelect } from "@/src/features/master-data/master-select";
+import ThaiBuddhistDatePicker from "@/src/components/ui/thai-buddhist-date-picker";
+
 import {
   newReceiptDocumentV1,
   newReceiptItemV1,
@@ -171,17 +174,19 @@ export function ProductionReceiptV1Workspace() {
           {tab === "form" && (<div className="space-y-5">
             <SectionCard title="ส่วนหัวเอกสาร">
               <div className="grid gap-4 md:grid-cols-3">
-                <Field
+                <MasterSelect
+                  kind="sites"
                   label="สถานที่"
                   value={doc.location}
                   onChange={(location) => updateDocument({ location })}
-                  placeholder="เลือกสถานที่ผลิต"
+                  optional={false}
                 />
-                <Field
+                <ThaiBuddhistDatePicker
                   label="วันที่เอกสาร"
-                  type="date"
                   value={doc.documentDate}
-                  onChange={(documentDate) => updateDocument({ documentDate })}
+                  onChange={(documentDate: string) =>
+                    updateDocument({ documentDate })
+                  }
                 />
                 <Field
                   label="เอกสารเลขที่"
@@ -422,7 +427,10 @@ export function ProductionReceiptV1Workspace() {
       <Dialog open={view !== null} onOpenChange={(open) => { if (!open) setView(null); }}>
         <DialogContent className="factory-itech-theme factory-itech-form-table max-h-[90dvh] overflow-y-auto rounded-3xl sm:max-w-4xl **:data-[slot=dialog-title]:text-primary">
           <DialogHeader><DialogTitle>{view?.documentNumber}</DialogTitle>
-            <DialogDescription>อ้างอิง {view?.productionOrderNumber} · {view?.location} · {view?.documentDate}</DialogDescription>
+            <DialogDescription>
+              อ้างอิง {view?.productionOrderNumber} · {view?.location} ·{" "}
+              {formatThaiDate(view?.documentDate) || view?.documentDate || "—"}
+            </DialogDescription>
           </DialogHeader>
           {view && <>
             {([["P1", view.p1Items], ["P2", view.p2Items], ["ปั้นเม็ด", view.moldingItems]] as const).map(([label, rows]) => (

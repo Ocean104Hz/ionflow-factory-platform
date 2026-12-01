@@ -11,9 +11,10 @@ import {
   FactoryDataTable,
   type Column,
 } from "@/src/components/factory/patterns";
-import { date, dateTime } from "@/src/lib/formatters";
+import { dateTime } from "@/src/lib/formatters";
 import { useBOM } from "./bom-provider";
 import { BOMExcelActions } from "./bom-excel-import";
+import { formatThaiDate } from "@/src/lib/date/thai-date";
 import {
   productTypes,
   formulaStatuses,
@@ -84,7 +85,7 @@ export function BOMMasterDetail({
     {
       key: "date",
       label: "เริ่มใช้",
-      render: (f) => (f.effectiveDate ? date(f.effectiveDate) : "—"),
+      render: (f) => (formatThaiDate(f.effectiveDate) || "—"),
     },
   ];
   return (
@@ -273,7 +274,7 @@ export function BOMFormulaDetail({
             ],
             [
               "วันที่เริ่มใช้",
-              formula.effectiveDate ? date(formula.effectiveDate) : "—",
+              formatThaiDate(formula.effectiveDate) || "—",
             ],
             ["สร้างเมื่อ", dateTime(formula.createdAt)],
             ["อัปเดตล่าสุด", dateTime(formula.updatedAt)],

@@ -4,7 +4,8 @@ import { RowActionItem, RowActionMenu } from "@/src/components/factory/row-actio
 import { useState } from "react";
 import Link from "next/link";
 import { Eye, Pencil, Plus } from "lucide-react";
-import { DocumentViewActions,
+import {
+  DocumentViewActions,
   FactoryDataTable,
   PageHeader,
   SectionCard,
@@ -18,6 +19,8 @@ import { Textarea } from "@/src/components/ui/textarea";
 import { productionRequest, useProductionV1Data } from "./production-v1-client";
 import { ProductionReportDialog } from "./production-report-document";
 import { newProductionReport, type ProductionFlowErrors, type ProductionFormulaSheet, type ProductionReport } from "./production-flow-domain";
+import ThaiBuddhistDatePicker from "@/src/components/ui/thai-buddhist-date-picker";
+import { formatThaiDate } from "@/src/lib/date/thai-date";
 
 export function ProductionReportsWorkspace() {
   const { data, loading, error, refresh } = useProductionV1Data<{
@@ -62,14 +65,14 @@ export function ProductionReportsWorkspace() {
           setReport((current) =>
             current
               ? {
-                  ...current,
-                  [key]:
-                    type === "number"
-                      ? event.target.value === ""
-                        ? null
-                        : Number(event.target.value)
-                      : event.target.value,
-                }
+                ...current,
+                [key]:
+                  type === "number"
+                    ? event.target.value === ""
+                      ? null
+                      : Number(event.target.value)
+                    : event.target.value,
+              }
               : current,
           )
         }
@@ -178,7 +181,18 @@ export function ProductionReportsWorkspace() {
               >
                 <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
                   {field("documentNumber", "เลขที่รายงาน *")}
-                  {field("reportDate", "วันที่รายงาน *", "date")}
+                  <ThaiBuddhistDatePicker
+                    label="วันที่รายงาน *"
+                    value={report.reportDate}
+                    onChange={(reportDate) =>
+                      setReport((current) =>
+                        current
+                          ? { ...current, reportDate }
+                          : current,
+                      )
+                    }
+                    error={errors.reportDate}
+                  />
                   <SelectField
                     label="กะการผลิต *"
                     value={report.shift || "NONE"}
@@ -228,20 +242,20 @@ export function ProductionReportsWorkspace() {
                             setReport((current) =>
                               current
                                 ? {
-                                    ...current,
-                                    materials: current.materials.map(
-                                      (row, materialIndex) =>
-                                        materialIndex === index
-                                          ? {
-                                              ...row,
-                                              actualQuantity:
-                                                event.target.value === ""
-                                                  ? null
-                                                  : Number(event.target.value),
-                                            }
-                                          : row,
-                                    ),
-                                  }
+                                  ...current,
+                                  materials: current.materials.map(
+                                    (row, materialIndex) =>
+                                      materialIndex === index
+                                        ? {
+                                          ...row,
+                                          actualQuantity:
+                                            event.target.value === ""
+                                              ? null
+                                              : Number(event.target.value),
+                                        }
+                                        : row,
+                                  ),
+                                }
                                 : current,
                             )
                           }
@@ -280,7 +294,12 @@ export function ProductionReportsWorkspace() {
               minWidth={850}
               columns={[
                 { key: "number", label: "เลขที่", render: (row) => row.documentNumber },
-                { key: "date", label: "วันที่", render: (row) => row.reportDate || "—" },
+                {
+                  key: "date",
+                  label: "วันที่",
+                  render: (row) =>
+                    formatThaiDate(row.reportDate) || row.reportDate || "—",
+                },
                 {
                   key: "product",
                   label: "สินค้า",

@@ -21,6 +21,7 @@ import { PackagingLoadStatus, usePackagingData } from "../packaging-reports/pack
 import { thaiDate } from "../packaging-reports/packaging-domain";
 import type { PackingItem, PackingSummary, PackingSummaryData } from "./packing-summary-domain";
 import { DocumentHistoryActions } from "@/src/components/factory/row-action-menu";
+import { MasterSelect } from "@/src/features/master-data/master-select";
 
 function emptyItem(id = crypto.randomUUID()): PackingItem {
   return {
@@ -165,17 +166,13 @@ export function PackingSummaryWorkspace() {
                 }
               >
                 <div className="grid gap-4 md:grid-cols-3">
-                  <div className="space-y-2">
-                    <Label htmlFor="pack-location">สถานที่</Label>
-                    <Input
-                      id="pack-location"
-                      value={location}
-                      onChange={(e) =>
-                        setLocation(e.target.value)
-                      }
-                      placeholder="เลือกหรือกรอกสถานที่"
-                    />
-                  </div>
+                  <MasterSelect
+                    kind="sites"
+                    label="สถานที่"
+                    value={location}
+                    onChange={setLocation}
+                    optional={false}
+                  />
 
                   <div className="space-y-2">
                     <Label htmlFor="pack-date">วันที่</Label>
