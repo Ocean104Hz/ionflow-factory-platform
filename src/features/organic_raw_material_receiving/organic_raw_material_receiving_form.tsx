@@ -12,6 +12,7 @@ import {
   TableRow,
 } from "@/src/components/ui/table";
 import { SectionCard } from "@/src/components/factory/patterns";
+import ThaiBuddhistDatePicker from "@/src/components/ui/thai-buddhist-date-picker";
 
 import {
   ORGANIC_QC_RESULTS,
@@ -237,23 +238,16 @@ export function OrganicRawMaterialReceivingForm({
               >
                 {labels.date} <span className="text-danger">*</span>
               </label>
-              <Input
-                id="organic-material-document-date"
-                type="date"
+              <ThaiBuddhistDatePicker
+                label={`${labels.date} *`}
                 value={sheet.document_date}
-                aria-invalid={Boolean(errors.document_date)}
-                aria-describedby={
-                  errors.document_date
-                    ? "organic-material-document-date-error"
-                    : undefined
-                }
-                onChange={(event) =>
+                onChange={(document_date) =>
                   onChange({
                     ...sheet,
-                    document_date: event.currentTarget.value,
+                    document_date,
                   })
                 }
-                className="h-9 w-full border-border bg-surface"
+                error={errors.document_date}
               />
               {errors.document_date && (
                 <p

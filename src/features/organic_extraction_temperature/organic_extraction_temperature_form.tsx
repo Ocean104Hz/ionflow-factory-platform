@@ -20,6 +20,7 @@ import {
   TabsTrigger,
 } from "@/src/components/ui/tabs";
 import { SectionCard } from "@/src/components/factory/patterns";
+import ThaiBuddhistDatePicker from "@/src/components/ui/thai-buddhist-date-picker";
 
 import {
   ORGANIC_EXTRACTION_FORM_TITLE,
@@ -218,9 +219,9 @@ export function OrganicExtractionTemperatureForm({
       usage_rows: round.usage_rows.map((row) =>
         row.row_number === rowNumber
           ? {
-              ...row,
-              quantities: { ...row.quantities, [machine]: value },
-            }
+            ...row,
+            quantities: { ...row.quantities, [machine]: value },
+          }
           : row,
       ),
     }));
@@ -250,9 +251,9 @@ export function OrganicExtractionTemperatureForm({
       temperature_rows: round.temperature_rows.map((row) =>
         row.minute === minute
           ? {
-              ...row,
-              temperatures: { ...row.temperatures, [machine]: value },
-            }
+            ...row,
+            temperatures: { ...row.temperatures, [machine]: value },
+          }
           : row,
       ),
     }));
@@ -305,23 +306,16 @@ export function OrganicExtractionTemperatureForm({
               >
                 {labels.documentDate} <span className="text-danger">*</span>
               </label>
-              <Input
-                id="organic-extraction-document-date"
-                type="date"
+              <ThaiBuddhistDatePicker
+                label={`${labels.documentDate} *`}
                 value={sheet.document_date}
-                aria-invalid={Boolean(errors.document_date)}
-                aria-describedby={
-                  errors.document_date
-                    ? "organic-extraction-document-date-error"
-                    : undefined
-                }
-                onChange={(event) =>
+                onChange={(document_date) =>
                   onChange({
                     ...sheet,
-                    document_date: event.currentTarget.value,
+                    document_date,
                   })
                 }
-                className="h-9 w-full border-border bg-surface"
+                error={errors.document_date}
               />
               {errors.document_date && (
                 <p
@@ -591,7 +585,7 @@ export function OrganicExtractionTemperatureForm({
                                         value={material.material_code}
                                         error={
                                           errors[
-                                            `materials.${index}.material_code`
+                                          `materials.${index}.material_code`
                                           ]
                                         }
                                         onChange={(value) =>
@@ -644,7 +638,7 @@ export function OrganicExtractionTemperatureForm({
                                             value={usageRow.quantities[machine]}
                                             error={
                                               errors[
-                                                `rounds.${roundIndex}.usage_rows.${index}.quantities.${machine}`
+                                              `rounds.${roundIndex}.usage_rows.${index}.quantities.${machine}`
                                               ]
                                             }
                                             onChange={(value) =>
@@ -786,7 +780,7 @@ export function OrganicExtractionTemperatureForm({
                                             }
                                             error={
                                               errors[
-                                                `rounds.${roundIndex}.temperature_rows.${minuteIndex}.temperatures.${machine}`
+                                              `rounds.${roundIndex}.temperature_rows.${minuteIndex}.temperatures.${machine}`
                                               ]
                                             }
                                             onChange={(value) =>
@@ -839,7 +833,7 @@ export function OrganicExtractionTemperatureForm({
                                     value={round.ph_values[machine]}
                                     error={
                                       errors[
-                                        `rounds.${roundIndex}.ph_values.${machine}`
+                                      `rounds.${roundIndex}.ph_values.${machine}`
                                       ]
                                     }
                                     onChange={(value) =>

@@ -1,3 +1,5 @@
+import { formatThaiDate } from "../../lib/date/thai-date.ts";
+
 /**
  * Domain for the organic-unit extraction-material / production-temperature log.
  *
@@ -218,12 +220,9 @@ export function isValidOrganicExtractionDate(value: string): boolean {
 }
 
 export function formatOrganicExtractionDate(value: string): string {
-  if (!isValidOrganicExtractionDate(value)) {
-    return "";
-  }
-
-  const [year, month, day] = value.split("-");
-  return `${day}/${month}/${Number(year) + 543}`;
+  return isValidOrganicExtractionDate(value)
+    ? formatThaiDate(value)
+    : "";
 }
 
 export function organicExtractionSavedDateKey(value: string): string {

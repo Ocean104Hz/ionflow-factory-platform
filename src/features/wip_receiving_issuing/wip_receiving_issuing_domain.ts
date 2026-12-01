@@ -1,3 +1,5 @@
+import { formatThaiDate } from "../../lib/date/thai-date.ts";
+
 /**
  * ข้อมูลและกฎพื้นฐานสำหรับบันทึกการรับ-จ่าย WIP รายวัน
  * หนึ่งวันมีหนึ่งเอกสาร และหนึ่งเอกสารมี WIP 11 รายการคงที่
@@ -129,16 +131,9 @@ export function isValidWipDate(value: string): boolean {
 }
 
 export function formatWipDate(value: string): string {
-  if (!isValidWipDate(value)) {
-    return "";
-  }
-
-  return new Intl.DateTimeFormat("th-TH", {
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    timeZone: "Asia/Bangkok",
-  }).format(new Date(`${value}T00:00:00Z`));
+  return isValidWipDate(value)
+    ? formatThaiDate(value)
+    : "";
 }
 
 export function wipSavedDateKey(value: string): string {

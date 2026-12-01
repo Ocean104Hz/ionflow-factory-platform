@@ -1,3 +1,5 @@
+import { formatThaiDate } from "../../lib/date/thai-date.ts";
+
 /**
  * Domain for the organic extraction-material receipt / issue ledger.
  *
@@ -130,12 +132,9 @@ export function isValidOrganicExtractionMaterialDate(value: string): boolean {
 }
 
 export function formatOrganicExtractionMaterialDate(value: string): string {
-  if (!isValidOrganicExtractionMaterialDate(value)) {
-    return "";
-  }
-
-  const [year, month, day] = value.split("-");
-  return `${day}/${month}/${Number(year) + 543}`;
+  return isValidOrganicExtractionMaterialDate(value)
+    ? formatThaiDate(value)
+    : "";
 }
 
 export function organicExtractionMaterialSavedDateKey(value: string): string {

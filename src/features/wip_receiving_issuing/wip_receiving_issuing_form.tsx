@@ -25,6 +25,7 @@ import {
   type WipReceivingIssuingSheet,
   type WipRowField,
 } from "./wip_receiving_issuing_domain";
+import ThaiBuddhistDatePicker from "@/src/components/ui/thai-buddhist-date-picker";
 
 type Props = {
   sheet: WipReceivingIssuingSheet;
@@ -86,12 +87,12 @@ const quantityColumns: readonly {
   field: WipQuantityField;
   label: string;
 }[] = [
-  { field: "opening_balance", label: text.opening },
-  { field: "received", label: text.received },
-  { field: "issued_for_production", label: text.production },
-  { field: "issued_as_product", label: text.product },
-  { field: "transferred_out", label: text.transfer },
-];
+    { field: "opening_balance", label: text.opening },
+    { field: "received", label: text.received },
+    { field: "issued_for_production", label: text.production },
+    { field: "issued_as_product", label: text.product },
+    { field: "transferred_out", label: text.transfer },
+  ];
 
 function formatBalance(balance: string): string {
   const [whole, fraction] = balance.split(".");
@@ -173,21 +174,16 @@ export function WipReceivingIssuingForm({
               >
                 {text.date} <span className="text-danger">*</span>
               </label>
-              <Input
-                id="wip-document-date"
-                type="date"
+              <ThaiBuddhistDatePicker
+                label={`${text.date} *`}
                 value={sheet.document_date}
-                aria-invalid={Boolean(errors.document_date)}
-                aria-describedby={
-                  errors.document_date ? "wip-document-date-error" : undefined
-                }
-                onChange={(event) =>
+                onChange={(document_date) =>
                   onChange({
                     ...sheet,
-                    document_date: event.currentTarget.value,
+                    document_date,
                   })
                 }
-                className="h-9 w-full border-border bg-surface"
+                error={errors.document_date}
               />
               {errors.document_date && (
                 <p

@@ -1,3 +1,5 @@
+import { formatThaiDate } from "@/src/lib/date/thai-date";
+
 import {
   EFFERVESCENT_MATERIAL_LEDGER_DOCUMENT,
   type EffervescentMaterialLedgerRow,
@@ -32,13 +34,6 @@ const cellClass =
 
 const numericCellClass = `${cellClass} text-right tabular-nums`;
 
-const dateFormatter = new Intl.DateTimeFormat("th-TH", {
-  day: "2-digit",
-  month: "2-digit",
-  year: "numeric",
-  timeZone: "UTC",
-});
-
 function formatRecordDate(value: string): string {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) {
     return "";
@@ -53,7 +48,7 @@ function formatRecordDate(value: string): string {
     return "";
   }
 
-  return dateFormatter.format(date);
+  return formatThaiDate(value);
 }
 
 function splitPaperRows(

@@ -1,5 +1,7 @@
 "use client";
 
+import { formatThaiDate } from "@/src/lib/date/thai-date";
+
 import { RowActionItem, RowActionMenu } from "@/src/components/factory/row-action-menu";
 import { useState } from "react";
 import { Eye, Pencil, Printer, Search, Trash2 } from "lucide-react";
@@ -33,13 +35,6 @@ type Props = {
   onDelete: (sheet: EffervescentMaterialLedgerSheet) => void;
 };
 
-const dateFormatter = new Intl.DateTimeFormat("th-TH", {
-  year: "numeric",
-  month: "2-digit",
-  day: "2-digit",
-  timeZone: "UTC",
-});
-
 const dateTimeFormatter = new Intl.DateTimeFormat("th-TH", {
   year: "numeric",
   month: "2-digit",
@@ -68,7 +63,7 @@ function formatRecordDate(value: string): string {
     return "-";
   }
 
-  return dateFormatter.format(new Date(`${value}T00:00:00.000Z`));
+  return formatThaiDate(value) || "-";
 }
 
 function formatUpdatedAt(value: string): string {

@@ -13,7 +13,7 @@ import {
 } from "@/src/components/ui/table";
 import { Textarea } from "@/src/components/ui/textarea";
 import { SectionCard } from "@/src/components/factory/patterns";
-
+import ThaiBuddhistDatePicker from "@/src/components/ui/thai-buddhist-date-picker";
 import {
   EFFERVESCENT_MATERIAL_FIELD_LABELS,
   EFFERVESCENT_MATERIAL_LEDGER_DOCUMENT,
@@ -134,14 +134,12 @@ export function EffervescentMaterialLedgerForm({
             {/* วันที่บันทึก */}
             <div className="min-w-0 space-y-2">
               <Label htmlFor="effervescent-record-date">วันที่บันทึก</Label>
-              <Input
-                id="effervescent-record-date"
-                type="date"
+              <ThaiBuddhistDatePicker
+                label="วันที่บันทึก"
                 value={sheet.record_date}
-                onChange={(event) =>
-                  updateDocument("record_date", event.currentTarget.value)
+                onChange={(value) =>
+                  updateDocument("record_date", value)
                 }
-                className="bg-surface"
               />
             </div>
 
