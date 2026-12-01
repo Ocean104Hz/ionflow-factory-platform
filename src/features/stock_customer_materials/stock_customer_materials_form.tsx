@@ -1,6 +1,6 @@
 "use client";
 
-import { useId, useState, type FormEvent } from "react";
+import { useEffect, useId, useState, type FormEvent } from "react";
 
 import { Button } from "@/src/components/ui/button";
 import { Input } from "@/src/components/ui/input";
@@ -18,12 +18,14 @@ import {
   CUSTOMER_MATERIALS_SO_SHEET_NAMES,
   CUSTOMER_MATERIALS_SUMMARY_LABELS,
   isCustomerMaterialsSoSheetName,
+  isCustomerMaterialsUnitReference,
   validateCustomerMaterialsRow,
   type CustomerMaterialsFormErrors,
   type CustomerMaterialsFormMode,
   type CustomerMaterialsItem,
   type CustomerMaterialsRow,
   type CustomerMaterialsSummaryField,
+  type CustomerMaterialsUnitReference,
 } from "./stock_customer_materials_domain";
 
 /* ---------------- types ---------------- */
@@ -37,7 +39,7 @@ interface CustomerMaterialsFormProps {
 
 type ItemField = Exclude<
   keyof CustomerMaterialsItem,
-  "id" | "source_row" | "so_sheet"
+  "id" | "source_row" | "so_sheet" | "unit" | "unit_ref"
 >;
 type EditableSummaryField = Exclude<
   CustomerMaterialsSummaryField,
@@ -72,11 +74,6 @@ const ITEM_FIELDS = [
     label: "รายละเอียด *",
     placeholder: "ระบุรายละเอียดวัสดุ",
   },
-  {
-    key: "unit",
-    label: "หน่วยนับ",
-    placeholder: "ระบุหน่วยนับ",
-  },
 ] as const satisfies readonly {
   key: ItemField;
   label: string;
@@ -91,6 +88,156 @@ const EDITABLE_SUMMARY_FIELDS = [
   "issued_other",
   "remaining_quantity",
 ] as const satisfies readonly EditableSummaryField[];
+
+/* ---------------- Shared unit master (read only) ---------------- */
+
+const MASTER_API = "/api/settings/masters";
+const ORIGINAL_UNIT = "original";
+const MASTER_UNIT_PREFIX = "master:";
+
+type UnitChoice = {
+  id: string;
+  code: string;
+  name: string;
+  active: boolean;
+  aliases: string[];
+};
+
+type UnitLoadState =
+  | { status: "loading" }
+  | { status: "ready"; units: UnitChoice[] }
+  | { status: "error"; message: string };
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function normalizeUnit(value: string): string {
+  // Same normalization as the server master resolver.
+  return value.trim().toLocaleLowerCase("th");
+}
+
+function readUnitChoices(payload: unknown): UnitChoice[] {
+  if (
+    !isRecord(payload) ||
+    payload.ok !== true ||
+    !isRecord(payload.data) ||
+    !Array.isArray(payload.data.rows)
+  ) {
+    throw new Error("ข้อมูล Master หน่วยนับตอบกลับไม่ถูกต้อง");
+  }
+
+  const units: UnitChoice[] = [];
+  const ids = new Set<string>();
+  const codes = new Set<string>();
+  const rows: unknown[] = payload.data.rows;
+  for (const row of rows) {
+    if (!isRecord(row) || typeof row.kind !== "string") {
+      throw new Error("ข้อมูล Master ตอบกลับไม่ถูกต้อง");
+    }
+    if (row.kind !== "units") continue;
+
+    const reference = {
+      kind: "units",
+      id: row.id,
+      code: row.code,
+      name: row.name,
+      value: row.name,
+    };
+    if (
+      !isCustomerMaterialsUnitReference(reference) ||
+      typeof row.active !== "boolean" ||
+      !Array.isArray(row.aliases) ||
+      !row.aliases.every((alias: unknown): alias is string =>
+        isCustomerMaterialsUnitReference({ ...reference, value: alias }),
+      ) ||
+      ids.has(reference.id) ||
+      codes.has(normalizeUnit(reference.code))
+    ) {
+      throw new Error(
+        "ข้อมูล Master หน่วยนับไม่ถูกต้อง กรุณาตรวจสอบข้อมูลตั้งค่า",
+      );
+    }
+    ids.add(reference.id);
+    codes.add(normalizeUnit(reference.code));
+    units.push({
+      id: reference.id,
+      code: reference.code,
+      name: reference.name,
+      active: row.active,
+      aliases: [...row.aliases],
+    });
+  }
+  return units.sort(
+    (left, right) =>
+      left.name.localeCompare(right.name, "th") ||
+      left.code.localeCompare(right.code),
+  );
+}
+
+async function loadUnitChoices(signal: AbortSignal): Promise<UnitChoice[]> {
+  const response = await fetch(MASTER_API, {
+    method: "GET",
+    credentials: "same-origin",
+    cache: "no-store",
+    signal,
+  });
+  if (response.status === 401 || response.status === 403) {
+    throw new Error("กรุณาตรวจสอบการเข้าสู่ระบบและสิทธิ์อ่าน Master หน่วยนับ");
+  }
+  const payload: unknown = await response.json().catch(() => null);
+  if (!response.ok) {
+    throw new Error("โหลด Master หน่วยนับไม่สำเร็จ กรุณาลองใหม่");
+  }
+  return readUnitChoices(payload);
+}
+
+function canSelectUnit(
+  unit: UnitChoice,
+  units: readonly UnitChoice[],
+): boolean {
+  const key = normalizeUnit(unit.name);
+  // The API resolves by name/alias, not by trusting a submitted ID. Include
+  // inactive masters in ambiguity checks, exactly as the server does.
+  const matches = units.filter((candidate) =>
+    [candidate.name, ...candidate.aliases].some(
+      (name) => normalizeUnit(name) === key,
+    ),
+  );
+  return unit.active && matches.length === 1 && matches[0]?.id === unit.id;
+}
+
+function resolveFormUnit(
+  original: CustomerMaterialsItem,
+  mode: CustomerMaterialsFormMode,
+  selection: string,
+  load: UnitLoadState,
+): Pick<CustomerMaterialsItem, "unit" | "unit_ref"> {
+  // Keep historical data intact, including unlinked or inactive old units.
+  if (mode === "EDIT" && selection === ORIGINAL_UNIT) {
+    return {
+      unit: original.unit,
+      ...(original.unit_ref ? { unit_ref: original.unit_ref } : {}),
+    };
+  }
+  if (load.status !== "ready") {
+    throw new Error("กรุณาโหลด Master หน่วยนับให้สำเร็จก่อนเลือกหน่วยนับ");
+  }
+  const unit = load.units.find(
+    (candidate) => `${MASTER_UNIT_PREFIX}${candidate.id}` === selection,
+  );
+  if (!unit || !canSelectUnit(unit, load.units)) {
+    throw new Error("กรุณาเลือกหน่วยนับที่เปิดใช้งานและไม่ซ้ำจาก Master");
+  }
+  const reference: CustomerMaterialsUnitReference = {
+    kind: "units",
+    id: unit.id,
+    code: unit.code,
+    name: unit.name,
+    value: unit.name,
+  };
+  return { unit: unit.name, unit_ref: reference };
+}
 
 /* ---------------- input normalization ---------------- */
 
@@ -138,7 +285,53 @@ export function CustomerMaterialsForm({
     };
   });
   const [errors, setErrors] = useState<CustomerMaterialsFormErrors>({});
+  const [unitSelection, setUnitSelection] = useState(
+    isCreate ? "" : ORIGINAL_UNIT,
+  );
+  const [unitLoad, setUnitLoad] = useState<UnitLoadState>({
+    status: "loading",
+  });
+  const [unitReload, setUnitReload] = useState(0);
   const period = CUSTOMER_MATERIALS_PERIODS[row.sheet_name];
+  const units = unitLoad.status === "ready" ? unitLoad.units : [];
+  const activeUnits = units.filter((unit) => unit.active);
+  const canSubmitUnit =
+    (!isCreate && unitSelection === ORIGINAL_UNIT) ||
+    (unitLoad.status === "ready" &&
+      activeUnits.some(
+        (unit) =>
+          `${MASTER_UNIT_PREFIX}${unit.id}` === unitSelection &&
+          canSelectUnit(unit, units),
+      ));
+
+  useEffect(() => {
+    // A fresh read for each newly opened form, including after Excel import.
+    const controller = new AbortController();
+    void loadUnitChoices(controller.signal)
+      .then((next) => {
+        if (!controller.signal.aborted) {
+          setUnitLoad({ status: "ready", units: next });
+        }
+      })
+      .catch((cause: unknown) => {
+        if (!controller.signal.aborted) {
+          setUnitLoad({
+            status: "error",
+            message:
+              cause instanceof Error
+                ? cause.message
+                : "โหลด Master หน่วยนับไม่สำเร็จ",
+          });
+        }
+      });
+    return () => controller.abort();
+  }, [unitReload]);
+
+  function retryUnits() {
+    setUnitLoad({ status: "loading" });
+    setUnitReload((previous) => previous + 1);
+    clearError("unit");
+  }
 
   function clearError(key: string) {
     setErrors((previous) => {
@@ -191,6 +384,17 @@ export function CustomerMaterialsForm({
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
 
+    let selectedUnit: Pick<CustomerMaterialsItem, "unit" | "unit_ref">;
+    try {
+      selectedUnit = resolveFormUnit(row.item, mode, unitSelection, unitLoad);
+    } catch (cause) {
+      setErrors((previous) => ({
+        ...previous,
+        unit: cause instanceof Error ? cause.message : "กรุณาเลือกหน่วยนับ",
+      }));
+      return;
+    }
+
     const nextRow: CustomerMaterialsRow = {
       ...draft,
       item: {
@@ -214,7 +418,7 @@ export function CustomerMaterialsForm({
           mode === "EDIT" && draft.item.description === row.item.description
             ? row.item.description
             : draft.item.description.trim(),
-        unit: normalizeOptionalField(draft.item.unit, row.item.unit, mode),
+        ...selectedUnit,
       },
       // These values belong to the separate daily and count forms.
       daily: row.daily,
@@ -412,6 +616,112 @@ export function CustomerMaterialsForm({
                   </div>
                 );
               })}
+              <div className="grid min-w-0 gap-2">
+                <Label htmlFor={`${formId}-unit`}>
+                  หน่วยนับ{isCreate ? " *" : ""}
+                </Label>
+                <select
+                  id={`${formId}-unit`}
+                  name="unit"
+                  value={unitSelection}
+                  required={isCreate}
+                  aria-invalid={Boolean(errors.unit)}
+                  aria-describedby={
+                    errors.unit
+                      ? `${formId}-unit-hint ${formId}-unit-error`
+                      : `${formId}-unit-hint`
+                  }
+                  className="h-10 w-full min-w-0 rounded-md border border-input bg-background px-3 text-sm shadow-xs outline-none focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/50 disabled:opacity-50"
+                  disabled={isCreate && unitLoad.status !== "ready"}
+                  onChange={(event) => {
+                    setUnitSelection(event.currentTarget.value);
+                    clearError("unit");
+                  }}
+                >
+                  {isCreate ? (
+                    <option value="" disabled>
+                      {unitLoad.status === "loading"
+                        ? "กำลังโหลดหน่วยนับ..."
+                        : "กรุณาเลือกหน่วยนับ"}
+                    </option>
+                  ) : (
+                    <option value={ORIGINAL_UNIT}>
+                      {row.item.unit?.trim() || "ไม่ระบุหน่วยนับ"}{" "}
+                      (คงข้อมูลเดิม)
+                    </option>
+                  )}
+                  {activeUnits.map((unit) => (
+                    <option
+                      key={unit.id}
+                      value={`${MASTER_UNIT_PREFIX}${unit.id}`}
+                      disabled={!canSelectUnit(unit, units)}
+                    >
+                      {unit.name} ({unit.code})
+                      {!canSelectUnit(unit, units)
+                        ? " · ชื่อหรือ aliases ซ้ำ"
+                        : ""}
+                    </option>
+                  ))}
+                  {unitSelection !== ORIGINAL_UNIT &&
+                    unitSelection !== "" &&
+                    !activeUnits.some(
+                      (unit) =>
+                        `${MASTER_UNIT_PREFIX}${unit.id}` === unitSelection,
+                    ) && (
+                      <option value={unitSelection} disabled>
+                        หน่วยนับที่เลือกไม่พร้อมใช้งาน กรุณาเลือกใหม่
+                      </option>
+                    )}
+                </select>
+                <p
+                  id={`${formId}-unit-hint`}
+                  className="text-xs text-muted-foreground"
+                >
+                  เลือกจาก Master หน่วยนับส่วนกลาง ไม่สร้างหน่วยใหม่จากฟอร์มนี้
+                </p>
+                {!isCreate && unitSelection === ORIGINAL_UNIT && (
+                  <p className="text-xs text-muted-foreground">
+                    {row.item.unit_ref
+                      ? `ข้อมูลอ้างอิงเดิม: ${row.item.unit_ref.name} (${row.item.unit_ref.code})`
+                      : "รายการเดิมยังไม่มีข้อมูลอ้างอิง Master สามารถคงค่าเดิมหรือเลือกหน่วยจาก Master เพื่อเชื่อมข้อมูล"}
+                  </p>
+                )}
+                {unitLoad.status === "loading" && (
+                  <p role="status" className="text-xs text-muted-foreground">
+                    กำลังโหลด Master หน่วยนับ...
+                  </p>
+                )}
+                {unitLoad.status === "error" && (
+                  <div className="flex flex-wrap items-center gap-2">
+                    <p role="alert" className="text-xs text-destructive">
+                      {unitLoad.message}
+                    </p>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={retryUnits}
+                    >
+                      โหลดหน่วยนับใหม่
+                    </Button>
+                  </div>
+                )}
+                {unitLoad.status === "ready" &&
+                  !activeUnits.some((unit) => canSelectUnit(unit, units)) && (
+                    <p role="status" className="text-xs text-muted-foreground">
+                      ไม่พบหน่วยนับที่เลือกได้ กรุณาตรวจสอบข้อมูลตั้งค่า
+                    </p>
+                  )}
+                {errors.unit && (
+                  <p
+                    id={`${formId}-unit-error`}
+                    role="alert"
+                    className="text-xs text-destructive"
+                  >
+                    {errors.unit}
+                  </p>
+                )}
+              </div>
             </div>
           </section>
 
@@ -490,7 +800,7 @@ export function CustomerMaterialsForm({
             <Button type="button" variant="outline" onClick={onCancel}>
               ยกเลิก
             </Button>
-            <Button type="submit">
+            <Button type="submit" disabled={!canSubmitUnit}>
               {isCreate ? "เพิ่มลงฉบับร่าง" : "บันทึกลงฉบับร่าง"}
             </Button>
           </div>

@@ -5,9 +5,12 @@
  * - Summary, daily movements and physical counts are independent inputs.
  * - Do not calculate balances, differences or cross-month carryovers.
  * - Keep source sheet names, row identities and literal values.
+ * - Unit references are optional for historical rows; preserve the unit text.
  * - An empty string is different from the quantity "0".
  * - This module has no browser, API or database dependencies.
  */
+
+import type { MasterSnapshot } from "../master-data/master-domain";
 
 /* ---------------- Source worksheets and columns ---------------- */
 
@@ -165,6 +168,11 @@ export function isCustomerMaterialsSoSheetName(
 
 /* ---------------- Domain contracts ---------------- */
 
+/** A historical snapshot of a unit in the shared factory master. */
+export type CustomerMaterialsUnitReference = MasterSnapshot & {
+  kind: "units";
+};
+
 export interface CustomerMaterialsItem {
   /** Local identity, only assigned to newly created rows. */
   id?: string;
@@ -181,7 +189,10 @@ export interface CustomerMaterialsItem {
   code: string | null;
   no: string | null;
   description: string;
+  /** F: literal source text, or the selected unit text for a manual row. */
   unit: string | null;
+  /** Omitted on historical/unresolved rows; never invent an ID from text. */
+  unit_ref?: CustomerMaterialsUnitReference;
 }
 
 export interface CustomerMaterialsDailyEntry {
@@ -443,6 +454,12 @@ export function validateCustomerMaterialsRow(
     errors.description = "กรุณาระบุรายละเอียดวัสดุ";
   }
 
+  // Only validate reference consistency here. The server must resolve
+  // master IDs, enforce permissions and check the active status.
+  if (!isValidCustomerMaterialsUnitLink(row.item.unit_ref, row.item.unit)) {
+    errors.unit = "ข้อมูลอ้างอิงหน่วยนับไม่ตรงกับหน่วยนับที่ระบุ";
+  }
+
   if (mode === "CREATE" && !row.item.id?.trim()) {
     errors.id = "ไม่พบรหัสอ้างอิงรายการใหม่";
   }
@@ -683,6 +700,59 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+/** Same text constraints as the server's unit master resolver. */
+function isUnitReferenceText(value: unknown): value is string {
+  if (
+    typeof value !== "string" ||
+    value.trim().length === 0 ||
+    value.trim().length > 100
+  ) {
+    return false;
+  }
+
+  // Reject control characters and lone surrogates, but allow Unicode text.
+  for (const character of value) {
+    const codePoint = character.codePointAt(0) ?? 0;
+    if (
+      codePoint <= 0x1f ||
+      codePoint === 0x7f ||
+      (codePoint >= 0xd800 && codePoint <= 0xdfff)
+    ) {
+      return false;
+    }
+  }
+
+  return true;
+}
+
+/** Structural validation only. A valid shape does not prove master existence. */
+export function isCustomerMaterialsUnitReference(
+  value: unknown,
+): value is CustomerMaterialsUnitReference {
+  return (
+    isRecord(value) &&
+    Object.keys(value).length === 5 &&
+    value.kind === "units" &&
+    typeof value.id === "string" &&
+    /^[A-Za-z0-9_-]{1,100}$/.test(value.id) &&
+    typeof value.code === "string" &&
+    /^[A-Z0-9_-]{1,30}$/i.test(value.code) &&
+    isUnitReferenceText(value.name) &&
+    isUnitReferenceText(value.value)
+  );
+}
+
+/** Absence is valid for legacy rows; a present reference must match its text. */
+function isValidCustomerMaterialsUnitLink(
+  reference: unknown,
+  unit: unknown,
+): boolean {
+  return (
+    reference === undefined ||
+    (isCustomerMaterialsUnitReference(reference) && reference.value === unit)
+  );
+}
+
 function isNullableString(value: unknown): boolean {
   return value === null || typeof value === "string";
 }
@@ -733,6 +803,7 @@ export function isCustomerMaterialsRow(
       item.no,
       item.unit,
     ].every(isNullableString) ||
+    !isValidCustomerMaterialsUnitLink(item.unit_ref, item.unit) ||
     !hasStringFields(value.summary, CUSTOMER_MATERIALS_SUMMARY_FIELDS) ||
     typeof value.remark !== "string" ||
     !Array.isArray(value.daily)
@@ -1015,4 +1086,211 @@ export function buildCustomerMaterialsSaveRequest(
     changes: upserts,
     deleted_refs: deletedRefs,
   };
+}
+
+/* ---------------- Multi-year report periods ---------------- */
+
+// The existing sheet-name contracts above remain in use by legacy callers.
+// New callers must identify a period by report_year_be AND sheet_name.
+export const CUSTOMER_MATERIALS_LEGACY_REPORT_YEAR_BE = 2569;
+
+export const CUSTOMER_MATERIALS_REPORT_MONTHS = [
+  { sheet_name: "JAN", month: 1, label: "มกราคม" },
+  { sheet_name: "FEB", month: 2, label: "กุมภาพันธ์" },
+  { sheet_name: "MAR", month: 3, label: "มีนาคม" },
+  { sheet_name: "APR", month: 4, label: "เมษายน" },
+  { sheet_name: "MAY", month: 5, label: "พฤษภาคม" },
+  { sheet_name: "JUN", month: 6, label: "มิถุนายน" },
+  { sheet_name: "JULY", month: 7, label: "กรกฎาคม" },
+  { sheet_name: "AUG", month: 8, label: "สิงหาคม" },
+  { sheet_name: "SEP", month: 9, label: "กันยายน" },
+  { sheet_name: "OCT", month: 10, label: "ตุลาคม" },
+  { sheet_name: "NOV", month: 11, label: "พฤศจิกายน" },
+  { sheet_name: "DEC", month: 12, label: "ธันวาคม" },
+] as const;
+
+export type CustomerMaterialsReportMonthName =
+  (typeof CUSTOMER_MATERIALS_REPORT_MONTHS)[number]["sheet_name"];
+
+export type CustomerMaterialsCarryoverSheetName = `ยอดยกมา${number}`;
+
+export type CustomerMaterialsReportSheetName =
+  | CustomerMaterialsReportMonthName
+  | CustomerMaterialsCarryoverSheetName;
+
+export interface CustomerMaterialsReportPeriodRef {
+  /** The selected report year, including for its previous-year carryover. */
+  report_year_be: number;
+  /** Exact worksheet name, not a translated or inferred display label. */
+  sheet_name: CustomerMaterialsReportSheetName;
+}
+
+export interface CustomerMaterialsResolvedReportPeriod extends CustomerMaterialsReportPeriodRef {
+  /** Year printed in the source report; carryover belongs to the prior year. */
+  source_year_be: number;
+  /** No inferred month for a carryover sheet. */
+  month: number | null;
+  label: string;
+}
+
+/** Both the report year and its previous-year carryover use four digits. */
+export function isCustomerMaterialsReportYear(value: unknown): value is number {
+  return (
+    typeof value === "number" &&
+    Number.isSafeInteger(value) &&
+    value >= 1001 &&
+    value <= 9999
+  );
+}
+
+export function customerMaterialsCarryoverSheetName(
+  reportYearBe: number,
+): CustomerMaterialsCarryoverSheetName {
+  if (!isCustomerMaterialsReportYear(reportYearBe)) {
+    throw new Error("ปี พ.ศ. ของรายงานไม่ถูกต้อง");
+  }
+
+  return `ยอดยกมา${reportYearBe - 1}`;
+}
+
+/** Validate both fields. A carryover from another year must not match. */
+export function resolveCustomerMaterialsReportPeriod(
+  reportYearBe: unknown,
+  sheetName: unknown,
+): CustomerMaterialsResolvedReportPeriod | null {
+  if (!isCustomerMaterialsReportYear(reportYearBe)) return null;
+
+  const carryover = customerMaterialsCarryoverSheetName(reportYearBe);
+  if (sheetName === carryover) {
+    return {
+      report_year_be: reportYearBe,
+      sheet_name: carryover,
+      source_year_be: reportYearBe - 1,
+      month: null,
+      label: `ยอดยกมา ${reportYearBe - 1}`,
+    };
+  }
+
+  const monthly = CUSTOMER_MATERIALS_REPORT_MONTHS.find(
+    (candidate) => candidate.sheet_name === sheetName,
+  );
+  if (!monthly) return null;
+
+  return {
+    report_year_be: reportYearBe,
+    sheet_name: monthly.sheet_name,
+    source_year_be: reportYearBe,
+    month: monthly.month,
+    label: `${monthly.label} ${reportYearBe}`,
+  };
+}
+
+function requireCustomerMaterialsReportPeriod(
+  period: CustomerMaterialsReportPeriodRef,
+): CustomerMaterialsResolvedReportPeriod {
+  const resolved = resolveCustomerMaterialsReportPeriod(
+    period.report_year_be,
+    period.sheet_name,
+  );
+  if (!resolved) {
+    throw new Error("ปีและชื่อชีตไม่ตรงกัน");
+  }
+  return resolved;
+}
+
+/** List the allowed periods, not a claim that those periods contain data. */
+export function customerMaterialsReportPeriodsForYear(
+  reportYearBe: number,
+): CustomerMaterialsResolvedReportPeriod[] {
+  const names = [
+    customerMaterialsCarryoverSheetName(reportYearBe),
+    ...CUSTOMER_MATERIALS_REPORT_MONTHS.map(({ sheet_name }) => sheet_name),
+  ];
+  return names.map((sheet_name) =>
+    requireCustomerMaterialsReportPeriod({
+      report_year_be: reportYearBe,
+      sheet_name,
+    }),
+  );
+}
+
+/** UI/request identity must always include the report year. */
+export function customerMaterialsReportPeriodKey(
+  period: CustomerMaterialsReportPeriodRef,
+): string {
+  const resolved = requireCustomerMaterialsReportPeriod(period);
+  return `${resolved.report_year_be}:${resolved.sheet_name}`;
+}
+
+/**
+ * Existing year-2569 snapshots have unqualified source_group_code suffixes.
+ * Keep them readable without moving or copying their data. Other years use
+ * a disjoint, year-qualified suffix. The route will own the module prefix.
+ */
+export function customerMaterialsReportStorageGroupSuffix(
+  period: CustomerMaterialsReportPeriodRef,
+): string {
+  const resolved = requireCustomerMaterialsReportPeriod(period);
+  return resolved.report_year_be === CUSTOMER_MATERIALS_LEGACY_REPORT_YEAR_BE
+    ? resolved.sheet_name
+    : customerMaterialsReportPeriodKey(resolved);
+}
+
+/**
+ * Match the existing persisted document_date convention. Carryover has no
+ * verified calendar month, so keep null rather than inventing January.
+ */
+export function customerMaterialsReportDocumentDate(
+  period: CustomerMaterialsReportPeriodRef,
+): string | null {
+  const resolved = requireCustomerMaterialsReportPeriod(period);
+  if (resolved.month === null) return null;
+
+  const year = String(resolved.report_year_be - 543).padStart(4, "0");
+  const month = String(resolved.month).padStart(2, "0");
+  return `${year}-${month}-01`;
+}
+
+export function customerMaterialsReportDaysInPeriod(
+  period: CustomerMaterialsReportPeriodRef,
+): number[] {
+  const resolved = requireCustomerMaterialsReportPeriod(period);
+  const days =
+    resolved.month === null
+      ? 31
+      : new Date(
+          Date.UTC(resolved.report_year_be - 543, resolved.month, 0),
+        ).getUTCDate();
+
+  return Array.from({ length: days }, (_, index) => index + 1);
+}
+
+export function customerMaterialsReportDateForDay(
+  period: CustomerMaterialsReportPeriodRef,
+  day: number,
+): string | null {
+  const firstDate = customerMaterialsReportDocumentDate(period);
+  if (
+    firstDate === null ||
+    !customerMaterialsReportDaysInPeriod(period).includes(day)
+  ) {
+    return null;
+  }
+  return `${firstDate.slice(0, 8)}${String(day).padStart(2, "0")}`;
+}
+
+/** Preserve old row references for 2569; scope every other year separately. */
+export function customerMaterialsReportRowKey(
+  period: CustomerMaterialsReportPeriodRef,
+  item: { id?: string; source_row: number },
+): string {
+  const suffix = customerMaterialsReportStorageGroupSuffix(period);
+  const { id, source_row: sourceRow } = item;
+  if (typeof id === "string" && id.trim() !== "" && sourceRow === 0) {
+    return `customer-materials:${suffix}:local:${id}`;
+  }
+  if (id === undefined && Number.isSafeInteger(sourceRow) && sourceRow >= 6) {
+    return `customer-materials:${suffix}:source:${sourceRow}`;
+  }
+  throw new Error("รหัสอ้างอิงรายการวัสดุไม่ถูกต้อง");
 }
