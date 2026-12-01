@@ -8,8 +8,10 @@ import { useEffect, useId, useMemo, useRef, useState } from "react";
 import {
   Boxes,
   CalendarDays,
+  ChevronDown,
   ClipboardCheck,
   Eye,
+  FileSpreadsheet,
   Pencil,
   Plus,
   RefreshCw,
@@ -44,30 +46,41 @@ import { CustomerMaterialsDailyForm } from "./stock_customer_materials_daily_for
 import { CustomerMaterialsCountForm } from "./stock_customer_materials_count_form";
 import { CustomerMaterialsDetail } from "./stock_customer_materials_detail";
 import {
+  StockCustomerMaterialsImportDialog,
+  type CustomerMaterialsReportImportSheetResult,
+} from "./import/stock_customer_materials_import_dialog";
+import {
   blankCustomerMaterialsRow,
-  buildCustomerMaterialsSaveRequest,
-  CUSTOMER_MATERIALS_DEFAULT_SHEET,
-  CUSTOMER_MATERIALS_PERIODS,
+  CUSTOMER_MATERIALS_DAILY_FIELDS,
+  CUSTOMER_MATERIALS_DAILY_LABELS,
+  CUSTOMER_MATERIALS_LEGACY_REPORT_YEAR_BE,
   CUSTOMER_MATERIALS_SHEET_NAMES,
   CUSTOMER_MATERIALS_SO_SHEET_NAMES,
   CUSTOMER_MATERIALS_SUMMARY_FIELDS,
   CUSTOMER_MATERIALS_SUMMARY_LABELS,
-  customerMaterialsDaysInPeriod,
-  customerMaterialsRowKey,
+  customerMaterialsCarryoverSheetName,
+  customerMaterialsReportDateForDay,
+  customerMaterialsReportDaysInPeriod,
+  customerMaterialsReportPeriodKey,
+  customerMaterialsReportPeriodsForYear,
+  customerMaterialsReportRowKey,
   filterCustomerMaterialsRows,
+  isCustomerMaterialsReportYear,
+  isCustomerMaterialsRow,
   isCustomerMaterialsSoSheetName,
-  readCustomerMaterialsSaveResponse,
-  readCustomerMaterialsSnapshot,
-  removeCustomerMaterialsRow,
+  resolveCustomerMaterialsReportPeriod,
   replaceCustomerMaterialsRow,
   updateCustomerMaterialsCount,
   upsertCustomerMaterialsRow,
+  type CustomerMaterialsDailyValues,
   type CustomerMaterialsFormMode,
+  type CustomerMaterialsItem,
   type CustomerMaterialsRow,
   type CustomerMaterialsSheet,
   type CustomerMaterialsSheetName,
+  type CustomerMaterialsReportPeriodRef,
+  type CustomerMaterialsReportSheetName,
   type CustomerMaterialsSoFilter,
-  type CustomerMaterialsSnapshot,
 } from "./stock_customer_materials_domain";
 
 /* ---------------- configuration ---------------- */
@@ -78,10 +91,8 @@ const CSRF_COOKIE = "ionflow_factory_csrf";
 const MAX_CHANGED_ROWS = 2000;
 const MAX_BODY_BYTES = 4 * 1024 * 1024;
 
-const SHEET_OPTIONS = CUSTOMER_MATERIALS_SHEET_NAMES.map((name) => ({
-  value: name,
-  label: `${CUSTOMER_MATERIALS_PERIODS[name].label} (${name})`,
-}));
+// The first tab contains the annual overview and the original carryover sheet.
+const DEFAULT_YEAR = CUSTOMER_MATERIALS_LEGACY_REPORT_YEAR_BE;
 
 const SO_OPTIONS: { value: CustomerMaterialsSoFilter; label: string }[] = [
   { value: "ALL", label: "ทั้งหมด" },
@@ -91,14 +102,24 @@ const SO_OPTIONS: { value: CustomerMaterialsSoFilter; label: string }[] = [
   })),
 ];
 
-const ITEM_COLUMNS = [
+// Keep names and the eight summary quantities adjacent, as in Import Preview.
+const PRIMARY_ITEM_COLUMNS = [
+  { field: "description", label: "รายละเอียด" },
+  { field: "unit", label: "หน่วยนับ" },
+] as const;
+
+const OTHER_ITEM_COLUMNS = [
   { field: "sales_customer", label: "ฝ่ายขาย / ลูกค้า" },
   { field: "material_type", label: "ประเภทวัสดุ" },
   { field: "code", label: "รหัสสินค้า" },
   { field: "no", label: "No." },
-  { field: "description", label: "รายละเอียด" },
-  { field: "unit", label: "หน่วยนับ" },
 ] as const;
+
+const MATERIAL_TABLE_COLUMN_COUNT =
+  PRIMARY_ITEM_COLUMNS.length +
+  CUSTOMER_MATERIALS_SUMMARY_FIELDS.length +
+  OTHER_ITEM_COLUMNS.length +
+  3; // Excel row, remark, actions.
 
 /* ---------------- API and snapshot state ---------------- */
 
@@ -183,21 +204,335 @@ async function requestJson(
   return payload;
 }
 
+type ReportRow = Omit<CustomerMaterialsRow, "sheet_name"> &
+  CustomerMaterialsReportPeriodRef;
+
+type ReportSheet = Omit<CustomerMaterialsSheet, "name" | "rows"> & {
+  name: CustomerMaterialsReportSheetName;
+  report_year_be: number;
+  rows: ReportRow[];
+};
+
+type ReportSnapshot = { sheet: ReportSheet; revision: string };
+
+function sheetPeriod(sheet: ReportSheet): CustomerMaterialsReportPeriodRef {
+  return { report_year_be: sheet.report_year_be, sheet_name: sheet.name };
+}
+
+function requirePeriod(year: number, name: CustomerMaterialsReportSheetName) {
+  const period = resolveCustomerMaterialsReportPeriod(year, name);
+  if (!period) throw new Error(LOAD_FAILED);
+  return period;
+}
+
+function reportRowKey(row: ReportRow): string {
+  return customerMaterialsReportRowKey(row, row.item);
+}
+
+function samePeriod(
+  left: CustomerMaterialsReportPeriodRef,
+  right: CustomerMaterialsReportPeriodRef,
+): boolean {
+  return (
+    left.report_year_be === right.report_year_be &&
+    left.sheet_name === right.sheet_name
+  );
+}
+
+function isReportRow(
+  value: unknown,
+  period: CustomerMaterialsReportPeriodRef,
+): value is ReportRow {
+  if (
+    !isRecord(value) ||
+    value.report_year_be !== period.report_year_be ||
+    value.sheet_name !== period.sheet_name
+  ) {
+    return false;
+  }
+  // Legacy validation is used only for common fields, never for the calendar.
+  const common = { ...value, sheet_name: "JAN" };
+  return (
+    isCustomerMaterialsRow(common) &&
+    Number.isSafeInteger(common.item.source_row)
+  );
+}
+
+function readReportSnapshot(
+  value: unknown,
+  period: CustomerMaterialsReportPeriodRef,
+): ReportSnapshot {
+  if (
+    !isRecord(value) ||
+    value.ok !== true ||
+    typeof value.revision !== "string" ||
+    !/^[a-f0-9]{64}$/.test(value.revision) ||
+    !isRecord(value.sheet)
+  ) {
+    throw new Error(LOAD_FAILED);
+  }
+  const sheet = value.sheet;
+  if (
+    sheet.name !== period.sheet_name ||
+    sheet.report_year_be !== period.report_year_be ||
+    typeof sheet.report_caption !== "string" ||
+    typeof sheet.period_caption !== "string" ||
+    !Array.isArray(sheet.rows)
+  ) {
+    throw new Error(LOAD_FAILED);
+  }
+  const rows: unknown[] = sheet.rows;
+  if (
+    !rows.every((row): row is ReportRow => isReportRow(row, period)) ||
+    new Set(rows.map(reportRowKey)).size !== rows.length
+  ) {
+    throw new Error(LOAD_FAILED);
+  }
+  return {
+    revision: value.revision,
+    sheet: {
+      name: period.sheet_name,
+      report_year_be: period.report_year_be,
+      report_caption: sheet.report_caption,
+      period_caption: sheet.period_caption,
+      // Canonical field order matches the API and the legacy editor bridge.
+      rows: rows.map((row) => ({
+        sheet_name: row.sheet_name,
+        item: row.item,
+        summary: row.summary,
+        remark: row.remark,
+        daily: row.daily,
+        report_year_be: row.report_year_be,
+      })),
+    },
+  };
+}
+
+function isCount(value: unknown): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+}
+
+function readReportSaveResponse(
+  value: unknown,
+  period: CustomerMaterialsReportPeriodRef,
+) {
+  const snapshot = readReportSnapshot(value, period);
+  if (
+    !isRecord(value) ||
+    !isCount(value.inserted) ||
+    !isCount(value.updated) ||
+    !isCount(value.deleted)
+  ) {
+    throw new Error(UNCERTAIN_SAVE);
+  }
+  return {
+    ...snapshot,
+    inserted: value.inserted,
+    updated: value.updated,
+    deleted: value.deleted,
+  };
+}
+
+function buildReportSaveRequest(baseline: ReportSnapshot, draft: ReportSheet) {
+  const period = sheetPeriod(baseline.sheet);
+  if (
+    !samePeriod(period, sheetPeriod(draft)) ||
+    !/^[a-f0-9]{64}$/.test(baseline.revision)
+  ) {
+    throw new Error(UNCERTAIN_SAVE);
+  }
+
+  function index(rows: ReportRow[]) {
+    const result = new Map<string, ReportRow>();
+    for (const row of rows) {
+      if (!isReportRow(row, period)) throw new Error(UNCERTAIN_SAVE);
+      const key = reportRowKey(row);
+      if (result.has(key)) throw new Error(UNCERTAIN_SAVE);
+      result.set(key, row);
+    }
+    return result;
+  }
+
+  const original = index(baseline.sheet.rows);
+  const edited = index(draft.rows);
+  const changes: ReportRow[] = [];
+  for (const [key, row] of edited) {
+    const previous = original.get(key);
+    if (!previous && !row.item.id) throw new Error(UNCERTAIN_SAVE);
+    if (!previous || JSON.stringify(previous) !== JSON.stringify(row)) {
+      changes.push(row);
+    }
+  }
+  return {
+    action: "save_sheet" as const,
+    ...period,
+    expected_revision: baseline.revision,
+    changes,
+    deleted_refs: [...original.keys()].filter((key) => !edited.has(key)),
+  };
+}
+
+/* The old forms know only the original calendar and sheet names. Never
+ * impersonate a different year or month to enable an incompatible editor. */
+function legacySheetName(
+  period: CustomerMaterialsReportPeriodRef,
+): CustomerMaterialsSheetName | undefined {
+  if (period.report_year_be !== DEFAULT_YEAR) return undefined;
+  return CUSTOMER_MATERIALS_SHEET_NAMES.find(
+    (name) => name === period.sheet_name,
+  );
+}
+
+function toLegacyRow(row: ReportRow): CustomerMaterialsRow {
+  const name = legacySheetName(row);
+  if (name === undefined) throw new Error(LOAD_FAILED);
+  return {
+    sheet_name: name,
+    item: row.item,
+    summary: row.summary,
+    remark: row.remark,
+    daily: row.daily,
+  };
+}
+
+function toLegacySheet(sheet: ReportSheet): CustomerMaterialsSheet {
+  const name = legacySheetName(sheetPeriod(sheet));
+  if (name === undefined) throw new Error(LOAD_FAILED);
+  return {
+    name,
+    report_caption: sheet.report_caption,
+    period_caption: sheet.period_caption,
+    rows: sheet.rows.map(toLegacyRow),
+  };
+}
+
+function fromLegacyRow(
+  row: CustomerMaterialsRow,
+  period: CustomerMaterialsReportPeriodRef,
+): ReportRow {
+  if (
+    legacySheetName(period) !== row.sheet_name ||
+    !isCustomerMaterialsRow(row)
+  ) {
+    throw new Error(UNCERTAIN_SAVE);
+  }
+  return {
+    sheet_name: row.sheet_name,
+    item: row.item,
+    summary: row.summary,
+    remark: row.remark,
+    daily: row.daily,
+    report_year_be: period.report_year_be,
+  };
+}
+
+function fromLegacySheet(
+  sheet: CustomerMaterialsSheet,
+  period: CustomerMaterialsReportPeriodRef,
+): ReportSheet {
+  if (legacySheetName(period) !== sheet.name) throw new Error(UNCERTAIN_SAVE);
+  return {
+    ...sheet,
+    name: period.sheet_name,
+    report_year_be: period.report_year_be,
+    rows: sheet.rows.map((row) => fromLegacyRow(row, period)),
+  };
+}
+
+function filterReportRows(
+  rows: readonly ReportRow[],
+  search: string,
+  so: CustomerMaterialsSoFilter,
+): ReportRow[] {
+  const common = rows.map(
+    (row): CustomerMaterialsRow => ({ ...row, sheet_name: "JAN" }),
+  );
+  const matching = new Set(filterCustomerMaterialsRows(common, search, so));
+  const query = search.trim().toLocaleLowerCase("th-TH");
+  if (query) {
+    // Search both the literal Excel unit and the saved master name/code.
+    // Reuse the existing SO filter so master matches cannot bypass it.
+    for (const row of filterCustomerMaterialsRows(common, "", so)) {
+      const reference = row.item.unit_ref;
+      if (
+        reference &&
+        [reference.name, reference.code].some((value) =>
+          value.trim().toLocaleLowerCase("th-TH").includes(query),
+        )
+      ) {
+        matching.add(row);
+      }
+    }
+  }
+  return rows.filter((_, index) => matching.has(common[index]));
+}
+
 async function loadSnapshot(
-  name: CustomerMaterialsSheetName,
+  period: CustomerMaterialsReportPeriodRef,
   signal: AbortSignal,
-): Promise<CustomerMaterialsSnapshot> {
-  const params = new URLSearchParams({ sheet_name: name });
+): Promise<ReportSnapshot> {
+  requirePeriod(period.report_year_be, period.sheet_name);
+  const params = new URLSearchParams({
+    report_year_be: String(period.report_year_be),
+    sheet_name: period.sheet_name,
+  });
   const payload = await requestJson(`${STOCK_API}?${params}`, { signal });
-  return readCustomerMaterialsSnapshot(payload, name);
+  return readReportSnapshot(payload, period);
+}
+
+async function loadReportYears(signal: AbortSignal): Promise<number[]> {
+  const value = await requestJson(`${STOCK_API}?action=list_years`, { signal });
+  if (!isRecord(value) || !Array.isArray(value.years)) {
+    throw new Error(LOAD_FAILED);
+  }
+  const years: unknown[] = value.years;
+  if (
+    !years.every(isCustomerMaterialsReportYear) ||
+    new Set(years).size !== years.length
+  ) {
+    throw new Error(LOAD_FAILED);
+  }
+  return [...years].sort((a, b) => b - a);
+}
+
+/** Verify the saved unit link without treating an old unlinked row as invalid. */
+function matchesSavedUnit(
+  draft: CustomerMaterialsItem,
+  saved: CustomerMaterialsItem,
+  previous?: CustomerMaterialsItem,
+): boolean {
+  if (draft.unit !== saved.unit) return false;
+
+  // The server preserves an existing reference if an older client omitted it
+  // while leaving the literal unit unchanged.
+  const expected =
+    draft.unit_ref ??
+    (previous?.unit === draft.unit ? previous?.unit_ref : undefined);
+  const actual = saved.unit_ref;
+  if (expected) {
+    return (
+      actual !== undefined &&
+      actual.kind === expected.kind &&
+      actual.id === expected.id &&
+      actual.code === expected.code &&
+      actual.name === expected.name &&
+      actual.value === expected.value
+    );
+  }
+
+  // The API permits historical rows to remain unlinked. A new row or changed
+  // unit, however, must have been resolved against the master on the server.
+  return previous && previous.unit === draft.unit
+    ? actual === undefined
+    : actual !== undefined;
 }
 
 async function saveSnapshot(
-  baseline: CustomerMaterialsSnapshot,
-  draft: CustomerMaterialsSheet,
+  baseline: ReportSnapshot,
+  draft: ReportSheet,
   confirmedDeletedRefs: readonly string[],
 ) {
-  const request = buildCustomerMaterialsSaveRequest(baseline, draft);
+  const request = buildReportSaveRequest(baseline, draft);
   // Confirmation belongs to this complete draft, not to a filtered table.
   if (
     request.deleted_refs.length !== confirmedDeletedRefs.length ||
@@ -234,16 +569,25 @@ async function saveSnapshot(
     true,
   );
   try {
-    const saved = readCustomerMaterialsSaveResponse(
-      payload,
-      baseline.sheet.name,
+    const saved = readReportSaveResponse(payload, sheetPeriod(baseline.sheet));
+    const savedByKey = new Map(
+      saved.sheet.rows.map((row) => [reportRowKey(row), row]),
     );
-    const savedKeys = new Set(saved.sheet.rows.map(customerMaterialsRowKey));
+    const previousByKey = new Map(
+      baseline.sheet.rows.map((row) => [reportRowKey(row), row.item]),
+    );
     if (
       saved.deleted !== request.deleted_refs.length ||
-      request.deleted_refs.some((ref) => savedKeys.has(ref)) ||
-      savedKeys.size !== draft.rows.length ||
-      draft.rows.some((row) => !savedKeys.has(customerMaterialsRowKey(row)))
+      request.deleted_refs.some((ref) => savedByKey.has(ref)) ||
+      savedByKey.size !== draft.rows.length ||
+      draft.rows.some((row) => {
+        const key = reportRowKey(row);
+        const actual = savedByKey.get(key);
+        return (
+          !actual ||
+          !matchesSavedUnit(row.item, actual.item, previousByKey.get(key))
+        );
+      })
     ) {
       throw new CustomerMaterialsApiError(UNCERTAIN_SAVE, true);
     }
@@ -255,13 +599,22 @@ async function saveSnapshot(
 }
 
 interface LoadRequest {
-  name: CustomerMaterialsSheetName;
+  name: CustomerMaterialsReportSheetName;
+  year: number;
+}
+
+function requestPeriod(request: LoadRequest): CustomerMaterialsReportPeriodRef {
+  return { report_year_be: request.year, sheet_name: request.name };
+}
+
+function sameRequest(left: LoadRequest, right: LoadRequest): boolean {
+  return samePeriod(requestPeriod(left), requestPeriod(right));
 }
 
 interface LoadedSheet {
   request: LoadRequest;
-  baseline: CustomerMaterialsSnapshot;
-  draft: CustomerMaterialsSheet;
+  baseline: ReportSnapshot;
+  draft: ReportSheet;
 }
 
 interface LoadFailure {
@@ -272,8 +625,8 @@ interface LoadFailure {
 /* ---------------- dialog state ---------------- */
 
 interface EditorBase {
-  row: CustomerMaterialsRow;
-  snapshot: CustomerMaterialsSheet;
+  row: ReportRow;
+  snapshot: ReportSheet;
   returnToDetail: boolean;
 }
 
@@ -288,21 +641,591 @@ type DialogState =
   | EditorState
   | { kind: "DETAIL"; key: string }
   | {
+      kind: "IMPORT";
+      sheetName: CustomerMaterialsReportSheetName;
+      year: number;
+    }
+  | {
       kind: "DELETE";
-      row: CustomerMaterialsRow;
-      snapshot: CustomerMaterialsSheet;
+      row: ReportRow;
+      snapshot: ReportSheet;
     }
   | { kind: "SAVE_DELETE"; snapshot: LoadedSheet; deletedRefs: string[] }
   | null;
 
 function displayValue(value: string | null | undefined): string {
-  return value === null || value === undefined || value === "" ? "-" : value;
+  return value === null || value === undefined || value === "" ? "–" : value;
 }
 
-function pendingDeletedRows(snapshot: LoadedSheet): CustomerMaterialsRow[] {
-  const draftKeys = new Set(snapshot.draft.rows.map(customerMaterialsRowKey));
+/** Display the historical master snapshot, never rewrite the Excel cell. */
+function WorkspaceUnitValue({ item }: { item: CustomerMaterialsItem }) {
+  const reference = item.unit_ref;
+  return (
+    <div className="min-w-0 space-y-0.5 whitespace-normal wrap-break-word">
+      <span
+        className="block"
+        title={reference ? `${reference.name} (${reference.code})` : undefined}
+      >
+        {displayValue(reference?.name ?? item.unit)}
+      </span>
+      {reference && reference.name !== item.unit && (
+        <span className="block text-xs text-muted-foreground">
+          ต้นฉบับ: {displayValue(item.unit)}
+        </span>
+      )}
+      {!reference && Boolean(item.unit?.trim()) && (
+        <span className="block text-xs text-muted-foreground">
+          ยังไม่เชื่อม Master
+        </span>
+      )}
+    </div>
+  );
+}
+
+function pendingDeletedRows(snapshot: LoadedSheet): ReportRow[] {
+  const draftKeys = new Set(snapshot.draft.rows.map(reportRowKey));
   return snapshot.baseline.sheet.rows.filter(
-    (row) => !draftKeys.has(customerMaterialsRowKey(row)),
+    (row) => !draftKeys.has(reportRowKey(row)),
+  );
+}
+
+/* ---------------- Read-only quantity summaries ---------------- */
+
+type WorkspaceQuantityTotal = {
+  total: number;
+  numericCount: number;
+  textCount: number;
+};
+
+type WorkspaceDailyRow = {
+  row: ReportRow;
+  values: CustomerMaterialsDailyValues;
+};
+
+const WORKSPACE_QUANTITY_FORMAT = new Intl.NumberFormat("th-TH", {
+  maximumFractionDigits: 10,
+});
+
+/** Sum only complete numeric cells. Never reinterpret historical text. */
+function sumWorkspaceQuantity(
+  values: Iterable<string>,
+): WorkspaceQuantityTotal {
+  let total = 0;
+  let numericCount = 0;
+  let textCount = 0;
+
+  for (const value of values) {
+    const trimmed = value.trim();
+    if (!trimmed) continue;
+    if (
+      !/^[+-]?(?:(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/.test(
+        trimmed,
+      )
+    ) {
+      textCount += 1;
+      continue;
+    }
+    const quantity = Number(trimmed.replace(/,/g, ""));
+    if (!Number.isFinite(quantity)) {
+      textCount += 1;
+      continue;
+    }
+    total += quantity;
+    numericCount += 1;
+  }
+
+  return { total, numericCount, textCount };
+}
+
+function formatWorkspaceQuantity(value: WorkspaceQuantityTotal): string {
+  if (value.numericCount === 0) return "–";
+  if (!Number.isFinite(value.total)) return "ไม่สามารถรวมยอด";
+  return WORKSPACE_QUANTITY_FORMAT.format(value.total === 0 ? 0 : value.total);
+}
+
+function buildWorkspaceSheetSummary(sheet: ReportSheet) {
+  const summary = CUSTOMER_MATERIALS_SUMMARY_FIELDS.map((field) => ({
+    field,
+    quantity: sumWorkspaceQuantity(sheet.rows.map((row) => row.summary[field])),
+  }));
+  const allowedDays = new Set(
+    customerMaterialsReportDaysInPeriod(sheetPeriod(sheet)),
+  );
+  const entriesByDay = new Map<number, WorkspaceDailyRow[]>();
+
+  for (const row of sheet.rows) {
+    for (const entry of row.daily) {
+      if (
+        CUSTOMER_MATERIALS_DAILY_FIELDS.every(
+          (field) => !entry.values[field].trim(),
+        )
+      ) {
+        continue;
+      }
+      const entries = entriesByDay.get(entry.day) ?? [];
+      entries.push({ row, values: entry.values });
+      entriesByDay.set(entry.day, entries);
+    }
+  }
+
+  // Show the real calendar days, plus any nonempty historical source slots.
+  // The carryover sheet has literal slots 1–31, not an inferred month.
+  const dayNumbers = [
+    ...new Set([...allowedDays, ...entriesByDay.keys()]),
+  ].sort((left, right) => left - right);
+  const days = dayNumbers.map((day) => {
+    const entries = entriesByDay.get(day) ?? [];
+    return {
+      day,
+      outsidePeriod: !allowedDays.has(day),
+      entries,
+      quantities: CUSTOMER_MATERIALS_DAILY_FIELDS.map((field) => ({
+        field,
+        quantity: sumWorkspaceQuantity(
+          entries.map(({ values }) => values[field]),
+        ),
+      })),
+    };
+  });
+  const dailyTotals = CUSTOMER_MATERIALS_DAILY_FIELDS.map((field) => ({
+    field,
+    quantity: sumWorkspaceQuantity(
+      days.flatMap(({ entries }) => entries.map(({ values }) => values[field])),
+    ),
+  }));
+
+  return { summary, days, dailyTotals };
+}
+
+function WorkspaceQuantity({ quantity }: { quantity: WorkspaceQuantityTotal }) {
+  return (
+    <>
+      <span className="tabular-nums">{formatWorkspaceQuantity(quantity)}</span>
+      {quantity.textCount > 0 && (
+        <span className="block text-xs font-normal text-amber-700 dark:text-amber-400">
+          ไม่รวมข้อความ {quantity.textCount.toLocaleString("th-TH")} ช่อง
+        </span>
+      )}
+    </>
+  );
+}
+
+type WorkspaceSheetSummary = ReturnType<typeof buildWorkspaceSheetSummary>;
+
+/* ---------------- Annual overview (read-only) ---------------- */
+
+function chooseImportedSheet(
+  selected: LoadRequest,
+  sheets: readonly CustomerMaterialsReportImportSheetResult[],
+  year: number,
+): CustomerMaterialsReportSheetName | undefined {
+  if (
+    !isCustomerMaterialsReportYear(year) ||
+    sheets.length === 0 ||
+    sheets.some(
+      (sheet) =>
+        sheet.report_year_be !== year ||
+        !resolveCustomerMaterialsReportPeriod(year, sheet.sheet_name),
+    )
+  )
+    return undefined;
+  if (
+    selected.year === year &&
+    sheets.some((sheet) => sheet.sheet_name === selected.name)
+  )
+    return selected.name;
+  const carryover = customerMaterialsCarryoverSheetName(year);
+  if (sheets.some((sheet) => sheet.sheet_name === carryover)) return carryover;
+  return sheets[0]?.sheet_name;
+}
+
+function WorkspaceSummaryCards({
+  sheet,
+  totals,
+  draft,
+  stale,
+}: {
+  sheet: ReportSheet;
+  totals: WorkspaceSheetSummary;
+  draft: boolean;
+  stale: boolean;
+}) {
+  return (
+    <section
+      aria-label="สรุปยอดวัสดุทั้งงวด"
+      className="min-w-0 space-y-3 rounded-xl border border-border bg-card p-4"
+    >
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <div className="min-w-0 space-y-1">
+          <h2 className="font-semibold">
+            สรุปยอด · {requirePeriod(sheet.report_year_be, sheet.name).label}
+          </h2>
+          <p className="text-xs text-muted-foreground">
+            รวมจากทุกแถวในชีตนี้ ไม่ขึ้นกับการค้นหาหรือแบ่งหน้า
+            และไม่รวมยอดยกมาของเดือนอื่น
+          </p>
+          <p className="text-xs text-muted-foreground">
+            อาจมีหลายหน่วยนับ · ขีด (–) คือไม่มีค่าตัวเลขให้รวม ไม่ใช่ศูนย์ ·
+            แสดงทศนิยมไม่เกิน 10 ตำแหน่ง
+          </p>
+        </div>
+        <Badge variant="outline">
+          {stale
+            ? "ข้อมูลก่อนโหลดใหม่"
+            : draft
+              ? "ฉบับร่าง"
+              : "ข้อมูลที่บันทึกแล้ว"}
+        </Badge>
+      </div>
+      <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+        {totals.summary.map(({ field, quantity }) => (
+          <div
+            key={field}
+            className="min-w-0 rounded-lg border border-border bg-card p-3"
+          >
+            <p className="text-xs font-medium text-muted-foreground">
+              {CUSTOMER_MATERIALS_SUMMARY_LABELS[field]}
+            </p>
+            <div className="mt-1 wrap-break-word text-xl font-semibold tabular-nums">
+              <WorkspaceQuantity quantity={quantity} />
+            </div>
+          </div>
+        ))}
+      </div>
+      <p className="text-xs text-muted-foreground">
+        {sheet.rows.length.toLocaleString("th-TH")} รายการวัสดุในงวด
+      </p>
+    </section>
+  );
+}
+
+function WorkspaceDailySummary({
+  sheet,
+  totals,
+}: {
+  sheet: ReportSheet;
+  totals: WorkspaceSheetSummary;
+}) {
+  const [selectedDay, setSelectedDay] = useState<number | null>(null);
+  const [dayPage, setDayPage] = useState(1);
+  const { days, dailyTotals } = totals;
+  const period = requirePeriod(sheet.report_year_be, sheet.name);
+  const activeDay = days.find(({ day }) => day === selectedDay);
+  const dayRowCount = activeDay?.entries.length ?? 0;
+  const dayPageCount = Math.max(1, Math.ceil(dayRowCount / PAGE_SIZE));
+  const currentDayPage = Math.min(dayPage, dayPageCount);
+  const dayRows =
+    activeDay?.entries.slice(
+      (currentDayPage - 1) * PAGE_SIZE,
+      currentDayPage * PAGE_SIZE,
+    ) ?? [];
+
+  return (
+    <details className="group min-w-0 rounded-xl border border-border bg-card">
+      <summary className="flex cursor-pointer list-none items-center justify-between gap-3 rounded-xl p-4 hover:bg-muted/40 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring [&::-webkit-details-marker]:hidden">
+        <span className="flex min-w-0 items-center gap-2 font-semibold">
+          <CalendarDays
+            className="size-4 shrink-0 text-primary"
+            aria-hidden="true"
+          />
+          สรุปยอดรับ-จ่ายรายวัน · {period.label}
+        </span>
+        <span className="flex shrink-0 items-center gap-2 text-xs text-muted-foreground">
+          {days.length.toLocaleString("th-TH")} วัน/ช่อง
+          <ChevronDown
+            className="size-4 transition-transform group-open:rotate-180 motion-reduce:transition-none"
+            aria-hidden="true"
+          />
+        </span>
+      </summary>
+      <div className="min-w-0 space-y-3 border-t border-border p-4">
+        <p className="text-xs text-muted-foreground">
+          {period.month === null
+            ? "วันที่ 1–31 เป็นช่องรายวันของชีตยอดยกมา ไม่ระบุเดือนเพิ่มเติม"
+            : "แสดงวันของเดือนที่เลือก หากมีข้อมูลในช่องนอกเดือนจะแสดงแยกไว้ตามต้นฉบับ"}
+          {" · "}กดวันที่เพื่อดูรายการวัสดุของวันนั้น
+        </p>
+        <div className="min-w-0 overflow-hidden rounded-lg border border-border">
+          <Table
+            className="min-w-140 text-xs sm:text-sm"
+            containerProps={{
+              className: "max-h-[48dvh] overflow-auto",
+              tabIndex: 0,
+              role: "region",
+              "aria-label": "ตารางสรุปรับจ่ายรายวัน",
+            }}
+          >
+            <TableHeader className="sticky top-0 z-10 bg-background">
+              <TableRow>
+                <TableHead>วันที่</TableHead>
+                {CUSTOMER_MATERIALS_DAILY_FIELDS.map((field) => (
+                  <TableHead key={field} className="text-right">
+                    {CUSTOMER_MATERIALS_DAILY_LABELS[field]}
+                  </TableHead>
+                ))}
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {days.map(({ day, outsidePeriod, quantities }) => (
+                <TableRow
+                  key={day}
+                  className={selectedDay === day ? "bg-muted/50" : undefined}
+                >
+                  <TableCell>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant={selectedDay === day ? "default" : "outline"}
+                      aria-pressed={selectedDay === day}
+                      onClick={() => {
+                        setSelectedDay((previous) =>
+                          previous === day ? null : day,
+                        );
+                        setDayPage(1);
+                      }}
+                    >
+                      วันที่ {day}
+                    </Button>
+                    {outsidePeriod && (
+                      <p className="mt-1 text-xs text-amber-700 dark:text-amber-400">
+                        ช่องนอกเดือน
+                      </p>
+                    )}
+                  </TableCell>
+                  {quantities.map(({ field, quantity }) => (
+                    <TableCell key={field} className="text-right tabular-nums">
+                      <WorkspaceQuantity quantity={quantity} />
+                    </TableCell>
+                  ))}
+                </TableRow>
+              ))}
+              <TableRow className="bg-muted/40 font-semibold">
+                <TableCell>รวมช่องรายวัน</TableCell>
+                {dailyTotals.map(({ field, quantity }) => (
+                  <TableCell key={field} className="text-right tabular-nums">
+                    <WorkspaceQuantity quantity={quantity} />
+                  </TableCell>
+                ))}
+              </TableRow>
+            </TableBody>
+          </Table>
+        </div>
+        <p className="text-xs text-muted-foreground">
+          ยอดรวมรายวันเป็นผลรวมจากช่องรายวัน ไม่เขียนทับยอดสรุปของชีต
+          และไม่คำนวณยอดข้ามเดือน
+        </p>
+        {activeDay && (
+          <section
+            aria-label={`รายการวัสดุวันที่ ${activeDay.day}`}
+            className="min-w-0 overflow-hidden rounded-lg border border-border"
+          >
+            <div className="space-y-1 border-b border-border px-3 py-3">
+              <h3 className="text-sm font-semibold">
+                รายการวัสดุวันที่ {activeDay.day} ·{" "}
+                {dayRowCount.toLocaleString("th-TH")} รายการ
+              </h3>
+              {activeDay.outsidePeriod && (
+                <p className="text-xs text-amber-700 dark:text-amber-400">
+                  แสดงช่องนอกเดือนตามข้อมูลต้นฉบับ
+                </p>
+              )}
+            </div>
+            <Table
+              className="min-w-212.5 text-xs sm:text-sm"
+              containerProps={{
+                className: "max-h-[48dvh] overflow-auto",
+                tabIndex: 0,
+                role: "region",
+                "aria-label": "รายละเอียดวัสดุรายวัน",
+              }}
+            >
+              <TableHeader className="sticky top-0 z-10 bg-background">
+                <TableRow>
+                  <TableHead className="min-w-64">รายละเอียด</TableHead>
+                  <TableHead>หน่วยนับ</TableHead>
+                  {CUSTOMER_MATERIALS_DAILY_FIELDS.map((field) => (
+                    <TableHead key={field} className="text-right">
+                      {CUSTOMER_MATERIALS_DAILY_LABELS[field]}
+                    </TableHead>
+                  ))}
+                  <TableHead>แถว Excel</TableHead>
+                  <TableHead>รหัสสินค้า</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {dayRows.length === 0 && (
+                  <TableRow>
+                    <TableCell
+                      colSpan={4 + CUSTOMER_MATERIALS_DAILY_FIELDS.length}
+                      className="py-6 text-center text-muted-foreground"
+                    >
+                      ไม่พบข้อมูลรับ-จ่ายในวันนี้
+                    </TableCell>
+                  </TableRow>
+                )}
+                {dayRows.map(({ row, values }) => (
+                  <TableRow key={reportRowKey(row)}>
+                    <TableCell className="max-w-96 whitespace-normal wrap-break-word font-medium">
+                      {displayValue(row.item.description)}
+                    </TableCell>
+                    <TableCell>
+                      <WorkspaceUnitValue item={row.item} />
+                    </TableCell>
+                    {CUSTOMER_MATERIALS_DAILY_FIELDS.map((field) => (
+                      <TableCell
+                        key={field}
+                        className="text-right tabular-nums"
+                      >
+                        {displayValue(values[field])}
+                      </TableCell>
+                    ))}
+                    <TableCell className="tabular-nums">
+                      {row.item.source_row > 0
+                        ? row.item.source_row
+                        : "เพิ่มเอง"}
+                    </TableCell>
+                    <TableCell>{displayValue(row.item.code)}</TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border px-3 py-2 text-xs">
+              <p className="text-muted-foreground">
+                แสดง{" "}
+                {dayRowCount === 0 ? 0 : (currentDayPage - 1) * PAGE_SIZE + 1}–
+                {Math.min(currentDayPage * PAGE_SIZE, dayRowCount)} จาก{" "}
+                {dayRowCount.toLocaleString("th-TH")} รายการ
+              </p>
+              <div className="flex items-center gap-2">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  disabled={currentDayPage <= 1}
+                  onClick={() => setDayPage(currentDayPage - 1)}
+                >
+                  ก่อนหน้า
+                </Button>
+                <span className="tabular-nums">
+                  หน้า {currentDayPage}/{dayPageCount}
+                </span>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  disabled={currentDayPage >= dayPageCount}
+                  onClick={() => setDayPage(currentDayPage + 1)}
+                >
+                  ถัดไป
+                </Button>
+              </div>
+            </div>
+          </section>
+        )}
+      </div>
+    </details>
+  );
+}
+
+function ReportReadOnlyDetail({
+  row,
+  onClose,
+}: {
+  row: ReportRow;
+  onClose: () => void;
+}) {
+  const period = requirePeriod(row.report_year_be, row.sheet_name);
+  return (
+    <Dialog
+      open
+      onOpenChange={(open) => {
+        if (!open) onClose();
+      }}
+    >
+      <DialogContent className="max-h-[90dvh] w-[calc(100vw-2rem)] overflow-y-auto sm:max-w-4xl">
+        <DialogTitle>{displayValue(row.item.description)}</DialogTitle>
+        <DialogDescription>
+          {period.label} ({row.sheet_name})
+        </DialogDescription>
+        <div className="grid gap-2 sm:grid-cols-3">
+          {[...PRIMARY_ITEM_COLUMNS, ...OTHER_ITEM_COLUMNS].map(
+            ({ field, label }) => (
+              <div
+                key={field}
+                className="min-w-0 rounded-lg border border-border p-3"
+              >
+                <p className="text-xs text-muted-foreground">{label}</p>
+                <div className="wrap-break-word text-sm">
+                  {field === "unit" ? (
+                    <WorkspaceUnitValue item={row.item} />
+                  ) : (
+                    displayValue(row.item[field])
+                  )}
+                </div>
+              </div>
+            ),
+          )}
+        </div>
+        <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+          {CUSTOMER_MATERIALS_SUMMARY_FIELDS.map((field) => (
+            <div key={field} className="rounded-lg border border-border p-3">
+              <p className="text-xs text-muted-foreground">
+                {CUSTOMER_MATERIALS_SUMMARY_LABELS[field]}
+              </p>
+              <p className="wrap-break-word font-medium tabular-nums">
+                {displayValue(row.summary[field])}
+              </p>
+            </div>
+          ))}
+        </div>
+        <p className="whitespace-pre-wrap text-sm">
+          {displayValue(row.remark)}
+        </p>
+        <Table
+          className="min-w-140 text-xs"
+          containerProps={{ className: "max-h-[40dvh] overflow-auto" }}
+        >
+          <TableHeader>
+            <TableRow>
+              <TableHead>วันที่</TableHead>
+              {CUSTOMER_MATERIALS_DAILY_FIELDS.map((field) => (
+                <TableHead key={field} className="text-right">
+                  {CUSTOMER_MATERIALS_DAILY_LABELS[field]}
+                </TableHead>
+              ))}
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {row.daily.map(({ day, values }) => (
+              <TableRow key={day}>
+                <TableCell>
+                  {customerMaterialsReportDateForDay(row, day) ??
+                    `${day} (${row.sheet_name})`}
+                </TableCell>
+                {CUSTOMER_MATERIALS_DAILY_FIELDS.map((field) => (
+                  <TableCell key={field} className="text-right tabular-nums">
+                    {displayValue(values[field])}
+                  </TableCell>
+                ))}
+              </TableRow>
+            ))}
+            {row.daily.length === 0 && (
+              <TableRow>
+                <TableCell
+                  colSpan={1 + CUSTOMER_MATERIALS_DAILY_FIELDS.length}
+                  className="text-center text-muted-foreground"
+                >
+                  ไม่พบข้อมูลรับ-จ่าย
+                </TableCell>
+              </TableRow>
+            )}
+          </TableBody>
+        </Table>
+        <Button type="button" variant="outline" onClick={onClose}>
+          ปิด
+        </Button>
+      </DialogContent>
+    </Dialog>
   );
 }
 
@@ -311,9 +1234,46 @@ function pendingDeletedRows(snapshot: LoadedSheet): CustomerMaterialsRow[] {
 export function StockCustomerMaterialsWorkspace() {
   const searchId = useId();
   const [loadRequest, setLoadRequest] = useState<LoadRequest>(() => ({
-    name: CUSTOMER_MATERIALS_DEFAULT_SHEET,
+    name: customerMaterialsCarryoverSheetName(DEFAULT_YEAR),
+    year: DEFAULT_YEAR,
   }));
   const selectedSheet = loadRequest.name;
+  const selectedYear = loadRequest.year;
+  const overviewSheet = customerMaterialsCarryoverSheetName(selectedYear);
+  const periods = useMemo(
+    () => customerMaterialsReportPeriodsForYear(selectedYear),
+    [selectedYear],
+  );
+  const legacyEditorsSupported =
+    legacySheetName(requestPeriod(loadRequest)) !== undefined;
+  const [yearVersion, setYearVersion] = useState(0);
+  const [yearResult, setYearResult] = useState<{
+    version: number;
+    years: number[];
+    error: string;
+  } | null>(null);
+  const yearStatus = yearResult?.version === yearVersion ? yearResult : null;
+  const years = [...new Set([selectedYear, ...(yearResult?.years ?? [])])].sort(
+    (a, b) => b - a,
+  );
+
+  useEffect(() => {
+    const controller = new AbortController();
+    void loadReportYears(controller.signal)
+      .then((years) => {
+        if (!controller.signal.aborted)
+          setYearResult({ version: yearVersion, years, error: "" });
+      })
+      .catch((error: unknown) => {
+        if (!controller.signal.aborted)
+          setYearResult((previous) => ({
+            version: yearVersion,
+            years: previous?.years ?? [],
+            error: error instanceof Error ? error.message : LOAD_FAILED,
+          }));
+      });
+    return () => controller.abort();
+  }, [yearVersion]);
   const [selectedSo, setSelectedSo] =
     useState<CustomerMaterialsSoFilter>("ALL");
   const [search, setSearch] = useState("");
@@ -331,12 +1291,15 @@ export function StockCustomerMaterialsWorkspace() {
 
   // Object identity distinguishes repeated loads of the same sheet.
   const active = loaded?.request === loadRequest ? loaded : null;
-  const displayed = loaded?.request.name === selectedSheet ? loaded : null;
+  const displayed =
+    loaded && sameRequest(loaded.request, loadRequest) ? loaded : null;
   const sheet = displayed?.draft;
   const loadError =
     loadFailure?.request === loadRequest ? loadFailure.message : "";
   const isLoading = active === null && loadError === "";
-  const readOnly = active === null || isSaving || reloadRequired;
+  const isImportOpen = dialog?.kind === "IMPORT";
+  const readOnly =
+    active === null || isSaving || reloadRequired || isImportOpen;
   const hasUnsavedChanges = useMemo(
     () =>
       displayed !== null &&
@@ -348,7 +1311,7 @@ export function StockCustomerMaterialsWorkspace() {
 
   useEffect(() => {
     const controller = new AbortController();
-    void loadSnapshot(loadRequest.name, controller.signal)
+    void loadSnapshot(requestPeriod(loadRequest), controller.signal)
       .then((baseline) => {
         if (controller.signal.aborted) return;
         setLoaded({ request: loadRequest, baseline, draft: baseline.sheet });
@@ -376,8 +1339,7 @@ export function StockCustomerMaterialsWorkspace() {
   }, [hasUnsavedChanges, isSaving]);
 
   const rows = useMemo(
-    () =>
-      sheet ? filterCustomerMaterialsRows(sheet.rows, search, selectedSo) : [],
+    () => (sheet ? filterReportRows(sheet.rows, search, selectedSo) : []),
     [sheet, search, selectedSo],
   );
   const pageCount = Math.max(1, Math.ceil(rows.length / PAGE_SIZE));
@@ -386,18 +1348,18 @@ export function StockCustomerMaterialsWorkspace() {
     (currentPage - 1) * PAGE_SIZE,
     currentPage * PAGE_SIZE,
   );
-  const dailyCount = useMemo(
-    () => sheet?.rows.reduce((total, row) => total + row.daily.length, 0) ?? 0,
+  const totals = useMemo(
+    () => (sheet ? buildWorkspaceSheetSummary(sheet) : null),
     [sheet],
   );
   const pendingDeletions = useMemo(
     () => (displayed ? pendingDeletedRows(displayed) : []),
     [displayed],
   );
-  const period = CUSTOMER_MATERIALS_PERIODS[selectedSheet];
+  const period = requirePeriod(selectedYear, selectedSheet);
   const detailRow =
     dialog?.kind === "DETAIL"
-      ? sheet?.rows.find((row) => customerMaterialsRowKey(row) === dialog.key)
+      ? sheet?.rows.find((row) => reportRowKey(row) === dialog.key)
       : undefined;
 
   function clearFeedback() {
@@ -409,19 +1371,26 @@ export function StockCustomerMaterialsWorkspace() {
     if (savingRef.current || dialog !== null) return;
     clearFeedback();
     setPendingLoad(null);
-    if (request.name !== selectedSheet) {
+    if (!sameRequest(request, loadRequest)) {
       // An accepted period switch discards only the previous local draft.
       setLoaded(null);
       setReloadRequired(false);
       setSearch("");
+      setSelectedSo("ALL");
       setPage(1);
+    }
+    if (sameRequest(request, loadRequest)) {
+      setYearVersion((version) => version + 1);
     }
     setLoadRequest(request);
   }
 
-  function requestLoad(name: CustomerMaterialsSheetName) {
+  function requestLoad(
+    name: CustomerMaterialsReportSheetName,
+    year = selectedYear,
+  ) {
     if (savingRef.current || dialog !== null || pendingLoad !== null) return;
-    const request = { name };
+    const request = { name, year };
     if (hasUnsavedChanges) {
       setPendingLoad(request);
       return;
@@ -430,11 +1399,20 @@ export function StockCustomerMaterialsWorkspace() {
   }
 
   function chooseSheet(value: string) {
-    const name = CUSTOMER_MATERIALS_SHEET_NAMES.find(
-      (candidate) => candidate === value,
-    );
-    if (name === undefined || name === selectedSheet) return;
-    requestLoad(name);
+    const next = resolveCustomerMaterialsReportPeriod(selectedYear, value);
+    if (!next || next.sheet_name === selectedSheet) return;
+    requestLoad(next.sheet_name);
+  }
+
+  function chooseYear(value: string) {
+    const year = Number(value);
+    if (
+      !isCustomerMaterialsReportYear(year) ||
+      !years.includes(year) ||
+      year === selectedYear
+    )
+      return;
+    requestLoad(customerMaterialsCarryoverSheetName(year), year);
   }
 
   function handleReload() {
@@ -470,10 +1448,7 @@ export function StockCustomerMaterialsWorkspace() {
       return;
     clearFeedback();
     try {
-      const request = buildCustomerMaterialsSaveRequest(
-        active.baseline,
-        active.draft,
-      );
+      const request = buildReportSaveRequest(active.baseline, active.draft);
       if (request.deleted_refs.length > 0) {
         setDialog({
           kind: "SAVE_DELETE",
@@ -519,11 +1494,12 @@ export function StockCustomerMaterialsWorkspace() {
         target.draft,
         confirmedDeletedRefs,
       );
-      const baseline: CustomerMaterialsSnapshot = {
+      const baseline: ReportSnapshot = {
         sheet: saved.sheet,
         revision: saved.revision,
       };
       setLoaded({ request: target.request, baseline, draft: baseline.sheet });
+      setYearVersion((version) => version + 1);
       setNotice(
         `บันทึกลงฐานข้อมูลสำเร็จ · เพิ่ม ${saved.inserted} · แก้ไข ${saved.updated} · ลบถาวร ${saved.deleted} รายการ`,
       );
@@ -556,11 +1532,81 @@ export function StockCustomerMaterialsWorkspace() {
     setPage(1);
   }
 
+  /* ---------------- Excel import ---------------- */
+
+  function openImportExcel() {
+    if (
+      !active ||
+      readOnly ||
+      savingRef.current ||
+      dialog !== null ||
+      pendingLoad !== null ||
+      hasUnsavedChanges
+    ) {
+      return;
+    }
+
+    clearFeedback();
+    setDialog({ kind: "IMPORT", sheetName: selectedSheet, year: selectedYear });
+  }
+
+  function handleImportOpenChange(open: boolean) {
+    if (!open && dialog?.kind === "IMPORT") {
+      setDialog(null);
+    }
+  }
+
+  function handleImported(
+    imported: number,
+    sheets: readonly CustomerMaterialsReportImportSheetResult[],
+    reportYearBe: number,
+  ) {
+    if (dialog?.kind !== "IMPORT") return;
+    const target = chooseImportedSheet(
+      { name: dialog.sheetName, year: dialog.year },
+      sheets,
+      reportYearBe,
+    );
+    if (target === undefined) {
+      handleImportReloadRequired("ไม่พบงวดที่นำเข้าสำเร็จ กรุณาโหลดข้อมูลใหม่");
+      return;
+    }
+
+    // The dialog has already verified the whole-workbook result. Fetch the
+    // persisted sheet, not the Preview rows, and keep the dialog session
+    // mounted until the user closes the success message.
+    setSelectedSo("ALL");
+    setSearch("");
+    setPage(1);
+    setSaveError("");
+    setNotice(
+      `นำเข้า Excel สำเร็จ: ${imported.toLocaleString("th-TH")} รายการ · ${sheets.length.toLocaleString("th-TH")} ชีต (${sheets.map((sheet) => sheet.sheet_name).join(", ")}) · เปิด ${requirePeriod(reportYearBe, target).label}`,
+    );
+    setLoaded(null);
+    setLoadFailure(null);
+    // While the fresh request is pending, active is null and edits are disabled.
+    setReloadRequired(false);
+    setYearVersion((version) => version + 1);
+    setLoadRequest({ name: target, year: reportYearBe });
+  }
+
+  function handleImportReloadRequired(message: string) {
+    setReloadRequired(true);
+    setNotice("");
+    setSaveError(message);
+  }
+
   function openCreate() {
-    if (readOnly || !sheet || savingRef.current) return;
+    if (readOnly || !sheet || savingRef.current || !legacyEditorsSupported)
+      return;
     clearFeedback();
     try {
-      const row = blankCustomerMaterialsRow(crypto.randomUUID(), sheet.name);
+      const name = legacySheetName(sheetPeriod(sheet));
+      if (name === undefined) return;
+      const row = fromLegacyRow(
+        blankCustomerMaterialsRow(crypto.randomUUID(), name),
+        sheetPeriod(sheet),
+      );
       setDialog({
         kind: "MATERIAL",
         mode: "CREATE",
@@ -577,11 +1623,9 @@ export function StockCustomerMaterialsWorkspace() {
     }
   }
 
-  function openMaterialEditor(
-    row: CustomerMaterialsRow,
-    returnToDetail = false,
-  ) {
-    if (readOnly || !sheet || savingRef.current) return;
+  function openMaterialEditor(row: ReportRow, returnToDetail = false) {
+    if (readOnly || !sheet || savingRef.current || !legacyEditorsSupported)
+      return;
     clearFeedback();
     setDialog({
       kind: "MATERIAL",
@@ -592,12 +1636,13 @@ export function StockCustomerMaterialsWorkspace() {
     });
   }
 
-  function openDailyEditor(row: CustomerMaterialsRow, day: number) {
+  function openDailyEditor(row: ReportRow, day: number) {
     if (
       readOnly ||
       !sheet ||
       savingRef.current ||
-      !customerMaterialsDaysInPeriod(row.sheet_name).includes(day)
+      !legacyEditorsSupported ||
+      !customerMaterialsReportDaysInPeriod(row).includes(day)
     )
       return;
     clearFeedback();
@@ -610,13 +1655,14 @@ export function StockCustomerMaterialsWorkspace() {
     });
   }
 
-  function openCountEditor(row: CustomerMaterialsRow, returnToDetail = false) {
-    if (readOnly || !sheet || savingRef.current) return;
+  function openCountEditor(row: ReportRow, returnToDetail = false) {
+    if (readOnly || !sheet || savingRef.current || !legacyEditorsSupported)
+      return;
     clearFeedback();
     setDialog({ kind: "COUNT", row, snapshot: sheet, returnToDetail });
   }
 
-  function openDelete(row: CustomerMaterialsRow) {
+  function openDelete(row: ReportRow) {
     if (readOnly || !sheet || savingRef.current) return;
     clearFeedback();
     setDialog({ kind: "DELETE", row, snapshot: sheet });
@@ -631,21 +1677,21 @@ export function StockCustomerMaterialsWorkspace() {
         dialog.kind === "COUNT") &&
       dialog.returnToDetail
     ) {
-      setDialog({ kind: "DETAIL", key: customerMaterialsRowKey(dialog.row) });
+      setDialog({ kind: "DETAIL", key: reportRowKey(dialog.row) });
     } else {
       setDialog(null);
     }
   }
 
-  /** Stage changes only. The main Save button is the sole write entry point. */
-  function stageSheet(
-    nextSheet: CustomerMaterialsSheet,
-    expectedSnapshot: CustomerMaterialsSheet,
-  ) {
+  /** Stage manual edits only. The main Save button persists these edits. */
+  function stageSheet(nextSheet: ReportSheet, expectedSnapshot: ReportSheet) {
     if (readOnly || !active || savingRef.current) {
       throw new Error("ระบบยังไม่พร้อมแก้ไขข้อมูล กรุณาโหลดข้อมูลใหม่");
     }
-    if (nextSheet.name !== selectedSheet || active.draft !== expectedSnapshot) {
+    if (
+      !samePeriod(sheetPeriod(nextSheet), requestPeriod(loadRequest)) ||
+      active.draft !== expectedSnapshot
+    ) {
       throw new Error(
         "ข้อมูลมีการเปลี่ยนแปลง กรุณาปิดฟอร์มและเปิดใหม่ก่อนบันทึก",
       );
@@ -653,7 +1699,7 @@ export function StockCustomerMaterialsWorkspace() {
     setLoaded({ ...active, draft: nextSheet });
   }
 
-  function saveEditor(row: CustomerMaterialsRow) {
+  function saveEditor(legacyRow: CustomerMaterialsRow) {
     if (
       !sheet ||
       !dialog ||
@@ -664,21 +1710,29 @@ export function StockCustomerMaterialsWorkspace() {
       return;
     clearFeedback();
     try {
-      const key = customerMaterialsRowKey(row);
+      const row = fromLegacyRow(legacyRow, sheetPeriod(sheet));
+      const key = reportRowKey(row);
       if (
-        row.sheet_name !== selectedSheet ||
-        key !== customerMaterialsRowKey(dialog.row)
+        !samePeriod(row, requestPeriod(loadRequest)) ||
+        key !== reportRowKey(dialog.row)
       ) {
         throw new Error("รายการวัสดุไม่ตรงกับฟอร์มที่เปิดอยู่");
       }
       const current = sheet.rows.find(
-        (existing) => customerMaterialsRowKey(existing) === key,
+        (existing) => reportRowKey(existing) === key,
       );
-      let nextSheet: CustomerMaterialsSheet;
+      let nextSheet: ReportSheet;
       let message: string;
 
       if (dialog.kind === "MATERIAL") {
-        nextSheet = upsertCustomerMaterialsRow(sheet, row, dialog.mode);
+        nextSheet = fromLegacySheet(
+          upsertCustomerMaterialsRow(
+            toLegacySheet(sheet),
+            legacyRow,
+            dialog.mode,
+          ),
+          sheetPeriod(sheet),
+        );
         message =
           dialog.mode === "CREATE"
             ? "เพิ่มวัสดุลงฉบับร่างแล้ว"
@@ -687,18 +1741,24 @@ export function StockCustomerMaterialsWorkspace() {
         if (!current) throw new Error("ไม่พบรายการวัสดุที่ต้องการบันทึก");
         // Dedicated editors may only modify their own group of fields.
         if (dialog.kind === "DAILY") {
-          nextSheet = replaceCustomerMaterialsRow(sheet, {
-            ...current,
-            daily: row.daily,
-          });
+          nextSheet = fromLegacySheet(
+            replaceCustomerMaterialsRow(toLegacySheet(sheet), {
+              ...toLegacyRow(current),
+              daily: row.daily,
+            }),
+            sheetPeriod(sheet),
+          );
           message = "บันทึกรับ-จ่ายวัสดุลงฉบับร่างแล้ว";
         } else {
-          const counted = updateCustomerMaterialsCount(current, {
+          const counted = updateCustomerMaterialsCount(toLegacyRow(current), {
             physical_count: row.summary.physical_count,
             count_difference: row.summary.count_difference,
             remark: row.remark,
           });
-          nextSheet = replaceCustomerMaterialsRow(sheet, counted);
+          nextSheet = fromLegacySheet(
+            replaceCustomerMaterialsRow(toLegacySheet(sheet), counted),
+            sheetPeriod(sheet),
+          );
           message = "บันทึกตรวจนับวัสดุลงฉบับร่างแล้ว";
         }
       }
@@ -710,21 +1770,17 @@ export function StockCustomerMaterialsWorkspace() {
       if (dialog.kind === "MATERIAL") {
         setSearch("");
         // Locate the saved row within the filtered table, not the full sheet.
-        let matchingRows = filterCustomerMaterialsRows(
-          nextSheet.rows,
-          "",
-          selectedSo,
-        );
+        let matchingRows = filterReportRows(nextSheet.rows, "", selectedSo);
         let index = matchingRows.findIndex(
-          (existing) => customerMaterialsRowKey(existing) === key,
+          (existing) => reportRowKey(existing) === key,
         );
         if (index === -1) {
           // A newly created/reassigned row can be outside the selected SO.
           // Show all groups so the saved item remains visible.
           setSelectedSo("ALL");
-          matchingRows = filterCustomerMaterialsRows(nextSheet.rows, "", "ALL");
+          matchingRows = filterReportRows(nextSheet.rows, "", "ALL");
           index = matchingRows.findIndex(
-            (existing) => customerMaterialsRowKey(existing) === key,
+            (existing) => reportRowKey(existing) === key,
           );
         }
         setPage(Math.max(1, Math.floor(index / PAGE_SIZE) + 1));
@@ -741,14 +1797,20 @@ export function StockCustomerMaterialsWorkspace() {
     if (!sheet || dialog?.kind !== "DELETE") return;
     clearFeedback();
     try {
-      const key = customerMaterialsRowKey(dialog.row);
-      if (!sheet.rows.some((row) => customerMaterialsRowKey(row) === key)) {
+      const key = reportRowKey(dialog.row);
+      if (!sheet.rows.some((row) => reportRowKey(row) === key)) {
         throw new Error("ไม่พบรายการวัสดุที่ต้องการลบ");
       }
       const wasSaved = active?.baseline.sheet.rows.some(
-        (row) => customerMaterialsRowKey(row) === key,
+        (row) => reportRowKey(row) === key,
       );
-      stageSheet(removeCustomerMaterialsRow(sheet, key), dialog.snapshot);
+      stageSheet(
+        {
+          ...sheet,
+          rows: sheet.rows.filter((row) => reportRowKey(row) !== key),
+        },
+        dialog.snapshot,
+      );
       setDialog(null);
       setPage(currentPage);
       setNotice(
@@ -771,11 +1833,34 @@ export function StockCustomerMaterialsWorkspace() {
         actions={
           <>
             <Badge variant="outline">ฐานข้อมูล</Badge>{" "}
+            <Button
+              type="button"
+              variant="outline"
+              disabled={
+                readOnly ||
+                dialog !== null ||
+                pendingLoad !== null ||
+                hasUnsavedChanges
+              }
+              title={
+                hasUnsavedChanges
+                  ? "กรุณาบันทึกหรือยกเลิกการแก้ไขก่อนนำเข้า Excel"
+                  : "นำเข้า Excel ทุกชีตที่มีในไฟล์"
+              }
+              onClick={openImportExcel}
+              className="w-full xl:w-auto"
+            >
+              <FileSpreadsheet
+                className="size-4 text-emerald-600 dark:text-emerald-400"
+                aria-hidden="true"
+              />
+              นำเข้า Excel
+            </Button>
             {sheet && (
               <Button
                 variant="outline"
                 type="button"
-                disabled={readOnly || !sheet}
+                disabled={readOnly || !sheet || !legacyEditorsSupported}
                 onClick={openCreate}
                 className="w-full xl:w-auto"
               >
@@ -825,7 +1910,9 @@ export function StockCustomerMaterialsWorkspace() {
           <Boxes className="size-5 shrink-0 text-primary" aria-hidden="true" />
           <div className="min-w-0 space-y-1">
             <p className="font-semibold">
-              {period.label} ({selectedSheet})
+              {selectedSheet === overviewSheet
+                ? `ภาพรวมทั้งหมด · ยอดยกมา ${selectedYear - 1}`
+                : `${period.label} (${selectedSheet})`}
             </p>
             <p className="text-xs text-muted-foreground">
               {sheet?.report_caption ||
@@ -897,6 +1984,12 @@ export function StockCustomerMaterialsWorkspace() {
         </div>
       </div>
 
+      {hasUnsavedChanges && (
+        <p className="text-xs text-muted-foreground">
+          กรุณาบันทึกหรือยกเลิกการแก้ไขก่อนนำเข้า Excel
+        </p>
+      )}
+
       {pendingDeletions.length > 0 && (
         <p
           role="status"
@@ -907,60 +2000,71 @@ export function StockCustomerMaterialsWorkspace() {
         </p>
       )}
 
-      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
-        {[
-          {
-            label: "รายการวัสดุในงวด",
-            value: sheet?.rows.length ?? 0,
-            Icon: Boxes,
-          },
-          {
-            label: "บันทึกรับ-จ่ายรายวัน",
-            value: dailyCount,
-            Icon: CalendarDays,
-          },
-          {
-            label: "งวดข้อมูลทั้งหมด",
-            value: CUSTOMER_MATERIALS_SHEET_NAMES.length,
-            Icon: ClipboardCheck,
-          },
-        ].map(({ label, value, Icon }) => (
-          <div
-            key={label}
-            className="rounded-xl border border-border bg-card p-4"
-          >
-            <div className="flex items-center justify-between gap-2 text-muted-foreground">
-              <p className="text-xs font-medium">{label}</p>
-              <Icon className="size-4 shrink-0" aria-hidden="true" />
-            </div>
-            <p className="mt-2 text-2xl font-bold tracking-tight tabular-nums">
-              {value.toLocaleString("th-TH")}
+      <section
+        aria-label="ตัวกรองวัสดุคงเหลือลูกค้า"
+        className="min-w-0 space-y-3 rounded-xl border border-border bg-card p-4"
+      >
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="min-w-0 space-y-1">
+            <h2 className="text-sm font-semibold">ตัวกรองวัสดุคงเหลือลูกค้า</h2>
+            <p className="text-xs text-muted-foreground">
+              เลือกปี เดือน และค้นหารายการวัสดุจากฐานข้อมูล
             </p>
           </div>
-        ))}
-      </div>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            disabled={
+              isSaving ||
+              dialog !== null ||
+              pendingLoad !== null ||
+              (selectedSo === "ALL" && search === "")
+            }
+            title="ล้างกลุ่ม SO และคำค้นหา โดยคงปีและเดือนที่เลือกไว้"
+            onClick={() => {
+              setSelectedSo("ALL");
+              setSearch("");
+              setPage(1);
+            }}
+          >
+            <RotateCcw className="size-4" aria-hidden="true" /> ล้างตัวกรอง
+          </Button>
+        </div>
 
-      <section
-        aria-label="ตารางวัสดุคงเหลือลูกค้า"
-        className="min-w-0 space-y-4"
-      >
-        <div className="grid items-end gap-3 rounded-xl border border-border bg-card p-4 sm:grid-cols-2 xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,2fr)_auto]">
+        <div className="grid items-end gap-3 sm:grid-cols-2 xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,1fr)_minmax(0,2fr)]">
           <SelectField
-            label="เลือกงวดข้อมูล"
-            value={selectedSheet}
-            onChange={chooseSheet}
-            options={SHEET_OPTIONS}
+            label="ปี (พ.ศ.)"
+            value={String(selectedYear)}
+            options={years.map((year) => ({
+              value: String(year),
+              label: String(year),
+            }))}
+            onChange={chooseYear}
             disabled={isSaving || dialog !== null || pendingLoad !== null}
           />
           <SelectField
-            label="เลือกกลุ่ม SO"
+            label="เดือน"
+            value={selectedSheet}
+            options={periods.map(({ sheet_name: name, label }) => ({
+              value: name,
+              label:
+                name === overviewSheet
+                  ? "ภาพรวมทั้งหมด"
+                  : label.replace(` ${selectedYear}`, ""),
+            }))}
+            onChange={chooseSheet}
+            disabled={isSaving || dialog !== null || pendingLoad !== null}
+          />
+          <SelectField
+            label="กลุ่ม SO"
             value={selectedSo}
             onChange={chooseSo}
             options={SO_OPTIONS}
           />
-          <div className="min-w-0 space-y-2">
+          <div className="grid min-w-0 gap-2">
             <Label htmlFor={searchId}>ค้นหาวัสดุ</Label>
-            <div className="relative">
+            <div className="relative min-w-0">
               <Search
                 className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground"
                 aria-hidden="true"
@@ -969,9 +2073,9 @@ export function StockCustomerMaterialsWorkspace() {
                 id={searchId}
                 type="search"
                 autoComplete="off"
-                className="pl-9"
+                className="w-full pl-9"
                 value={search}
-                placeholder="ค้นหา SO ลูกค้า รหัสสินค้า รายละเอียด หรือประเภท"
+                placeholder="ค้นหา SO ลูกค้า รหัสสินค้า รายละเอียด หรือหน่วยนับ"
                 onChange={(event) => {
                   setSearch(event.currentTarget.value);
                   setPage(1);
@@ -981,12 +2085,85 @@ export function StockCustomerMaterialsWorkspace() {
           </div>
         </div>
 
+        {yearStatus === null && (
+          <p role="status" className="text-xs text-muted-foreground">
+            กำลังโหลดรายชื่อปี...
+          </p>
+        )}
+        {yearStatus?.error && (
+          <div
+            role="alert"
+            className="flex flex-wrap items-center gap-2 text-xs text-destructive"
+          >
+            <span>{yearStatus.error}</span>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => setYearVersion((version) => version + 1)}
+            >
+              <RefreshCw className="size-4" aria-hidden="true" /> โหลดปีใหม่
+            </Button>
+          </div>
+        )}
+        <div className="space-y-1 border-t border-border pt-3 text-xs text-muted-foreground">
+          <p>
+            {selectedSheet === overviewSheet
+              ? `ตารางวัสดุด้านล่างเป็นข้อมูลต้นฉบับของชีตยอดยกมา ${selectedYear - 1}`
+              : `แสดงข้อมูลตามงวด ${period.label}`}
+          </p>
+          <p>ล้างตัวกรองจะล้างเฉพาะกลุ่ม SO และคำค้นหา ไม่เปลี่ยนปีหรือเดือน</p>
+        </div>
+      </section>
+
+      {!legacyEditorsSupported && (
+        <p className="rounded-lg border border-border bg-muted/25 p-3 text-sm text-muted-foreground">
+          ฟอร์มเดิมยังไม่รองรับงวดนี้ ดูข้อมูลและนำเข้า Excel ได้
+          แต่ยังแก้ไขด้วยฟอร์มไม่ได้
+        </p>
+      )}
+
+      {selectedSheet !== overviewSheet && sheet && totals && (
+        <WorkspaceSummaryCards
+          sheet={sheet}
+          totals={totals}
+          draft={hasUnsavedChanges}
+          stale={active === null || reloadRequired}
+        />
+      )}
+
+      <section
+        aria-label="ตารางวัสดุคงเหลือลูกค้า"
+        className="min-w-0 space-y-4"
+      >
         <div className="rounded-xl border border-border bg-card">
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border p-4">
-            <h2 className="font-semibold">รายการวัสดุคงเหลือ</h2>
-            <p className="text-xs text-muted-foreground">
-              ทุกยอดแสดงตามที่บันทึกไว้ ไม่คำนวณหรือยกยอดอัตโนมัติ
-            </p>
+            <div className="space-y-1">
+              <h2 className="font-semibold">
+                {selectedSheet === overviewSheet
+                  ? `รายการวัสดุ · ยอดยกมา ${selectedYear - 1} (ข้อมูลต้นฉบับ)`
+                  : `รายการวัสดุคงเหลือ · ${period.label}`}
+              </h2>
+              {selectedSheet === overviewSheet && (
+                <p className="text-xs text-muted-foreground">
+                  แก้ไขเฉพาะข้อมูลชีตยอดยกมา {selectedYear - 1} ตามเดิม
+                  ไม่ใช่ตารางยอดสะสมทั้งปี
+                </p>
+              )}
+              <p className="text-xs text-muted-foreground">
+                แสดงรายละเอียดตามข้อมูลที่บันทึกไว้ ·
+                แถวรวมท้ายตารางเป็นยอดทั้งงวด ไม่ขึ้นกับการค้นหาหรือแบ่งหน้า
+              </p>
+              <p className="text-xs text-muted-foreground">
+                หน่วยนับแสดงชื่อ Master ที่บันทึกอ้างอิงไว้ พร้อมข้อความต้นฉบับ
+                หากยังไม่เชื่อม Master จะแสดงหน่วยเดิม ไม่แปลงหน่วยหรือยอดจำนวน
+              </p>
+            </div>
+            {sheet && (
+              <Badge variant="outline">
+                {sheet.rows.length.toLocaleString("th-TH")} รายการ
+              </Badge>
+            )}
           </div>
           <div
             className="max-h-[65dvh] overflow-auto"
@@ -997,7 +2174,7 @@ export function StockCustomerMaterialsWorkspace() {
             <Table className="min-w-[2000px] text-xs">
               <TableHeader className="sticky top-0 z-10 bg-background">
                 <TableRow>
-                  {ITEM_COLUMNS.map(({ field, label }) => (
+                  {PRIMARY_ITEM_COLUMNS.map(({ field, label }) => (
                     <TableHead
                       key={field}
                       className={
@@ -1012,6 +2189,12 @@ export function StockCustomerMaterialsWorkspace() {
                       {CUSTOMER_MATERIALS_SUMMARY_LABELS[field]}
                     </TableHead>
                   ))}
+                  <TableHead className="min-w-24">แถว Excel</TableHead>
+                  {OTHER_ITEM_COLUMNS.map(({ field, label }) => (
+                    <TableHead key={field} className="min-w-24">
+                      {label}
+                    </TableHead>
+                  ))}
                   <TableHead className="min-w-40">หมายเหตุ</TableHead>
                   <TableHead className="min-w-44 text-center">จัดการ</TableHead>
                 </TableRow>
@@ -1020,11 +2203,7 @@ export function StockCustomerMaterialsWorkspace() {
                 {visibleRows.length === 0 && (
                   <TableRow>
                     <TableCell
-                      colSpan={
-                        ITEM_COLUMNS.length +
-                        CUSTOMER_MATERIALS_SUMMARY_FIELDS.length +
-                        2
-                      }
+                      colSpan={MATERIAL_TABLE_COLUMN_COUNT}
                       className="py-10 text-center text-sm text-muted-foreground"
                     >
                       {!sheet
@@ -1038,11 +2217,11 @@ export function StockCustomerMaterialsWorkspace() {
                   </TableRow>
                 )}
                 {visibleRows.map((row) => {
-                  const key = customerMaterialsRowKey(row);
+                  const key = reportRowKey(row);
                   const name = row.item.description || "วัสดุไม่มีรายละเอียด";
                   return (
                     <TableRow key={key}>
-                      {ITEM_COLUMNS.map(({ field }) => (
+                      {PRIMARY_ITEM_COLUMNS.map(({ field }) => (
                         <TableCell
                           key={field}
                           className={
@@ -1051,7 +2230,11 @@ export function StockCustomerMaterialsWorkspace() {
                               : "max-w-48 whitespace-normal wrap-break-word"
                           }
                         >
-                          {displayValue(row.item[field])}
+                          {field === "unit" ? (
+                            <WorkspaceUnitValue item={row.item} />
+                          ) : (
+                            displayValue(row.item[field])
+                          )}
                         </TableCell>
                       ))}
                       {CUSTOMER_MATERIALS_SUMMARY_FIELDS.map((field) => (
@@ -1064,6 +2247,19 @@ export function StockCustomerMaterialsWorkspace() {
                           }
                         >
                           {displayValue(row.summary[field])}
+                        </TableCell>
+                      ))}
+                      <TableCell className="tabular-nums">
+                        {row.item.source_row > 0
+                          ? row.item.source_row
+                          : "เพิ่มเอง"}
+                      </TableCell>
+                      {OTHER_ITEM_COLUMNS.map(({ field }) => (
+                        <TableCell
+                          key={field}
+                          className="max-w-48 whitespace-normal wrap-break-word"
+                        >
+                          {displayValue(row.item[field])}
                         </TableCell>
                       ))}
                       <TableCell className="max-w-56 whitespace-pre-wrap wrap-break-word">
@@ -1086,7 +2282,7 @@ export function StockCustomerMaterialsWorkspace() {
                           </Button>
                           <RowActionItem
                             type="button"
-                            disabled={readOnly}
+                            disabled={readOnly || !legacyEditorsSupported}
                             aria-label={`แก้ไข ${name}`}
                             title="แก้ไขวัสดุ"
                             onClick={() => openMaterialEditor(row)}
@@ -1096,7 +2292,7 @@ export function StockCustomerMaterialsWorkspace() {
                           </RowActionItem>
                           <RowActionItem
                             type="button"
-                            disabled={readOnly}
+                            disabled={readOnly || !legacyEditorsSupported}
                             aria-label={`ตรวจนับ ${name}`}
                             title="บันทึกตรวจนับ"
                             onClick={() => openCountEditor(row)}
@@ -1123,6 +2319,26 @@ export function StockCustomerMaterialsWorkspace() {
                     </TableRow>
                   );
                 })}
+                {sheet && totals && sheet.rows.length > 0 && (
+                  <TableRow className="border-t border-border bg-muted/40 font-semibold">
+                    <TableCell
+                      colSpan={PRIMARY_ITEM_COLUMNS.length}
+                      className="whitespace-normal"
+                    >
+                      รวมทั้งงวด ({sheet.rows.length.toLocaleString("th-TH")}{" "}
+                      รายการ)
+                    </TableCell>
+                    {totals.summary.map(({ field, quantity }) => (
+                      <TableCell
+                        key={field}
+                        className="text-right tabular-nums"
+                      >
+                        <WorkspaceQuantity quantity={quantity} />
+                      </TableCell>
+                    ))}
+                    <TableCell colSpan={OTHER_ITEM_COLUMNS.length + 3} />
+                  </TableRow>
+                )}
               </TableBody>
             </Table>
           </div>
@@ -1157,11 +2373,30 @@ export function StockCustomerMaterialsWorkspace() {
             </div>
           </div>
         </div>
+        {sheet && totals && (
+          <WorkspaceDailySummary
+            key={customerMaterialsReportPeriodKey(sheetPeriod(sheet))}
+            sheet={sheet}
+            totals={totals}
+          />
+        )}
         <p className="text-xs text-muted-foreground">
-          ข้อมูลจะถูกจัดเก็บลงฐานข้อมูลเมื่อกดบันทึกจากหน้าหลักเท่านั้น ไม่แก้ไข
-          Excel ต้นฉบับ และไม่คำนวณยอดข้ามเดือนอัตโนมัติ
+          การแก้ไขด้วยฟอร์มจะถูกจัดเก็บลงฐานข้อมูลเมื่อกดบันทึกจากหน้าหลัก
+          การนำเข้า Excel ใช้ขั้นตอนตรวจสอบและยืนยันแยกต่างหาก ไม่แก้ไข Excel
+          ต้นฉบับ และไม่คำนวณยอดข้ามเดือนอัตโนมัติ
         </p>
       </section>
+
+      {dialog?.kind === "IMPORT" && (
+        <StockCustomerMaterialsImportDialog
+          open
+          onOpenChange={handleImportOpenChange}
+          sheetName={dialog.sheetName}
+          reportYearBe={dialog.year}
+          onImported={handleImported}
+          onReloadRequired={handleImportReloadRequired}
+        />
+      )}
 
       {pendingLoad && (
         <Dialog
@@ -1173,7 +2408,7 @@ export function StockCustomerMaterialsWorkspace() {
           <DialogContent className="w-[calc(100vw-2rem)] sm:max-w-md">
             <DialogTitle>มีข้อมูลที่ยังไม่ได้บันทึก</DialogTitle>
             <DialogDescription>
-              {pendingLoad.name === selectedSheet
+              {sameRequest(pendingLoad, loadRequest)
                 ? "การโหลดข้อมูลใหม่สำเร็จจะแทนที่ฉบับร่างปัจจุบัน หากต้องการเก็บฉบับร่าง กรุณากลับไปตรวจสอบก่อน"
                 : "การเปลี่ยนงวดจะทิ้งฉบับร่างของงวดปัจจุบันโดยไม่บันทึกลงฐานข้อมูล"}
             </DialogDescription>
@@ -1191,7 +2426,7 @@ export function StockCustomerMaterialsWorkspace() {
                 disabled={isSaving}
                 onClick={() => beginLoad(pendingLoad)}
               >
-                {pendingLoad.name === selectedSheet
+                {sameRequest(pendingLoad, loadRequest)
                   ? "โหลดข้อมูลใหม่"
                   : "ทิ้งฉบับร่างและเปลี่ยนงวด"}
               </Button>
@@ -1200,9 +2435,9 @@ export function StockCustomerMaterialsWorkspace() {
         </Dialog>
       )}
 
-      {detailRow && (
+      {detailRow && legacyEditorsSupported && (
         <CustomerMaterialsDetail
-          row={detailRow}
+          row={toLegacyRow(detailRow)}
           readOnly={readOnly}
           onEditMaterial={() => openMaterialEditor(detailRow, true)}
           onEditDaily={(day) => openDailyEditor(detailRow, day)}
@@ -1210,25 +2445,28 @@ export function StockCustomerMaterialsWorkspace() {
           onClose={() => setDialog(null)}
         />
       )}
-      {dialog?.kind === "MATERIAL" && (
+      {detailRow && !legacyEditorsSupported && (
+        <ReportReadOnlyDetail row={detailRow} onClose={() => setDialog(null)} />
+      )}
+      {dialog?.kind === "MATERIAL" && legacyEditorsSupported && (
         <CustomerMaterialsForm
-          row={dialog.row}
+          row={toLegacyRow(dialog.row)}
           mode={dialog.mode}
           onSave={saveEditor}
           onCancel={closeEditor}
         />
       )}
-      {dialog?.kind === "DAILY" && (
+      {dialog?.kind === "DAILY" && legacyEditorsSupported && (
         <CustomerMaterialsDailyForm
-          row={dialog.row}
+          row={toLegacyRow(dialog.row)}
           initialDay={dialog.day}
           onSave={saveEditor}
           onCancel={closeEditor}
         />
       )}
-      {dialog?.kind === "COUNT" && (
+      {dialog?.kind === "COUNT" && legacyEditorsSupported && (
         <CustomerMaterialsCountForm
-          row={dialog.row}
+          row={toLegacyRow(dialog.row)}
           onSave={saveEditor}
           onCancel={closeEditor}
         />
@@ -1254,8 +2492,13 @@ export function StockCustomerMaterialsWorkspace() {
                 {displayValue(dialog.row.item.description)}
               </p>
               <p className="text-xs text-muted-foreground">
-                {CUSTOMER_MATERIALS_PERIODS[dialog.row.sheet_name].label} ·
-                รหัสสินค้า: {displayValue(dialog.row.item.code)} · รับ-จ่าย{" "}
+                {
+                  requirePeriod(
+                    dialog.row.report_year_be,
+                    dialog.row.sheet_name,
+                  ).label
+                }{" "}
+                · รหัสสินค้า: {displayValue(dialog.row.item.code)} · รับ-จ่าย{" "}
                 {dialog.row.daily.length} วัน
               </p>
             </div>
@@ -1293,8 +2536,13 @@ export function StockCustomerMaterialsWorkspace() {
             <div className="space-y-2 rounded-lg border border-destructive/30 bg-destructive/5 p-3">
               <p className="text-sm font-semibold text-destructive">
                 งวด{" "}
-                {CUSTOMER_MATERIALS_PERIODS[dialog.snapshot.draft.name].label} (
-                {dialog.snapshot.draft.name})
+                {
+                  requirePeriod(
+                    dialog.snapshot.draft.report_year_be,
+                    dialog.snapshot.draft.name,
+                  ).label
+                }{" "}
+                ({dialog.snapshot.draft.name})
               </p>
               <p className="text-sm font-medium">
                 รายการรอลบถาวรเมื่อบันทึก:{" "}
@@ -1303,7 +2551,7 @@ export function StockCustomerMaterialsWorkspace() {
               <ul className="max-h-60 space-y-2 overflow-y-auto">
                 {pendingDeletions.map((row) => (
                   <li
-                    key={customerMaterialsRowKey(row)}
+                    key={reportRowKey(row)}
                     className="space-y-1 rounded-md border border-border bg-card p-2 text-sm"
                   >
                     <p className="wrap-break-word font-medium">
@@ -1313,7 +2561,7 @@ export function StockCustomerMaterialsWorkspace() {
                       รหัสสินค้า: {displayValue(row.item.code)}
                     </p>
                     <p className="wrap-break-word text-xs text-muted-foreground">
-                      รหัสอ้างอิง: {customerMaterialsRowKey(row)}
+                      รหัสอ้างอิง: {reportRowKey(row)}
                     </p>
                   </li>
                 ))}
