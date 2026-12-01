@@ -1865,7 +1865,7 @@ export async function POST(request: NextRequest) {
         if (!existing) return invalid();
         deletions.push(existing);
       }
-      // Validate the complete batch before writing. Omitted rows are not deleted.
+
       const linkedChanges = await resolveManualUnitReferences(
         db,
         changes,
