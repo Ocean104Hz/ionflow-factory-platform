@@ -1,4 +1,3 @@
-
 "use client";
 
 import { useMemo, useState } from "react";
@@ -18,7 +17,8 @@ import { Checkbox } from "@/src/components/ui/checkbox";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/src/components/ui/dialog";
 
 import { PackagingLoadStatus, usePackagingData } from "../packaging-reports/packaging-client";
-import { thaiDate } from "../packaging-reports/packaging-domain";
+import ThaiBuddhistDatePicker from "@/src/components/ui/thai-buddhist-date-picker";
+import { formatThaiDate } from "@/src/lib/date/thai-date";
 import type { PackingItem, PackingSummary, PackingSummaryData } from "./packing-summary-domain";
 import { DocumentHistoryActions } from "@/src/components/factory/row-action-menu";
 import { MasterSelect } from "@/src/features/master-data/master-select";
@@ -46,7 +46,7 @@ const signerFields = [
 export function PackingSummaryWorkspace() {
   const [location, setLocation] = useState("");
   const [date, setDate] = useState("");
-  const [documentNo, setDocumentNo] = useState("IT-");
+  const [documentNo, setDocumentNo] = useState("");
   const [items, setItems] = useState<PackingItem[]>([emptyItem("initial-item")]);
   const [signers, setSigners] = useState(blankSigners);
   const [reportIds, setReportIds] = useState<string[]>([]);
@@ -77,7 +77,7 @@ export function PackingSummaryWorkspace() {
     setEditing(record);
     setLocation(record?.location ?? "");
     setDate(record?.date ?? "");
-    setDocumentNo(record?.documentNo ?? "IT-");
+    setDocumentNo(record?.documentNo ?? "");
     setItems(record?.items ?? [emptyItem()]);
     setSigners(record?.signers ?? blankSigners);
     setReportIds(record?.reportIds ?? []);
@@ -165,7 +165,7 @@ export function PackingSummaryWorkspace() {
                   </Button>
                 }
               >
-                <div className="grid gap-4 md:grid-cols-3">
+                <div className="grid items-end gap-4 md:grid-cols-3">
                   <MasterSelect
                     kind="sites"
                     label="สถานที่"
@@ -174,32 +174,21 @@ export function PackingSummaryWorkspace() {
                     optional={false}
                   />
 
-                  <div className="space-y-2">
-                    <Label htmlFor="pack-date">วันที่</Label>
-                    <Input
-                      id="pack-date"
-                      type="date"
-                      value={date}
-                      onChange={(e) =>
-                        setDate(e.target.value)
-                      }
-                    />
-                  </div>
+                  <ThaiBuddhistDatePicker
+                    label="วันที่"
+                    value={date}
+                    onChange={setDate}
+                  />
 
                   <div className="space-y-2">
                     <Label htmlFor="pack-number">
-                      เลขที่เอกสาร IT
+                      เลขที่เอกสาร
                     </Label>
                     <Input
                       id="pack-number"
                       value={documentNo}
-                      onChange={(e) => {
-                        const digits = e.target.value
-                          .replace(/^IT-/i, "")
-                          .replace(/\D/g, "");
-                        setDocumentNo(`IT-${digits}`);
-                      }}
-                      placeholder="IT-456"
+                      onChange={(e) => setDocumentNo(e.target.value)}
+                      placeholder="กรอกเลขที่เอกสาร"
                     />
                   </div>
 
@@ -501,7 +490,7 @@ export function PackingSummaryWorkspace() {
                   {
                     key: "date",
                     label: "วันที่",
-                    render: (record) => thaiDate(record.date),
+                    render: (record) => formatThaiDate(record.date) || "—",
                   },
                   {
                     key: "location",
@@ -573,7 +562,9 @@ export function PackingSummaryWorkspace() {
         <DialogContent className="max-h-[85dvh] overflow-auto sm:max-w-4xl">
           <DialogHeader>
             <DialogTitle>ใบแจ้งสั่งแพ็ค {view?.documentNo}</DialogTitle>
-            <DialogDescription>{view?.location} · {view ? thaiDate(view.date) : ""}</DialogDescription>
+            <DialogDescription>
+              {view?.location} · {view ? formatThaiDate(view.date) || "—" : ""}
+            </DialogDescription>
           </DialogHeader>
           {view && <>
             <p className="text-sm">รายงานอ้างอิง {view.reportIds.map(nameFor).join(", ") || "—"}</p>
