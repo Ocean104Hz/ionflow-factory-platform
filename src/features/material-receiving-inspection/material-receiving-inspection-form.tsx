@@ -31,7 +31,7 @@ export function MaterialReceivingInspectionForm({ draft, errors, onChange, readO
   return (
     <fieldset disabled={readOnly} className="min-w-0 space-y-4">
       <SectionCard title="ข้อมูลการตรวจรับวัสดุ" subtitle={INSPECTION_FORM_CODE}>
-        <div className="grid min-w-0 items-start gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        <div className="grid min-w-0 items-start gap-4 sm:grid-cols-2 xl:grid-cols-4 [&_label]:leading-5">
           <ThaiBuddhistDatePicker label="วันที่รับ *" value={draft.receive_date} error={errors.receive_date} disabled={readOnly} onChange={(value) => updateHeader("receive_date", value)} />
           {field("quantity", "จำนวน", 40)}
           {field("doc_no", "เลขที่ PR/PO", 100)}
