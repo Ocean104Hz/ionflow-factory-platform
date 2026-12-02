@@ -132,6 +132,12 @@ export const navigation: FactoryNavigationItem[] = [
     href: "/raw-material-receiving",
     icon: Package,
   },
+  {
+    group: "WAREHOUSE",
+    title: "ใบบันทึกการตรวจรับวัสดุ",
+    href: "/material-receiving-inspection",
+    icon: ClipboardList,
+  },
   // {
   //   group: "WAREHOUSE",
   //   title: "ใบเบิกจ่ายวัตถุดิบ",

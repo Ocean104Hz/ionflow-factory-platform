@@ -10,6 +10,7 @@ import { newSubmission, saveSubmission, validateSubmission } from "../features/s
 import { blankLog, saveLog, validateLog, withLogDocumentDate } from "../features/sample_submission_log/submission_log_domain.ts";
 import { blankLabSheet, saveLabSheet, validateLabSheet } from "../features/lab_sample_receiving/lab_sample_receiving_domain.ts";
 import { blankQcWeightDocument, saveQcWeightDocument, validateQcWeightDocument, withQcWeightGroupTimes } from "../features/qc_product_weight_check/qc_product_weight_check_domain.tsx";
+import { blankInspection, validateInspection, saveInspection } from "../features/material-receiving-inspection/material-receiving-inspection-domain.ts";
 import { getFactoryDatabasePool } from "./auth/access-repository.ts";
 import { requireFactoryModule, type AuthenticatedFactoryUser } from "./auth/auth-service.ts";
 
@@ -98,6 +99,7 @@ export const qcKinds = {
       return weightDefinition.save(withQcWeightGroupTimes(raw, previous), records, at);
     },
   },
+  material_receiving_inspection: define("ใบบันทึกการตรวจรับวัสดุ", blankInspection(), validateInspection, saveInspection),
 };
 export type QcKind = keyof typeof qcKinds;
 
