@@ -65,7 +65,7 @@ try {
       if (!target.applied) {
         const sql = await readFile(
           resolve(
-            "migrations/20261202_sample_submission_log_attachments.up.sql"
+            "migrations/0014_sample_submission_log_attachments.up.sql"
           ),
           "utf8"
         );
