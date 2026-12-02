@@ -1,4 +1,5 @@
 "use client";
+import { SubmissionLogAttachments } from "./submission_log_attachments";
 import { Input } from "@/src/components/ui/input";
 import ThaiBuddhistDatePicker from "@/src/components/ui/thai-buddhist-date-picker";
 import { cn } from "@/src/lib/utils";
@@ -731,6 +732,14 @@ export function SubmissionLogSections({
           )}
         </div>
       </SectionCard>
+      {!readOnly && (
+        <SubmissionLogAttachments
+          documentId={row.id}
+          items={row.attachments ?? []}
+          disabled={disabled}
+          onChange={(attachments) => patch({ attachments })}
+        />
+      )}
     </div>
   );
 }
