@@ -123,9 +123,9 @@ export function MaterialRequisitionWorkspace() {
     finally { working.current = false; setBusy(false); }
   }
   return (
-    <div className="min-w-0 space-y-5">
+    <div className="factory-itech-theme min-w-0 space-y-5">
       <PageHeader
-        title="เบิกวัสดุ/วัตถุดิบ"
+        title="เบิกวัตถุดิบ"
         description="จัดการเอกสารเบิกวัสดุ วัตถุดิบ และวัตถุดิบระหว่างการผลิต"
         actions={<DocumentViewActions showingForm={tab === "form"} createLabel="สร้างใบเบิกใหม่" disabled={busy || loading || !!loadError} onCreate={() => request(blankRequisition(row.profile))} onHistory={() => setTab("history")} />}
       />

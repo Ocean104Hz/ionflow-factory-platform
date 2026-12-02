@@ -16,7 +16,7 @@ import {
 import { requisitionMaterials } from "@/src/lib/mock-data/material-requisitions";
 import {
   newMaterial,
-  newWip,
+  // newWip,
   profiles,
   signerFields,
   summarize,
@@ -196,13 +196,13 @@ export function MaterialRequisitionForm({
             }))}
           />
         </div>
-        <Table className="min-w-[940px] table-fixed">
+        <Table className="min-w-235 table-fixed">
           <TableHeader>
             <TableRow>
-              <TableHead className="w-[240px]">ชื่อรายการ</TableHead>
-              <TableHead className="w-[140px]">ขนาด (kg)</TableHead>
-              <TableHead className="w-[140px]">จำนวนเบิก</TableHead>
-              <TableHead className="w-[140px]">หน่วยนับ</TableHead>
+              <TableHead className="w-60">ชื่อรายการ</TableHead>
+              <TableHead className="w-35">ขนาด (kg)</TableHead>
+              <TableHead className="w-35">จำนวนเบิก</TableHead>
+              <TableHead className="w-35">หน่วยนับ</TableHead>
               <TableHead>หมายเหตุรายการ</TableHead>
               <TableHead className="w-16">ลบ</TableHead>
             </TableRow>
@@ -302,7 +302,7 @@ export function MaterialRequisitionForm({
           </TableBody>
         </Table>
       </SectionCard>
-      <SectionCard
+      {/* <SectionCard
         title="รายการเบิกวัตถุดิบ WIP"
         subtitle="วัตถุดิบระหว่างการผลิต · แยกจากรายการวัสดุด้านบน"
         action={
@@ -429,7 +429,7 @@ export function MaterialRequisitionForm({
             )}
           </TableBody>
         </Table>
-      </SectionCard>
+      </SectionCard> */}
       <datalist id="req-units">
         {units.map((u) => (
           <option key={u} value={u} />

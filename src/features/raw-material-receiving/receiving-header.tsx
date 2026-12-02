@@ -1,5 +1,7 @@
 "use client";
 
+// import { formatThaiDate } from "@/src/lib/date/thai-date";
+
 import { useRef, useState, type ComponentProps } from "react";
 import {
   FileSpreadsheet,
@@ -11,6 +13,8 @@ import {
 } from "lucide-react";
 import { Button } from "@/src/components/ui/button";
 import { Input } from "@/src/components/ui/input";
+import ThaiBuddhistDatePicker from "@/src/components/ui/thai-buddhist-date-picker";
+import { MasterSelect } from "@/src/features/master-data/master-select";
 import { ReceivingHistory } from "./receiving-history";
 import { Label } from "@/src/components/ui/label";
 import { DocumentViewActions, PageHeader, SectionCard } from "@/src/components/factory/patterns";
@@ -25,7 +29,6 @@ import {
   DialogClose,
 } from "@/src/components/ui/dialog";
 import {
-  formatThaiBuddhistDate,
   type InboundNumberPreview,
   type InboundReservation,
   todayInBangkok,
@@ -98,7 +101,7 @@ function TextField({
 }: TextFieldProps) {
   return (
     <div className="grid min-w-0 content-start gap-1.5">
-      <Label htmlFor={id} className="text-xs font-medium">
+      <Label htmlFor={id}>
         {label}
       </Label>
       <Input
@@ -319,10 +322,10 @@ export function ReceivingHeaderWorkspace() {
     }
   }
 
-  const thaiDate = formatThaiBuddhistDate(form.receiveDate);
+  // const thaiDate = formatThaiDate(form.receiveDate);
 
   return (
-    <div className="min-w-0 space-y-5">
+    <div className="factory-itech-theme min-w-0 space-y-5">
       <PageHeader
         title="รับวัตถุดิบและวัสดุ"
         description="บันทึกและเปิดใบรับวัตถุดิบและวัสดุ"
@@ -392,50 +395,48 @@ export function ReceivingHeaderWorkspace() {
           </div>
         }
       >
-        <div className="grid min-w-0 gap-x-4 gap-y-5 md:grid-cols-2 xl:grid-cols-3">
-          <div className="min-w-0">
-            <TextField
-              id="inbound-location"
+        <div className="grid min-w-0 items-start gap-x-4 gap-y-5 md:grid-cols-2 xl:grid-cols-3">
+          <div className="min-w-0 space-y-2 [&_label]:leading-5">
+            <MasterSelect
+              kind="sites"
               label="สถานที่"
-              placeholder="เลือก/พิมพ์คลัง/สถานที่จัดเก็บ"
-              list="inbound-location-options"
               value={form.location}
-              onValueChange={(value) => change("location", value)}
-              error={validation?.header.location}
+              onChange={(value) => change("location", value)}
+              optional={false}
             />
-            <datalist id="inbound-location-options">
-              <option value="โรงงานกาญ 1" />
-              <option value="โรงงานกาญ 3" />
-            </datalist>
+            {validation?.header.location && (
+              <p role="alert" className="text-xs text-destructive">
+                {validation.header.location}
+              </p>
+            )}
           </div>
 
-          <TextField
-            id="inbound-receive-date"
-            label="วันที่รับเข้า"
-            type="date"
-            lang="th-TH"
-            value={form.receiveDate}
-            disabled={isEditing}
-            onValueChange={(value) => change("receiveDate", value)}
-            error={validation?.header.receiveDate}
-            hint={
-              isEditing
+          <div className="grid min-w-0 content-start gap-2 [&_label]:leading-5">
+            <ThaiBuddhistDatePicker
+              label="วันที่รับเข้า"
+              value={form.receiveDate}
+              disabled={isEditing || saving || generatingDocNo}
+              onChange={(value) => change("receiveDate", value)}
+              error={validation?.header.receiveDate}
+            />
+            {/* <p className="text-xs leading-relaxed text-muted-foreground">
+              {isEditing
                 ? "เอกสารเดิมใช้วันที่รับเข้าเดิม หากต้องการวันที่ใหม่ให้สร้างใบรับใหม่"
                 : thaiDate
                   ? `วันที่แบบ พ.ศ.: ${thaiDate}`
-                  : "เลือกวันที่รับเข้าก่อนสร้างเลขเอกสาร"
-            }
-          />
+                  : "เลือกวันที่รับเข้าก่อนสร้างเลขเอกสาร"}
+            </p> */}
+          </div>
 
-          <TextField
-            id="inbound-po-date"
-            label="วันที่ PO"
-            type="date"
-            lang="th-TH"
-            value={form.poDate}
-            error={validation?.header.poDate}
-            onValueChange={(value) => change("poDate", value)}
-          />
+          <div className="min-w-0 [&_label]:leading-5">
+            <ThaiBuddhistDatePicker
+              label="วันที่ PO"
+              value={form.poDate}
+              disabled={saving || generatingDocNo}
+              onChange={(value) => change("poDate", value)}
+              error={validation?.header.poDate}
+            />
+          </div>
 
           <div className="grid min-w-0 content-start gap-1.5">
             <Label

@@ -132,11 +132,17 @@ export const navigation: FactoryNavigationItem[] = [
     href: "/raw-material-receiving",
     icon: Package,
   },
+  // {
+  //   group: "WAREHOUSE",
+  //   title: "ใบเบิกจ่ายวัตถุดิบ",
+  //   href: "/material-requisitions",
+  //   icon: FileText,
+  // },
   {
     group: "WAREHOUSE",
-    title: "ใบเบิกจ่ายวัตถุดิบ",
-    href: "/material-requisitions",
-    icon: FileText,
+    title: "บันทึกการรับ-จ่าย WIP",
+    href: "/wip-receiving-issuing",
+    icon: ClipboardList,
   },
   {
     group: "WAREHOUSE",
@@ -205,24 +211,18 @@ export const navigation: FactoryNavigationItem[] = [
     href: "/production-receipts-v1",
     icon: ClipboardList,
   },
-  {
-    group: "ORGANIC",
-    title: "บันทึกการรับ-จ่าย WIP",
-    href: "/wip-receiving-issuing",
-    icon: ClipboardList,
-  },
-  {
-    group: "ORGANIC",
-    title: "ใบตรวจรับวัตถุดิบ/รับเข้าวัตถุดิบ",
-    href: "/organic_raw_material_receiving",
-    icon: ClipboardList,
-  },
-  {
-    group: "ORGANIC",
-    title: "ใบบันทึกการใช้วัตถุสกัด/อุณหภูมิในการผลิต",
-    href: "/organic_extraction_temperature",
-    icon: ClipboardList,
-  },
+  // {
+  //   group: "ORGANIC",
+  //   title: "ใบตรวจรับวัตถุดิบ/รับเข้าวัตถุดิบ",
+  //   href: "/organic_raw_material_receiving",
+  //   icon: ClipboardList,
+  // },
+  // {
+  //   group: "ORGANIC",
+  //   title: "ใบบันทึกการใช้วัตถุสกัด/อุณหภูมิในการผลิต",
+  //   href: "/organic_extraction_temperature",
+  //   icon: ClipboardList,
+  // },
   {
     group: "ORGANIC",
     title: "บันทึกการรับ-จ่าย วัตถุดิบต้มสกัด",
