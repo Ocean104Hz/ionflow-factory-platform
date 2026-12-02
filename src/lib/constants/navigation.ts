@@ -211,12 +211,12 @@ export const navigation: FactoryNavigationItem[] = [
     href: "/production-reports",
     icon: Factory,
   },
-  {
-    group: "PRODUCTION",
-    title: "ใบรับยอดผลิต",
-    href: "/production-receipts-v1",
-    icon: ClipboardList,
-  },
+  // {
+  //   group: "PRODUCTION",
+  //   title: "ใบรับยอดผลิต",
+  //   href: "/production-receipts-v1",
+  //   icon: ClipboardList,
+  // },
   // {
   //   group: "ORGANIC",
   //   title: "ใบตรวจรับวัตถุดิบ/รับเข้าวัตถุดิบ",
