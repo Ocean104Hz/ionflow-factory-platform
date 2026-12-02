@@ -25,6 +25,7 @@ import {
   customerMaterialsReportDocumentDate,
   customerMaterialsReportRowKey,
   customerMaterialsReportStorageGroupSuffix,
+  isCustomerMaterialsCanonicalSoSheetName,
   isCustomerMaterialsReportYear,
   resolveCustomerMaterialsReportPeriod,
   isCustomerMaterialsRow,
@@ -948,6 +949,8 @@ async function readImportRequest(request: NextRequest) {
 
 // Preserve literal Excel values. Do not run the manual CREATE form rules
 // on source rows, because source rows have no local ID or required SO/date.
+// Stored snapshots may still contain legacy SO codes; only new imports are
+// restricted to canonical groups by validateImportedRows below.
 function isSafeSourceRow(row: unknown, period: Period): row is ReportRow {
   if (
     !isRecord(row) ||
@@ -994,7 +997,9 @@ function validateImportedRows(
       row.item.unit_ref !== undefined ||
       row.item.source_row < 6 ||
       (row.item.added_date !== null && row.item.added_date !== undefined) ||
-      (row.item.so_sheet !== null && row.item.so_sheet !== undefined) ||
+      (row.item.so_sheet !== null &&
+        row.item.so_sheet !== undefined &&
+        !isCustomerMaterialsCanonicalSoSheetName(row.item.so_sheet)) ||
       !row.item.description.trim() ||
       !row.item.unit?.trim()
     ) {
@@ -1024,6 +1029,7 @@ type ReplaceState = {
   documentIds: string[];
   rowKeys: string[];
   unitReferences: Map<string, CustomerMaterialsUnitReference>;
+  soSheets: Map<string, ReportRow["item"]["so_sheet"]>;
   rowCount: number;
   blocked: boolean;
   fingerprint: string;
@@ -1084,6 +1090,7 @@ async function readReplaceState(
   const lineIds = new Set<string>();
   const rowKeys = new Set<string>();
   const unitReferences = new Map<string, CustomerMaterialsUnitReference>();
+  const soSheets = new Map<string, ReportRow["item"]["so_sheet"]>();
   const documentsWithLines = new Set<string>();
   let blocked = false;
   for (const document of documents) {
@@ -1138,6 +1145,7 @@ async function readReplaceState(
     const key = rowKey(row);
     if (rowKeys.has(key)) blocked = true;
     rowKeys.add(key);
+    soSheets.set(key, row.item.so_sheet);
     if (row.item.unit_ref) unitReferences.set(key, row.item.unit_ref);
   }
   if (documentsWithLines.size !== documentIds.size) blocked = true;
@@ -1146,6 +1154,7 @@ async function readReplaceState(
     documentIds: [...documentIds],
     rowKeys: [...rowKeys],
     unitReferences,
+    soSheets,
     rowCount: lines.length,
     blocked,
     fingerprint: sha256(JSON.stringify([documents, lines])),
@@ -1573,8 +1582,10 @@ async function importMaterials(
         !sameIds(insertedIds, saved.documentIds) ||
         !sameIds(linkedRows.map(rowKey), saved.rowKeys) ||
         saved.unitReferences.size !== linkedRows.length ||
+        saved.soSheets.size !== linkedRows.length ||
         linkedRows.some(
           (row) =>
+            saved.soSheets.get(rowKey(row)) !== row.item.so_sheet ||
             !sameUnitReference(
               row.item.unit_ref,
               saved.unitReferences.get(rowKey(row)),
