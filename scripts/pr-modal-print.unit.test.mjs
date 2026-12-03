@@ -91,7 +91,19 @@ test("PR modals keep document forms responsive, action footers visible and stand
   assert.ok(components.includes('size?: "compact" | "wide"'));
   assert.ok(components.includes('w-[min(calc(100vw-2rem),640px)]'));
   assert.ok(components.includes('w-[min(96vw,1100px)]'));
-  assert.ok(components.includes('size="wide"'));
+  const command = components.slice(
+    components.indexOf("export function PRCommand"),
+    components.indexOf("export function PRItemsTable"),
+  );
+  assert.match(command, /size === "wide"\s*\?\s*"[^"]*w-\[min\(96vw,1100px\)\][^"]*"\s*:\s*"[^"]*w-\[min\(calc\(100vw-2rem\),640px\)\][^"]*"/);
+  assert.ok(command.includes("min-h-0 min-w-0 flex-1 space-y-4 overflow-x-hidden overflow-y-auto"));
+  assert.ok(command.includes('<DialogFooter className="shrink-0 border-t pt-4">'));
+  const createPO = components.slice(
+    components.indexOf("export function PRCreatePO"),
+    components.indexOf("export function PRPreview"),
+  );
+  assert.ok(createPO.includes('if (!user.modules.includes("purchase_orders")) return null;'));
+  assert.ok(createPO.includes('href={`/purchase-orders?pr=${encodeURIComponent(pr.id)}`}'));
   assert.ok(components.includes('w-[min(96vw,1250px)]'));
   assert.ok(components.includes('variant="detail"'));
 });
