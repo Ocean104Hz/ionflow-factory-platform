@@ -17,6 +17,11 @@ The normal GitHub `GITHUB_TOKEN` cannot update a user-owned Project, so this sec
 - Create an issue for a piece of work and set its **Assignee** to the person responsible.
 - The workflow adds the issue to Project 11 automatically.
 - Opening a pull request also adds that pull request to the same Project.
+- The workflow uses the issue or pull request node ID to add the original item across owners. It never checks out or runs pull request code.
 - Configure the Project's built-in workflows to set the initial status and move closed issues or merged pull requests to `Done`. This keeps status rules in the Project, where column names can be changed without editing this workflow.
 
-If the Project belongs to a different account later, update `project-url` in `.github/workflows/add-to-project.yml` and replace `PROJECT_PAT` with a token that can edit the new Project.
+If the Project changes later, update its owner and number in the GraphQL query in `.github/workflows/add-to-project.yml` and replace `PROJECT_PAT` with a token that can edit the new Project.
+
+## Verify the setup
+
+Open a draft pull request against the default branch. Check that **Add work to project** succeeds in Actions and that the same pull request appears on Project 11.
