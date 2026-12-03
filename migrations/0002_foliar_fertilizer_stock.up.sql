@@ -241,7 +241,31 @@ CREATE TABLE foliar_fertilizer.r_stock_document_lines (
 
 
 -- ==================================================
--- 6. INDEXES
+-- 6. STOCK RAW MATERIAL CODE MASTER
+-- ==================================================
+
+CREATE TABLE foliar_fertilizer.m_stock_raw_material_codes (
+  code text PRIMARY KEY,
+
+  name text NOT NULL,
+
+  category_code text NOT NULL,
+  category_name text NOT NULL,
+
+  is_active boolean NOT NULL DEFAULT true,
+
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now(),
+
+  CHECK (TRIM(code) <> ''),
+  CHECK (TRIM(name) <> ''),
+  CHECK (TRIM(category_code) <> ''),
+  CHECK (TRIM(category_name) <> '')
+);
+
+
+-- ==================================================
+-- 7. INDEXES
 -- ==================================================
 
 CREATE INDEX idx_m_stock_items_item_type
@@ -276,7 +300,7 @@ CREATE INDEX idx_r_stock_document_lines_owner_customer
 
 
 -- ==================================================
--- 7. DATABASE PERMISSIONS
+-- 8. DATABASE PERMISSIONS
 -- ==================================================
 
 REVOKE ALL ON TABLE
@@ -284,7 +308,8 @@ REVOKE ALL ON TABLE
   foliar_fertilizer.m_stock_items,
   foliar_fertilizer.m_stock_locations,
   foliar_fertilizer.m_stock_documents,
-  foliar_fertilizer.r_stock_document_lines
+  foliar_fertilizer.r_stock_document_lines,
+  foliar_fertilizer.m_stock_raw_material_codes
 FROM PUBLIC;
 
 
@@ -310,6 +335,11 @@ GRANT SELECT, INSERT, UPDATE ON TABLE
 TO foliar_fertilizer_app;
 
 
+GRANT SELECT ON TABLE
+  foliar_fertilizer.m_stock_raw_material_codes
+TO foliar_fertilizer_app;
+
+
 GRANT USAGE ON SEQUENCE
   foliar_fertilizer.m_stock_customers_id_seq,
   foliar_fertilizer.m_stock_items_id_seq,
@@ -317,5 +347,6 @@ GRANT USAGE ON SEQUENCE
   foliar_fertilizer.m_stock_documents_id_seq,
   foliar_fertilizer.r_stock_document_lines_id_seq
 TO foliar_fertilizer_app;
+
 
 COMMIT;

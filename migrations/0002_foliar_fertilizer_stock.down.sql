@@ -6,7 +6,10 @@ SET LOCAL lock_timeout = '5s';
 
 SET LOCAL row_security = off;
 
--- Verify the rollback target.
+-- ==================================================
+-- 1. VERIFY ROLLBACK TARGET
+-- ==================================================
+
 DO $$
 BEGIN
   IF current_database() <> 'production' THEN
@@ -22,21 +25,32 @@ BEGIN
   END IF;
 END $$;
 
--- Prevent concurrent writes between the empty-table check and DROP.
-LOCK TABLE
-  foliar_fertilizer.r_stock_document_lines,
-  foliar_fertilizer.m_stock_documents,
-  foliar_fertilizer.m_stock_locations,
-  foliar_fertilizer.m_stock_items,
-  foliar_fertilizer.m_stock_customers
-IN ACCESS EXCLUSIVE MODE;
+-- ==================================================
+-- 2. LOCK STOCK TABLES
+-- ==================================================
 
--- Refuse to roll back if any stock or master data exists.
+-- Prevent concurrent writes between the
+-- empty-table check and DROP.
+
+LOCK TABLE foliar_fertilizer.m_stock_raw_material_codes,
+foliar_fertilizer.r_stock_document_lines,
+foliar_fertilizer.m_stock_documents,
+foliar_fertilizer.m_stock_locations,
+foliar_fertilizer.m_stock_items,
+foliar_fertilizer.m_stock_customers IN ACCESS EXCLUSIVE MODE;
+
+-- ==================================================
+-- 3. VERIFY ALL STOCK TABLES ARE EMPTY
+-- ==================================================
+
 DO $$
 BEGIN
   IF EXISTS (
-    SELECT 1 FROM foliar_fertilizer.r_stock_document_lines
+    SELECT 1 FROM foliar_fertilizer.m_stock_raw_material_codes
   )
+    OR EXISTS (
+      SELECT 1 FROM foliar_fertilizer.r_stock_document_lines
+    )
     OR EXISTS (
       SELECT 1 FROM foliar_fertilizer.m_stock_documents
     )
@@ -54,7 +68,14 @@ BEGIN
   END IF;
 END $$;
 
--- Drop only the new tables, in reverse dependency order.
+-- ==================================================
+-- 4. DROP STOCK TABLES
+-- ==================================================
+
+-- Drop tables in reverse dependency order.
+
+DROP TABLE foliar_fertilizer.m_stock_raw_material_codes RESTRICT;
+
 DROP TABLE foliar_fertilizer.r_stock_document_lines RESTRICT;
 
 DROP TABLE foliar_fertilizer.m_stock_documents RESTRICT;
