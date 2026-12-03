@@ -1,6 +1,6 @@
 import "server-only";
 
-import { Workbook, type Cell, type Worksheet } from "exceljs";
+import { Workbook, type Cell, type Row, type Worksheet } from "exceljs";
 
 import {
   CUSTOMER_MATERIALS_DAILY_FIELDS,
@@ -17,6 +17,8 @@ import {
   resolveCustomerMaterialsReportPeriod,
   customerMaterialsExcelDailyColumn,
   isCustomerMaterialsRow,
+  resolveCustomerMaterialsSoSheetName,
+  type CustomerMaterialsCanonicalSoSheetName,
   type CustomerMaterialsReportPeriodRef,
   type CustomerMaterialsReportSheetName,
   type CustomerMaterialsResolvedReportPeriod,
@@ -29,6 +31,12 @@ const firstDataRow = 6;
 const maxSheetRows = 10_000;
 const maxImportBytes = 4 * 1024 * 1024;
 const columns = CUSTOMER_MATERIALS_EXCEL_COLUMNS;
+
+// All 180 group subtotal rows in the 11-sheet source use accent6 (theme 9)
+// with one of these two tints across A:O. Allow Excel's rounding of tints.
+const groupSeparatorTheme = 9;
+const groupSeparatorTints = [0.4, 0.6] as const;
+const groupSeparatorTintTolerance = 0.0001;
 
 const materialHeaders = [
   ["A4", "ฝ่ายขาย"],
@@ -137,6 +145,39 @@ function cellText(cell: Cell): string {
 function nullableText(cell: Cell): string | null {
   const value = cellText(cell);
   return value.trim() === "" ? null : value;
+}
+
+/** ExcelJS 4.4.0 retains theme tint at runtime; Color's type omits tint. */
+function hasGroupSeparatorColor(cell: Cell): boolean {
+  const fill = cell.fill;
+  if (!fill || fill.type !== "pattern" || fill.pattern !== "solid") {
+    return false;
+  }
+
+  const color = fill.fgColor;
+  if (!color || color.theme !== groupSeparatorTheme || !("tint" in color)) {
+    return false;
+  }
+
+  const tint = color.tint;
+  return (
+    typeof tint === "number" &&
+    groupSeparatorTints.some(
+      (candidate) => Math.abs(tint - candidate) <= groupSeparatorTintTolerance,
+    )
+  );
+}
+
+/** Never infer a boundary from a blank cell or a single green cell. */
+function hasGroupSeparatorFill(row: Row): boolean {
+  for (
+    let column = columns.sales_customer;
+    column <= columns.remark;
+    column += 1
+  ) {
+    if (!hasGroupSeparatorColor(row.getCell(column))) return false;
+  }
+  return true;
 }
 
 function normalizedHeader(value: string): string {
@@ -322,6 +363,7 @@ function parseMaterialRow<SheetName extends CustomerMaterialsReportSheetName>(
   sourceRow: number,
   description: string,
   unit: string,
+  salesCustomer: string | null,
   calendarDays: ReadonlySet<number>,
   issues: CustomerMaterialsExcelIssue[],
 ): ParsedMaterialRow<SheetName> {
@@ -364,7 +406,7 @@ function parseMaterialRow<SheetName extends CustomerMaterialsReportSheetName>(
       added_date: null,
       so_sheet: null,
       source_row: sourceRow,
-      sales_customer: nullableText(row.getCell(columns.sales_customer)),
+      sales_customer: salesCustomer,
       material_type: nullableText(row.getCell(columns.material_type)),
       code: nullableText(row.getCell(columns.code)),
       no: nullableText(row.getCell(columns.no)),
@@ -424,6 +466,43 @@ function parseMaterialSheet<SheetName extends CustomerMaterialsReportSheetName>(
   let footerFound = false;
   const rowCount = sheet.rowCount;
 
+  // A block is bounded by verified green subtotals, ST or the worksheet end.
+  // Buffer its rows until every nonblank A value has been checked. A later
+  // conflicting or unknown label must not silently inherit or replace a group.
+  let blockRows: ParsedMaterialRow<SheetName>[] = [];
+  let blockGroup: CustomerMaterialsCanonicalSoSheetName | null = null;
+  let blockAmbiguous = false;
+
+  function finishGroupBlock(): void {
+    const group = blockAmbiguous ? null : blockGroup;
+    for (const material of blockRows) {
+      rows.push({
+        ...material,
+        item: { ...material.item, so_sheet: group },
+      });
+    }
+    blockRows = [];
+    blockGroup = null;
+    blockAmbiguous = false;
+  }
+
+  function warnGroup(
+    cell: Cell,
+    sourceRow: number,
+    code: string,
+    message: string,
+  ): void {
+    issues.push({
+      severity: "warning",
+      code,
+      message: `${message} (${sheetName}!${cell.address})`,
+      sheet_name: sheetName,
+      source_row: sourceRow,
+      cell: cell.address,
+    });
+    blockAmbiguous = true;
+  }
+
   for (let sourceRow = firstDataRow; sourceRow <= rowCount; sourceRow += 1) {
     const row = sheet.getRow(sourceRow);
     const descriptionCell = row.getCell(columns.description);
@@ -440,6 +519,7 @@ function parseMaterialSheet<SheetName extends CustomerMaterialsReportSheetName>(
       nullableText(row.getCell(columns.code)) === null &&
       nullableText(row.getCell(columns.no)) === null
     ) {
+      finishGroupBlock();
       footerFound = true;
       continue;
     }
@@ -452,6 +532,54 @@ function parseMaterialSheet<SheetName extends CustomerMaterialsReportSheetName>(
         );
       }
       continue;
+    }
+
+    const salesCell = row.getCell(columns.sales_customer);
+    const salesCustomer = nullableText(salesCell);
+
+    if (hasGroupSeparatorFill(row)) {
+      // In the source, every group subtotal has blank A:F. Do not discard
+      // a real material or reset its group just because its row is colored.
+      if (
+        salesCustomer === null &&
+        nullableText(row.getCell(columns.material_type)) === null &&
+        nullableText(row.getCell(columns.code)) === null &&
+        nullableText(row.getCell(columns.no)) === null &&
+        !hasDescription &&
+        !hasUnit
+      ) {
+        finishGroupBlock();
+        continue;
+      }
+      warnGroup(
+        salesCell,
+        sourceRow,
+        "AMBIGUOUS_SO_SEPARATOR",
+        "พบรูปแบบสีแถวแบ่งหมวดแต่มีข้อมูลใน A:F กรุณาตรวจสอบ ไม่ใช้แถวนี้ตัดหมวดโดยอัตโนมัติ",
+      );
+    }
+
+    if (salesCustomer !== null) {
+      const resolvedGroup = resolveCustomerMaterialsSoSheetName(salesCustomer);
+      if (resolvedGroup === null) {
+        warnGroup(
+          salesCell,
+          sourceRow,
+          "UNKNOWN_SO_GROUP",
+          `ไม่รู้จักฝ่ายขายลูกค้า: ${salesCustomer} กรุณาตรวจสอบชื่อก่อนจัดหมวด`,
+        );
+      } else if (blockGroup === null) {
+        blockGroup = resolvedGroup;
+      } else if (blockGroup !== resolvedGroup) {
+        warnGroup(
+          salesCell,
+          sourceRow,
+          "AMBIGUOUS_SO_GROUP",
+          `พบกลุ่ม ${blockGroup} และ ${resolvedGroup} ในช่วงเดียวกันโดยไม่มีแถวแบ่งหมวด กรุณาตรวจสอบ`,
+        );
+      }
+      // A second label resolving to the same group is an approved alias,
+      // not a new boundary. Keep the original A text on its own row.
     }
 
     // Same selection rule as the existing 11-sheet source snapshot: E and F.
@@ -484,18 +612,29 @@ function parseMaterialSheet<SheetName extends CustomerMaterialsReportSheetName>(
       continue;
     }
 
-    rows.push(
+    if (blockGroup === null && !blockAmbiguous) {
+      warnGroup(
+        salesCell,
+        sourceRow,
+        "UNASSIGNED_SO_GROUP",
+        "พบรายการวัสดุก่อนระบุฝ่ายขายลูกค้าในหมวด กรุณาตรวจสอบ",
+      );
+    }
+
+    blockRows.push(
       parseMaterialRow(
         sheet,
         sheetName,
         sourceRow,
         description,
         unit,
+        salesCustomer,
         calendarDays,
         issues,
       ),
     );
   }
+  finishGroupBlock();
 
   if (rows.length === 0) {
     throw new CustomerMaterialsExcelError(

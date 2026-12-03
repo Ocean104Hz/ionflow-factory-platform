@@ -67,11 +67,13 @@ import {
   filterCustomerMaterialsRows,
   isCustomerMaterialsReportYear,
   isCustomerMaterialsRow,
-  isCustomerMaterialsSoSheetName,
+  isCustomerMaterialsCanonicalSoSheetName,
+  resolveCustomerMaterialsSoSheetName,
   resolveCustomerMaterialsReportPeriod,
   replaceCustomerMaterialsRow,
   updateCustomerMaterialsCount,
   upsertCustomerMaterialsRow,
+  type CustomerMaterialsCanonicalSoSheetName,
   type CustomerMaterialsDailyValues,
   type CustomerMaterialsFormMode,
   type CustomerMaterialsItem,
@@ -81,6 +83,7 @@ import {
   type CustomerMaterialsReportPeriodRef,
   type CustomerMaterialsReportSheetName,
   type CustomerMaterialsSoFilter,
+  type CustomerMaterialsSummaryField,
 } from "./stock_customer_materials_domain";
 
 /* ---------------- configuration ---------------- */
@@ -100,26 +103,51 @@ const SO_OPTIONS: { value: CustomerMaterialsSoFilter; label: string }[] = [
     value: name,
     label: name,
   })),
+  { value: "UNASSIGNED", label: "ยังไม่ระบุ SO" },
 ];
 
-// Keep names and the eight summary quantities adjacent, as in Import Preview.
+type WorkspaceSoGroup = CustomerMaterialsCanonicalSoSheetName | "UNASSIGNED";
+
+const SO_GROUP_ORDER: readonly WorkspaceSoGroup[] = [
+  ...CUSTOMER_MATERIALS_SO_SHEET_NAMES,
+  "UNASSIGNED",
+];
+
+// Keep material names and visible summary quantities adjacent in the main table.
 const PRIMARY_ITEM_COLUMNS = [
   { field: "description", label: "รายละเอียด" },
   { field: "unit", label: "หน่วยนับ" },
 ] as const;
 
-const OTHER_ITEM_COLUMNS = [
-  { field: "sales_customer", label: "ฝ่ายขาย / ลูกค้า" },
+const SALES_CUSTOMER_COLUMN = {
+  field: "sales_customer",
+  label: "ฝ่ายขายลูกค้า",
+} as const;
+
+const MATERIAL_IDENTIFICATION_COLUMNS = [
   { field: "material_type", label: "ประเภทวัสดุ" },
   { field: "code", label: "รหัสสินค้า" },
-  { field: "no", label: "No." },
 ] as const;
 
+const NO_ITEM_COLUMN = { field: "no", label: "No." } as const;
+
+const MATERIAL_TABLE_PRIMARY_COLUMNS = [
+  SALES_CUSTOMER_COLUMN,
+  ...MATERIAL_IDENTIFICATION_COLUMNS,
+  NO_ITEM_COLUMN,
+  ...PRIMARY_ITEM_COLUMNS,
+] as const;
+
+// Hide count fields only in the main table. Keep the complete domain summary.
+const MATERIAL_TABLE_SUMMARY_FIELDS: readonly CustomerMaterialsSummaryField[] =
+  CUSTOMER_MATERIALS_SUMMARY_FIELDS.filter(
+    (field) => field !== "physical_count" && field !== "count_difference",
+  );
+
 const MATERIAL_TABLE_COLUMN_COUNT =
-  PRIMARY_ITEM_COLUMNS.length +
-  CUSTOMER_MATERIALS_SUMMARY_FIELDS.length +
-  OTHER_ITEM_COLUMNS.length +
-  3; // Excel row, remark, actions.
+  MATERIAL_TABLE_PRIMARY_COLUMNS.length +
+  MATERIAL_TABLE_SUMMARY_FIELDS.length +
+  2; // Remark, actions.
 
 /* ---------------- API and snapshot state ---------------- */
 
@@ -439,6 +467,27 @@ function fromLegacySheet(
   };
 }
 
+/** Use only the saved group; never infer membership from a literal Excel cell. */
+function workspaceSoGroup(row: ReportRow): WorkspaceSoGroup {
+  return resolveCustomerMaterialsSoSheetName(row.item.so_sheet) ?? "UNASSIGNED";
+}
+
+function workspaceSoLabel(group: WorkspaceSoGroup): string {
+  return group === "UNASSIGNED" ? "ยังไม่ระบุ SO" : group;
+}
+
+/** Stable Excel group order; preserve the original order within each group. */
+function groupReportRows(rows: readonly ReportRow[]) {
+  const groups = new Map<WorkspaceSoGroup, ReportRow[]>(
+    SO_GROUP_ORDER.map((group) => [group, []]),
+  );
+  for (const row of rows) {
+    const group = workspaceSoGroup(row);
+    groups.get(group)?.push(row);
+  }
+  return groups;
+}
+
 function filterReportRows(
   rows: readonly ReportRow[],
   search: string,
@@ -451,20 +500,27 @@ function filterReportRows(
   const query = search.trim().toLocaleLowerCase("th-TH");
   if (query) {
     // Search both the literal Excel unit and the saved master name/code.
-    // Reuse the existing SO filter so master matches cannot bypass it.
+    // Reuse the existing SO filter so master or alias matches cannot bypass it.
+    const searchGroup = resolveCustomerMaterialsSoSheetName(search);
     for (const row of filterCustomerMaterialsRows(common, "", so)) {
       const reference = row.item.unit_ref;
+      const matchesGroup =
+        searchGroup !== null &&
+        resolveCustomerMaterialsSoSheetName(row.item.so_sheet) === searchGroup;
       if (
-        reference &&
-        [reference.name, reference.code].some((value) =>
-          value.trim().toLocaleLowerCase("th-TH").includes(query),
-        )
+        matchesGroup ||
+        (reference &&
+          [reference.name, reference.code].some((value) =>
+            value.trim().toLocaleLowerCase("th-TH").includes(query),
+          ))
       ) {
         matching.add(row);
       }
     }
   }
-  return rows.filter((_, index) => matching.has(common[index]));
+  // Group before pagination and reuse this order when locating saved drafts.
+  const filtered = rows.filter((_, index) => matching.has(common[index]));
+  return [...groupReportRows(filtered).values()].flat();
 }
 
 async function loadSnapshot(
@@ -668,11 +724,11 @@ function WorkspaceUnitValue({ item }: { item: CustomerMaterialsItem }) {
       >
         {displayValue(reference?.name ?? item.unit)}
       </span>
-      {reference && reference.name !== item.unit && (
+      {/* {reference && reference.name !== item.unit && (
         <span className="block text-xs text-muted-foreground">
           ต้นฉบับ: {displayValue(item.unit)}
         </span>
-      )}
+      )} */}
       {!reference && Boolean(item.unit?.trim()) && (
         <span className="block text-xs text-muted-foreground">
           ยังไม่เชื่อม Master
@@ -814,6 +870,388 @@ type WorkspaceSheetSummary = ReturnType<typeof buildWorkspaceSheetSummary>;
 
 /* ---------------- Annual overview (read-only) ---------------- */
 
+const ANNUAL_SUMMARY_FIELDS: readonly CustomerMaterialsSummaryField[] =
+  MATERIAL_TABLE_SUMMARY_FIELDS.filter((field) => field !== "opening_quantity");
+
+// A report-only projection, deliberately not a ReportRow or an editable sheet.
+type WorkspaceAnnualSource = Pick<ReportRow, "item" | "summary" | "remark"> & {
+  key: string;
+  group: WorkspaceSoGroup;
+};
+
+type WorkspaceAnnualPeriod = {
+  period: ReturnType<typeof requirePeriod>;
+  rows: WorkspaceAnnualSource[];
+};
+
+type WorkspaceAnnualLoadResult = {
+  request: LoadRequest;
+  version: number;
+  months: WorkspaceAnnualPeriod[] | null;
+  error: string;
+};
+
+function summarizeAnnualPeriod(sheet: ReportSheet): WorkspaceAnnualPeriod {
+  return {
+    period: requirePeriod(sheet.report_year_be, sheet.name),
+    rows: sheet.rows.map((row) => ({
+      key: reportRowKey(row),
+      group: workspaceSoGroup(row),
+      item: row.item,
+      summary: row.summary,
+      remark: row.remark,
+    })),
+  };
+}
+
+/** Load only the selected year's months, with at most two monthly reads in
+ * flight. Retain the report projection, without daily entries or edit state. */
+async function loadWorkspaceAnnualMonths(
+  year: number,
+  signal: AbortSignal,
+): Promise<WorkspaceAnnualPeriod[]> {
+  const months = customerMaterialsReportPeriodsForYear(year).filter(
+    (period) => period.month !== null,
+  );
+  const results: WorkspaceAnnualPeriod[] = [];
+  for (let offset = 0; offset < months.length; offset += 2) {
+    if (signal.aborted) throw new Error(LOAD_FAILED);
+    const batch = await Promise.all(
+      months.slice(offset, offset + 2).map(async (period) => {
+        const { sheet } = await loadSnapshot(period, signal);
+        return summarizeAnnualPeriod(sheet);
+      }),
+    );
+    results.push(...batch);
+  }
+  return results;
+}
+
+function sumAnnualPeriodQuantities(
+  quantities: readonly WorkspaceQuantityTotal[],
+): WorkspaceQuantityTotal {
+  return quantities.reduce(
+    (result, quantity) => ({
+      total: result.total + quantity.total,
+      numericCount: result.numericCount + quantity.numericCount,
+      textCount: result.textCount + quantity.textCount,
+    }),
+    { total: 0, numericCount: 0, textCount: 0 },
+  );
+}
+
+/** Exact source-field grouping, not a cross-period material identity match.
+ * No. and Excel row numbers are not reliable product identifiers. */
+function annualMaterialKey(row: WorkspaceAnnualSource): string {
+  const { item, group } = row;
+  return JSON.stringify([
+    group,
+    item.code?.trim() ?? "",
+    item.description.trim(),
+    item.material_type?.trim() ?? "",
+    item.unit?.trim() ?? "",
+    item.unit_ref?.id ?? null,
+    // Without a saved SO, even equal material names may have different owners.
+    group === "UNASSIGNED" ? row.key : null,
+  ]);
+}
+
+function uniqueAnnualText(values: readonly (string | null | undefined)[]) {
+  return [
+    ...new Set(values.map((value) => value?.trim() ?? "").filter(Boolean)),
+  ];
+}
+
+function summarizeAnnualMaterial(
+  key: string,
+  sources: readonly WorkspaceAnnualSource[],
+) {
+  const first = sources[0];
+  const numbers = uniqueAnnualText(sources.map(({ item }) => item.no));
+  return {
+    key,
+    group: first.group,
+    item: { ...first.item, no: numbers.length === 1 ? numbers[0] : null },
+    numbers,
+    remark: uniqueAnnualText(sources.map(({ remark }) => remark)).join("\n"),
+    sources,
+    summary: MATERIAL_TABLE_SUMMARY_FIELDS.map((field) => ({
+      field,
+      quantity: sumWorkspaceQuantity(
+        sources.map(({ summary }) => summary[field]),
+      ),
+    })),
+  };
+}
+
+type WorkspaceAnnualMaterial = ReturnType<typeof summarizeAnnualMaterial>;
+
+function buildWorkspaceAnnualSummary(
+  months: readonly WorkspaceAnnualPeriod[],
+  carryover: WorkspaceAnnualPeriod,
+  so: CustomerMaterialsSoFilter,
+) {
+  const group = resolveCustomerMaterialsSoSheetName(so) ?? "UNASSIGNED";
+  function scopedRows(entry: WorkspaceAnnualPeriod) {
+    return entry.rows.filter((row) => so === "ALL" || row.group === group);
+  }
+  const monthly = months.map(scopedRows);
+  const carryoverRows = scopedRows(carryover);
+  const grouped = new Map<string, WorkspaceAnnualSource[]>();
+  for (const row of [carryoverRows, ...monthly].flat()) {
+    const key = annualMaterialKey(row);
+    const entries = grouped.get(key) ?? [];
+    entries.push(row);
+    grouped.set(key, entries);
+  }
+  const materials = [...grouped].map(([key, sources]) =>
+    summarizeAnnualMaterial(key, sources),
+  );
+  materials.sort(
+    (left, right) =>
+      SO_GROUP_ORDER.indexOf(left.group) - SO_GROUP_ORDER.indexOf(right.group),
+  );
+  // Derive the cards and footer from the very same grouped material totals.
+  const tableSummary = MATERIAL_TABLE_SUMMARY_FIELDS.map((field, index) => ({
+    field,
+    quantity: sumAnnualPeriodQuantities(
+      materials.map((material) => material.summary[index].quantity),
+    ),
+  }));
+  return {
+    materials,
+    tableSummary,
+    summary: tableSummary.filter(({ field }) =>
+      ANNUAL_SUMMARY_FIELDS.includes(field),
+    ),
+    monthsWithData: monthly.filter((rows) => rows.length > 0).length,
+    carryoverWithData: carryoverRows.length > 0,
+  };
+}
+
+function filterAnnualMaterials(
+  materials: readonly WorkspaceAnnualMaterial[],
+  search: string,
+): readonly WorkspaceAnnualMaterial[] {
+  const query = search.trim().toLocaleLowerCase("th-TH");
+  if (!query) return materials;
+  const searchGroup = resolveCustomerMaterialsSoSheetName(search);
+  return materials.filter(
+    (material) =>
+      (searchGroup !== null && material.group === searchGroup) ||
+      material.sources.some(({ item, remark }) =>
+        [
+          workspaceSoLabel(material.group),
+          item.so_sheet ?? "",
+          item.sales_customer ?? "",
+          item.material_type ?? "",
+          item.code ?? "",
+          item.no ?? "",
+          item.description,
+          item.unit ?? "",
+          item.unit_ref?.name ?? "",
+          item.unit_ref?.code ?? "",
+          remark,
+        ].some((value) =>
+          value.trim().toLocaleLowerCase("th-TH").includes(query),
+        ),
+      ),
+  );
+}
+
+type WorkspaceAnnualSummary = ReturnType<typeof buildWorkspaceAnnualSummary>;
+
+
+
+/** Aggregated rows are read-only; only the original period table can be edited. */
+function WorkspaceAnnualMaterialsTable({
+  year,
+  soLabel,
+  report,
+  error,
+  search,
+}: {
+  year: number;
+  soLabel: string | null;
+  report: WorkspaceAnnualSummary | null;
+  error: string;
+  search: string;
+}) {
+  const [page, setPage] = useState(1);
+  const rows = useMemo(
+    () =>
+      report && !error ? filterAnnualMaterials(report.materials, search) : [],
+    [report, error, search],
+  );
+  const pageCount = Math.max(1, Math.ceil(rows.length / PAGE_SIZE));
+  const currentPage = Math.min(page, pageCount);
+  const visibleRows = rows.slice(
+    (currentPage - 1) * PAGE_SIZE,
+    currentPage * PAGE_SIZE,
+  );
+  // Same material/quantity columns as the period table, but no edit actions.
+  const columnCount = MATERIAL_TABLE_COLUMN_COUNT - 1;
+  return (
+    <section
+      id="customer-materials-annual-materials"
+      aria-label="ตารางสรุปยอดวัสดุทั้งปี"
+      className="min-w-0 rounded-xl border border-border bg-card"
+    >
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border p-4">
+        <div className="space-y-1">
+          <h2 className="font-semibold">
+            รายการวัสดุ · ภาพรวมทั้งหมด {year}
+            {soLabel && ` · ${soLabel}`}
+          </h2>
+      
+        </div>
+        {report && !error && (
+          <Badge variant="outline">
+            {soLabel && `${soLabel} · `}
+            {report.materials.length.toLocaleString("th-TH")} รายการ
+          </Badge>
+        )}
+      </div>
+      <div
+        className="max-h-[65dvh] overflow-auto"
+        tabIndex={0}
+        role="region"
+        aria-label="ตารางสรุปวัสดุทั้งปีแบบเลื่อนแนวนอนและแนวตั้ง"
+      >
+        <Table className="min-w-[1800px] text-xs">
+          <TableHeader className="sticky top-0 z-10 bg-background">
+            <TableRow>
+              {MATERIAL_TABLE_PRIMARY_COLUMNS.map(({ field, label }) => (
+                <TableHead
+                  key={field}
+                  className={field === "description" ? "min-w-72" : "min-w-24"}
+                >
+                  {label}
+                </TableHead>
+              ))}
+              {MATERIAL_TABLE_SUMMARY_FIELDS.map((field) => (
+                <TableHead key={field} className="min-w-24 text-right">
+                  {CUSTOMER_MATERIALS_SUMMARY_LABELS[field]} รวม
+                </TableHead>
+              ))}
+              <TableHead className="min-w-40">หมายเหตุ</TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {visibleRows.length === 0 && (
+              <TableRow>
+                <TableCell
+                  colSpan={columnCount}
+                  className="py-10 text-center text-sm text-muted-foreground"
+                >
+                  {error
+                    ? "ไม่สามารถโหลดข้อมูลครบทุกงวด กรุณาโหลดข้อมูลใหม่"
+                    : !report
+                      ? "กำลังโหลดข้อมูลยอดยกมาและรายเดือน..."
+                      : search.trim()
+                        ? "ไม่พบวัสดุที่ตรงกับตัวกรอง"
+                        : "ยังไม่มีรายการวัสดุในปีนี้"}
+                </TableCell>
+              </TableRow>
+            )}
+            {visibleRows.map((row) => (
+              <TableRow key={row.key}>
+                {MATERIAL_TABLE_PRIMARY_COLUMNS.map(({ field }) => (
+                  <TableCell
+                    key={field}
+                    className={
+                      field === "description"
+                        ? "max-w-96 whitespace-normal wrap-break-word font-medium"
+                        : "max-w-48 whitespace-normal wrap-break-word"
+                    }
+                    title={
+                      field === "no" && row.numbers.length > 1
+                        ? row.numbers.join(", ")
+                        : undefined
+                    }
+                  >
+                    {field === "unit" ? (
+                      <WorkspaceUnitValue item={row.item} />
+                    ) : field === "sales_customer" ? (
+                      <span className="block font-medium">
+                        {workspaceSoLabel(row.group)}
+                      </span>
+                    ) : (
+                      displayValue(row.item[field])
+                    )}
+                  </TableCell>
+                ))}
+                {row.summary.map(({ field, quantity }) => (
+                  <TableCell
+                    key={field}
+                    className={
+                      field === "remaining_quantity"
+                        ? "max-w-40 whitespace-normal wrap-break-word text-right font-semibold tabular-nums"
+                        : "max-w-40 whitespace-normal wrap-break-word text-right tabular-nums"
+                    }
+                  >
+                    <WorkspaceQuantity quantity={quantity} />
+                  </TableCell>
+                ))}
+                <TableCell className="max-w-56 whitespace-pre-wrap wrap-break-word">
+                  {displayValue(row.remark)}
+                </TableCell>
+              </TableRow>
+            ))}
+            {report && !error && report.materials.length > 0 && (
+              <TableRow className="border-t border-border bg-muted/40 font-semibold">
+                <TableCell
+                  colSpan={MATERIAL_TABLE_PRIMARY_COLUMNS.length}
+                  className="whitespace-normal"
+                >
+                  {soLabel ? `รวม ${soLabel}` : "รวมทั้งปี"} (
+                  {report.materials.length.toLocaleString("th-TH")} รายการ)
+                </TableCell>
+                {report.tableSummary.map(({ field, quantity }) => (
+                  <TableCell key={field} className="text-right tabular-nums">
+                    <WorkspaceQuantity quantity={quantity} />
+                  </TableCell>
+                ))}
+                <TableCell />
+              </TableRow>
+            )}
+          </TableBody>
+        </Table>
+      </div>
+      <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border px-4 py-3 text-sm">
+        <p className="text-muted-foreground">
+          แสดง {rows.length === 0 ? 0 : (currentPage - 1) * PAGE_SIZE + 1}–
+          {Math.min(currentPage * PAGE_SIZE, rows.length)} จาก{" "}
+          {rows.length.toLocaleString("th-TH")} รายการ
+        </p>
+        <div className="flex items-center gap-2">
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            disabled={currentPage <= 1}
+            onClick={() => setPage(currentPage - 1)}
+          >
+            ก่อนหน้า
+          </Button>
+          <span className="min-w-18 text-center tabular-nums">
+            หน้า {currentPage}/{pageCount}
+          </span>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            disabled={currentPage >= pageCount}
+            onClick={() => setPage(currentPage + 1)}
+          >
+            ถัดไป
+          </Button>
+        </div>
+      </div>
+    </section>
+  );
+}
+
 function chooseImportedSheet(
   selected: LoadRequest,
   sheets: readonly CustomerMaterialsReportImportSheetResult[],
@@ -842,27 +1280,33 @@ function chooseImportedSheet(
 function WorkspaceSummaryCards({
   sheet,
   totals,
+  soLabel,
   draft,
   stale,
 }: {
   sheet: ReportSheet;
   totals: WorkspaceSheetSummary;
+  soLabel: string | null;
   draft: boolean;
   stale: boolean;
 }) {
   return (
     <section
-      aria-label="สรุปยอดวัสดุทั้งงวด"
+      id="customer-materials-summary"
+      aria-label={soLabel ? `สรุปยอดวัสดุ · ${soLabel}` : "สรุปยอดวัสดุทั้งงวด"}
       className="min-w-0 space-y-3 rounded-xl border border-border bg-card p-4"
     >
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div className="min-w-0 space-y-1">
           <h2 className="font-semibold">
             สรุปยอด · {requirePeriod(sheet.report_year_be, sheet.name).label}
+            {soLabel && ` · ${soLabel}`}
           </h2>
           <p className="text-xs text-muted-foreground">
-            รวมจากทุกแถวในชีตนี้ ไม่ขึ้นกับการค้นหาหรือแบ่งหน้า
-            และไม่รวมยอดยกมาของเดือนอื่น
+            {soLabel
+              ? `รวมจากวัสดุกลุ่ม ${soLabel} ในชีตนี้`
+              : "รวมจากทุกแถวในชีตนี้"}{" "}
+            ไม่ขึ้นกับการค้นหาหรือแบ่งหน้า และไม่รวมยอดยกมาของเดือนอื่น
           </p>
           <p className="text-xs text-muted-foreground">
             อาจมีหลายหน่วยนับ · ขีด (–) คือไม่มีค่าตัวเลขให้รวม ไม่ใช่ศูนย์ ·
@@ -894,6 +1338,7 @@ function WorkspaceSummaryCards({
       </div>
       <p className="text-xs text-muted-foreground">
         {sheet.rows.length.toLocaleString("th-TH")} รายการวัสดุในงวด
+        {soLabel && ` · ${soLabel}`}
       </p>
     </section>
   );
@@ -902,9 +1347,11 @@ function WorkspaceSummaryCards({
 function WorkspaceDailySummary({
   sheet,
   totals,
+  soLabel,
 }: {
   sheet: ReportSheet;
   totals: WorkspaceSheetSummary;
+  soLabel: string | null;
 }) {
   const [selectedDay, setSelectedDay] = useState<number | null>(null);
   const [dayPage, setDayPage] = useState(1);
@@ -929,6 +1376,7 @@ function WorkspaceDailySummary({
             aria-hidden="true"
           />
           สรุปยอดรับ-จ่ายรายวัน · {period.label}
+          {soLabel && ` · ${soLabel}`}
         </span>
         <span className="flex shrink-0 items-center gap-2 text-xs text-muted-foreground">
           {days.length.toLocaleString("th-TH")} วัน/ช่อง
@@ -1148,23 +1596,26 @@ function ReportReadOnlyDetail({
           {period.label} ({row.sheet_name})
         </DialogDescription>
         <div className="grid gap-2 sm:grid-cols-3">
-          {[...PRIMARY_ITEM_COLUMNS, ...OTHER_ITEM_COLUMNS].map(
-            ({ field, label }) => (
-              <div
-                key={field}
-                className="min-w-0 rounded-lg border border-border p-3"
-              >
-                <p className="text-xs text-muted-foreground">{label}</p>
-                <div className="wrap-break-word text-sm">
-                  {field === "unit" ? (
-                    <WorkspaceUnitValue item={row.item} />
-                  ) : (
-                    displayValue(row.item[field])
-                  )}
-                </div>
+          {[
+            ...PRIMARY_ITEM_COLUMNS,
+            SALES_CUSTOMER_COLUMN,
+            ...MATERIAL_IDENTIFICATION_COLUMNS,
+            NO_ITEM_COLUMN,
+          ].map(({ field, label }) => (
+            <div
+              key={field}
+              className="min-w-0 rounded-lg border border-border p-3"
+            >
+              <p className="text-xs text-muted-foreground">{label}</p>
+              <div className="wrap-break-word text-sm">
+                {field === "unit" ? (
+                  <WorkspaceUnitValue item={row.item} />
+                ) : (
+                  displayValue(row.item[field])
+                )}
               </div>
-            ),
-          )}
+            </div>
+          ))}
         </div>
         <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
           {CUSTOMER_MATERIALS_SUMMARY_FIELDS.map((field) => (
@@ -1288,6 +1739,13 @@ export function StockCustomerMaterialsWorkspace() {
   const [reloadRequired, setReloadRequired] = useState(false);
   const [pendingLoad, setPendingLoad] = useState<LoadRequest | null>(null);
   const savingRef = useRef(false);
+  const [annualResult, setAnnualResult] =
+    useState<WorkspaceAnnualLoadResult | null>(null);
+  const annualStatus =
+    annualResult?.request === loadRequest &&
+    annualResult.version === yearVersion
+      ? annualResult
+      : null;
 
   // Object identity distinguishes repeated loads of the same sheet.
   const active = loaded?.request === loadRequest ? loaded : null;
@@ -1329,6 +1787,34 @@ export function StockCustomerMaterialsWorkspace() {
   }, [loadRequest]);
 
   useEffect(() => {
+    if (loadRequest.name !== overviewSheet) return;
+    const controller = new AbortController();
+    void loadWorkspaceAnnualMonths(loadRequest.year, controller.signal)
+      .then((months) => {
+        if (!controller.signal.aborted) {
+          setAnnualResult({
+            request: loadRequest,
+            version: yearVersion,
+            months,
+            error: "",
+          });
+        }
+      })
+      .catch((error: unknown) => {
+        if (!controller.signal.aborted) {
+          setAnnualResult({
+            request: loadRequest,
+            version: yearVersion,
+            months: null,
+            error: error instanceof Error ? error.message : LOAD_FAILED,
+          });
+          controller.abort();
+        }
+      });
+    return () => controller.abort();
+  }, [loadRequest, overviewSheet, yearVersion]);
+
+  useEffect(() => {
     if (!hasUnsavedChanges && !isSaving) return;
     function beforeUnload(event: BeforeUnloadEvent) {
       event.preventDefault();
@@ -1348,9 +1834,39 @@ export function StockCustomerMaterialsWorkspace() {
     (currentPage - 1) * PAGE_SIZE,
     currentPage * PAGE_SIZE,
   );
+  // Summary scope follows the selected SO, not text search or pagination.
+  // Keep the complete sheet untouched for draft editing and API writes.
+  const summarySheet = useMemo(() => {
+    if (!sheet || selectedSo === "ALL") return sheet;
+    return {
+      ...sheet,
+      rows: filterReportRows(sheet.rows, "", selectedSo),
+    };
+  }, [sheet, selectedSo]);
+  const summarySoLabel =
+    selectedSo === "ALL"
+      ? null
+      : workspaceSoLabel(
+          resolveCustomerMaterialsSoSheetName(selectedSo) ?? "UNASSIGNED",
+        );
   const totals = useMemo(
-    () => (sheet ? buildWorkspaceSheetSummary(sheet) : null),
-    [sheet],
+    () => (summarySheet ? buildWorkspaceSheetSummary(summarySheet) : null),
+    [summarySheet],
+  );
+  // Reuse the persisted carryover snapshot; never sum an unsaved draft or
+  // present monthly totals alone while the carryover snapshot is unavailable.
+  const savedCarryoverSheet =
+    selectedSheet === overviewSheet ? active?.baseline.sheet : undefined;
+  const annualSummary = useMemo(
+    () =>
+      annualStatus?.months && savedCarryoverSheet
+        ? buildWorkspaceAnnualSummary(
+            annualStatus.months,
+            summarizeAnnualPeriod(savedCarryoverSheet),
+            selectedSo,
+          )
+        : null,
+    [annualStatus, savedCarryoverSheet, selectedSo],
   );
   const pendingDeletions = useMemo(
     () => (displayed ? pendingDeletedRows(displayed) : []),
@@ -1523,7 +2039,7 @@ export function StockCustomerMaterialsWorkspace() {
     if (
       value !== "ALL" &&
       value !== "UNASSIGNED" &&
-      !isCustomerMaterialsSoSheetName(value)
+      !isCustomerMaterialsCanonicalSoSheetName(value)
     ) {
       return;
     }
@@ -1770,6 +2286,7 @@ export function StockCustomerMaterialsWorkspace() {
       if (dialog.kind === "MATERIAL") {
         setSearch("");
         // Locate the saved row within the filtered table, not the full sheet.
+        // Use the same group order as the paginated table.
         let matchingRows = filterReportRows(nextSheet.rows, "", selectedSo);
         let index = matchingRows.findIndex(
           (existing) => reportRowKey(existing) === key,
@@ -1856,7 +2373,7 @@ export function StockCustomerMaterialsWorkspace() {
               />
               นำเข้า Excel
             </Button>
-            {sheet && (
+            {selectedSheet !== overviewSheet && sheet && (
               <Button
                 variant="outline"
                 type="button"
@@ -1911,7 +2428,7 @@ export function StockCustomerMaterialsWorkspace() {
           <div className="min-w-0 space-y-1">
             <p className="font-semibold">
               {selectedSheet === overviewSheet
-                ? `ภาพรวมทั้งหมด · ยอดยกมา ${selectedYear - 1}`
+                ? `ภาพรวมทั้งหมด · ปี ${selectedYear}`
                 : `${period.label} (${selectedSheet})`}
             </p>
             <p className="text-xs text-muted-foreground">
@@ -2109,7 +2626,7 @@ export function StockCustomerMaterialsWorkspace() {
         <div className="space-y-1 border-t border-border pt-3 text-xs text-muted-foreground">
           <p>
             {selectedSheet === overviewSheet
-              ? `ตารางวัสดุด้านล่างเป็นข้อมูลต้นฉบับของชีตยอดยกมา ${selectedYear - 1}`
+              ? `ตารางภาพรวมรวมข้อมูลยอดยกมา ${selectedYear - 1} และทุกเดือนของปี ${selectedYear} ตามกลุ่ม SO ที่เลือก`
               : `แสดงข้อมูลตามงวด ${period.label}`}
           </p>
           <p>ล้างตัวกรองจะล้างเฉพาะกลุ่ม SO และคำค้นหา ไม่เปลี่ยนปีหรือเดือน</p>
@@ -2123,269 +2640,290 @@ export function StockCustomerMaterialsWorkspace() {
         </p>
       )}
 
-      {selectedSheet !== overviewSheet && sheet && totals && (
-        <WorkspaceSummaryCards
-          sheet={sheet}
-          totals={totals}
-          draft={hasUnsavedChanges}
-          stale={active === null || reloadRequired}
-        />
+      {selectedSheet === overviewSheet && (
+        <>
+  
+          <WorkspaceAnnualMaterialsTable
+            key={`${selectedYear}:${selectedSo}:${search}`}
+            year={selectedYear}
+            soLabel={summarySoLabel}
+            report={annualSummary}
+            error={annualStatus?.error || loadError}
+            search={search}
+          />
+        </>
       )}
 
-      <section
-        aria-label="ตารางวัสดุคงเหลือลูกค้า"
-        className="min-w-0 space-y-4"
-      >
-        <div className="rounded-xl border border-border bg-card">
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border p-4">
-            <div className="space-y-1">
-              <h2 className="font-semibold">
-                {selectedSheet === overviewSheet
-                  ? `รายการวัสดุ · ยอดยกมา ${selectedYear - 1} (ข้อมูลต้นฉบับ)`
-                  : `รายการวัสดุคงเหลือ · ${period.label}`}
-              </h2>
-              {selectedSheet === overviewSheet && (
+      {selectedSheet !== overviewSheet && (
+        <section
+          aria-label="ตารางวัสดุคงเหลือลูกค้า"
+          className="min-w-0 space-y-4"
+        >
+          <div className="rounded-xl border border-border bg-card">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border p-4">
+              <div className="space-y-1">
+                <h2 className="font-semibold">
+                  รายการวัสดุคงเหลือ · {period.label}
+                </h2>
                 <p className="text-xs text-muted-foreground">
-                  แก้ไขเฉพาะข้อมูลชีตยอดยกมา {selectedYear - 1} ตามเดิม
-                  ไม่ใช่ตารางยอดสะสมทั้งปี
+                  แสดงรายละเอียดตามข้อมูลที่บันทึกไว้ ·
+                  {summarySoLabel
+                    ? `แถวรวมท้ายตารางเป็นยอดกลุ่ม ${summarySoLabel}`
+                    : "แถวรวมท้ายตารางเป็นยอดทั้งงวด"}{" "}
+                  ไม่ขึ้นกับการค้นหาหรือแบ่งหน้า
                 </p>
+                <p className="text-xs text-muted-foreground">
+                  หน่วยนับแสดงชื่อ Master ที่บันทึกอ้างอิงไว้
+                  พร้อมข้อความต้นฉบับ หากยังไม่เชื่อม Master จะแสดงหน่วยเดิม
+                  ไม่แปลงหน่วยหรือยอดจำนวน
+                </p>
+              </div>
+              {summarySheet && (
+                <Badge variant="outline">
+                  {summarySoLabel && `${summarySoLabel} · `}
+                  {summarySheet.rows.length.toLocaleString("th-TH")} รายการ
+                </Badge>
               )}
-              <p className="text-xs text-muted-foreground">
-                แสดงรายละเอียดตามข้อมูลที่บันทึกไว้ ·
-                แถวรวมท้ายตารางเป็นยอดทั้งงวด ไม่ขึ้นกับการค้นหาหรือแบ่งหน้า
-              </p>
-              <p className="text-xs text-muted-foreground">
-                หน่วยนับแสดงชื่อ Master ที่บันทึกอ้างอิงไว้ พร้อมข้อความต้นฉบับ
-                หากยังไม่เชื่อม Master จะแสดงหน่วยเดิม ไม่แปลงหน่วยหรือยอดจำนวน
-              </p>
             </div>
-            {sheet && (
-              <Badge variant="outline">
-                {sheet.rows.length.toLocaleString("th-TH")} รายการ
-              </Badge>
+            {summarySheet && totals && (
+              <div className="border-b border-border p-4">
+                <WorkspaceSummaryCards
+                  sheet={summarySheet}
+                  totals={totals}
+                  soLabel={summarySoLabel}
+                  draft={hasUnsavedChanges}
+                  stale={active === null || reloadRequired}
+                />
+              </div>
             )}
-          </div>
-          <div
-            className="max-h-[65dvh] overflow-auto"
-            tabIndex={0}
-            role="region"
-            aria-label="ตารางวัสดุแบบเลื่อนแนวนอนและแนวตั้ง"
-          >
-            <Table className="min-w-[2000px] text-xs">
-              <TableHeader className="sticky top-0 z-10 bg-background">
-                <TableRow>
-                  {PRIMARY_ITEM_COLUMNS.map(({ field, label }) => (
-                    <TableHead
-                      key={field}
-                      className={
-                        field === "description" ? "min-w-72" : "min-w-24"
-                      }
-                    >
-                      {label}
-                    </TableHead>
-                  ))}
-                  {CUSTOMER_MATERIALS_SUMMARY_FIELDS.map((field) => (
-                    <TableHead key={field} className="min-w-24 text-right">
-                      {CUSTOMER_MATERIALS_SUMMARY_LABELS[field]}
-                    </TableHead>
-                  ))}
-                  <TableHead className="min-w-24">แถว Excel</TableHead>
-                  {OTHER_ITEM_COLUMNS.map(({ field, label }) => (
-                    <TableHead key={field} className="min-w-24">
-                      {label}
-                    </TableHead>
-                  ))}
-                  <TableHead className="min-w-40">หมายเหตุ</TableHead>
-                  <TableHead className="min-w-44 text-center">จัดการ</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {visibleRows.length === 0 && (
+            <div
+              className="max-h-[65dvh] overflow-auto"
+              tabIndex={0}
+              role="region"
+              aria-label="ตารางวัสดุแบบเลื่อนแนวนอนและแนวตั้ง"
+            >
+              <Table className="min-w-[2000px] text-xs">
+                <TableHeader className="sticky top-0 z-10 bg-background">
                   <TableRow>
-                    <TableCell
-                      colSpan={MATERIAL_TABLE_COLUMN_COUNT}
-                      className="py-10 text-center text-sm text-muted-foreground"
-                    >
-                      {!sheet
-                        ? isLoading
-                          ? "กำลังโหลดข้อมูลจากฐานข้อมูล..."
-                          : "ยังไม่สามารถแสดงข้อมูลได้ กรุณาโหลดข้อมูลใหม่"
-                        : search.trim() || selectedSo !== "ALL"
-                          ? "ไม่พบวัสดุที่ตรงกับตัวกรอง"
-                          : "ยังไม่มีรายการวัสดุในงวดนี้"}
-                    </TableCell>
+                    {MATERIAL_TABLE_PRIMARY_COLUMNS.map(({ field, label }) => (
+                      <TableHead
+                        key={field}
+                        className={
+                          field === "description" ? "min-w-72" : "min-w-24"
+                        }
+                      >
+                        {label}
+                      </TableHead>
+                    ))}
+                    {MATERIAL_TABLE_SUMMARY_FIELDS.map((field) => (
+                      <TableHead key={field} className="min-w-24 text-right">
+                        {CUSTOMER_MATERIALS_SUMMARY_LABELS[field]}
+                      </TableHead>
+                    ))}
+                    <TableHead className="min-w-40">หมายเหตุ</TableHead>
+                    <TableHead className="min-w-44 text-center">
+                      จัดการ
+                    </TableHead>
                   </TableRow>
-                )}
-                {visibleRows.map((row) => {
-                  const key = reportRowKey(row);
-                  const name = row.item.description || "วัสดุไม่มีรายละเอียด";
-                  return (
-                    <TableRow key={key}>
-                      {PRIMARY_ITEM_COLUMNS.map(({ field }) => (
-                        <TableCell
-                          key={field}
-                          className={
-                            field === "description"
-                              ? "max-w-96 whitespace-normal wrap-break-word font-medium"
-                              : "max-w-48 whitespace-normal wrap-break-word"
-                          }
-                        >
-                          {field === "unit" ? (
-                            <WorkspaceUnitValue item={row.item} />
-                          ) : (
-                            displayValue(row.item[field])
-                          )}
-                        </TableCell>
-                      ))}
-                      {CUSTOMER_MATERIALS_SUMMARY_FIELDS.map((field) => (
-                        <TableCell
-                          key={field}
-                          className={
-                            field === "remaining_quantity"
-                              ? "max-w-40 whitespace-normal wrap-break-word text-right font-semibold tabular-nums"
-                              : "max-w-40 whitespace-normal wrap-break-word text-right tabular-nums"
-                          }
-                        >
-                          {displayValue(row.summary[field])}
-                        </TableCell>
-                      ))}
-                      <TableCell className="tabular-nums">
-                        {row.item.source_row > 0
-                          ? row.item.source_row
-                          : "เพิ่มเอง"}
-                      </TableCell>
-                      {OTHER_ITEM_COLUMNS.map(({ field }) => (
-                        <TableCell
-                          key={field}
-                          className="max-w-48 whitespace-normal wrap-break-word"
-                        >
-                          {displayValue(row.item[field])}
-                        </TableCell>
-                      ))}
-                      <TableCell className="max-w-56 whitespace-pre-wrap wrap-break-word">
-                        {displayValue(row.remark)}
-                      </TableCell>
-                      <TableCell>
-                        <RowActionMenu>
-                          <Button
-                            type="button"
-                            variant="outline"
-                            size="sm"
-                            aria-label={`ดูรายละเอียด ${name}`}
-                            title="ดูรายละเอียดและรับ-จ่ายรายวัน"
-                            onClick={() => {
-                              clearFeedback();
-                              setDialog({ kind: "DETAIL", key });
-                            }}
-                          >
-                            <Eye className="size-4" aria-hidden="true" />
-                          </Button>
-                          <RowActionItem
-                            type="button"
-                            disabled={readOnly || !legacyEditorsSupported}
-                            aria-label={`แก้ไข ${name}`}
-                            title="แก้ไขวัสดุ"
-                            onClick={() => openMaterialEditor(row)}
-                          >
-                            <Pencil className="size-4" aria-hidden="true" />
-                            แก้ไขวัสดุ
-                          </RowActionItem>
-                          <RowActionItem
-                            type="button"
-                            disabled={readOnly || !legacyEditorsSupported}
-                            aria-label={`ตรวจนับ ${name}`}
-                            title="บันทึกตรวจนับ"
-                            onClick={() => openCountEditor(row)}
-                          >
-                            <ClipboardCheck
-                              className="size-4"
-                              aria-hidden="true"
-                            />
-                            บันทึกตรวจนับ
-                          </RowActionItem>
-                          <RowActionItem
-                            type="button"
-                            disabled={readOnly}
-                            aria-label={`ลบ ${name}`}
-                            title="ลบวัสดุ"
-                            onClick={() => openDelete(row)}
-                            className="w-full justify-start text-destructive"
-                          >
-                            <Trash2 className="size-4" aria-hidden="true" />
-                            ลบวัสดุ
-                          </RowActionItem>
-                        </RowActionMenu>
+                </TableHeader>
+                <TableBody>
+                  {visibleRows.length === 0 && (
+                    <TableRow>
+                      <TableCell
+                        colSpan={MATERIAL_TABLE_COLUMN_COUNT}
+                        className="py-10 text-center text-sm text-muted-foreground"
+                      >
+                        {!sheet
+                          ? isLoading
+                            ? "กำลังโหลดข้อมูลจากฐานข้อมูล..."
+                            : "ยังไม่สามารถแสดงข้อมูลได้ กรุณาโหลดข้อมูลใหม่"
+                          : search.trim() || selectedSo !== "ALL"
+                            ? "ไม่พบวัสดุที่ตรงกับตัวกรอง"
+                            : "ยังไม่มีรายการวัสดุในงวดนี้"}
                       </TableCell>
                     </TableRow>
-                  );
-                })}
-                {sheet && totals && sheet.rows.length > 0 && (
-                  <TableRow className="border-t border-border bg-muted/40 font-semibold">
-                    <TableCell
-                      colSpan={PRIMARY_ITEM_COLUMNS.length}
-                      className="whitespace-normal"
-                    >
-                      รวมทั้งงวด ({sheet.rows.length.toLocaleString("th-TH")}{" "}
-                      รายการ)
-                    </TableCell>
-                    {totals.summary.map(({ field, quantity }) => (
+                  )}
+                  {visibleRows.map((row) => {
+                    const key = reportRowKey(row);
+                    const name = row.item.description || "วัสดุไม่มีรายละเอียด";
+                    const group = workspaceSoGroup(row);
+                    const label = workspaceSoLabel(group);
+                    return (
+                      <TableRow key={key}>
+                        {MATERIAL_TABLE_PRIMARY_COLUMNS.map(({ field }) => (
+                          <TableCell
+                            key={field}
+                            className={
+                              field === "description"
+                                ? "max-w-96 whitespace-normal wrap-break-word font-medium"
+                                : "max-w-48 whitespace-normal wrap-break-word"
+                            }
+                          >
+                            {field === "unit" ? (
+                              <WorkspaceUnitValue item={row.item} />
+                            ) : field === "sales_customer" ? (
+                              <div className="min-w-0 space-y-0.5 whitespace-normal wrap-break-word">
+                                <span className="block font-medium">
+                                  {label}
+                                </span>
+                                {/* {row.item.sales_customer?.trim() &&
+                                  row.item.sales_customer.trim() !== label && (
+                                    <span className="block text-xs text-muted-foreground">
+                                      ต้นฉบับ:{" "}
+                                      {displayValue(row.item.sales_customer)}
+                                    </span>
+                                  )} */}
+                              </div>
+                            ) : (
+                              displayValue(row.item[field])
+                            )}
+                          </TableCell>
+                        ))}
+                        {MATERIAL_TABLE_SUMMARY_FIELDS.map((field) => (
+                          <TableCell
+                            key={field}
+                            className={
+                              field === "remaining_quantity"
+                                ? "max-w-40 whitespace-normal wrap-break-word text-right font-semibold tabular-nums"
+                                : "max-w-40 whitespace-normal wrap-break-word text-right tabular-nums"
+                            }
+                          >
+                            {displayValue(row.summary[field])}
+                          </TableCell>
+                        ))}
+                        <TableCell className="max-w-56 whitespace-pre-wrap wrap-break-word">
+                          {displayValue(row.remark)}
+                        </TableCell>
+                        <TableCell>
+                          <RowActionMenu>
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="sm"
+                              aria-label={`ดูรายละเอียด ${name}`}
+                              title="ดูรายละเอียดและรับ-จ่ายรายวัน"
+                              onClick={() => {
+                                clearFeedback();
+                                setDialog({ kind: "DETAIL", key });
+                              }}
+                            >
+                              <Eye className="size-4" aria-hidden="true" />
+                            </Button>
+                            <RowActionItem
+                              type="button"
+                              disabled={readOnly || !legacyEditorsSupported}
+                              aria-label={`แก้ไข ${name}`}
+                              title="แก้ไขวัสดุ"
+                              onClick={() => openMaterialEditor(row)}
+                            >
+                              <Pencil className="size-4" aria-hidden="true" />
+                              แก้ไขวัสดุ
+                            </RowActionItem>
+                            <RowActionItem
+                              type="button"
+                              disabled={readOnly || !legacyEditorsSupported}
+                              aria-label={`ตรวจนับ ${name}`}
+                              title="บันทึกตรวจนับ"
+                              onClick={() => openCountEditor(row)}
+                            >
+                              <ClipboardCheck
+                                className="size-4"
+                                aria-hidden="true"
+                              />
+                              บันทึกตรวจนับ
+                            </RowActionItem>
+                            <RowActionItem
+                              type="button"
+                              disabled={readOnly}
+                              aria-label={`ลบ ${name}`}
+                              title="ลบวัสดุ"
+                              onClick={() => openDelete(row)}
+                              className="w-full justify-start text-destructive"
+                            >
+                              <Trash2 className="size-4" aria-hidden="true" />
+                              ลบวัสดุ
+                            </RowActionItem>
+                          </RowActionMenu>
+                        </TableCell>
+                      </TableRow>
+                    );
+                  })}
+                  {summarySheet && totals && summarySheet.rows.length > 0 && (
+                    <TableRow className="border-t border-border bg-muted/40 font-semibold">
                       <TableCell
-                        key={field}
-                        className="text-right tabular-nums"
+                        colSpan={MATERIAL_TABLE_PRIMARY_COLUMNS.length}
+                        className="whitespace-normal"
                       >
-                        <WorkspaceQuantity quantity={quantity} />
+                        {summarySoLabel
+                          ? `รวม ${summarySoLabel}`
+                          : "รวมทั้งงวด"}{" "}
+                        ({summarySheet.rows.length.toLocaleString("th-TH")}{" "}
+                        รายการ)
                       </TableCell>
-                    ))}
-                    <TableCell colSpan={OTHER_ITEM_COLUMNS.length + 3} />
-                  </TableRow>
-                )}
-              </TableBody>
-            </Table>
-          </div>
-          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border px-4 py-3 text-sm">
-            <p className="text-muted-foreground">
-              แสดง {rows.length === 0 ? 0 : (currentPage - 1) * PAGE_SIZE + 1}–
-              {Math.min(currentPage * PAGE_SIZE, rows.length)} จาก{" "}
-              {rows.length.toLocaleString("th-TH")} รายการ
-            </p>
-            <div className="flex items-center gap-2">
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                disabled={currentPage <= 1}
-                onClick={() => setPage(currentPage - 1)}
-              >
-                ก่อนหน้า
-              </Button>
-              <span className="min-w-18 text-center tabular-nums">
-                หน้า {currentPage}/{pageCount}
-              </span>
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                disabled={currentPage >= pageCount}
-                onClick={() => setPage(currentPage + 1)}
-              >
-                ถัดไป
-              </Button>
+                      {totals.summary
+                        .filter(({ field }) =>
+                          MATERIAL_TABLE_SUMMARY_FIELDS.includes(field),
+                        )
+                        .map(({ field, quantity }) => (
+                          <TableCell
+                            key={field}
+                            className="text-right tabular-nums"
+                          >
+                            <WorkspaceQuantity quantity={quantity} />
+                          </TableCell>
+                        ))}
+                      <TableCell colSpan={2} />
+                    </TableRow>
+                  )}
+                </TableBody>
+              </Table>
+            </div>
+            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border px-4 py-3 text-sm">
+              <p className="text-muted-foreground">
+                แสดง {rows.length === 0 ? 0 : (currentPage - 1) * PAGE_SIZE + 1}
+                –{Math.min(currentPage * PAGE_SIZE, rows.length)} จาก{" "}
+                {rows.length.toLocaleString("th-TH")} รายการ
+              </p>
+              <div className="flex items-center gap-2">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  disabled={currentPage <= 1}
+                  onClick={() => setPage(currentPage - 1)}
+                >
+                  ก่อนหน้า
+                </Button>
+                <span className="min-w-18 text-center tabular-nums">
+                  หน้า {currentPage}/{pageCount}
+                </span>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  disabled={currentPage >= pageCount}
+                  onClick={() => setPage(currentPage + 1)}
+                >
+                  ถัดไป
+                </Button>
+              </div>
             </div>
           </div>
-        </div>
-        {sheet && totals && (
-          <WorkspaceDailySummary
-            key={customerMaterialsReportPeriodKey(sheetPeriod(sheet))}
-            sheet={sheet}
-            totals={totals}
-          />
-        )}
-        <p className="text-xs text-muted-foreground">
-          การแก้ไขด้วยฟอร์มจะถูกจัดเก็บลงฐานข้อมูลเมื่อกดบันทึกจากหน้าหลัก
-          การนำเข้า Excel ใช้ขั้นตอนตรวจสอบและยืนยันแยกต่างหาก ไม่แก้ไข Excel
-          ต้นฉบับ และไม่คำนวณยอดข้ามเดือนอัตโนมัติ
-        </p>
-      </section>
+          {summarySheet && totals && (
+            <WorkspaceDailySummary
+              key={`${customerMaterialsReportPeriodKey(sheetPeriod(summarySheet))}:${selectedSo}`}
+              sheet={summarySheet}
+              totals={totals}
+              soLabel={summarySoLabel}
+            />
+          )}
+          <p className="text-xs text-muted-foreground">
+            การแก้ไขด้วยฟอร์มจะถูกจัดเก็บลงฐานข้อมูลเมื่อกดบันทึกจากหน้าหลัก
+            การนำเข้า Excel ใช้ขั้นตอนตรวจสอบและยืนยันแยกต่างหาก ไม่แก้ไข Excel
+            ต้นฉบับ และไม่คำนวณยอดข้ามเดือนอัตโนมัติ
+          </p>
+        </section>
+      )}
 
       {dialog?.kind === "IMPORT" && (
         <StockCustomerMaterialsImportDialog
