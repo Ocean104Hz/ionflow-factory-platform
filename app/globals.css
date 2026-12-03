@@ -1035,3 +1035,15 @@
 .dark .factory-itech-button-outline[data-slot="button"][data-variant="outline"] {
   color: var(--foreground);
 }
+/* Purchasing status tabs */
+.factory-purchasing-tabs [data-slot="tabs-trigger"][data-state="active"] {
+  background: var(--factory-itech-navy) !important;
+  color: var(--factory-itech-on-primary) !important;
+  border-color: var(--factory-itech-navy) !important;
+  box-shadow: none;
+}
+
+.factory-purchasing-tabs [data-slot="tabs-trigger"][data-state="active"] > span {
+  background: rgb(255 255 255 / 20%) !important;
+  color: #ffffff !important;
+}

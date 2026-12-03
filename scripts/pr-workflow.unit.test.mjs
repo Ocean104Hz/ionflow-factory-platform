@@ -267,13 +267,15 @@ test("PR presentation uses shared tables, purchasing API, linked audit and label
     "<Checkbox",
   ])
     assert.ok(list.includes(token), token);
+  const items = read("src/features/purchase-requisitions/pr-items-editor.tsx");
   for (const token of [
-    "htmlFor={`${item.id}-quantity`}",
-    "htmlFor={`${item.id}-price`}",
-    "validatePR(form, submit)",
-    "materials",
-    'kind="warehouses"',
-  ])
+    'id={`${item.id}-quantity`}',
+    'id={`${item.id}-price`}',
+    'aria-label={`จำนวน รายการ ${n} *`}',
+    'aria-label={`ราคา/หน่วย รายการ ${n}`}',
+    'kind="materials"',
+  ]) assert.ok(items.includes(token), token);
+  for (const token of ["validatePR(form, submit)", 'kind="warehouses"', "<PRItemsEditor"])
     assert.ok(editor.includes(token), token);
   assert.ok(
     components.includes("ไม่สร้างหรือดาวน์โหลดไฟล์ Excel"),

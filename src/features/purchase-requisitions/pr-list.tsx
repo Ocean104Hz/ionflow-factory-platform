@@ -2,8 +2,12 @@
 import { useRef, useState } from "react";
 import {
   Copy,
-  FilePlus2,
-  SlidersHorizontal,
+  CalendarDays,
+  ClipboardList,
+  Download,
+  RotateCcw,
+  Search,
+  Upload,
   Eye,
   Pencil,
   Printer,
@@ -48,10 +52,8 @@ import {
   PopoverTrigger,
 } from "@/src/components/ui/popover";
 import {
-  PageHeader,
   FactoryDataTable,
   Pagination,
-  SelectField,
   StatusBadge,
   type Column,
 } from "@/src/components/factory/patterns";
@@ -66,7 +68,6 @@ import {
   statusTone,
   type PR,
   type PRAction,
-  type PRStatus,
 } from "./pr-domain";
 import {
   PRCommand,
@@ -75,6 +76,8 @@ import {
   prDate,
 } from "./pr-components";
 import { PRPrintPreview } from "./pr-print-preview";
+import { purchasingDialogHeaderClass } from "../purchasing/purchasing-ui";
+import { Tabs, TabsList, TabsTrigger } from "@/src/components/ui/tabs";
 
 const emptyFilters = { search: "", status: "all", from: "", to: "" };
 type RowOverlay =
@@ -149,8 +152,12 @@ export function PRList() {
     {
       key: "select",
       label: "เลือกเอกสาร",
+      width: 56,
+      minWidth: 56,
+      maxWidth: 80,
       header: (
         <Checkbox
+          className="rounded-[2px]!"
           aria-label="เลือกเอกสารทั้งหมดในหน้านี้"
           disabled={!visible.length}
           checked={
@@ -171,6 +178,7 @@ export function PRList() {
       ),
       render: (pr) => (
         <Checkbox
+          className="rounded-[2px]!"
           aria-label={`เลือก ${pr.number}`}
           checked={selected.includes(pr.id)}
           onCheckedChange={() => toggle(pr.id)}
@@ -178,41 +186,41 @@ export function PRList() {
       ),
     },
     {
+      key: "date",
+      label: "วันที่เอกสาร",
+      width: 180,
+      render: (pr, index) => <div className="space-y-1"><div>{prDate(pr.date)}</div><p className="text-xs text-muted-foreground">ลำดับ {(currentPage - 1) * Number(pageSize) + index + 1}</p></div>,
+    },
+    {
       key: "number",
       label: "เลขที่ PR",
+      width: 180,
       render: (pr) => (
-        <Button
-          variant="link"
-          className="h-auto px-0 font-semibold"
-          onClick={() => setDocument({ mode: "view", id: pr.id })}
-        >
-          {pr.number}
-        </Button>
+        <div className="space-y-1">
+          <Button variant="link" className="h-auto px-0 text-base font-bold" onClick={() => setDocument({ mode: "view", id: pr.id })}>{pr.number}</Button>
+          <p className="text-xs text-muted-foreground">เอกสารใบขอซื้อ</p>
+        </div>
       ),
     },
-    { key: "date", label: "วันที่", render: (pr) => prDate(pr.date) },
     {
       key: "requester",
       label: "ผู้ขอซื้อ",
-      render: (pr) => pr.requester || "—",
+      width: 180,
+      textOverflow: "wrap",
+      render: (pr) => <div className="space-y-1"><p>{pr.requester || "—"}</p><p className="text-xs text-muted-foreground">{pr.department}</p></div>,
     },
     {
       key: "warehouse",
       label: "คลัง / Site",
+      width: 180,
+      textOverflow: "wrap",
       render: (pr) => pr.warehouseName || "—",
     },
     {
       key: "items",
       label: "รายการสินค้า",
-      render: (pr) => (
-        <span
-          className="block max-w-48 truncate"
-          title={pr.items.map((item) => item.name).join(", ")}
-        >
-          {pr.items.length} รายการ ·{" "}
-          {pr.items.map((item) => item.name || "ยังไม่ระบุ").join(", ")}
-        </span>
-      ),
+      width: 260,
+      render: (pr) => <span className="block truncate" title={pr.items.map(item => item.name).join(", ")}>{pr.items.map(item => item.name || "ยังไม่ระบุ").join(", ") || "—"}</span>,
     },
     { key: "qty", label: "จำนวนแยกหน่วย", render: quantitySummary },
     {
@@ -237,11 +245,11 @@ export function PRList() {
                 if (button) actionButtons.current.set(pr.id, button);
                 else actionButtons.current.delete(pr.id);
               }}
-              variant="ghost"
-              size="icon"
+              variant="outline"
+              size="sm"
               aria-label={`จัดการ ${pr.number}`}
             >
-              <Pencil aria-hidden="true" />
+              <Pencil className="size-3.5" aria-hidden="true" /> จัดการ
             </Button>
           </DropdownMenuTrigger>
 
@@ -341,32 +349,19 @@ export function PRList() {
   if (loading) return <p role="status">กำลังโหลดใบขอซื้อ…</p>;
   if (loadError) return <div><p role="alert">{loadError}</p><Button onClick={retry}>ลองอีกครั้ง</Button></div>;
   return (
-    <div className="space-y-5">
-      <PageHeader
-        title="ใบขอซื้อ (PR)"
-        description="จัดทำและติดตามใบขอซื้อของโรงงาน"
-        actions={
-          <Button variant="outline" onClick={() => setDocument({ mode: "new" })}>
-            <FilePlus2 aria-hidden="true" />
-            สร้าง PR
-          </Button>
-        }
-      />
-      <Card className="factory-toolbar gap-0 overflow-hidden py-0">
-        <CardHeader className="flex flex-wrap items-center justify-between gap-2 border-b bg-surface-muted px-5 py-4">
-          <CardTitle className="flex items-center gap-2 text-sm">
-            <SlidersHorizontal
-              aria-hidden="true"
-              className="size-4 text-primary"
-            />
-            ค้นหาและจัดการใบขอซื้อ
+    <div className="factory-itech-theme min-w-0 space-y-5">
+      <Card className="gap-0 overflow-hidden rounded-2xl border bg-surface py-0 shadow-sm">
+        <CardHeader className="gap-2 border-b px-5 py-4">
+          <CardTitle className="flex items-center gap-3 text-lg font-semibold">
+            <span className="rounded-full bg-muted p-2"><ClipboardList className="size-4" aria-hidden="true" /></span>
+            ติดตามใบขอซื้อ
           </CardTitle>
-          <CardDescription>{filtered.length} เอกสารในรายการ</CardDescription>
+          <CardDescription>ติดตามสถานะเอกสาร PR และเตรียมข้อมูลสำหรับการสร้างใบสั่งซื้อ</CardDescription>
         </CardHeader>
         <CardContent className="space-y-4 p-5">
           <form
             aria-label="ตัวกรอง PR"
-            className="grid items-end gap-3 sm:grid-cols-2 xl:grid-cols-[minmax(220px,1fr)_180px_auto]"
+            className="flex flex-wrap items-center gap-2"
             onSubmit={(event) => {
               event.preventDefault();
               if (!invalidRange) {
@@ -376,102 +371,47 @@ export function PRList() {
               }
             }}
           >
-            <div className="grid gap-2">
-              <Label htmlFor="pr-search">ค้นหา PR</Label>
-              <Input
-                id="pr-search"
-                placeholder="เลขที่ PR / ผู้ขอซื้อ / สินค้า / คลัง"
-                value={draft.search}
-                onChange={(event) => update("search", event.target.value)}
-              />
+            <div className="flex min-w-[min(100%,260px)] flex-1 items-stretch overflow-hidden rounded-xl border bg-surface focus-within:ring-2 focus-within:ring-ring">
+              <Label htmlFor="pr-search" className="sr-only">ค้นหา PR</Label>
+              <Input id="pr-search" placeholder="เลขที่ PR / ผู้ขอซื้อ / คลัง [Enter]" value={draft.search} onChange={(event) => update("search", event.target.value)} className="h-11 min-w-0 flex-1 rounded-none border-0 bg-transparent shadow-none focus-visible:ring-0" />
+              <Button type="submit" className="factory-itech-button-primary h-11 w-12 shrink-0 rounded-none" disabled={invalidRange} aria-label="ค้นหา" title="ค้นหา"><Search aria-hidden="true" /></Button>
             </div>
-            <SelectField
-              label="สถานะ PR"
-              value={draft.status}
-              onChange={(value) => update("status", value)}
-              options={[
-                { value: "all", label: "ทุกสถานะ" },
-                ...(Object.keys(statusLabel) as PRStatus[]).map((value) => ({
-                  value,
-                  label: statusLabel[value],
-                })),
-              ]}
-            />
-            <div className="flex flex-wrap gap-2">
-              <Popover>
-                <PopoverTrigger asChild>
-                  <Button type="button" variant="outline">
-                    ช่วงวันที่{draft.from || draft.to ? " · ตั้งค่าแล้ว" : ""}
-                  </Button>
-                </PopoverTrigger>
-                <PopoverContent
-                  align="end"
-                  className="max-w-[calc(100vw-2rem)] space-y-3"
-                >
-                  <div className="grid gap-2">
-                    <Label htmlFor="pr-from">วันที่เริ่มต้น</Label>
-                    <Input
-                      id="pr-from"
-                      type="date"
-                      value={draft.from}
-                      max={draft.to || undefined}
-                      onChange={(event) => update("from", event.target.value)}
-                    />
-                  </div>
-                  <div className="grid gap-2">
-                    <Label htmlFor="pr-to">วันที่สิ้นสุด</Label>
-                    <Input
-                      id="pr-to"
-                      type="date"
-                      value={draft.to}
-                      min={draft.from || undefined}
-                      onChange={(event) => update("to", event.target.value)}
-                    />
-                  </div>
-                  <p className="text-xs text-muted-foreground">
-                    รวมวันเริ่มต้นและสิ้นสุด · กดค้นหาเพื่อใช้
-                  </p>
-                </PopoverContent>
-              </Popover>
-              <Button
-                type="button"
-                variant="outline"
-                onClick={() => {
-                  setDraft(emptyFilters);
-                  setFilters(emptyFilters);
-                  setPage(1);
-                  setSelected([]);
-                }}
-              >
-                ล้างตัวกรอง
-              </Button>
-              <Button
-                type="submit"
-                className="factory-itech-button-primary"
-                disabled={invalidRange}
-              >
-                ค้นหา
-              </Button>
+            <div className="flex h-11 items-center gap-2 rounded-xl border bg-surface px-3 text-sm">
+              <Label htmlFor="pr-page-size" className="text-xs text-muted-foreground">แสดง</Label>
+              <Select value={pageSize} onValueChange={(value) => { setPageSize(value); setPage(1); }}>
+                <SelectTrigger id="pr-page-size" className="h-9 w-20 border-0 shadow-none"><SelectValue /></SelectTrigger>
+                <SelectContent>{["5", "10", "20", "25", "50", "100"].map(value => <SelectItem key={value} value={value}>{value}</SelectItem>)}</SelectContent>
+              </Select>
+              <span className="text-xs text-muted-foreground">รายการ</span>
             </div>
+            <Button type="button" variant="outline" className="h-11 rounded-xl" onClick={() => { setDraft(emptyFilters); setFilters(emptyFilters); setPage(1); setSelected([]); }}><RotateCcw aria-hidden="true" />รีเซ็ต</Button>
           </form>
-          {invalidRange && (
-            <p role="alert" className="text-sm text-danger">
-              วันที่สิ้นสุดต้องไม่น้อยกว่าวันเริ่มต้น
-            </p>
-          )}
-          <div className="flex flex-wrap items-end justify-between gap-3">
-            <div className="flex flex-wrap gap-2">
-              <PRPreview
-                records={selectedRows.length ? selectedRows : filtered}
-                mode="print"
-              />
-              <PRPreview
-                records={selectedRows.length ? selectedRows : filtered}
-                mode="excel"
-              />
+          {invalidRange && <p role="alert" className="text-sm text-danger">วันที่สิ้นสุดต้องไม่น้อยกว่าวันเริ่มต้น</p>}
+          <Tabs value={filters.status} onValueChange={value => { setDraft(current => ({ ...current, status: value })); setFilters(current => ({ ...current, status: value })); setPage(1); setSelected([]); }}>
+            <TabsList
+              aria-label="สถานะใบขอซื้อ"
+              className="factory-purchasing-tabs h-auto w-full flex-wrap justify-start gap-2 border-0 bg-transparent p-0"
+            >
+              {[{ value: "all", label: "ทั้งหมด" }, ...Object.entries(statusLabel).map(([value, label]) => ({ value, label: value === "draft" ? "ร่าง" : label }))].map(tab => (
+                <TabsTrigger key={tab.value} value={tab.value} className="group h-10 flex-none gap-2 rounded-full border bg-muted/60 px-4 text-sm text-muted-foreground shadow-none data-[state=active]:border-primary data-[state=active]:bg-primary data-[state=active]:text-primary-foreground">
+                  {tab.label}<span className="rounded-full bg-background/80 px-2 py-0.5 text-xs tabular-nums group-data-[state=active]:bg-white/20 group-data-[state=active]:text-primary-foreground">{records.filter(row => tab.value === "all" || row.status === tab.value).length}</span>
+                </TabsTrigger>
+              ))}
+            </TabsList>
+          </Tabs>
+        </CardContent>
+      </Card>
+      <Card className="gap-0 rounded-2xl border py-0 shadow-sm">
+        <CardContent className="space-y-3 px-5 py-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <p className="text-sm text-muted-foreground">แสดง {filtered.length} รายการ</p>
+            <div className="flex flex-wrap items-center gap-2">
+              <Button type="button" className="rounded-xl" disabled title="ยังไม่รองรับการนำเข้า Excel"><Upload aria-hidden="true" />นำเข้า Excel</Button>
+              <Button type="button" className="rounded-xl" disabled title="ยังไม่รองรับการดาวน์โหลด Excel"><Download aria-hidden="true" />นำออก Excel</Button>
+              <Button type="button" className="rounded-xl" onClick={() => setDocument({ mode: "new" })}>สร้าง</Button>
             </div>
           </div>
-          <div className="flex flex-wrap items-center gap-2 border-t pt-4">
+          {selectedRows.length > 0 && <div className="flex flex-wrap items-center gap-2 border-t pt-3">
             <p className="text-xs text-muted-foreground">
               {selectedRows.length
                 ? `เลือก ${selectedRows.length} ใบแล้ว`
@@ -509,7 +449,7 @@ export function PRList() {
                   onConfirm={(reason) => runBatch(action, reason)}
                 />
               ))}
-          </div>
+          </div>}
           <p
             role="status"
             className={message ? "text-sm text-muted-foreground" : "sr-only"}
@@ -518,48 +458,55 @@ export function PRList() {
           </p>
         </CardContent>
       </Card>
-      <FactoryDataTable variant="history"
-        columns={columns}
-        rows={visible}
-        rowKey={(pr) => pr.id}
-        minWidth={1400}
-        pagination={
-          <div className="flex flex-wrap items-center justify-between gap-4 border-t px-4 py-4 [&>div:last-child]:border-0 [&>div:last-child]:p-0">
-            <div className="flex items-center gap-2">
-              <Label
-                htmlFor="pr-page-size"
-                className="text-xs text-muted-foreground"
-              >
-                จำนวนต่อหน้า
-              </Label>
-              <Select
-                value={pageSize}
-                onValueChange={(value) => {
-                  setPageSize(value);
-                  setPage(1);
-                }}
-              >
-                <SelectTrigger id="pr-page-size" className="w-20">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {["5", "10", "25", "50"].map((value) => (
-                    <SelectItem key={value} value={value}>
-                      {value}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+      <div className="min-w-0 [&_.factory-table]:rounded-[28px] [&_.factory-table]:shadow-sm **:data-[slot=table-container]:max-h-[min(65vh,660px)] **:data-[slot=table-container]:overflow-auto **:data-[slot=table-header]:sticky **:data-[slot=table-header]:top-0 **:data-[slot=table-header]:z-10 **:data-[slot=table-cell]:py-5">
+        <FactoryDataTable variant="history"
+          columns={columns}
+          rows={visible}
+          rowKey={(pr) => pr.id}
+          minWidth={1600}
+          pagination={
+            <Pagination variant="history" page={currentPage} pageSize={Number(pageSize)} total={filtered.length} onChange={setPage} />
+          }
+        />
+      </div>
+      <div className="flex flex-wrap items-center justify-end gap-2">
+        <Popover>
+          <PopoverTrigger asChild>
+            <Button type="button" variant="outline">
+              <CalendarDays aria-hidden="true" />
+              ช่วงวันที่
+              {draft.from || draft.to ? " · ตั้งค่าแล้ว" : ""}
+            </Button>
+          </PopoverTrigger>
+          <PopoverContent align="end" className="max-w-[calc(100vw-2rem)] space-y-3">
+            <div className="grid gap-2">
+              <Label htmlFor="pr-from">วันที่เริ่มต้น</Label>
+              <Input id="pr-from" type="date" value={draft.from} max={draft.to || undefined} onChange={(event) => update("from", event.target.value)} />
             </div>
-            <Pagination
-              page={currentPage}
-              pageSize={Number(pageSize)}
-              total={filtered.length}
-              onChange={setPage}
-            />
-          </div>
-        }
-      />
+            <div className="grid gap-2">
+              <Label htmlFor="pr-to">วันที่สิ้นสุด</Label>
+              <Input id="pr-to" type="date" value={draft.to} min={draft.from || undefined} onChange={(event) => update("to", event.target.value)} />
+            </div>
+            {invalidRange && (
+              <p role="alert" className="text-sm text-danger">วันที่สิ้นสุดต้องไม่น้อยกว่าวันเริ่มต้น</p>
+            )}
+            <Button
+              type="button"
+              className="w-full"
+              disabled={invalidRange}
+              onClick={() => {
+                setFilters({ ...draft });
+                setPage(1);
+                setSelected([]);
+              }}
+            >
+              ใช้ตัวกรอง
+            </Button>
+          </PopoverContent>
+        </Popover>
+        <PRPreview records={selectedRows.length ? selectedRows : filtered} mode="print" />
+        <PRPreview records={selectedRows.length ? selectedRows : filtered} mode="excel" />
+      </div>
       {rowOverlay?.type === "workflow" &&
         (() => {
           const pr = records.find((row) => row.id === rowOverlay.id);
@@ -627,8 +574,8 @@ export function PRList() {
           }
         }}
       >
-        <DialogContent className="flex max-h-[94dvh] min-h-0 w-[min(96vw,1500px)] max-w-none flex-col overflow-hidden sm:max-w-none">
-          <DialogHeader className="shrink-0 pr-8">
+        <DialogContent className="factory-itech-theme flex max-h-[94dvh] min-h-0 w-[min(96vw,1500px)] max-w-none flex-col overflow-hidden rounded-2xl sm:max-w-none *:data-[slot=dialog-close]:top-9 *:data-[slot=dialog-close]:right-9 *:data-[slot=dialog-close]:text-primary-foreground">
+          <DialogHeader className={purchasingDialogHeaderClass}>
             <DialogTitle>
               {document?.mode === "new"
                 ? "สร้างใบขอซื้อ"

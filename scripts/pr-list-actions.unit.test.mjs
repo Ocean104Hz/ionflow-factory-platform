@@ -62,7 +62,7 @@ test("PR row menu reuses existing commands and opens dialogs after the menu clos
 
   for (const token of [
     "DropdownMenu",
-    '<Pencil aria-hidden="true" />',
+    '<Pencil className="size-3.5" aria-hidden="true" /> จัดการ',
     "ดูรายละเอียด",
     "คัดลอกเป็นฉบับร่าง",
     "พรีวิว / พิมพ์",

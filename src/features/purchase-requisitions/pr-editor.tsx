@@ -17,11 +17,12 @@ import {
   priorityLabel,
   validatePR,
   type PR,
-  type PRItem,
 } from "./pr-domain";
-import { PRTotals, money } from "./pr-components";
-import { lineAmounts } from "./pr-domain";
-import { MasterSelect } from "@/src/features/master-data/master-select";
+import { PRTotals } from "./pr-components";
+import { PRItemsEditor } from "./pr-items-editor";
+import { PurchasingMasterPicker as MasterSelect } from "../purchasing/purchasing-master-picker";
+import { purchasingHeaderClass } from "../purchasing/purchasing-ui";
+import { todayInBangkok } from "@/src/lib/date/thai-date";
 import { useMasterData } from "@/src/features/master-data/master-provider";
 
 export function PREditor({
@@ -36,10 +37,9 @@ export function PREditor({
   const router = useRouter();
   const { create, save, user } = usePR();
   const masters = useMasterData();
-  const materials = masters.state.rows.filter((row) => row.kind === "materials" && row.active);
   const [form, setForm] = useState<PR>(() =>
     original ? structuredClone(original) : {
-      ...newPR(), requester: user.displayName,
+      ...newPR(), date: todayInBangkok(), requester: user.displayName,
       masterRefs: { requester: { id: user.id, code: user.id, kind: "personnel", name: user.displayName, value: user.displayName } },
     },
   );
@@ -47,13 +47,6 @@ export function PREditor({
   const embedded = Boolean(onSaved);
   const update = <K extends keyof PR>(key: K, value: PR[K]) =>
     setForm((current) => ({ ...current, [key]: value }));
-  const updateItem = (id: string, patch: Partial<PRItem>) =>
-    setForm((current) => ({
-      ...current,
-      items: current.items.map((item) =>
-        item.id === id ? { ...item, ...patch } : item,
-      ),
-    }));
   const [saving, setSaving] = useState(false);
   async function persist(submit: boolean) {
     if (saving) return;
@@ -108,13 +101,11 @@ export function PREditor({
         }
         contentClassName={embedded ? "min-w-0" : undefined}
       >
-        <div
-          className={
-            embedded
-              ? "grid min-w-0 gap-4 sm:grid-cols-2 xl:grid-cols-3"
-              : "grid gap-4 md:grid-cols-2 xl:grid-cols-3"
-          }
-        >
+        <div className={purchasingHeaderClass}>
+          <div className="grid gap-2">
+            <Label htmlFor="pr-number">เลขที่ PR</Label>
+            <Input id="pr-number" value={form.number} readOnly placeholder="ระบบสร้างเลขเมื่อบันทึก" />
+          </div>
           <div className="grid gap-2">
             <Label htmlFor="pr-date">วันที่เอกสาร *</Label>
             <Input
@@ -221,13 +212,7 @@ export function PREditor({
               { value: "VAT", label: "VAT · 7% เพิ่มจากราคาก่อนภาษี" },
             ]}
           />
-          <div
-            className={
-              embedded
-                ? "grid min-w-0 gap-2 sm:col-span-2"
-                : "grid gap-2 md:col-span-2"
-            }
-          >
+          <div className="grid min-w-0 gap-2 xl:col-span-2">
             <Label htmlFor="pr-purpose">วัตถุประสงค์ *</Label>
             <Textarea
               id="pr-purpose"
@@ -235,13 +220,7 @@ export function PREditor({
               onChange={(event) => update("purpose", event.target.value)}
             />
           </div>
-          <div
-            className={
-              embedded
-                ? "grid min-w-0 gap-2 sm:col-span-2"
-                : "grid gap-2 md:col-span-2"
-            }
-          >
+          <div className="grid min-w-0 gap-2 xl:col-span-2">
             <Label htmlFor="pr-remarks">หมายเหตุ</Label>
             <Textarea
               id="pr-remarks"
@@ -270,221 +249,7 @@ export function PREditor({
           </Button>
         }
       >
-        <div className="space-y-4">
-          {form.items.map((item, index) => (
-            <section
-              key={item.id}
-              className={
-                embedded
-                  ? "min-w-0 space-y-4 rounded-xl border bg-muted/10 p-4 sm:p-5"
-                  : "space-y-3 rounded-lg border p-4"
-              }
-            >
-              <div className="flex items-center justify-between gap-3">
-                {embedded ? (
-                  <div>
-                    <p className="text-xs text-muted-foreground">รายการขอซื้อ</p>
-                    <h3 className="font-semibold">ลำดับที่ {index + 1}</h3>
-                  </div>
-                ) : (
-                  <h3 className="text-sm font-semibold">รายการ {index + 1}</h3>
-                )}
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="outline"
-                  aria-label={`ลบรายการ ${index + 1}`}
-                  disabled={form.items.length === 1}
-                  onClick={() =>
-                    update(
-                      "items",
-                      form.items.filter((row) => row.id !== item.id),
-                    )
-                  }
-                >
-                  ลบ
-                </Button>
-              </div>
-              <div
-                className={
-                  embedded
-                    ? "grid min-w-0 gap-4 sm:grid-cols-2 xl:grid-cols-4"
-                    : "grid gap-3 sm:grid-cols-2 xl:grid-cols-4"
-                }
-              >
-                <SelectField
-                  label={`สินค้า รายการ ${index + 1} *`}
-                  value={item.code || "none"}
-                  onChange={(value) => {
-                    const row = materials.find((material) => material.code === value);
-                    const unit = masters.state.rows.find((master) => master.id === row?.typeId && master.active);
-                    setForm((current) => {
-                      const refs = { ...current.masterRefs };
-                      const key = `material:${item.id}`;
-                      if (row) refs[key] = { id: row.id, kind: row.kind, code: row.code, name: row.name, value: row.code };
-                      else delete refs[key];
-                      return {
-                        ...current, masterRefs: refs,
-                        items: current.items.map((line) => line.id === item.id
-                          ? { ...line, code: row?.code ?? "", name: row?.name ?? "", unit: unit?.name ?? "" }
-                          : line),
-                      };
-                    });
-                  }}
-                  options={[
-                    { value: "none", label: "เลือกสินค้า" },
-                    ...materials.map((row) => ({
-                      value: row.code,
-                      label: `${row.code} · ${row.name}`,
-                    })),
-                  ]}
-                />
-                <MasterSelect
-                  kind="suppliers"
-                  code
-                  reference={form.masterRefs?.[`supplier:${item.id}`]}
-                  label={`ผู้ขาย รายการ ${index + 1}`}
-                  value={item.supplierCode}
-                  onChange={(value, ref) => {
-                    setForm((current) => ({
-                      ...current,
-                      items: current.items.map((r) =>
-                        r.id === item.id
-                          ? {
-                              ...r,
-                              supplierCode: value,
-                              supplierName: ref?.name ?? "",
-                            }
-                          : r,
-                      ),
-                      masterRefs: ref
-                        ? {
-                            ...current.masterRefs,
-                            [`supplier:${item.id}`]: ref,
-                          }
-                        : current.masterRefs,
-                    }));
-                  }}
-                />
-                <MasterSelect
-                  kind="units"
-                  label={`หน่วย รายการ ${index + 1}`}
-                  value={item.unit}
-                  reference={form.masterRefs?.[`unit:${item.id}`]}
-                  filter={(id) => {
-                    return materials.find((row) => row.code === item.code)?.typeId === id;
-                  }}
-                  onChange={(unit, ref) =>
-                    setForm((current) => ({
-                      ...current,
-                      items: current.items.map((r) =>
-                        r.id === item.id ? { ...r, unit } : r,
-                      ),
-                      masterRefs: ref
-                        ? { ...current.masterRefs, [`unit:${item.id}`]: ref }
-                        : current.masterRefs,
-                    }))
-                  }
-                />
-                <div className="grid gap-2">
-                  <Label htmlFor={`${item.id}-quantity`}>
-                    จำนวน รายการ {index + 1} *
-                  </Label>
-                  <Input
-                    id={`${item.id}-quantity`}
-                    type="number"
-                    min="0.0001"
-                    step="0.0001"
-                    className={embedded ? "text-right tabular-nums" : undefined}
-                    value={Number.isFinite(item.quantity) ? item.quantity : ""}
-                    onChange={(event) =>
-                      updateItem(item.id, {
-                        quantity:
-                          event.target.value === ""
-                            ? NaN
-                            : Number(event.target.value),
-                      })
-                    }
-                  />
-                </div>
-                <div className="grid gap-2">
-                  <Label htmlFor={`${item.id}-price`}>
-                    ราคา/หน่วย รายการ {index + 1}
-                  </Label>
-                  <Input
-                    id={`${item.id}-price`}
-                    type="number"
-                    min="0"
-                    step="0.01"
-                    className={embedded ? "text-right tabular-nums" : undefined}
-                    value={item.price ?? ""}
-                    onChange={(event) =>
-                      updateItem(item.id, {
-                        price:
-                          event.target.value === ""
-                            ? null
-                            : Number(event.target.value),
-                      })
-                    }
-                  />
-                </div>
-                <div className="grid gap-2">
-                  <Label htmlFor={`${item.id}-spec`}>
-                    สเปก รายการ {index + 1}
-                  </Label>
-                  <Input
-                    id={`${item.id}-spec`}
-                    value={item.specification}
-                    onChange={(event) =>
-                      updateItem(item.id, { specification: event.target.value })
-                    }
-                  />
-                </div>
-                <div className="grid gap-2 sm:col-span-2">
-                  <Label htmlFor={`${item.id}-remarks`}>
-                    หมายเหตุ รายการ {index + 1}
-                  </Label>
-                  <Input
-                    id={`${item.id}-remarks`}
-                    value={item.remarks}
-                    onChange={(event) =>
-                      updateItem(item.id, { remarks: event.target.value })
-                    }
-                  />
-                </div>
-              </div>
-              {embedded ? (
-                <dl className="grid gap-2 rounded-lg border bg-background p-3 text-sm sm:grid-cols-3">
-                <div className="flex items-center justify-between gap-3 sm:block sm:text-right">
-                  <dt className="text-xs text-muted-foreground">ก่อนภาษี</dt>
-                  <dd className="font-medium tabular-nums">
-                    {money(lineAmounts(item, form.transactionType)?.subtotal)} บาท
-                  </dd>
-                </div>
-                <div className="flex items-center justify-between gap-3 sm:block sm:text-right">
-                  <dt className="text-xs text-muted-foreground">ภาษี</dt>
-                  <dd className="font-medium tabular-nums">
-                    {money(lineAmounts(item, form.transactionType)?.tax)} บาท
-                  </dd>
-                </div>
-                <div className="flex items-center justify-between gap-3 border-t pt-2 sm:block sm:border-t-0 sm:pt-0 sm:text-right">
-                  <dt className="text-xs text-muted-foreground">รวม</dt>
-                  <dd className="font-semibold tabular-nums">
-                    {money(lineAmounts(item, form.transactionType)?.total)} บาท
-                  </dd>
-                </div>
-                </dl>
-              ) : (
-                <p className="text-xs text-muted-foreground">
-                  ก่อนภาษี{" "}
-                  {money(lineAmounts(item, form.transactionType)?.subtotal)} ·
-                  ภาษี {money(lineAmounts(item, form.transactionType)?.tax)} · รวม{" "}
-                  {money(lineAmounts(item, form.transactionType)?.total)} บาท
-                </p>
-              )}
-            </section>
-          ))}
-        </div>
+        <PRItemsEditor form={form} setForm={setForm} />
         <PRTotals pr={form} />
       </SectionCard>
       </div>
