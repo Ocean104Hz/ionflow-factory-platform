@@ -237,7 +237,7 @@ function buildCategoryOptions(materials: readonly StockRawMaterialCode[]): {
   ];
 }
 
-/* ---------------- Delete confirmation ---------------- */
+
 
 function StockRawMaterialCodeDeleteDialog({
   material,
