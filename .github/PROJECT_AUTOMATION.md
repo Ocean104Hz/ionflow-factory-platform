@@ -21,3 +21,7 @@ The normal GitHub `GITHUB_TOKEN` cannot update a user-owned Project, so this sec
 - Configure the Project's built-in workflows to set the initial status and move closed issues or merged pull requests to `Done`. This keeps status rules in the Project, where column names can be changed without editing this workflow.
 
 If the Project changes later, update its owner and number in the GraphQL query in `.github/workflows/add-to-project.yml` and replace `PROJECT_PAT` with a token that can edit the new Project.
+
+## Verify the setup
+
+Open a draft pull request against the default branch. Check that **Add work to project** succeeds in Actions and that the same pull request appears on Project 11.
