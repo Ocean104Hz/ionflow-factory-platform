@@ -22,14 +22,14 @@ import { remainingQuantity } from "../purchase-requisitions/pr-domain";
 import { useMasterData } from "../master-data/master-provider";
 import { allowedActions, blankItem, blankPo, money, poStatuses, poTotals, previewPoNo, savePo, withMaterial, type MasterOption, type PoAction, type PoErrors, type PurchaseOrder } from "./po-domain";
 
-const actionLabels: Record<PoAction,string> = { submit:"ส่งอนุมัติ", approve:"อนุมัติ", reject:"ไม่อนุมัติ", return_draft:"คืนร่าง", cancel:"ยกเลิกเอกสาร", close:"ปิดเอกสาร", delete:"ลบ" };
-const tabs = [{ value:"all",label:"ทั้งหมด" },{ value:"draft",label:"ร่าง" },{ value:"pending_approval",label:"รออนุมัติ" },{ value:"receivable",label:"รอรับสินค้า" },{ value:"approved",label:"อนุมัติแล้ว" },{ value:"received",label:"รับเข้าแล้ว" },{ value:"rejected",label:"ไม่อนุมัติ" },{ value:"cancelled",label:"ยกเลิก" },{ value:"closed",label:"ปิดเอกสาร" }];
-function matchesStatus(doc: PurchaseOrder,status: string) {
+const actionLabels: Record<PoAction, string> = { submit: "ส่งอนุมัติ", approve: "อนุมัติ", reject: "ไม่อนุมัติ", return_draft: "คืนร่าง", cancel: "ยกเลิกเอกสาร", close: "ปิดเอกสาร", delete: "ลบ" };
+const tabs = [{ value: "all", label: "ทั้งหมด" }, { value: "draft", label: "ร่าง" }, { value: "pending_approval", label: "รออนุมัติ" }, { value: "receivable", label: "รอรับสินค้า" }, { value: "approved", label: "อนุมัติแล้ว" }, { value: "received", label: "รับเข้าแล้ว" }, { value: "rejected", label: "ไม่อนุมัติ" }, { value: "cancelled", label: "ยกเลิก" }, { value: "closed", label: "ปิดเอกสาร" }];
+function matchesStatus(doc: PurchaseOrder, status: string) {
   if (status === "all") return true;
-  if (status === "receivable") return ["approved","partial_received"].includes(doc.status);
-  return status === "received" ? ["received","partial_received"].includes(doc.status) : doc.status === status;
+  if (status === "receivable") return ["approved", "partial_received"].includes(doc.status);
+  return status === "received" ? ["received", "partial_received"].includes(doc.status) : doc.status === status;
 }
-function localDay() { return new Intl.DateTimeFormat("en-CA",{ timeZone:"Asia/Bangkok",year:"numeric",month:"2-digit",day:"2-digit" }).format(new Date()); }
+function localDay() { return new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Bangkok", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date()); }
 type Editor = { doc: PurchaseOrder; baseline: string; mode: "create" | "edit" | "view" };
 export function PurchaseOrdersWorkspace({ initialPr = "" }: { initialPr?: string }) {
   const { loading, loadError, retry } = usePR();
@@ -65,38 +65,40 @@ function PurchaseOrdersContent({ initialPr }: { initialPr: string }) {
         unit_price: line.price === null ? "" : String(line.price), expected_delivery_date: pr.neededDate,
       };
     });
-    return { ...doc, request_ref_id: pr.id, request_ref_no: pr.number,
+    return {
+      ...doc, request_ref_id: pr.id, request_ref_no: pr.number,
       supplier_id: supplier?.id ?? "", supplier_code_snapshot: supplier?.code ?? "", supplier_name_snapshot: supplier?.name ?? "",
-      warehouse_code: pr.warehouseCode, warehouse_name: warehouse?.name ?? "", expected_delivery_date: pr.neededDate, items };
+      warehouse_code: pr.warehouseCode, warehouse_name: warehouse?.name ?? "", expected_delivery_date: pr.neededDate, items
+    };
   }
-  const [search,setSearch] = useState(""), [status,setStatus] = useState("all"), [page,setPage] = useState(1), [pageSize,setPageSize] = useState(10);
+  const [search, setSearch] = useState(""), [status, setStatus] = useState("all"), [page, setPage] = useState(1), [pageSize, setPageSize] = useState(10);
   const [from, setFrom] = useState(""), [to, setTo] = useState("");
   const invalidRange = Boolean(from && to && from > to);
-  const [selected,setSelected] = useState<string[]>([]), [message,setMessage] = useState("");
-  const [editor,setEditor] = useState<Editor | null>(() => {
+  const [selected, setSelected] = useState<string[]>([]), [message, setMessage] = useState("");
+  const [editor, setEditor] = useState<Editor | null>(() => {
     const pr = availablePR.find((reference) => reference.id === initialPr);
     if (!pr) return null;
     const doc = fromPR(blankPo(localDay()), pr);
     return { doc, baseline: JSON.stringify(doc), mode: "create" };
   });
-  const [errors,setErrors] = useState<PoErrors>({});
-  const [busy,setBusy] = useState(false);
-  const [picker,setPicker] = useState<{kind:PickerKind;rowId?:string}|null>(null);
-  const [preview,setPreview] = useState<string[]>([]), [numberOpen,setNumberOpen] = useState(false), [department,setDepartment] = useState(departments[0]?.code ?? "none");
-  const [confirmation,setConfirmation] = useState<{ title:string; description:string; run:()=>void | Promise<void> }|null>(null);
-  const filtered = records.filter((r) => !invalidRange && matchesStatus(r,status) && (!from || r.po_date >= from) && (!to || r.po_date <= to) && `${r.po_no} ${r.supplier_name_snapshot} ${r.warehouse_name} ${r.items.map((x)=>x.material_name_snapshot).join(" ")}`.toLowerCase().includes(search.trim().toLowerCase()));
-  const safePage = Math.min(page,Math.max(1,Math.ceil(filtered.length/pageSize))), visible = filtered.slice((safePage-1)*pageSize,safePage*pageSize);
+  const [errors, setErrors] = useState<PoErrors>({});
+  const [busy, setBusy] = useState(false);
+  const [picker, setPicker] = useState<{ kind: PickerKind; rowId?: string } | null>(null);
+  const [preview, setPreview] = useState<string[]>([]), [numberOpen, setNumberOpen] = useState(false), [department, setDepartment] = useState(departments[0]?.code ?? "none");
+  const [confirmation, setConfirmation] = useState<{ title: string; description: string; run: () => void | Promise<void> } | null>(null);
+  const filtered = records.filter((r) => !invalidRange && matchesStatus(r, status) && (!from || r.po_date >= from) && (!to || r.po_date <= to) && `${r.po_no} ${r.supplier_name_snapshot} ${r.warehouse_name} ${r.items.map((x) => x.material_name_snapshot).join(" ")}`.toLowerCase().includes(search.trim().toLowerCase()));
+  const safePage = Math.min(page, Math.max(1, Math.ceil(filtered.length / pageSize))), visible = filtered.slice((safePage - 1) * pageSize, safePage * pageSize);
   const selection = records.filter((r) => selected.includes(r.id));
   const permittedActions = (status: PurchaseOrder["status"]) => allowedActions(status).filter((action) => canApprove || !["approve", "reject", "return_draft"].includes(action));
-  function open(doc: PurchaseOrder,mode: Editor["mode"]) { const clone = structuredClone(doc); setEditor({doc:clone,baseline:JSON.stringify(clone),mode}); setErrors({}); }
+  function open(doc: PurchaseOrder, mode: Editor["mode"]) { const clone = structuredClone(doc); setEditor({ doc: clone, baseline: JSON.stringify(clone), mode }); setErrors({}); }
   function closeEditor() {
     if (busy) return;
-    if (editor && editor.mode !== "view" && JSON.stringify(editor.doc) !== editor.baseline) setConfirmation({title:"ละทิ้งข้อมูลที่ยังไม่บันทึก?",description:"เอกสารที่บันทึกไว้จะไม่เปลี่ยน",run:()=>{setEditor(null);setErrors({});}});
+    if (editor && editor.mode !== "view" && JSON.stringify(editor.doc) !== editor.baseline) setConfirmation({ title: "ละทิ้งข้อมูลที่ยังไม่บันทึก?", description: "เอกสารที่บันทึกไว้จะไม่เปลี่ยน", run: () => { setEditor(null); setErrors({}); } });
     else setEditor(null);
   }
   async function save(submit: boolean) {
     if (!editor || editor.mode === "view" || busy) return;
-    const result = savePo(records,editor.doc,crypto.randomUUID(),new Date().toISOString(),submit);
+    const result = savePo(records, editor.doc, crypto.randomUUID(), new Date().toISOString(), submit);
     setErrors(result.errors);
     if (!result.saved) return;
     setBusy(true);
@@ -108,25 +110,27 @@ function PurchaseOrdersContent({ initialPr }: { initialPr: string }) {
       setErrors({ document: error instanceof Error ? error.message : "บันทึกใบสั่งซื้อไม่สำเร็จ" });
     } finally { setBusy(false); }
   }
-  function requestAction(ids: string[],action: PoAction) {
-    setConfirmation({ title:`${actionLabels[action]}ใบสั่งซื้อ?`,description:`ตรวจสอบก่อนยืนยัน ${ids.length} เอกสาร`,run:async()=>{
-      try { await actPO(ids, action); setSelected([]); setMessage(`${actionLabels[action]}สำเร็จ`); }
-      catch(e) { setMessage(e instanceof Error ? e.message : "เปลี่ยนสถานะใบสั่งซื้อไม่สำเร็จ"); }
-    }});
+  function requestAction(ids: string[], action: PoAction) {
+    setConfirmation({
+      title: `${actionLabels[action]}ใบสั่งซื้อ?`, description: `ตรวจสอบก่อนยืนยัน ${ids.length} เอกสาร`, run: async () => {
+        try { await actPO(ids, action); setSelected([]); setMessage(`${actionLabels[action]}สำเร็จ`); }
+        catch (e) { setMessage(e instanceof Error ? e.message : "เปลี่ยนสถานะใบสั่งซื้อไม่สำเร็จ"); }
+      }
+    });
   }
   function copy(doc: PurchaseOrder) {
-    open({ ...structuredClone(doc),id:"",po_no:"",po_date:localDay(),status:"draft",created_at:"",updated_at:"",request_ref_id:"",request_ref_no:"",items:doc.items.map((r)=>({...r,id:crypto.randomUUID(),received_qty:"0",request_ref_item_id:""})) },"create");
+    open({ ...structuredClone(doc), id: "", po_no: "", po_date: localDay(), status: "draft", created_at: "", updated_at: "", request_ref_id: "", request_ref_no: "", items: doc.items.map((r) => ({ ...r, id: crypto.randomUUID(), received_qty: "0", request_ref_item_id: "" })) }, "create");
   }
   function applyMaster(option: MasterOption) {
     if (!editor || !picker) return;
     const doc = editor.doc;
-    const next = picker.kind === "supplier" ? {...doc,supplier_id:option.id,supplier_code_snapshot:option.code,supplier_name_snapshot:option.name}
-      : picker.kind === "warehouse" ? {...doc,warehouse_code:option.code,warehouse_name:option.name}
-      : {...doc,items:doc.items.map((r)=>r.id===picker.rowId?withMaterial(r,option):r)};
-    setEditor({...editor,doc:next}); setPicker(null);
+    const next = picker.kind === "supplier" ? { ...doc, supplier_id: option.id, supplier_code_snapshot: option.code, supplier_name_snapshot: option.name }
+      : picker.kind === "warehouse" ? { ...doc, warehouse_code: option.code, warehouse_name: option.name }
+        : { ...doc, items: doc.items.map((r) => r.id === picker.rowId ? withMaterial(r, option) : r) };
+    setEditor({ ...editor, doc: next }); setPicker(null);
   }
   let proposedNumber = "";
-  if (editor && department !== "none") { try { proposedNumber = previewPoNo(editor.doc.po_date,department,records); } catch {} }
+  if (editor && department !== "none") { try { proposedNumber = previewPoNo(editor.doc.po_date, department, records); } catch { } }
   return <div className="factory-itech-theme min-w-0 space-y-5">
     <Card className="gap-0 overflow-hidden rounded-2xl border bg-surface py-0 shadow-sm">
       <CardHeader className="gap-2 border-b px-5 py-4">
@@ -175,19 +179,21 @@ function PurchaseOrdersContent({ initialPr }: { initialPr: string }) {
     {message && <p role="status" className="rounded-lg border bg-muted/30 p-3 text-sm">{message}</p>}
     {invalidRange && <p role="alert" className="text-sm text-danger">วันที่สิ้นสุดต้องไม่น้อยกว่าวันเริ่มต้น</p>}
     <div className="min-w-0 [&_.factory-table]:rounded-[28px] [&_.factory-table]:shadow-sm **:data-[slot=table-container]:max-h-[min(65vh,660px)] **:data-[slot=table-container]:overflow-auto **:data-[slot=table-header]:sticky **:data-[slot=table-header]:top-0 **:data-[slot=table-header]:z-10 **:data-[slot=table-cell]:py-5">
-      <FactoryDataTable variant="history" rows={visible} rowKey={(r)=>r.id} minWidth={1600} columns={[
-        {key:"select",label:"เลือกเอกสาร",width:56,minWidth:56,maxWidth:80,
-          header:<Checkbox id="po-select-page" className="rounded-[2px]!" aria-label="เลือกเอกสารในหน้านี้ทั้งหมด" disabled={!visible.length} checked={visible.length>0 && visible.every((r)=>selected.includes(r.id)) ? true : visible.some((r)=>selected.includes(r.id)) ? "indeterminate" : false} onCheckedChange={(checked)=>setSelected(checked===true?[...new Set([...selected,...visible.map((r)=>r.id)])]:selected.filter((id)=>!visible.some((r)=>r.id===id)))} />,
-          render:(r)=><Checkbox className="rounded-[2px]!" aria-label={`เลือก ${r.po_no}`} checked={selected.includes(r.id)} onCheckedChange={(checked)=>setSelected(checked===true?[...selected.filter((id)=>id!==r.id),r.id]:selected.filter((id)=>id!==r.id))} />},
-        {key:"date",label:"วันที่เอกสาร",width:180,render:(r,index)=><div className="space-y-1"><p>{formatThaiDate(r.po_date)||"—"}</p><p className="text-xs text-muted-foreground">ลำดับ {(safePage-1)*pageSize+index+1}</p></div>},
-        {key:"number",label:"เลขที่ PO",width:180,render:(r)=><div className="space-y-1"><Button variant="link" className="h-auto px-0 text-base font-bold" onClick={()=>open(r,"view")}>{r.po_no}</Button><p className="text-xs text-muted-foreground">เอกสารใบสั่งซื้อ</p></div>},
-        {key:"supplier",label:"ผู้ขาย",width:180,textOverflow:"wrap",render:(r)=><p className="max-w-52 whitespace-normal wrap-break-word">{r.supplier_name_snapshot}</p>},
-        {key:"warehouse",label:"คลัง / Site",width:180,textOverflow:"wrap",render:(r)=>r.warehouse_name},
-        {key:"items",label:"รายการสินค้า",width:260,render:(r)=><p className="max-w-52 whitespace-normal wrap-break-word">{r.items.map((i)=>i.material_name_snapshot).join(" / ")}</p>},
-        {key:"total",label:"ยอดรวม",numeric:true,render:(r)=>`${money(poTotals(r).total)} ${r.currency_code}`},
-        {key:"status",label:"สถานะ",render:(r)=><StatusBadge tone={r.status==="approved"||r.status==="received"?"success":r.status==="pending_approval"?"warning":"neutral"}>{poStatuses[r.status]}</StatusBadge>},
-        {key:"delivery",label:"กำหนดส่ง",render:(r)=>formatThaiDate(r.expected_delivery_date)||"—"},
-        {key:"manage",label:"จัดการ",render:(r)=><DropdownMenu><DropdownMenuTrigger asChild><Button variant="outline" size="sm" aria-label={`จัดการ ${r.po_no}`}>จัดการ <ChevronDown aria-hidden="true" className="size-3.5" /></Button></DropdownMenuTrigger><DropdownMenuContent align="end"><DropdownMenuItem onSelect={()=>open(r,"view")}><Eye aria-hidden="true" />ดูรายละเอียด</DropdownMenuItem><DropdownMenuItem onSelect={()=>copy(r)}><Copy aria-hidden="true" />คัดลอกเป็นเอกสารใหม่</DropdownMenuItem>{["draft","rejected"].includes(r.status)&&<DropdownMenuItem onSelect={()=>open(r,"edit")}><Pencil aria-hidden="true" />แก้ไข</DropdownMenuItem>}<DropdownMenuItem onSelect={()=>setPreview([r.id])}><Printer aria-hidden="true" />พรีวิว / พิมพ์</DropdownMenuItem>{permittedActions(r.status).map((action)=><DropdownMenuItem key={action} onSelect={()=>requestAction([r.id],action)}>{actionLabels[action]}</DropdownMenuItem>)}</DropdownMenuContent></DropdownMenu>},
+      <FactoryDataTable variant="history" rows={visible} rowKey={(r) => r.id} minWidth={1600} columns={[
+        {
+          key: "select", label: "เลือกเอกสาร", width: 56, minWidth: 56, maxWidth: 80,
+          header: <Checkbox id="po-select-page" className="rounded-[2px]!" aria-label="เลือกเอกสารในหน้านี้ทั้งหมด" disabled={!visible.length} checked={visible.length > 0 && visible.every((r) => selected.includes(r.id)) ? true : visible.some((r) => selected.includes(r.id)) ? "indeterminate" : false} onCheckedChange={(checked) => setSelected(checked === true ? [...new Set([...selected, ...visible.map((r) => r.id)])] : selected.filter((id) => !visible.some((r) => r.id === id)))} />,
+          render: (r) => <Checkbox className="rounded-[2px]!" aria-label={`เลือก ${r.po_no}`} checked={selected.includes(r.id)} onCheckedChange={(checked) => setSelected(checked === true ? [...selected.filter((id) => id !== r.id), r.id] : selected.filter((id) => id !== r.id))} />
+        },
+        { key: "date", label: "วันที่เอกสาร", width: 180, render: (r, index) => <div className="space-y-1"><p>{formatThaiDate(r.po_date) || "—"}</p><p className="text-xs text-muted-foreground">ลำดับ {(safePage - 1) * pageSize + index + 1}</p></div> },
+        { key: "number", label: "เลขที่ PO", width: 180, render: (r) => <div className="space-y-1"><Button variant="link" className="h-auto px-0 text-base font-bold" onClick={() => open(r, "view")}>{r.po_no}</Button><p className="text-xs text-muted-foreground">เอกสารใบสั่งซื้อ</p></div> },
+        { key: "supplier", label: "ผู้ขาย", width: 180, textOverflow: "wrap", render: (r) => <p className="max-w-52 whitespace-normal wrap-break-word">{r.supplier_name_snapshot}</p> },
+        { key: "warehouse", label: "คลัง / Site", width: 180, textOverflow: "wrap", render: (r) => r.warehouse_name },
+        { key: "items", label: "รายการสินค้า", width: 260, render: (r) => <p className="max-w-52 whitespace-normal wrap-break-word">{r.items.map((i) => i.material_name_snapshot).join(" / ")}</p> },
+        { key: "total", label: "ยอดรวม", numeric: true, render: (r) => `${money(poTotals(r).total)} ${r.currency_code}` },
+        { key: "status", label: "สถานะ", render: (r) => <StatusBadge tone={r.status === "approved" || r.status === "received" ? "success" : r.status === "pending_approval" ? "warning" : "neutral"}>{poStatuses[r.status]}</StatusBadge> },
+        { key: "delivery", label: "กำหนดส่ง", render: (r) => formatThaiDate(r.expected_delivery_date) || "—" },
+        { key: "manage", label: "จัดการ", render: (r) => <DropdownMenu><DropdownMenuTrigger asChild><Button variant="outline" size="sm" aria-label={`จัดการ ${r.po_no}`}>จัดการ <ChevronDown aria-hidden="true" className="size-3.5" /></Button></DropdownMenuTrigger><DropdownMenuContent align="end"><DropdownMenuItem onSelect={() => open(r, "view")}><Eye aria-hidden="true" />ดูรายละเอียด</DropdownMenuItem><DropdownMenuItem onSelect={() => copy(r)}><Copy aria-hidden="true" />คัดลอกเป็นเอกสารใหม่</DropdownMenuItem>{["draft", "rejected"].includes(r.status) && <DropdownMenuItem onSelect={() => open(r, "edit")}><Pencil aria-hidden="true" />แก้ไข</DropdownMenuItem>}<DropdownMenuItem onSelect={() => setPreview([r.id])}><Printer aria-hidden="true" />พรีวิว / พิมพ์</DropdownMenuItem>{permittedActions(r.status).map((action) => <DropdownMenuItem key={action} onSelect={() => requestAction([r.id], action)}>{actionLabels[action]}</DropdownMenuItem>)}</DropdownMenuContent></DropdownMenu> },
       ]} pagination={<Pagination variant="history" page={safePage} pageSize={pageSize} total={filtered.length} onChange={setPage} />} />
     </div>
     <div className="flex flex-wrap items-center justify-between gap-3">
@@ -201,20 +207,23 @@ function PurchaseOrdersContent({ initialPr }: { initialPr: string }) {
             <p className="text-xs text-muted-foreground">กรองตามช่วงวันที่ทันที</p>
           </PopoverContent>
         </Popover>
-        <Button variant="outline" disabled={!selection.length} onClick={()=>setPreview(selected)}><Printer aria-hidden="true" />พรีวิวที่เลือก</Button>
+        <Button variant="outline" disabled={!selection.length} onClick={() => setPreview(selected)}><Printer aria-hidden="true" />พรีวิวที่เลือก</Button>
       </div>
     </div>
-    {!!selection.length && <div className="mb-4 flex flex-wrap gap-2">{(Object.keys(actionLabels) as PoAction[]).filter((action)=>selection.every((r)=>permittedActions(r.status).includes(action))).map((action)=><Button key={action} size="sm" variant="outline" onClick={()=>requestAction(selected,action)}>{actionLabels[action]}ที่เลือก</Button>)}</div>}
-    <Dialog open={!!editor} onOpenChange={(open)=>{if(!open)closeEditor();}}><DialogContent className="factory-itech-theme flex max-h-[94dvh] min-h-0 w-[min(96vw,1500px)] max-w-none flex-col overflow-hidden rounded-2xl sm:max-w-none [&>[data-slot=dialog-close]]:top-9 [&>[data-slot=dialog-close]]:right-9 [&>[data-slot=dialog-close]]:text-primary-foreground"><DialogHeader className={purchasingDialogHeaderClass}><DialogTitle>{editor?.mode==="view"?"รายละเอียดใบสั่งซื้อ":editor?.mode==="edit"?"แก้ไขใบสั่งซื้อ":"สร้างใบสั่งซื้อ"}</DialogTitle><DialogDescription>บันทึกใบสั่งซื้อและข้อมูลอ้างอิงของโรงงาน</DialogDescription></DialogHeader><div className="min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto pr-1">{editor&&<PoForm doc={editor.doc} errors={errors} readOnly={editor.mode==="view"} onChange={(doc)=>setEditor({...editor,doc})} onSave={(submit) => void save(submit)} onCancel={closeEditor} onPick={(kind,rowId)=>setPicker({kind,rowId})} onNumber={()=>setNumberOpen(true)} />}</div></DialogContent></Dialog>
-    {picker&&picker.kind!=="pr"&&<PoMasterPicker kind={picker.kind} options={picker.kind==="supplier"?suppliers:picker.kind==="warehouse"?warehouses:materials} onClose={()=>setPicker(null)} onSelect={applyMaster} />}
-    {picker?.kind === "pr" && <PurchasingPickerDialog title="เลือกใบขอซื้อ (PR)" description="แสดงใบขอซื้อที่อนุมัติและยังมียอดคงเหลือ เลือกแล้วจะแทนที่ผู้ขาย คลัง และรายการในฟอร์ม" rows={availablePR.map(pr => ({ id: pr.id, code: pr.number, name: pr.requester, detail: pr.warehouseName }))} onClose={() => setPicker(null)} onSelect={row => {
+    {!!selection.length && <div className="mb-4 flex flex-wrap gap-2">{(Object.keys(actionLabels) as PoAction[]).filter((action) => selection.every((r) => permittedActions(r.status).includes(action))).map((action) => <Button key={action} size="sm" variant="outline" onClick={() => requestAction(selected, action)}>{actionLabels[action]}ที่เลือก</Button>)}</div>}
+    <Dialog open={!!editor} onOpenChange={(open) => { if (!open) closeEditor(); }}><DialogContent className="factory-itech-theme flex max-h-[94dvh] min-h-0 w-[min(96vw,1500px)] max-w-none flex-col overflow-hidden rounded-2xl sm:max-w-none *:data-[slot=dialog-close]:top-9 *:data-[slot=dialog-close]:right-9 *:data-[slot=dialog-close]:text-primary-foreground"><DialogHeader className={purchasingDialogHeaderClass}><DialogTitle>{editor?.mode === "view" ? "รายละเอียดใบสั่งซื้อ" : editor?.mode === "edit" ? "แก้ไขใบสั่งซื้อ" : "สร้างใบสั่งซื้อ"}</DialogTitle><DialogDescription>บันทึกใบสั่งซื้อและข้อมูลอ้างอิงของโรงงาน</DialogDescription></DialogHeader><div className="min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto pr-1">{editor && <PoForm doc={editor.doc} errors={errors} readOnly={editor.mode === "view"} onChange={(doc) => setEditor({ ...editor, doc })} onSave={(submit) => void save(submit)} onCancel={closeEditor} onPick={(kind, rowId) => setPicker({ kind, rowId })} onNumber={() => setNumberOpen(true)} />}</div></DialogContent></Dialog>
+    {picker && picker.kind !== "pr" && <PoMasterPicker kind={picker.kind} options={picker.kind === "supplier" ? suppliers : picker.kind === "warehouse" ? warehouses : materials} onClose={() => setPicker(null)} onSelect={applyMaster} />}
+    {picker?.kind === "pr" && <PurchasingPickerDialog title="เลือกใบขอซื้อ (PR)" description="แสดงใบขอซื้อที่อนุมัติและยังมียอดคงเหลือ เลือกแล้วจะแทนที่ผู้ขาย คลัง และรายการในฟอร์ม" rows={availablePR.map(pr => ({
+      id: pr.id, code: pr.number, name: warehouses.find((row) => row.code === pr.warehouseCode)?.name ?? pr.warehouseCode,
+      detail: `กำหนดส่ง ${formatThaiDate(pr.neededDate)}`,
+    }))} onClose={() => setPicker(null)} onSelect={row => {
       const pr = availablePR.find(reference => reference.id === row.id);
       if (!pr) return;
       setConfirmation({ title: `ใช้ข้อมูล ${pr.number}?`, description: "แทนที่รายการในฟอร์มด้วยยอดสั่งซื้อคงเหลือของ PR", run: () => { if (editor) setEditor({ ...editor, doc: fromPR(editor.doc, pr) }); setPicker(null); } });
     }} />}
-    <Dialog open={numberOpen} onOpenChange={setNumberOpen}><DialogContent><DialogHeader><DialogTitle>สร้างเลข PO</DialogTitle><DialogDescription>ใช้เดือนของวันที่เอกสาร · พรีวิวไม่ใช้เลขและไม่จองเลขจริง · ตรวจซ้ำตอนบันทึก</DialogDescription></DialogHeader><SelectField label="รหัสแผนก" value={department} onChange={setDepartment} options={[{ value: "none", label: "เลือกแผนก" }, ...departments.map((row) => ({ value: row.code, label: `${row.code} · ${row.name}` }))]} /><p>วันที่เอกสาร: {editor?.doc.po_date||"ยังไม่ระบุ"}</p><p role="status" className="break-all rounded-lg border bg-muted p-4 font-semibold">{proposedNumber||"กรุณาเลือกแผนกและระบุวันที่เอกสารที่ถูกต้อง"}</p><DialogFooter><Button variant="outline" onClick={()=>setNumberOpen(false)}>ยกเลิก</Button><Button disabled={!proposedNumber} onClick={()=>{if(editor)setEditor({...editor,doc:{...editor.doc,po_no:proposedNumber}});setNumberOpen(false);}}>ใช้เลขนี้</Button></DialogFooter></DialogContent></Dialog>
-    <PoPreview docs={records.filter((r)=>preview.includes(r.id))} onClose={()=>setPreview([])} />
-    <AlertDialog open={!!confirmation} onOpenChange={(open)=>{if(!open)setConfirmation(null);}}><AlertDialogContent><AlertDialogHeader><AlertDialogTitle>{confirmation?.title}</AlertDialogTitle><AlertDialogDescription>{confirmation?.description}</AlertDialogDescription></AlertDialogHeader><AlertDialogFooter><AlertDialogCancel>ยกเลิก</AlertDialogCancel><AlertDialogAction onClick={()=>{confirmation?.run();setConfirmation(null);}}>ยืนยัน</AlertDialogAction></AlertDialogFooter></AlertDialogContent></AlertDialog>
+    <Dialog open={numberOpen} onOpenChange={setNumberOpen}><DialogContent><DialogHeader><DialogTitle>สร้างเลข PO</DialogTitle><DialogDescription>ใช้เดือนของวันที่เอกสาร · พรีวิวไม่ใช้เลขและไม่จองเลขจริง · ตรวจซ้ำตอนบันทึก</DialogDescription></DialogHeader><SelectField label="รหัสแผนก" value={department} onChange={setDepartment} options={[{ value: "none", label: "เลือกแผนก" }, ...departments.map((row) => ({ value: row.code, label: `${row.code} · ${row.name}` }))]} /><p>วันที่เอกสาร: {editor?.doc.po_date || "ยังไม่ระบุ"}</p><p role="status" className="break-all rounded-lg border bg-muted p-4 font-semibold">{proposedNumber || "กรุณาเลือกแผนกและระบุวันที่เอกสารที่ถูกต้อง"}</p><DialogFooter><Button variant="outline" onClick={() => setNumberOpen(false)}>ยกเลิก</Button><Button disabled={!proposedNumber} onClick={() => { if (editor) setEditor({ ...editor, doc: { ...editor.doc, po_no: proposedNumber } }); setNumberOpen(false); }}>ใช้เลขนี้</Button></DialogFooter></DialogContent></Dialog>
+    <PoPreview docs={records.filter((r) => preview.includes(r.id))} onClose={() => setPreview([])} />
+    <AlertDialog open={!!confirmation} onOpenChange={(open) => { if (!open) setConfirmation(null); }}><AlertDialogContent><AlertDialogHeader><AlertDialogTitle>{confirmation?.title}</AlertDialogTitle><AlertDialogDescription>{confirmation?.description}</AlertDialogDescription></AlertDialogHeader><AlertDialogFooter><AlertDialogCancel>ยกเลิก</AlertDialogCancel><AlertDialogAction onClick={() => { confirmation?.run(); setConfirmation(null); }}>ยืนยัน</AlertDialogAction></AlertDialogFooter></AlertDialogContent></AlertDialog>
   </div>;
 }
 
