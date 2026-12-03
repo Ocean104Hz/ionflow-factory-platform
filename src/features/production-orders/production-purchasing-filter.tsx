@@ -1,5 +1,6 @@
 "use client";
 
+import { ThaiDateInput } from "@/src/components/ui/thai-date-input";
 import { useState } from "react";
 import { Search } from "lucide-react";
 import { Button } from "@/src/components/ui/button";
@@ -46,11 +47,11 @@ export function ProductionPurchasingFilter({ onApply, onPageSizeChange }: {
           </div>
           <div className="grid min-w-0 gap-2 xl:col-span-3">
             <Label htmlFor="production-purchasing-from">รับข้อมูลตั้งแต่</Label>
-            <Input id="production-purchasing-from" type="date" className="h-10 rounded-xl bg-card" value={draft.from} max={draft.to || undefined} onChange={event => field("from", event.target.value)} />
+            <ThaiDateInput id="production-purchasing-from" type="date" className="h-10 rounded-xl bg-card" value={draft.from} max={draft.to || undefined} onValueChange={(nanDateValue) => field("from", nanDateValue)} />
           </div>
           <div className="grid min-w-0 gap-2 xl:col-span-3">
             <Label htmlFor="production-purchasing-to">ถึงวันที่</Label>
-            <Input id="production-purchasing-to" type="date" className="h-10 rounded-xl bg-card" value={draft.to} min={draft.from || undefined} onChange={event => field("to", event.target.value)} />
+            <ThaiDateInput id="production-purchasing-to" type="date" className="h-10 rounded-xl bg-card" value={draft.to} min={draft.from || undefined} onValueChange={(nanDateValue) => field("to", nanDateValue)} />
           </div>
           <div className="flex flex-wrap justify-end gap-2 xl:col-span-3">
             <Button type="button" variant="outline" className="h-10 rounded-xl" onClick={() => { setDraft(initialFilters); onApply(initialFilters); }}>ล้างตัวกรอง</Button>

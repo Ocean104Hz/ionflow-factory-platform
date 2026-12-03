@@ -1,4 +1,5 @@
 "use client";
+import { ThaiDateInput } from "@/src/components/ui/thai-date-input";
 import { useEffect, useRef, type ReactNode } from "react";
 import { Plus, Trash2 } from "lucide-react";
 import { Button } from "@/src/components/ui/button";
@@ -25,7 +26,7 @@ export function PoForm({ doc, errors, onChange, onSave, onCancel, onPick, onNumb
   const totals = poTotals(doc);
   function field(key: string, label: string, value: string, change: (value: string) => void, type = "text", multiline = false, immutable = false, action?: ReactNode, wide = false) {
     const props = { id: `po-${key}`, name: key, value, onChange: (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => change(e.target.value), readOnly: readOnly || immutable, "aria-invalid": !!errors[key], "aria-describedby": errors[key] ? `po-error-${key}` : undefined };
-    const control = multiline ? <Textarea {...props} rows={2} /> : <Input {...props} type={type} className={type === "number" ? "text-right tabular-nums" : undefined} step={type === "number" ? (key.endsWith(".ordered_qty") ? "0.0001" : key === "credit_days" ? "1" : "0.01") : undefined} min={type === "number" ? 0 : undefined} />;
+    const control = multiline ? <Textarea {...props} rows={2} /> : type === "date" ? <ThaiDateInput id={props.id} name={props.name} value={value} onValueChange={change} readOnly={props.readOnly} aria-invalid={props["aria-invalid"]} aria-describedby={props["aria-describedby"]} /> : <Input {...props} type={type} className={type === "number" ? "text-right tabular-nums" : undefined} step={type === "number" ? (key.endsWith(".ordered_qty") ? "0.0001" : key === "credit_days" ? "1" : "0.01") : undefined} min={type === "number" ? 0 : undefined} />;
     return <div className={`grid min-w-0 gap-2${wide ? " xl:col-span-2" : ""}`} key={key}><Label htmlFor={props.id}>{label}</Label><div className="flex min-w-0 flex-wrap items-start gap-2 sm:flex-nowrap"><div className="min-w-0 flex-1">{control}</div>{action}</div>{errors[key] && <p className="text-xs text-danger" id={`po-error-${key}`}>{errors[key]}</p>}</div>;
   }
   function header(key: keyof Pick<PurchaseOrder,"po_no" | "po_date" | "supplier_code_snapshot" | "supplier_name_snapshot" | "warehouse_code" | "warehouse_name" | "payment_term" | "credit_days" | "expected_delivery_date" | "request_ref_no" | "remarks">, label: string, type = "text", multiline = false, action?: ReactNode, wide = false) {

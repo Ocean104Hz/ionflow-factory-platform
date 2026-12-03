@@ -133,7 +133,7 @@ export function EffervescentMaterialLedgerForm({
           <div className="grid gap-4 sm:grid-cols-2">
             {/* วันที่บันทึก */}
             <div className="min-w-0 space-y-2">
-              <ThaiBuddhistDatePicker
+              <ThaiBuddhistDatePicker labelClassName="leading-none"
                 label="วันที่บันทึก"
                 value={sheet.record_date}
                 onChange={(value) =>

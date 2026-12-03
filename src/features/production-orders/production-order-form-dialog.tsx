@@ -1,4 +1,5 @@
 "use client";
+import { ThaiDateInput } from "@/src/components/ui/thai-date-input";
 import { useId, useState, type ReactNode } from "react";
 import type { FormField } from "@/src/components/factory/confirm-dialog";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "@/src/components/ui/dialog";
@@ -30,7 +31,7 @@ export function ProductionOrderFormDialog({ title, description, trigger, fields,
         catch (e) { setError(e instanceof Error ? e.message : "บันทึกไม่สำเร็จ"); }
         finally { setBusy(false); }
       }}><fieldset disabled={busy} className="space-y-4" aria-busy={busy}>
-        {fields.map((f) => <div key={f.name} className="space-y-2"><Label htmlFor={`${id}-${f.name}`}>{f.label}{f.required ? " *" : ""}</Label>{f.type === "textarea" ? <Textarea id={`${id}-${f.name}`} name={f.name} defaultValue={f.value} required={f.required} rows={3} /> : <Input id={`${id}-${f.name}`} name={f.name} defaultValue={f.value} type={f.type ?? "text"} required={f.required} min={f.min} step={f.step} />}</div>)}
+        {fields.map((f) => <div key={f.name} className="space-y-2"><Label htmlFor={`${id}-${f.name}`}>{f.label}{f.required ? " *" : ""}</Label>{f.type === "textarea" ? <Textarea id={`${id}-${f.name}`} name={f.name} defaultValue={f.value} required={f.required} rows={3} /> : (f.type === "date" || f.type === "datetime-local" ? <ThaiDateInput id={`${id}-${f.name}`} name={f.name} defaultValue={f.value} type={f.type} required={f.required} min={f.min} step={f.step} onValueChange={() => setDirty(true)} /> : <Input id={`${id}-${f.name}`} name={f.name} defaultValue={f.value} type={f.type ?? "text"} required={f.required} min={f.min} step={f.step} />)}</div>)}
         {error && <p role="alert" className="text-danger">{error}</p>}
         <DialogFooter><Button type="button" variant="outline" onClick={requestClose}>ยกเลิก</Button><Button type="submit" variant={destructive ? "destructive" : "default"}>{busy ? "กำลังบันทึก…" : submitLabel}</Button></DialogFooter>
       </fieldset></form>

@@ -57,7 +57,7 @@ export function DeliveryOrderDetail({ id }: { id: string }) {
               }
               onConfirm={() => change({}, "เปิดตัวอย่างการพิมพ์")}
             />
-            <FormDialog
+            <FormDialog thaiDates
               title="แก้ไขข้อมูลการจัดส่ง"
               description="แก้ไขเฉพาะข้อมูล demo"
               trigger={
@@ -106,7 +106,7 @@ export function DeliveryOrderDetail({ id }: { id: string }) {
                 change({ status: "พร้อมส่ง" }, "ยืนยันใบส่งสินค้า")
               }
             />
-            <FormDialog
+            <FormDialog thaiDates
               title="ยกเลิกใบส่งสินค้า"
               description="ต้องระบุเหตุผลการยกเลิก"
               destructive

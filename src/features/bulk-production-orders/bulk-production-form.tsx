@@ -1,4 +1,5 @@
 "use client";
+import { ThaiDateInput } from "@/src/components/ui/thai-date-input";
 import { useState } from "react";
 import { Plus, Trash2 } from "lucide-react";
 import { Button } from "@/src/components/ui/button";
@@ -59,7 +60,7 @@ export function BulkProductionForm({
           className="min-h-20"
         />
       ) : (
-        <Input
+        (type === "date" ? <ThaiDateInput id={`bulk-${key}`} name={key} data-field={key} type="date" value={String(value ?? "")} onValueChange={(nanDateValue) => change(nanDateValue)} aria-invalid={!!errors[key]} aria-describedby={errors[key] ? `error-${key}` : undefined} /> : <Input
           id={`bulk-${key}`}
           name={key}
           data-field={key}
@@ -70,7 +71,7 @@ export function BulkProductionForm({
           onChange={(e) => change(e.target.value)}
           aria-invalid={!!errors[key]}
           aria-describedby={errors[key] ? `error-${key}` : undefined}
-        />
+        />)
       )}
       {errors[key] && (
         <p id={`error-${key}`} className="text-xs text-danger">

@@ -1,4 +1,5 @@
 "use client";
+import { ThaiDateInput } from "@/src/components/ui/thai-date-input";
 import { useId, useState } from "react";
 import { Plus, Trash2 } from "lucide-react";
 import { Button } from "@/src/components/ui/button";
@@ -62,14 +63,14 @@ function Field({
     <div className="min-w-0 space-y-2">
       <Label htmlFor={id}>{label}</Label>
       {onChange ? (
-        <Input
+        (type === "date" ? <ThaiDateInput id={id} type="date" value={value} onValueChange={(nanDateValue) => onChange(nanDateValue)} aria-invalid={!!error} /> : <Input
           id={id}
           type={type}
           inputMode={type === "text" ? "text" : undefined}
           value={value}
           onChange={(e) => onChange(e.target.value)}
           aria-invalid={!!error}
-        />
+        />)
       ) : (
         <p className="whitespace-pre-wrap break-words text-sm">
           {type === "date" && value ? thaiDate(value) : value || "—"}

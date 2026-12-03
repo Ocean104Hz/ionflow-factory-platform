@@ -124,7 +124,7 @@ function Field({
   if (type === "date") {
     return (
       <div className="min-w-0 [&>div>label]:leading-none">
-        <ThaiBuddhistDatePicker label={label} value={value} onChange={onChange} placeholder={placeholder} />
+        <ThaiBuddhistDatePicker labelClassName="leading-none" label={label} value={value} onChange={onChange} placeholder={placeholder} />
       </div>
     );
   }
@@ -566,7 +566,7 @@ export function ProductProductionOrdersV1Workspace() {
                         <TableCell key={key} className="border-r p-2">
                           {type === "date" ? (
                             <div className="factory-itech-date-cell min-w-36">
-                              <ThaiBuddhistDatePicker
+                              <ThaiBuddhistDatePicker labelClassName="leading-none"
                                 label={`${label} แถว ${index + 1}`}
                                 value={row[key]}
                                 onChange={(value) => editRow(row.id, { [key]: value })}
@@ -1014,7 +1014,7 @@ export function ProductProductionOrdersV1Workspace() {
                 />
               </div>
               <div className="min-w-0 [&>div>label]:sr-only [&>div>button]:h-11">
-                <ThaiBuddhistDatePicker label="กรองตามวันที่" value={referenceDate} onChange={setReferenceDate} />
+                <ThaiBuddhistDatePicker labelClassName="leading-none" label="กรองตามวันที่" value={referenceDate} onChange={setReferenceDate} />
               </div>
             </div>
             <p className="text-sm text-gray-500">พบ 0 รายการ</p>

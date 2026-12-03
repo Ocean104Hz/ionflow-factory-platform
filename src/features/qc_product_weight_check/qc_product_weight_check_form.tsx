@@ -199,7 +199,7 @@ export function QcProductWeightCheckForm({
           key={field}
           className="factory-itech-date-filter min-w-0"
         >
-          <ThaiBuddhistDatePicker
+          <ThaiBuddhistDatePicker labelClassName="leading-none"
             label={
               options.label ??
               QC_WEIGHT_HEADER_LABELS[field]

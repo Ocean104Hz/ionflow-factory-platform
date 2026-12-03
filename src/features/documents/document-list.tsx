@@ -172,7 +172,7 @@ export function DocumentList({ kind }: { kind: "delivery" | "invoice" }) {
           <AlertDescription className="text-info">{notice}</AlertDescription>
         </Alert>
       )}
-      <FilterBar
+      <FilterBar thaiDates
         statuses={
           isInvoice
             ? ["ฉบับร่าง", "ออกเอกสารแล้ว", "ยกเลิกแล้ว"]

@@ -1,4 +1,5 @@
 "use client";
+import { ThaiDateInput } from "@/src/components/ui/thai-date-input";
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { Button } from "@/src/components/ui/button";
@@ -108,12 +109,7 @@ export function PREditor({
           </div>
           <div className="grid gap-2">
             <Label htmlFor="pr-date">วันที่เอกสาร *</Label>
-            <Input
-              id="pr-date"
-              type="date"
-              value={form.date}
-              onChange={(event) => update("date", event.target.value)}
-            />
+            <ThaiDateInput id="pr-date" type="date" value={form.date} onValueChange={(nanDateValue) => update("date", nanDateValue)} />
           </div>
           <div className="grid gap-2">
             <Label htmlFor="pr-requester">ผู้ขอซื้อ</Label>
@@ -154,13 +150,7 @@ export function PREditor({
           />
           <div className="grid gap-2">
             <Label htmlFor="pr-needed">วันที่ต้องการใช้ *</Label>
-            <Input
-              id="pr-needed"
-              type="date"
-              min={form.date}
-              value={form.neededDate}
-              onChange={(event) => update("neededDate", event.target.value)}
-            />
+            <ThaiDateInput id="pr-needed" type="date" min={form.date} value={form.neededDate} onValueChange={(nanDateValue) => update("neededDate", nanDateValue)} />
           </div>
           <div className="grid gap-2">
             <Label htmlFor="pr-reference">เลขที่อ้างอิง</Label>

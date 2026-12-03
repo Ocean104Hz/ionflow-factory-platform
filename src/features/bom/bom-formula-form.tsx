@@ -314,7 +314,7 @@ export function BOMFormulaForm({
             )}
           </div>
           {field("unit", "หน่วยผลิต", true)}
-          <ThaiBuddhistDatePicker
+          <ThaiBuddhistDatePicker labelClassName="leading-none"
             label="วันที่เริ่มใช้"
             value={form.effectiveDate}
             onChange={(effectiveDate) =>

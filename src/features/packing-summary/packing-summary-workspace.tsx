@@ -174,7 +174,7 @@ export function PackingSummaryWorkspace() {
                     optional={false}
                   />
 
-                  <ThaiBuddhistDatePicker
+                  <ThaiBuddhistDatePicker labelClassName="leading-none"
                     label="วันที่"
                     value={date}
                     onChange={setDate}

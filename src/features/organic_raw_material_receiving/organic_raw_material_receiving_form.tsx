@@ -232,7 +232,7 @@ export function OrganicRawMaterialReceivingForm({
         <div className="min-w-0 space-y-4">
           <div className="grid gap-4 sm:grid-cols-2">
             <div className="min-w-0 space-y-2">
-              <ThaiBuddhistDatePicker
+              <ThaiBuddhistDatePicker labelClassName="leading-none"
                 label={`${labels.date} *`}
                 value={sheet.document_date}
                 onChange={(document_date) =>

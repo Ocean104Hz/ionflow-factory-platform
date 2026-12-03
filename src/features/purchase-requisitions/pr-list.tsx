@@ -1,4 +1,5 @@
 "use client";
+import { ThaiDateInput } from "@/src/components/ui/thai-date-input";
 import { useRef, useState } from "react";
 import {
   Copy,
@@ -481,11 +482,11 @@ export function PRList() {
           <PopoverContent align="end" className="max-w-[calc(100vw-2rem)] space-y-3">
             <div className="grid gap-2">
               <Label htmlFor="pr-from">วันที่เริ่มต้น</Label>
-              <Input id="pr-from" type="date" value={draft.from} max={draft.to || undefined} onChange={(event) => update("from", event.target.value)} />
+              <ThaiDateInput id="pr-from" type="date" value={draft.from} max={draft.to || undefined} onValueChange={(nanDateValue) => update("from", nanDateValue)} />
             </div>
             <div className="grid gap-2">
               <Label htmlFor="pr-to">วันที่สิ้นสุด</Label>
-              <Input id="pr-to" type="date" value={draft.to} min={draft.from || undefined} onChange={(event) => update("to", event.target.value)} />
+              <ThaiDateInput id="pr-to" type="date" value={draft.to} min={draft.from || undefined} onValueChange={(nanDateValue) => update("to", nanDateValue)} />
             </div>
             {invalidRange && (
               <p role="alert" className="text-sm text-danger">วันที่สิ้นสุดต้องไม่น้อยกว่าวันเริ่มต้น</p>

@@ -1,4 +1,5 @@
 "use client";
+import { ThaiDateInput } from "@/src/components/ui/thai-date-input";
 import { RowActionItem, RowActionMenu } from "@/src/components/factory/row-action-menu";
 import { useState, useRef } from "react";
 import { Eye, Pencil, Printer, Trash2 } from "lucide-react";
@@ -298,14 +299,7 @@ export function OrganicWorkspace() {
                   <Label htmlFor={`organic-filter-${key}`}>
                     {i === 0 ? "ตั้งแต่วันที่" : "ถึงวันที่"}
                   </Label>
-                  <Input
-                    id={`organic-filter-${key}`}
-                    type="date"
-                    value={draft[key]}
-                    onChange={(e) =>
-                      setDraft({ ...draft, [key]: e.target.value })
-                    }
-                  />
+                  <ThaiDateInput id={`organic-filter-${key}`} type="date" value={draft[key]} onValueChange={(nanDateValue) => setDraft({ ...draft, [key]: nanDateValue })} />
                 </div>
               ))}
               <div className="flex items-end gap-2">

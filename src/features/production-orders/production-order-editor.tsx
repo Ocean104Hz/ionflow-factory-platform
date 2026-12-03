@@ -1,4 +1,5 @@
 "use client";
+import { ThaiDateInput } from "@/src/components/ui/thai-date-input";
 import { useState } from "react";
 import type { ProductionOrder, OrderItem } from "@/src/lib/mock-data";
 import { Button } from "@/src/components/ui/button";
@@ -30,10 +31,10 @@ export function ProductionOrderEditor({ existing, onClose }: { existing?: Produc
         <SectionCard title="ข้อมูลคำสั่งการผลิต">
         {existing ? <p className="text-sm">ต้นทางเดิม: {draft.source}</p> : <SelectField label="ต้นทางที่ระบุ" value={draft.source} onChange={(source) => setDraft({ ...draft, source: source as ProductionOrder["source"] })} options={[{ value: "Sales Hub", label: "Sales Hub" }, { value: "Datalink", label: "Datalink" }]} />}
         <div className={purchasingHeaderClass}>
-          {(Object.keys(labels) as (keyof typeof labels)[]).map((key) => <div className="grid gap-2" key={key}><Label htmlFor={`po-${key}`}>{labels[key]}</Label><Input id={`po-${key}`} disabled={!!existing && ["number","salesOrder","company","customerCode"].includes(key)} required={["number","company","customer","date","requestedDate","pickup"].includes(key)}
+          {(Object.keys(labels) as (keyof typeof labels)[]).map((key) => <div className="grid gap-2" key={key}><Label htmlFor={`po-${key}`}>{labels[key]}</Label>{["date", "requestedDate", "pickup"].includes(key) ? <ThaiDateInput id={`po-${key}`} disabled={!!existing && ["number","salesOrder","company","customerCode"].includes(key)} required={["number","company","customer","date","requestedDate","pickup"].includes(key)} type={key === "pickup" ? "datetime-local" : "date"} value={key === "pickup" ? draft.pickup.slice(0,16) : draft[key]} onValueChange={(nanDateValue) => setDraft({ ...draft, [key]: key === "pickup" && nanDateValue ? `${nanDateValue}:00+07:00` : nanDateValue })} /> : <Input id={`po-${key}`} disabled={!!existing && ["number","salesOrder","company","customerCode"].includes(key)} required={["number","company","customer","date","requestedDate","pickup"].includes(key)}
             type={key === "date" || key === "requestedDate" ? "date" : key === "pickup" ? "datetime-local" : "text"}
             value={key === "pickup" ? draft.pickup.slice(0,16) : draft[key]}
-            onChange={(e) => setDraft({ ...draft, [key]: key === "pickup" && e.target.value ? `${e.target.value}:00+07:00` : e.target.value })} /></div>)}
+            onChange={(e) => setDraft({ ...draft, [key]: key === "pickup" && e.target.value ? `${e.target.value}:00+07:00` : e.target.value })} />}</div>)}
         </div>
         </SectionCard>
         <SectionCard title="รายการสินค้า" action={<Button type="button" variant="outline" disabled={locked} onClick={() => { setDraft({ ...draft, items: [...draft.items, blankItem()] }); setKeys([...keys, crypto.randomUUID()]); }}>เพิ่มรายการ</Button>}>

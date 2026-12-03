@@ -85,7 +85,7 @@ function CellField({
     <div className="min-w-0 space-y-1.5">
       {type === "date" ? (
         <div className="factory-itech-date-cell">
-          <ThaiBuddhistDatePicker label={label} value={value} onChange={onChange} error={error} placeholder={placeholder} />
+          <ThaiBuddhistDatePicker labelClassName="leading-none" label={label} value={value} onChange={onChange} error={error} placeholder={placeholder} />
         </div>
       ) : type === "time" ? (
         <ThaiTimePicker

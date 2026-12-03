@@ -1,6 +1,7 @@
 
 "use client";
 
+import { ThaiDateInput } from "@/src/components/ui/thai-date-input";
 import { useState } from "react";
 import { Plus, Trash2 } from "lucide-react";
 import { Button } from "@/src/components/ui/button";
@@ -194,12 +195,8 @@ export function IconReceiptForm() {
         <div className="grid gap-4 p-4 md:grid-cols-3">
           <div className="space-y-2">
             <Label htmlFor="icon-receipt-date">วันที่</Label>
-            <Input
-              id="icon-receipt-date"
-              type="date"
-              value={date}
-              onChange={(event) => {
-                const nextDate = event.target.value;
+            <ThaiDateInput id="icon-receipt-date" type="date" value={date} onValueChange={(nanDateValue) => {
+                const nextDate = nanDateValue;
                 setDate(nextDate);
                 setTables((current) =>
                   current.map((table) => ({
@@ -210,8 +207,7 @@ export function IconReceiptForm() {
                     })),
                   })),
                 );
-              }}
-            />
+              }} />
           </div>
 
           <div className="space-y-2">
@@ -434,16 +430,9 @@ export function IconReceiptForm() {
                         </td>
 
                         <td className="min-w-40 p-2">
-                          <Input
-                            type="date"
-                            aria-label={`วันที่รายการ ${index + 1}`}
-                            value={item.date}
-                            onChange={(event) =>
-                              updateRow(table.id, item.id, {
-                                date: event.target.value,
-                              })
-                            }
-                          />
+                          <ThaiDateInput type="date" aria-label={`วันที่รายการ ${index + 1}`} value={item.date} onValueChange={(nanDateValue) => updateRow(table.id, item.id, {
+                                date: nanDateValue,
+                              })} />
                         </td>
 
                         <td className="min-w-32 p-2">

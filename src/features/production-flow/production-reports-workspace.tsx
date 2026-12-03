@@ -181,7 +181,7 @@ export function ProductionReportsWorkspace() {
               >
                 <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
                   {field("documentNumber", "เลขที่รายงาน *")}
-                  <ThaiBuddhistDatePicker
+                  <ThaiBuddhistDatePicker labelClassName="leading-none"
                     label="วันที่รายงาน *"
                     value={report.reportDate}
                     onChange={(reportDate) =>

@@ -1,4 +1,5 @@
 "use client";
+import { ThaiDateInput } from "@/src/components/ui/thai-date-input";
 import { useState } from "react";
 import { CalendarDays, ChevronDown, ClipboardList, Copy, Download, Eye, Pencil, Printer, RotateCcw, Search, Upload } from "lucide-react";
 import { Button } from "@/src/components/ui/button";
@@ -202,8 +203,8 @@ function PurchaseOrdersContent({ initialPr }: { initialPr: string }) {
         <Popover>
           <PopoverTrigger asChild><Button type="button" variant="outline"><CalendarDays aria-hidden="true" />ช่วงวันที่{from || to ? " · ตั้งค่าแล้ว" : ""}</Button></PopoverTrigger>
           <PopoverContent align="end" className="max-w-[calc(100vw-2rem)] space-y-3">
-            <div className="grid gap-2"><Label htmlFor="po-from">วันที่เริ่มต้น</Label><Input id="po-from" type="date" value={from} max={to || undefined} onChange={(e) => { setFrom(e.target.value); setPage(1); setSelected([]); }} /></div>
-            <div className="grid gap-2"><Label htmlFor="po-to">วันที่สิ้นสุด</Label><Input id="po-to" type="date" value={to} min={from || undefined} onChange={(e) => { setTo(e.target.value); setPage(1); setSelected([]); }} /></div>
+            <div className="grid gap-2"><Label htmlFor="po-from">วันที่เริ่มต้น</Label><ThaiDateInput id="po-from" type="date" value={from} max={to || undefined} onValueChange={(nanDateValue) => { setFrom(nanDateValue); setPage(1); setSelected([]); }} /></div>
+            <div className="grid gap-2"><Label htmlFor="po-to">วันที่สิ้นสุด</Label><ThaiDateInput id="po-to" type="date" value={to} min={from || undefined} onValueChange={(nanDateValue) => { setTo(nanDateValue); setPage(1); setSelected([]); }} /></div>
             <p className="text-xs text-muted-foreground">กรองตามช่วงวันที่ทันที</p>
           </PopoverContent>
         </Popover>

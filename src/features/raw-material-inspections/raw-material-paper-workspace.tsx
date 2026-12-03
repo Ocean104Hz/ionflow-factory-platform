@@ -290,7 +290,7 @@ export function RawMaterialPaperWorkspace({ children }: { children: ReactNode })
         {editing && <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-white p-3"><span>{viewOnly ? "รายละเอียดเอกสาร" : "กำลังแก้ไข"}: {editing.number}</span><div className="flex gap-2">{viewOnly && <Button type="button" variant="outline" onClick={() => setViewOnly(false)}>แก้ไข</Button>}<Button type="button" variant="outline" disabled={busy} onClick={() => dirty ? setPending({ kind: "new" }) : reset()}>สร้างรายงานใหม่</Button></div></div>}
         <Panel title="ส่วนหัวเอกสาร" icon={<FileText className="size-5" />}>
           <div className="grid gap-4 sm:grid-cols-2">
-            <ThaiBuddhistDatePicker label="วันที่ *" disabled={disabled} value={date} onChange={setDate} />
+            <ThaiBuddhistDatePicker labelClassName="leading-none" label="วันที่ *" disabled={disabled} value={date} onChange={setDate} />
             <label className="grid gap-1.5 text-sm text-[#475569]">
               <span>เอกสารเลขที่ <span className="text-red-600">*</span></span>
               <Input disabled={disabled} value={number} onChange={(event) => setNumber(event.target.value)} placeholder="ระบุเลขที่เอกสาร" maxLength={100} className="rounded-lg border-[#d1d5db] bg-white focus-visible:border-[#9ec23a] focus-visible:ring-[#9ec23a]/30" />

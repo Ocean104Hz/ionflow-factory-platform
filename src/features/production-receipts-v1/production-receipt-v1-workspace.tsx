@@ -181,7 +181,7 @@ export function ProductionReceiptV1Workspace() {
                   onChange={(location) => updateDocument({ location })}
                   optional={false}
                 />
-                <ThaiBuddhistDatePicker
+                <ThaiBuddhistDatePicker labelClassName="leading-none"
                   label="วันที่เอกสาร"
                   value={doc.documentDate}
                   onChange={(documentDate: string) =>

@@ -99,7 +99,7 @@ export function NCReportForm({
           key={key}
           className="min-w-0 [&_label]:leading-relaxed [&_button]:h-10 [&_button]:rounded-lg [&_button]:shadow-none"
         >
-          <ThaiBuddhistDatePicker
+          <ThaiBuddhistDatePicker labelClassName="leading-none"
             label={`${label} *`}
             value={report[key]}
             onChange={(value) => onChange({ ...report, [key]: value })}

@@ -1,5 +1,6 @@
 "use client";
 
+import { ThaiDateInput } from "@/src/components/ui/thai-date-input";
 import { formatThaiDate } from "@/src/lib/date/thai-date";
 
 import { RowActionItem, RowActionMenu } from "@/src/components/factory/row-action-menu";
@@ -214,40 +215,22 @@ export function EffervescentMaterialLedgerHistory({
 
             <div className="grid min-w-0 content-start gap-2">
               <Label htmlFor="effervescent-history-from">จากวันที่บันทึก</Label>
-              <Input
-                id="effervescent-history-from"
-                type="date"
-                value={draftFilters.from}
-                aria-invalid={Boolean(filterError)}
-                aria-describedby={
+              <ThaiDateInput id="effervescent-history-from" type="date" value={draftFilters.from} aria-invalid={Boolean(filterError)} aria-describedby={
                   filterError ? "effervescent-history-filter-error" : undefined
-                }
-                onChange={(event) =>
-                  setDraftFilters((current) => ({
+                } onValueChange={(nanDateValue) => setDraftFilters((current) => ({
                     ...current,
-                    from: event.currentTarget.value,
-                  }))
-                }
-              />
+                    from: nanDateValue,
+                  }))} />
             </div>
 
             <div className="grid min-w-0 content-start gap-2">
               <Label htmlFor="effervescent-history-to">ถึงวันที่บันทึก</Label>
-              <Input
-                id="effervescent-history-to"
-                type="date"
-                value={draftFilters.to}
-                aria-invalid={Boolean(filterError)}
-                aria-describedby={
+              <ThaiDateInput id="effervescent-history-to" type="date" value={draftFilters.to} aria-invalid={Boolean(filterError)} aria-describedby={
                   filterError ? "effervescent-history-filter-error" : undefined
-                }
-                onChange={(event) =>
-                  setDraftFilters((current) => ({
+                } onValueChange={(nanDateValue) => setDraftFilters((current) => ({
                     ...current,
-                    to: event.currentTarget.value,
-                  }))
-                }
-              />
+                    to: nanDateValue,
+                  }))} />
             </div>
 
             <div className="flex flex-wrap items-end gap-2 xl:flex-nowrap xl:justify-end">

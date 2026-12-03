@@ -1,4 +1,5 @@
 "use client";
+import { ThaiDateInput } from "@/src/components/ui/thai-date-input";
 import { RowActionItem, RowActionMenu } from "@/src/components/factory/row-action-menu";
 import { useState } from "react";
 import { Button } from "@/src/components/ui/button";
@@ -69,17 +70,10 @@ export function SampleSubmissionHistory({
           ).map(([key, label]) => (
             <div key={key} className="space-y-2">
               <Label htmlFor={`submission-filter-${key}`}>{label}</Label>
-              <Input
-                id={`submission-filter-${key}`}
-                type="date"
-                value={filters[key]}
-                aria-invalid={!!error}
-                aria-describedby={error ? "submission-filter-error" : undefined}
-                onChange={(e) => {
-                  setFilters({ ...filters, [key]: e.target.value });
+              <ThaiDateInput id={`submission-filter-${key}`} type="date" value={filters[key]} aria-invalid={!!error} aria-describedby={error ? "submission-filter-error" : undefined} onValueChange={(nanDateValue) => {
+                  setFilters({ ...filters, [key]: nanDateValue });
                   setPage(1);
-                }}
-              />
+                }} />
             </div>
           ))}
         </div>

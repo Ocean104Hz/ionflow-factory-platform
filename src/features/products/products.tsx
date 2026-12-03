@@ -20,7 +20,7 @@ import { demoDate, type Product } from "@/src/lib/mock-data";
 function PriceAction({ product }: { product: Product }) {
   const { updateProduct } = useDemo();
   return (
-    <RowActionMenu containsDialog><FormDialog
+    <RowActionMenu containsDialog><FormDialog thaiDates
       title={product.price === null ? "ตั้งราคาสินค้า" : "เปลี่ยนราคาสินค้า"}
       description={`${product.sku} · ${product.name} · ราคา demo เท่านั้น`}
       trigger={
@@ -112,7 +112,7 @@ export function Products() {
       key: "actions",
       label: "จัดการ",
       render: (r) => (
-        <RowActionMenu containsDialog><FormDialog
+        <RowActionMenu containsDialog><FormDialog thaiDates
           title="รายละเอียดสินค้า"
           description={`${r.sku} · แก้ไขเฉพาะชื่อและรายละเอียด demo`}
           trigger={
@@ -200,7 +200,7 @@ export function Products() {
         title="สินค้าและราคากลาง"
         description="ข้อมูลสินค้ามาตรฐานและราคาขายของโรงงาน · เปลี่ยนราคาเฉพาะใน demo state"
       />
-      <FilterBar
+      <FilterBar thaiDates
         product
         statuses={["ใช้งาน", "ไม่ใช้งาน"]}
         onApply={(f) => {

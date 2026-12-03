@@ -32,7 +32,7 @@ function SignerCard({ title, value, onChange }: { title: string; value: Signer; 
       <h3 className="text-sm font-medium text-foreground">{title}</h3>
       <div className="grid gap-3 sm:grid-cols-2">
         <div className="min-w-0 space-y-2"><Label htmlFor={`${id}-name`}>ชื่อ / รหัสผู้ใช้</Label><Input id={`${id}-name`} placeholder="ชื่อ-สกุล" value={value.name} onChange={e => onChange({ ...value, name: e.currentTarget.value })} /></div>
-        <ThaiBuddhistDatePicker label="วันที่" value={value.date} onChange={date => onChange({ ...value, date })} />
+        <ThaiBuddhistDatePicker labelClassName="leading-none" label="วันที่" value={value.date} onChange={date => onChange({ ...value, date })} />
       </div>
     </div>
   );
@@ -77,7 +77,7 @@ export function FinishedGoodsOrderWorkspace() {
             {loadError && <div role="alert" className="mb-3 flex flex-wrap items-center gap-2 text-sm text-danger">โหลดข้อมูลหลักไม่สำเร็จ: {loadError}<Button type="button" variant="outline" onClick={retry}>ลองใหม่</Button></div>}
             <div className="grid items-end gap-4 md:grid-cols-3">
               <div className="min-w-0 space-y-2"><Label htmlFor="fg-location">สถานที่</Label><Select value={location} disabled={loading || Boolean(loadError)} onValueChange={value => setLocation(value === "__clear_site__" ? "" : value)}><SelectTrigger id="fg-location" className="w-full min-w-0 bg-surface"><SelectValue placeholder={loading ? "กำลังโหลด..." : "เลือกสถานที่ผลิต"} /></SelectTrigger><SelectContent><SelectItem value="__clear_site__">เลือกสถานที่ผลิต</SelectItem>{sites.map(site => <SelectItem key={site.id} value={site.id}>{site.name}</SelectItem>)}</SelectContent></Select></div>
-              <ThaiBuddhistDatePicker label="วันที่สั่งผลิต" value={date} onChange={setDate} />
+              <ThaiBuddhistDatePicker labelClassName="leading-none" label="วันที่สั่งผลิต" value={date} onChange={setDate} />
               <div className="min-w-0 space-y-2"><Label htmlFor="fg-number">เอกสารเลขที่</Label><Input id="fg-number" readOnly value="" placeholder="ระบบออกเลขเมื่อเชื่อมการบันทึก" className="bg-muted/40" /></div>
             </div>
             <div role="group" aria-label="เหตุผล" className="mt-4 flex flex-wrap items-center gap-x-4 gap-y-3 border-t pt-4">

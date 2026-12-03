@@ -93,7 +93,7 @@ export function SubmissionLogSections({
             {type === "date" ? logDate(value) : value || "—"}
           </p>
         ) : type === "date" ? (
-          <ThaiBuddhistDatePicker
+          <ThaiBuddhistDatePicker labelClassName="leading-none"
             label={required ? `${label} *` : label}
             value={value}
             onChange={(nextValue) => { if (!disabled) set(nextValue); }}

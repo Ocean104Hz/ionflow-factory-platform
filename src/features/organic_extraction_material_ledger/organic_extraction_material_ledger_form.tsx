@@ -185,7 +185,7 @@ export function OrganicExtractionMaterialLedgerForm({
               >
                 {labels.date} <span className="text-danger">*</span>
               </label>
-              <ThaiBuddhistDatePicker
+              <ThaiBuddhistDatePicker labelClassName="leading-none"
                 label={`${labels.date} *`}
                 value={sheet.document_date}
                 onChange={(document_date) =>
