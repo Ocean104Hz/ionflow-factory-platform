@@ -1,4 +1,4 @@
-export const documentNumberTypes = ["nc_reports", "pr", "purchase_orders"] as const;
+export const documentNumberTypes = ["nc_reports", "pr", "purchase_orders", "qc_raw_material"] as const;
 export type DocumentNumberType = (typeof documentNumberTypes)[number];
 export type NumberReservation = {
   id: string;

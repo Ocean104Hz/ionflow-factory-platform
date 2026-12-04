@@ -30,6 +30,7 @@ function FixedFormat({label,value}:{label:string;value:string}) {
 type NumberLayoutProps = {
   title: string;
   previewMarker?: boolean;
+  settingsInitiallyOpen?: boolean;
   description: string;
   preview: string;
   prefixField: ReactNode;
@@ -50,8 +51,8 @@ type NumberLayoutProps = {
   onClose: () => void;
 };
 
-function NumberModalLayout({title,previewMarker,description,preview,prefixField,scopeField,warehouseToggle,extraScopeField,year,month,running,reservationContent,settingsFooter,formatFields,feedback,busy,canConfirm,confirmLabel,onConfirm,onClose}:NumberLayoutProps) {
-  const [settingsOpen,setSettingsOpen]=useState(false);
+function NumberModalLayout({title,previewMarker,settingsInitiallyOpen=false,description,preview,prefixField,scopeField,warehouseToggle,extraScopeField,year,month,running,reservationContent,settingsFooter,formatFields,feedback,busy,canConfirm,confirmLabel,onConfirm,onClose}:NumberLayoutProps) {
+  const [settingsOpen,setSettingsOpen]=useState(settingsInitiallyOpen);
   return <>
     <DialogHeader className="shrink-0 gap-2 bg-[#173b63] px-5 py-4 pr-12 text-left text-white" style={{backgroundColor:"#173b63"}}>
       <DialogTitle className="text-base font-semibold text-white">{title}</DialogTitle>
@@ -186,6 +187,7 @@ function ModalBody({type,date:documentDate,onApply,onClose,onBusy,initialWarehou
     finally{setBusy(false);onBusy(false);}
   }
   return <NumberModalLayout title="สร้างหมายเลขเอกสาร"
+    settingsInitiallyOpen={type === "qc_raw_material"}
     description="ใช้คลังสินค้าและวันที่ของเอกสาร เลขจะถูกจอง 10 นาทีเมื่อกดใช้เลขนี้"
     preview={preview?.documentNo??"-"}
     prefixField={<Field label="Prefix">{id=><Input id={id} value={prefix} maxLength={20} disabled={!initial||busy} onChange={e=>{setPrefix(e.currentTarget.value.toUpperCase());setNotice("");setError("");}} className="h-11 rounded-xl shadow-none" style={editStyle}/>}</Field>}

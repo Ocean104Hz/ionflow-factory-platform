@@ -1,5 +1,7 @@
 import "server-only";
 import { randomUUID } from "node:crypto";
+import { consumePaperNumber } from "../document-number/service.ts";
+import type { AuthenticatedFactoryUser } from "../auth/auth-service.ts";
 import { getDevelopmentDatabase, type DatabaseRow, type ReadOnlyQueries, type WriteQueries } from "@/src/server/database/database";
 import { validatePaperInput, PaperConflictError, type PaperInput, type PaperRecord } from "@/src/features/raw-material-inspections/paper-domain";
 
@@ -30,9 +32,10 @@ async function saveLines(tx: WriteQueries, id: string, input: PaperInput) {
 async function audit(tx: WriteQueries, id: string, version: string, action: "created"|"updated"|"archived", actor: Actor, before: PaperRecord|null, after: PaperRecord|null) {
   await tx.query(`INSERT INTO ${HISTORY}(id,sheet_id,record_version,action,actor_id,actor_display_name,changes) VALUES ($1,$2,$3::bigint,$4,$5,$6,$7::jsonb)`, [randomUUID(),id,version,action,actor.id,actor.displayName,JSON.stringify({before,after})]);
 }
-export async function createPaperRecord(input: PaperInput, actor: Actor): Promise<PaperRecord> {
+export async function createPaperRecord(input: PaperInput, actor: AuthenticatedFactoryUser, numberReservationId: unknown): Promise<PaperRecord> {
   return getDevelopmentDatabase().write(async tx => {
     const id = randomUUID();
+    await consumePaperNumber(tx, actor, { reservationId: numberReservationId, documentNo: input.number, date: input.date, documentId: id });
     await tx.query(`INSERT INTO ${HEADER}(id,document_number,document_date,created_by) VALUES ($1,$2,$3::date,$4)`, [id,input.number,input.date,actor.id]);
     await saveLines(tx,id,input);
     const saved=await get(tx,id);
@@ -48,7 +51,8 @@ async function lock(tx: WriteQueries,id: string,version: string) {
 export async function updatePaperRecord(id: string,version: string,input: PaperInput,actor: Actor): Promise<PaperRecord> {
   return getDevelopmentDatabase().write(async tx => {
     const before=await lock(tx,id,version);
-    await tx.query(`UPDATE ${HEADER} SET document_number=$1,document_date=$2::date,version=version+1,updated_at=CURRENT_TIMESTAMP WHERE id=$3`,[input.number,input.date,id]);
+    if (input.number !== before.number) throw new PaperConflictError("ไม่สามารถเปลี่ยนเลขเอกสารเดิมได้");
+    await tx.query(`UPDATE ${HEADER} SET document_date=$1::date,version=version+1,updated_at=CURRENT_TIMESTAMP WHERE id=$2`,[input.date,id]);
     await tx.query(`DELETE FROM ${LINES} WHERE sheet_id=$1`,[id]);
     await saveLines(tx,id,input);
     const saved=await get(tx,id);

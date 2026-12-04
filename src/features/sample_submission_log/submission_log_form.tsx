@@ -266,13 +266,13 @@ export function SubmissionLogSections({
     (requester_email) => patch({ requester_email }), false, "email",
   );
   return (
-    <div className={cn("min-w-0 space-y-4 wrap-anywhere", !readOnly && "[&_[data-slot=card]]:gap-0 [&_[data-slot=card]]:rounded-xl [&_[data-slot=card]]:bg-white [&_[data-slot=card]]:py-0 [&_[data-slot=card]]:shadow-sm [&_[data-slot=card-header]]:border-b [&_[data-slot=card-header]]:px-4 [&_[data-slot=card-header]]:py-3 [&_[data-slot=card-content]]:p-4")}>
+    <div className={cn("min-w-0 space-y-4 wrap-anywhere", !readOnly && "**:data-[slot=card]:gap-0 **:data-[slot=card]:rounded-xl **:data-[slot=card]:bg-white **:data-[slot=card]:py-0 **:data-[slot=card]:shadow-sm **:data-[slot=card-header]:border-b **:data-[slot=card-header]:px-4 **:data-[slot=card-header]:py-3 **:data-[slot=card-content]:p-4")}>
       {/* NAN_SUBMISSION_LOG_ICON_FORM_V1 */}
       <SectionCard title={readOnly ? "ข้อมูลเอกสาร" : "แบบบันทึกการนำส่งตัวอย่างวิเคราะห์"} subtitle={readOnly ? undefined : "กรอกข้อมูลให้ครบตามแบบฟอร์ม"}>
         <div className={readOnly ? "grid gap-4 sm:grid-cols-2 xl:grid-cols-3" : "grid gap-4 sm:grid-cols-2 lg:grid-cols-[2fr_1fr_1fr]"}>
           {field(
             "doc_no",
-            "เลขที่คำขอ",
+            "เอกสารเลขที่",
             row.doc_no,
             (doc_no) => patch({ doc_no }),
             true,

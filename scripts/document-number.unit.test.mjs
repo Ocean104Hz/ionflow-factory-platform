@@ -90,7 +90,7 @@ test("a reservation fills an empty document date but cannot replace an explicit 
 });
 
 test("PR and PO use distinct authorized module keys and purchasing table kinds",()=>{
-  assert.deepEqual(documentNumberTypes,["nc_reports","pr","purchase_orders"]);
+  assert.deepEqual(documentNumberTypes,["nc_reports","pr","purchase_orders","qc_raw_material"]);
   assert.equal(purchasingNumberKind("pr"),"pr");assert.equal(purchasingNumberKind("purchase_orders"),"po");assert.equal(purchasingNumberKind("nc_reports"),null);
   assert.equal(selectNextNumber("PR-",date,2,["PR-2026120005"],[],[],{yearFormat:"YYYY",sequenceDigits:4}).documentNo,"PR-2026120006");
   assert.equal(selectNextNumber("PO-",date,0,[],[]).documentNo,"PO-2612001");
@@ -112,4 +112,11 @@ test("PR text identifier preserves the underlying reservation document UUID",()=
   assert.equal(purchasingReservationDocumentId("purchase_orders",uuid),uuid);
   assert.throws(()=>purchasingReservationDocumentId("pr",uuid));
   assert.throws(()=>purchasingReservationDocumentId("purchase_orders",`pr-${uuid}`));
+});
+
+test("QC raw material keeps its own numbering and never reuses archived numbers",()=>{
+  assert.equal(purchasingNumberKind("qc_raw_material"),null);
+  const format={yearFormat:"YYYY",sequenceDigits:3,warehouseCode:"C2-FF"};
+  assert.equal(selectNextNumber("QA-",date,0,[],[],[],format).documentNo,"QA-FF202612001");
+  assert.equal(selectNextNumber("QA-",date,0,["QA-FF202612001"],[],[],format).documentNo,"QA-FF202612002");
 });

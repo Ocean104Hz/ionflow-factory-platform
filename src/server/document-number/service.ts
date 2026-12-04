@@ -2,6 +2,7 @@ import "server-only";
 import { randomUUID } from "node:crypto";
 import type { PoolClient } from "pg";
 import { getFactoryDatabasePool } from "../auth/access-repository.ts";
+import type { WriteQueries } from "../database/database.ts";
 import { requireFactoryModule, requireFactoryRole, type AuthenticatedFactoryUser } from "../auth/auth-service.ts";
 import { documentNumberTypes, purchasingNumberKind, documentPeriod, formatDocumentNumber, matchesReservedNumber, numberStem, parseNumberFormat, normalizeNumberPrefix, normalizeWarehouseCode, selectNextNumber, validDocumentDate, type DocumentNumberType, type NumberReservation, type NumberState, type NumberPreview, type NumberFormat, type NumberSettings, type YearFormat, type SequenceDigits } from "../../lib/document-number/contract.ts";
 
@@ -13,6 +14,10 @@ type ReservationRow = { id: string; document_no: string; document_date: string; 
 export function parseNumberType(value: unknown): DocumentNumberType {
   if (typeof value !== "string" || !(documentNumberTypes as readonly string[]).includes(value)) throw new DocumentNumberError(404,"ยังไม่เปิดใช้งานระบบเลขเอกสารประเภทนี้");
   return value as DocumentNumberType;
+}
+function authorizeNumberType(user: AuthenticatedFactoryUser, type: DocumentNumberType) {
+  requireFactoryModule(user,type);
+  if (type === "qc_raw_material") requireFactoryRole(user,"factory_admin");
 }
 function dateValue(value: unknown): string {
   if (typeof value !== "string" || !validDocumentDate(value)) throw new DocumentNumberError(400,"กรุณาเลือกวันที่เอกสารให้ถูกต้อง");
@@ -71,7 +76,12 @@ async function nextNumber(client: Database,type: DocumentNumberType,date: string
   const {rows:[counter]} = await client.query<{last_seq:number}>("SELECT last_seq FROM foliar_fertilizer.document_number_counters WHERE document_type=$1 AND period_key=$2 AND scope_key=''",[type,period]);
   const stem = numberStem(prefix,date,format);
   const kind = purchasingNumberKind(type);
-  const {rows:existing} = kind
+  const {rows:existing} = type === "qc_raw_material"
+    ? await client.query<{number:string}>(`SELECT upper(btrim(document_number)) AS number FROM foliar_fertilizer.m_qc_receiving_sheet
+        WHERE left(upper(btrim(document_number)),length($1))=$1
+        UNION ALL SELECT upper(btrim(document_number)) AS number FROM foliar_fertilizer.m_qc_raw_material
+        WHERE left(upper(btrim(document_number)),length($1))=$1`,[stem])
+    : kind
     ? await client.query<{number:string}>(`SELECT upper(btrim(document_no)) AS number FROM foliar_fertilizer.purchasing_documents
         WHERE kind=$1 AND left(upper(btrim(document_no)),length($2))=$2`,[kind,stem])
     : await client.query<{number:string}>(`SELECT upper(btrim(payload->>'doc_no')) AS number FROM foliar_fertilizer.qc_documents
@@ -85,7 +95,7 @@ async function nextNumber(client: Database,type: DocumentNumberType,date: string
   return selectNextNumber(prefix,date,counter?.last_seq??0,occupied,expired.map(row=>row.sequence),unavailable,format);
 }
 export async function readNumberState(user: AuthenticatedFactoryUser,type: DocumentNumberType, dateInput?: string, prefixInput?: string, database: Database = getFactoryDatabasePool(), formatInput?: FormatInput): Promise<NumberState> {
-  requireFactoryModule(user,type);
+  authorizeNumberType(user,type);
   const settings = await storedSettings(database,type);
   const warehouses=await listWarehouses(database);
   const preview = dateInput ? await nextNumber(database,type,dateValue(dateInput),prefixInput===undefined?settings.prefix:prefixValue(prefixInput),numberFormatWithWarehouse(warehouses,formatInput,settings)) : null;
@@ -122,7 +132,7 @@ export async function reserveNumberForPRCopy(client: Database,user: Authenticate
   return allocateNumber(client,user,"pr",date,prefix,format,candidate);
 }
 export async function reserveNumber(user: AuthenticatedFactoryUser,type: DocumentNumberType,input: { date:unknown; prefix:unknown; expected:unknown } & FormatInput,connect=()=>getFactoryDatabasePool().connect()): Promise<NumberReservation> {
-  requireFactoryModule(user,type);
+  authorizeNumberType(user,type);
   const date=dateValue(input.date),prefix=prefixValue(input.prefix);
   const client=await connect(); let broken=false;
   try {
@@ -138,7 +148,7 @@ export async function reserveNumber(user: AuthenticatedFactoryUser,type: Documen
   finally {client.release(broken);}
 }
 export async function saveNumberSettings(user: AuthenticatedFactoryUser,type: DocumentNumberType,value: unknown, database: Database=getFactoryDatabasePool(),formatInput?:FormatInput) {
-  requireFactoryModule(user,type);
+  authorizeNumberType(user,type);
   requireFactoryRole(user,"factory_admin");
   const prefix=prefixValue(value);
   const settings=await storedSettings(database,type);
@@ -149,20 +159,34 @@ export async function saveNumberSettings(user: AuthenticatedFactoryUser,type: Do
   return {prefix,...format,useWarehouseCode};
 }
 // Caller must hold lockType and execute inside the same transaction as the document write.
-export async function consumeNumber(client: Database,user: AuthenticatedFactoryUser,type: DocumentNumberType,input:{ reservationId:unknown; documentNo:unknown; date:unknown; documentId:string; warehouseCode?:string }) {
-  requireFactoryModule(user,type);
+type ConsumptionInput = { reservationId:unknown; documentNo:unknown; date:unknown; documentId:string; warehouseCode?:string };
+type ConsumptionQuery = (sql: string, values: string[]) => Promise<Record<string, unknown>[]>;
+export async function consumeNumber(client: Database,user: AuthenticatedFactoryUser,type: DocumentNumberType,input:ConsumptionInput) {
+  await consumeNumberRows((sql, values) => client.query(sql, values).then(result => result.rows),user,type,input);
+}
+// Use the existing QC paper transaction, including its verified application role.
+export async function consumePaperNumber(tx: WriteQueries,user: AuthenticatedFactoryUser,input:ConsumptionInput) {
+  authorizeNumberType(user,"qc_raw_material");
+  await tx.query("SELECT pg_catalog.pg_advisory_xact_lock(20261125, pg_catalog.hashtext($1))",["qc_raw_material"]);
+  await consumeNumberRows((sql, values) => tx.query(sql, values),user,"qc_raw_material",input);
+}
+async function consumeNumberRows(query: ConsumptionQuery,user: AuthenticatedFactoryUser,type: DocumentNumberType,input:ConsumptionInput) {
+  authorizeNumberType(user,type);
   if (typeof input.reservationId!=="string" || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(input.reservationId) || typeof input.documentNo!=="string") throw new DocumentNumberError(409,"กรุณาจองเลขเอกสารก่อนบันทึก");
   const date=dateValue(input.date);
-  const {rows:[reservation]}=await client.query<ReservationRow>(`SELECT id,document_no,document_date::text,prefix,sequence,expires_at,status,year_format,sequence_digits,warehouse_code FROM foliar_fertilizer.document_number_reservations
+  const [reservationRow]=await query(`SELECT id,document_no,document_date::text,prefix,sequence,expires_at,status,year_format,sequence_digits,warehouse_code FROM foliar_fertilizer.document_number_reservations
     WHERE id=$1 AND document_type=$2 AND reserved_by=$3 AND document_no=$4 AND document_date=$5 AND status='reserved' AND expires_at>clock_timestamp() FOR UPDATE`,[input.reservationId,type,user.id,input.documentNo,date]);
+  const reservation = reservationRow as ReservationRow | undefined;
   if (!reservation || !matchesReservedNumber(input.documentNo,reservation.prefix,date,reservation.sequence,{yearFormat:reservation.year_format,sequenceDigits:reservation.sequence_digits,warehouseCode:reservation.warehouse_code})) throw new DocumentNumberError(409,"เลขเอกสารไม่ได้จองด้วยบัญชีนี้หรือหมดอายุ กรุณาจองใหม่");
   const kind=purchasingNumberKind(type);
   if(kind && reservation.warehouse_code && reservation.warehouse_code!==input.warehouseCode)
     throw new DocumentNumberError(409,"คลังสินค้าไม่ตรงกับเลขที่จอง กรุณาจองเลขใหม่");
-  const collision=kind
-    ? await client.query("SELECT 1 FROM foliar_fertilizer.purchasing_documents WHERE kind=$1 AND upper(btrim(document_no))=$2 LIMIT 1",[kind,input.documentNo])
-    : await client.query("SELECT 1 FROM foliar_fertilizer.qc_documents WHERE kind=$1 AND upper(btrim(payload->>'doc_no'))=$2 LIMIT 1",[type,input.documentNo]);
-  if(collision.rowCount) throw new DocumentNumberError(409,"เลขเอกสารนี้ถูกใช้แล้ว");
-  const updated=await client.query("UPDATE foliar_fertilizer.document_number_reservations SET status='used',used_at=clock_timestamp(),used_document_id=$2 WHERE id=$1 AND status='reserved' AND expires_at>clock_timestamp()",[input.reservationId,input.documentId]);
-  if(!updated.rowCount) throw new DocumentNumberError(409,"เลขเอกสารหมดอายุ กรุณาจองใหม่");
+  const collision=type === "qc_raw_material"
+    ? await query("SELECT 1 FROM foliar_fertilizer.m_qc_receiving_sheet WHERE upper(btrim(document_number))=$1 UNION ALL SELECT 1 FROM foliar_fertilizer.m_qc_raw_material WHERE upper(btrim(document_number))=$1 LIMIT 1",[input.documentNo])
+    : kind
+      ? await query("SELECT 1 FROM foliar_fertilizer.purchasing_documents WHERE kind=$1 AND upper(btrim(document_no))=$2 LIMIT 1",[kind,input.documentNo])
+      : await query("SELECT 1 FROM foliar_fertilizer.qc_documents WHERE kind=$1 AND upper(btrim(payload->>'doc_no'))=$2 LIMIT 1",[type,input.documentNo]);
+  if(collision.length) throw new DocumentNumberError(409,"เลขเอกสารนี้ถูกใช้แล้ว");
+  const updated=await query("UPDATE foliar_fertilizer.document_number_reservations SET status='used',used_at=clock_timestamp(),used_document_id=$2 WHERE id=$1 AND status='reserved' AND expires_at>clock_timestamp() RETURNING id",[input.reservationId,input.documentId]);
+  if(!updated.length) throw new DocumentNumberError(409,"เลขเอกสารหมดอายุ กรุณาจองใหม่");
 }
