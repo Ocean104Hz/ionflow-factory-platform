@@ -54,7 +54,7 @@ const labels = {
   close: "ปิด",
   paper: "พรีวิวเอกสาร",
   viewPreview: "พรีวิวก่อนพิมพ์",
-  formCode: "เอกสารเลขที่",
+  formCode: "รหัสแบบฟอร์ม",
   docDate: "วันที่เอกสาร",
   updated: "อัปเดตล่าสุด",
   row: "ลำดับ",

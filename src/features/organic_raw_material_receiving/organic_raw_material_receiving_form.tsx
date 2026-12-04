@@ -63,7 +63,7 @@ type QcCellFieldProps = {
 
 const labels = {
   date: "วันที่เอกสาร",
-  code: "เอกสารเลขที่",
+  code: "รหัสแบบฟอร์ม",
   number: "ลำดับ",
   material: "รหัสวัตถุดิบ",
   supplier: "รหัส Supplier",
