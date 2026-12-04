@@ -23,7 +23,7 @@ export function InspectionPurchasingReference({ value, invalid, readOnly, onChan
     onChange(number);
     setOpen(false);
   }
-  return <div className="grid min-w-0 gap-2">
+  return <div className="grid min-w-0 gap-2 [&>button:hover]:bg-transparent! [&>button:hover]:text-foreground! [&>button:focus]:border-input! [&>button:focus]:ring-0! [&>button:focus-visible]:outline-offset-2! [&>button:focus-visible]:outline-1! [&>button:focus-visible]:outline-muted-foreground!">
     <Label htmlFor="inspection-doc_no">เลขที่ PR/PO <span className="text-danger">*</span></Label>
     {readOnly ? <Input id="inspection-doc_no" value={value} readOnly /> :
       <PurchasingLookupField id="inspection-doc_no" value={value} placeholder="คลิกเพื่อค้นหา PR/PO" invalid={invalid}
