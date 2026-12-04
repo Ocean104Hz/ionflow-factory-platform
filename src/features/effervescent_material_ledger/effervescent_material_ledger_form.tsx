@@ -142,9 +142,9 @@ export function EffervescentMaterialLedgerForm({
               />
             </div>
 
-            {/* รหัสแบบฟอร์ม */}
+            {/* เอกสารเลขที่ */}
             <div className="min-w-0 space-y-2">
-              <Label htmlFor="effervescent-form-code">รหัสแบบฟอร์ม</Label>
+              <Label htmlFor="effervescent-form-code">เอกสารเลขที่</Label>
               <Input
                 id="effervescent-form-code"
                 type="text"

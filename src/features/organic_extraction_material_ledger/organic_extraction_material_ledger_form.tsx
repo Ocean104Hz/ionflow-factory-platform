@@ -50,7 +50,7 @@ type QuantityInputProps = {
 
 const labels = {
   date: "วันที่เอกสาร",
-  code: "รหัสแบบฟอร์ม",
+  code: "เอกสารเลขที่",
   rowNum: "ลำดับ",
   materialCode: "รหัสวัตถุดิบ",
   materialName: "รายชื่อวัตถุดิบ",
