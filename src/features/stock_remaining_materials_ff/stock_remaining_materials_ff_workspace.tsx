@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
   CheckCircle2,
+  FileSpreadsheet,
   PackagePlus,
   RotateCcw,
   Save,
@@ -32,36 +33,40 @@ import {
 } from "@/src/components/ui/dialog";
 
 import {
-  DEFAULT_STOCK_MATERIAL_FILTERS,
-  addStockMaterialRow,
+  STOCK_MATERIAL_FF_LEGACY_REPORT_YEAR_BE,
   filterStockMaterialRows,
-  blankStockMaterialSheet,
+  blankStockMaterialDaily,
+  blankStockMaterialSummary,
+  isStockMaterialReportYear,
   isValidStockMaterialNumber,
-  stockMaterialSourceSheetName,
+  resolveStockMaterialReportPeriod,
+  stockMaterialReportDateForDay,
+  stockMaterialReportPeriodKey,
   STOCK_MATERIAL_FF_DAILY_FIELDS,
   STOCK_MATERIAL_FF_SUMMARY_FIELDS,
   stockMaterialRowRef,
-  stockMaterialPeriodKey,
-  updateStockMaterialDaily,
-  updateStockMaterialRemark,
-  updateStockMaterialSafetyStock,
-  updateStockMaterialSummary,
-  validateStockMaterialSheet,
   type StockMaterialCreateInput,
+  type StockMaterialDailyEntry,
   type StockMaterialDailyField,
-  type StockMaterialFilters as StockMaterialFilterValues,
-  type StockMaterialPeriod,
+  type StockMaterialReportPeriodRef,
+  type StockMaterialReportSheet,
   type StockMaterialRow,
   type StockMaterialRowRef,
-  type StockMaterialSheet,
   type StockMaterialSummaryField,
   type StockMaterialValidationErrors,
 } from "./stock_remaining_materials_ff_domain";
 import { StockRemainingMaterialsFfCreateForm } from "./stock_remaining_materials_ff_create_form";
 import { StockRemainingMaterialsFfDailyDetail } from "./stock_remaining_materials_ff_daily_detail";
-import { StockMaterialFilters } from "./stock_remaining_materials_ff_filters";
+import {
+  StockMaterialReportFilters,
+  type StockMaterialReportFilterValues,
+} from "./stock_remaining_materials_ff_filters";
 import { StockRemainingMaterialsFfSummary } from "./stock_remaining_materials_ff_summary";
 import { StockRemainingMaterialsFfTable } from "./stock_remaining_materials_ff_table";
+import {
+  StockRemainingMaterialsFfImportDialog,
+  type StockRemainingMaterialsFfImportResult,
+} from "./import/stock_remaining_materials_ff_import_dialog";
 
 /**
  * Remaining Materials FF: saved monthly snapshots from the database.
@@ -80,7 +85,51 @@ const UNCERTAIN_SAVE =
 const UUID_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
-type MaterialSnapshot = { sheet: StockMaterialSheet; revision: string };
+const DEFAULT_REPORT_FILTERS: StockMaterialReportFilterValues = {
+  period: {
+    report_year_be: STOCK_MATERIAL_FF_LEGACY_REPORT_YEAR_BE,
+    sheet_name: "JAN",
+  },
+  search: "",
+};
+type MaterialSnapshot = { sheet: StockMaterialReportSheet; revision: string };
+
+function blankReportSheet(
+  period: StockMaterialReportPeriodRef,
+): StockMaterialReportSheet {
+  return {
+    id: stockMaterialReportPeriodKey(period),
+    period: { ...period },
+    source_sheet_name: period.sheet_name,
+    rows: [],
+    created_at: "",
+    updated_at: "",
+  };
+}
+
+function dateInReportPeriod(
+  date: string,
+  period: StockMaterialReportPeriodRef,
+): boolean {
+  return (
+    /^\d{4}-\d{2}-\d{2}$/.test(date) &&
+    resolveStockMaterialReportPeriod(period.report_year_be, period.sheet_name) !== null &&
+    stockMaterialReportDateForDay(period, Number(date.slice(-2))) === date
+  );
+}
+
+function patchReportRow(
+  sheet: StockMaterialReportSheet,
+  ref: StockMaterialRowRef,
+  patch: (row: StockMaterialRow) => StockMaterialRow,
+): StockMaterialReportSheet {
+  return {
+    ...sheet,
+    rows: sheet.rows.map((row) =>
+      stockMaterialRowRef(row) === ref ? patch(row) : row,
+    ),
+  };
+}
 
 class MaterialApiError extends Error {
   constructor(
@@ -97,7 +146,11 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 function isText(value: unknown): value is string {
-  return typeof value === "string" && !value.includes("\0");
+  return (
+    typeof value === "string" &&
+    !value.includes("\0") &&
+    !/[\uD800-\uDFFF]/u.test(value)
+  );
 }
 
 function isNullableText(value: unknown): boolean {
@@ -178,17 +231,16 @@ function isSheetTimestamp(value: unknown): boolean {
 
 function isMaterialSheet(
   value: unknown,
-  period: StockMaterialPeriod,
-): value is StockMaterialSheet {
+  period: StockMaterialReportPeriodRef,
+): value is StockMaterialReportSheet {
   return (
     isRecord(value) &&
     isRecord(value.period) &&
-    exactFields(value.period, ["view", "year_be", "month"]) &&
-    value.period.view === period.view &&
-    value.period.year_be === period.year_be &&
-    value.period.month === period.month &&
-    value.id === stockMaterialPeriodKey(period) &&
-    value.source_sheet_name === stockMaterialSourceSheetName(period) &&
+    exactFields(value.period, ["report_year_be", "sheet_name"]) &&
+    value.period.report_year_be === period.report_year_be &&
+    value.period.sheet_name === period.sheet_name &&
+    value.id === stockMaterialReportPeriodKey(period) &&
+    value.source_sheet_name === period.sheet_name &&
     isSheetTimestamp(value.created_at) &&
     isSheetTimestamp(value.updated_at) &&
     Array.isArray(value.rows) &&
@@ -196,9 +248,155 @@ function isMaterialSheet(
   );
 }
 
+function validateReportSheet(
+  sheet: StockMaterialReportSheet,
+): StockMaterialValidationErrors {
+  const errors: StockMaterialValidationErrors = {};
+  if (
+    !resolveStockMaterialReportPeriod(
+      sheet.period.report_year_be,
+      sheet.period.sheet_name,
+    ) ||
+    sheet.id !== stockMaterialReportPeriodKey(sheet.period) ||
+    sheet.source_sheet_name !== sheet.period.sheet_name
+  ) {
+    errors.period = "งวดรายงานไม่ตรงกัน";
+    return errors;
+  }
+  const refs = new Set<StockMaterialRowRef>();
+  for (const row of sheet.rows) {
+    const ref = stockMaterialRowRef(row);
+    const key = `row.${ref}`;
+    if (refs.has(ref)) errors[`${key}.duplicate`] = "รายการวัสดุซ้ำ";
+    refs.add(ref);
+    if (!isMaterialRow(row)) errors[key] = "ข้อมูลวัสดุไม่ถูกต้อง";
+    const dates = new Set<string>();
+    for (const entry of row.daily) {
+      if (!dateInReportPeriod(entry.date, sheet.period) || dates.has(entry.date)) {
+        errors[`${key}.daily.${entry.date}`] = "วันที่ไม่ตรงกับงวดหรือมีวันที่ซ้ำ";
+      }
+      dates.add(entry.date);
+      for (const field of STOCK_MATERIAL_FF_DAILY_FIELDS) {
+        if (!isValidStockMaterialNumber(entry.values[field])) {
+          errors[`${key}.daily.${entry.date}.${field}`] = "ตัวเลขไม่ถูกต้อง";
+        }
+      }
+    }
+    for (const field of STOCK_MATERIAL_FF_SUMMARY_FIELDS) {
+      if (!isValidStockMaterialNumber(row.summary[field])) {
+        errors[`${key}.summary.${field}`] = "ตัวเลขไม่ถูกต้อง";
+      }
+    }
+  }
+  return errors;
+}
+
+/** Construct one new draft row using the real report period, never a fake legacy date. */
+function createReportMaterialRow(
+  period: StockMaterialReportPeriodRef,
+  input: StockMaterialCreateInput,
+  clientId: string,
+): StockMaterialRow {
+  if (
+    !UUID_PATTERN.test(clientId) ||
+    ![
+      input.category,
+      input.code,
+      input.name,
+      input.unit,
+      input.remark,
+      input.safety_stock,
+    ].every(isText) ||
+    !input.name.trim() ||
+    !input.unit.trim()
+  ) {
+    throw new MaterialApiError("กรุณาระบุชื่อวัสดุและหน่วยนับให้ถูกต้อง");
+  }
+  // Preserve numeric text and blank cells. No summary calculation is performed.
+  const summary = input.summary === undefined
+    ? blankStockMaterialSummary()
+    : input.summary;
+  if (!hasNumericTextFields(summary, STOCK_MATERIAL_FF_SUMMARY_FIELDS)) {
+    throw new MaterialApiError("ยอดสรุปไม่ถูกต้อง");
+  }
+  const sourceDaily: readonly StockMaterialDailyEntry[] = input.daily === undefined
+    ? []
+    : Array.isArray(input.daily)
+      ? input.daily
+      : [input.daily];
+  const dates = new Set<string>();
+  const daily: StockMaterialDailyEntry[] = [];
+  for (const entry of sourceDaily) {
+    if (
+      !isRecord(entry) ||
+      !isText(entry.date) ||
+      !dateInReportPeriod(entry.date, period) ||
+      dates.has(entry.date) ||
+      !hasNumericTextFields(entry.values, STOCK_MATERIAL_FF_DAILY_FIELDS)
+    ) {
+      throw new MaterialApiError("วันที่หรือยอดรับ-จ่ายรายวันไม่ถูกต้อง");
+    }
+    dates.add(entry.date);
+    daily.push({ date: entry.date, values: { ...entry.values } });
+  }
+  daily.sort((a, b) => a.date.localeCompare(b.date));
+  const row: StockMaterialRow = {
+    item: {
+      source_row: 0,
+      client_id: clientId,
+      no: null,
+      category: input.category.trim() || null,
+      code: input.code.trim() || null,
+      name: input.name.trim(),
+      unit: input.unit.trim(),
+    },
+    summary: { ...summary },
+    remark: input.remark,
+    safety_stock: input.safety_stock,
+    daily,
+  };
+  if (
+    Object.keys(
+      validateReportSheet({ ...blankReportSheet(period), rows: [row] }),
+    ).length > 0
+  ) {
+    throw new MaterialApiError("ข้อมูลวัสดุไม่ถูกต้อง");
+  }
+  return row;
+}
+
+/** Patch only the addressed date/cell, including intermediate invalid input. */
+function patchReportDaily(
+  sheet: StockMaterialReportSheet,
+  rowRef: StockMaterialRowRef,
+  date: string,
+  field: StockMaterialDailyField,
+  value: string,
+): StockMaterialReportSheet {
+  if (
+    !dateInReportPeriod(date, sheet.period) ||
+    !STOCK_MATERIAL_FF_DAILY_FIELDS.includes(field)
+  ) {
+    return sheet;
+  }
+  return patchReportRow(sheet, rowRef, (row) => {
+    const existing = row.daily.find((entry) => entry.date === date);
+    const updated: StockMaterialDailyEntry = {
+      date,
+      values: { ...(existing?.values ?? blankStockMaterialDaily()), [field]: value },
+    };
+    return {
+      ...row,
+      daily: existing
+        ? row.daily.map((entry) => entry.date === date ? updated : entry)
+        : [...row.daily, updated].sort((a, b) => a.date.localeCompare(b.date)),
+    };
+  });
+}
+
 function readApiSnapshot(
   payload: unknown,
-  period: StockMaterialPeriod,
+  period: StockMaterialReportPeriodRef,
   writing = false,
 ): MaterialSnapshot {
   if (
@@ -207,7 +405,7 @@ function readApiSnapshot(
     !isText(payload.revision) ||
     !/^[a-f0-9]{64}$/.test(payload.revision) ||
     !isMaterialSheet(payload.sheet, period) ||
-    Object.keys(validateStockMaterialSheet(payload.sheet)).length > 0
+    Object.keys(validateReportSheet(payload.sheet)).length > 0
   ) {
     throw new MaterialApiError(
       writing ? UNCERTAIN_SAVE : INVALID_RESPONSE,
@@ -271,12 +469,12 @@ async function requestMaterialJson(
 }
 
 async function loadMaterialSheet(
-  period: StockMaterialPeriod,
+  period: StockMaterialReportPeriodRef,
   signal: AbortSignal,
 ): Promise<MaterialSnapshot> {
   const params = new URLSearchParams({
-    year_be: String(period.year_be),
-    month: String(period.month),
+    report_year_be: String(period.report_year_be),
+    sheet_name: period.sheet_name,
   });
   const payload = await requestMaterialJson(
     `${MATERIAL_API}?${params}`,
@@ -284,6 +482,25 @@ async function loadMaterialSheet(
     false,
   );
   return readApiSnapshot(payload, period);
+}
+
+async function loadReportYears(signal: AbortSignal): Promise<number[]> {
+  const payload = await requestMaterialJson(
+    `${MATERIAL_API}?action=list_years`,
+    { signal },
+    false,
+  );
+  if (!isRecord(payload) || !Array.isArray(payload.years)) {
+    throw new MaterialApiError("รูปแบบรายการปีรายงานไม่ถูกต้อง");
+  }
+  const years: unknown[] = payload.years;
+  if (
+    !years.every(isStockMaterialReportYear) ||
+    new Set(years).size !== years.length
+  ) {
+    throw new MaterialApiError("รูปแบบรายการปีรายงานไม่ถูกต้อง");
+  }
+  return [...years].sort((a, b) => b - a);
 }
 
 // Compare only business data; do not depend on object key ordering or timestamps.
@@ -316,8 +533,8 @@ function rowsByRef(rows: readonly StockMaterialRow[]) {
 }
 
 function changedMaterialRows(
-  saved: StockMaterialSheet,
-  draft: StockMaterialSheet,
+  saved: StockMaterialReportSheet,
+  draft: StockMaterialReportSheet,
   deleteRefs: readonly StockMaterialRowRef[],
 ) {
   if (saved.id !== draft.id) throw new MaterialApiError("เดือนรายงานไม่ตรงกัน");
@@ -345,7 +562,7 @@ function changedMaterialRows(
 
 async function persistMaterialSheet(
   saved: MaterialSnapshot,
-  draft: StockMaterialSheet,
+  draft: StockMaterialReportSheet,
   deleteRefs: readonly StockMaterialRowRef[],
   confirmHardDelete: boolean,
 ): Promise<MaterialSnapshot> {
@@ -407,40 +624,56 @@ type WorkspaceNotice = {
 };
 
 function copyFilters(
-  filters: StockMaterialFilterValues,
-): StockMaterialFilterValues {
+  filters: StockMaterialReportFilterValues,
+): StockMaterialReportFilterValues {
   return {
     search: filters.search,
     period: { ...filters.period },
   };
 }
 
-function periodLabel(period: StockMaterialPeriod): string {
-  const monthName = new Intl.DateTimeFormat("th-TH", {
-    month: "long",
-    timeZone: "UTC",
-  }).format(new Date(Date.UTC(period.year_be - 543, period.month - 1, 1)));
-
-  return `${monthName} พ.ศ. ${period.year_be}`;
+function periodLabel(period: StockMaterialReportPeriodRef): string {
+  const resolved = resolveStockMaterialReportPeriod(
+    period.report_year_be,
+    period.sheet_name,
+  );
+  if (!resolved) throw new MaterialApiError("งวดรายงานไม่ถูกต้อง");
+  return resolved.kind === "CARRYOVER"
+    ? `${resolved.label} (ปีรายงาน ${resolved.report_year_be})`
+    : resolved.label;
 }
 
 export function StockRemainingMaterialsFfWorkspace() {
   const [savedSnapshot, setSavedSnapshot] = useState<MaterialSnapshot | null>(
     null,
   );
-  const [draft, setDraft] = useState<StockMaterialSheet>(() =>
-    blankStockMaterialSheet(DEFAULT_STOCK_MATERIAL_FILTERS.period),
+  const [draft, setDraft] = useState<StockMaterialReportSheet>(() =>
+    blankReportSheet(DEFAULT_REPORT_FILTERS.period),
   );
-  const [loadPeriod, setLoadPeriod] = useState<StockMaterialPeriod>(() => ({
-    ...DEFAULT_STOCK_MATERIAL_FILTERS.period,
+  const [loadPeriod, setLoadPeriod] = useState<StockMaterialReportPeriodRef>(() => ({
+    ...DEFAULT_REPORT_FILTERS.period,
   }));
   const [loadState, setLoadState] = useState({ loading: true, error: "" });
+  const [yearVersion, setYearVersion] = useState(0);
+  const [yearResult, setYearResult] = useState<{
+    version: number;
+    years: number[];
+    error: string;
+  } | null>(null);
+  const yearStatus = yearResult?.version === yearVersion ? yearResult : null;
   const [refreshRequired, setRefreshRequired] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const loadLock = useRef(true);
+  const activePeriodKeyRef = useRef(
+    stockMaterialReportPeriodKey(DEFAULT_REPORT_FILTERS.period),
+  );
   const saveLock = useRef(false);
-  const [filters, setFilters] = useState<StockMaterialFilterValues>(() =>
-    copyFilters(DEFAULT_STOCK_MATERIAL_FILTERS),
+  // The modal owns the import request; the workspace must not write or switch
+  // periods until the modal releases this lock.
+  const importLock = useRef(false);
+  const [isImportOpen, setIsImportOpen] = useState(false);
+  const [filters, setFilters] = useState<StockMaterialReportFilterValues>(() =>
+    copyFilters(DEFAULT_REPORT_FILTERS),
   );
   const [selectedDailyRowRef, setSelectedDailyRowRef] =
     useState<StockMaterialRowRef | null>(null);
@@ -448,7 +681,7 @@ export function StockRemainingMaterialsFfWorkspace() {
   const [deleteRefs, setDeleteRefs] = useState<StockMaterialRowRef[]>([]);
   const [confirmDeleteSaveOpen, setConfirmDeleteSaveOpen] = useState(false);
   const [pendingFilters, setPendingFilters] =
-    useState<StockMaterialFilterValues | null>(null);
+    useState<StockMaterialReportFilterValues | null>(null);
   const [errors, setErrors] = useState<StockMaterialValidationErrors>({});
   const [notice, setNotice] = useState<WorkspaceNotice | null>(null);
   const errorSummaryRef = useRef<HTMLDivElement>(null);
@@ -463,7 +696,7 @@ export function StockRemainingMaterialsFfWorkspace() {
       ),
     [deleteRefs.length, draft.rows, savedSheet],
   );
-  const busy = loadState.loading || isSaving;
+  const busy = loadState.loading || isSaving || isImportOpen;
   const readOnly =
     busy || Boolean(loadState.error) || refreshRequired || !savedSnapshot;
   const pendingDeletedRows = useMemo(() => {
@@ -474,8 +707,8 @@ export function StockRemainingMaterialsFfWorkspace() {
   }, [deleteRefs, savedSheet]);
   const reloadPending =
     pendingFilters !== null &&
-    stockMaterialPeriodKey(pendingFilters.period) ===
-      stockMaterialPeriodKey(filters.period);
+    stockMaterialReportPeriodKey(pendingFilters.period) ===
+      stockMaterialReportPeriodKey(filters.period);
   const visibleRows = useMemo(() => {
     const filtered = filterStockMaterialRows(draft.rows, filters.search);
     // Show manually added materials first; preserve existing row order.
@@ -492,12 +725,37 @@ export function StockRemainingMaterialsFfWorkspace() {
         );
   const errorEntries = Object.entries(errors);
   const errorCount = errorEntries.length;
+  const canOpenImport =
+    !readOnly &&
+    !hasUnsavedChanges &&
+    !isCreateOpen &&
+    !selectedDailyRow &&
+    !pendingFilters &&
+    !confirmDeleteSaveOpen;
 
   useEffect(() => {
     if (errorCount > 0) {
       errorSummaryRef.current?.focus();
     }
   }, [errorCount]);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    void loadReportYears(controller.signal)
+      .then((years) => {
+        if (!controller.signal.aborted) setYearResult({ version: yearVersion, years, error: "" });
+      })
+      .catch((error: unknown) => {
+        if (!controller.signal.aborted) {
+          setYearResult((previous) => ({
+            version: yearVersion,
+            years: previous?.years ?? [],
+            error: error instanceof Error ? error.message : "ไม่สามารถโหลดรายการปีรายงานได้",
+          }));
+        }
+      });
+    return () => controller.abort();
+  }, [yearVersion]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -526,20 +784,24 @@ export function StockRemainingMaterialsFfWorkspace() {
   }, [loadPeriod]);
 
   useEffect(() => {
-    if (!hasUnsavedChanges && !isSaving) return;
+    if (!hasUnsavedChanges && !isSaving && !isImportOpen) return;
     function warnBeforeUnload(event: BeforeUnloadEvent) {
       event.preventDefault();
       event.returnValue = "";
     }
     window.addEventListener("beforeunload", warnBeforeUnload);
     return () => window.removeEventListener("beforeunload", warnBeforeUnload);
-  }, [hasUnsavedChanges, isSaving]);
+  }, [hasUnsavedChanges, isSaving, isImportOpen]);
 
-  function openPeriod(nextFilters: StockMaterialFilterValues) {
-    if (loadLock.current || saveLock.current) return;
+  function openPeriod(
+    nextFilters: StockMaterialReportFilterValues,
+    refreshYears = false,
+  ) {
+    if (loadLock.current || saveLock.current || importLock.current) return;
     loadLock.current = true;
+    activePeriodKeyRef.current = stockMaterialReportPeriodKey(nextFilters.period);
     setFilters(copyFilters(nextFilters));
-    setDraft(blankStockMaterialSheet(nextFilters.period));
+    setDraft(blankReportSheet(nextFilters.period));
     setSavedSnapshot(null);
     setLoadState({ loading: true, error: "" });
     setRefreshRequired(false);
@@ -551,12 +813,63 @@ export function StockRemainingMaterialsFfWorkspace() {
     setErrors({});
     setNotice(null);
     setLoadPeriod({ ...nextFilters.period });
+    if (refreshYears) setYearVersion((version) => version + 1);
+  }
+
+  function handleOpenImport() {
+    if (
+      !canOpenImport ||
+      loadLock.current ||
+      saveLock.current ||
+      importLock.current
+    ) {
+      return;
+    }
+    importLock.current = true;
+    setIsImportOpen(true);
+  }
+
+  function closeImport() {
+    importLock.current = false;
+    setIsImportOpen(false);
+  }
+
+  function handleImported(result: StockRemainingMaterialsFfImportResult) {
+    if (!importLock.current) return;
+
+    // Option A: preserve the selected report period and search. Reload the
+    // committed data and available years instead of trusting preview rows.
+    closeImport();
+    openPeriod(filters, true);
+    setNotice({
+      tone: "success",
+      text:
+        `นำเข้า Excel ปี พ.ศ. ${result.report_year_be} สำเร็จ ` +
+        `${result.imported.toLocaleString("th-TH")} รายการ จาก ` +
+        `${result.sheets.length.toLocaleString("th-TH")} ชีต ` +
+        `· สร้างหน่วยนับใหม่ ${result.created_units.length.toLocaleString("th-TH")} หน่วย ` +
+        `· โหลดข้อมูลใหม่ในงวดเดิม (${periodLabel(filters.period)}) โดยไม่เปลี่ยนตัวกรอง`,
+    });
+  }
+
+  function handleImportReloadRequired(message: string) {
+    if (!importLock.current) return;
+
+    // A lost response might follow a committed transaction. Invalidate the
+    // old revision immediately, even if the dialog remains open.
+    setSavedSnapshot(null);
+    setRefreshRequired(true);
+    setNotice({
+      tone: "error",
+      text: `${message} กรุณาปิดหน้าต่างนำเข้าและโหลดข้อมูลใหม่ก่อนดำเนินการต่อ`,
+    });
   }
 
   function reloadSheet() {
     if (
       loadLock.current ||
       saveLock.current ||
+      importLock.current ||
       isCreateOpen ||
       confirmDeleteSaveOpen ||
       selectedDailyRow
@@ -566,21 +879,28 @@ export function StockRemainingMaterialsFfWorkspace() {
       setPendingFilters(copyFilters(filters));
       return;
     }
-    openPeriod(filters);
+    openPeriod(filters, true);
   }
 
-  function handleFiltersChange(nextFilters: StockMaterialFilterValues) {
+  function handleFiltersChange(nextFilters: StockMaterialReportFilterValues) {
     if (
       loadLock.current ||
       saveLock.current ||
+      importLock.current ||
       isCreateOpen ||
       pendingFilters ||
       confirmDeleteSaveOpen
     ) {
       return;
     }
-    const currentKey = stockMaterialPeriodKey(filters.period);
-    const nextKey = stockMaterialPeriodKey(nextFilters.period);
+    if (
+      !resolveStockMaterialReportPeriod(
+        nextFilters.period.report_year_be,
+        nextFilters.period.sheet_name,
+      )
+    ) return;
+    const currentKey = stockMaterialReportPeriodKey(filters.period);
+    const nextKey = stockMaterialReportPeriodKey(nextFilters.period);
 
     // Searching within the same sheet must not discard unsaved edits.
     if (currentKey === nextKey) {
@@ -594,7 +914,7 @@ export function StockRemainingMaterialsFfWorkspace() {
       return;
     }
 
-    openPeriod(nextFilters);
+    openPeriod(nextFilters, refreshRequired);
   }
 
   function handleSummaryChange(
@@ -602,25 +922,36 @@ export function StockRemainingMaterialsFfWorkspace() {
     field: StockMaterialSummaryField,
     value: string,
   ) {
-    if (readOnly || loadLock.current || saveLock.current) return;
+    if (readOnly || loadLock.current || saveLock.current || importLock.current) return;
     setDraft((current) =>
-      updateStockMaterialSummary(current, rowRef, field, value),
+      current.id === draft.id
+        ? patchReportRow(current, rowRef, (row) => ({
+            ...row,
+            summary: { ...row.summary, [field]: value },
+          }))
+        : current,
     );
     setErrors({});
     setNotice(null);
   }
 
   function handleRemarkChange(rowRef: StockMaterialRowRef, value: string) {
-    if (readOnly || loadLock.current || saveLock.current) return;
-    setDraft((current) => updateStockMaterialRemark(current, rowRef, value));
+    if (readOnly || loadLock.current || saveLock.current || importLock.current) return;
+    setDraft((current) =>
+      current.id === draft.id
+        ? patchReportRow(current, rowRef, (row) => ({ ...row, remark: value }))
+        : current,
+    );
     setErrors({});
     setNotice(null);
   }
 
   function handleSafetyStockChange(rowRef: StockMaterialRowRef, value: string) {
-    if (readOnly || loadLock.current || saveLock.current) return;
+    if (readOnly || loadLock.current || saveLock.current || importLock.current) return;
     setDraft((current) =>
-      updateStockMaterialSafetyStock(current, rowRef, value),
+      current.id === draft.id
+        ? patchReportRow(current, rowRef, (row) => ({ ...row, safety_stock: value }))
+        : current,
     );
     setErrors({});
     setNotice(null);
@@ -632,33 +963,48 @@ export function StockRemainingMaterialsFfWorkspace() {
     field: StockMaterialDailyField,
     value: string,
   ) {
-    if (readOnly || loadLock.current || saveLock.current) return;
+    if (readOnly || loadLock.current || saveLock.current || importLock.current) return;
+    if (
+      activePeriodKeyRef.current !== draft.id ||
+      !dateInReportPeriod(date, draft.period)
+    ) return;
     setDraft((current) =>
-      updateStockMaterialDaily(current, rowRef, date, field, value),
+      current.id === draft.id
+        ? patchReportDaily(current, rowRef, date, field, value)
+        : current,
     );
     setErrors({});
     setNotice(null);
   }
 
   function handleCreateMaterial(input: StockMaterialCreateInput): boolean {
-    if (readOnly || loadLock.current || saveLock.current) return false;
+    if (
+      readOnly ||
+      loadLock.current ||
+      saveLock.current ||
+      importLock.current ||
+      !isCreateOpen ||
+      activePeriodKeyRef.current !== draft.id
+    ) return false;
     try {
       // Generate an identity, not a counterfeit Excel source_row.
       const clientId = crypto.randomUUID();
-      const nextDraft = addStockMaterialRow(draft, input, clientId);
-
-      // Report all newly entered days from the validated domain result.
-      // The creation form can now submit several dates at once.
-      const createdRow = nextDraft.rows.find(
-        (row) => row.item.client_id === clientId,
-      );
-      const dailyCount = createdRow?.daily.length ?? 0;
+      if (draft.rows.some((row) => stockMaterialRowRef(row) === clientId)) {
+        return false;
+      }
+      const createdRow = createReportMaterialRow(draft.period, input, clientId);
+      const dailyCount = createdRow.daily.length;
       const dailyNotice =
         dailyCount > 0
           ? `เพิ่มรายละเอียดรับ-จ่ายรายวัน ${dailyCount} วันแล้ว เปิดดูได้จากปุ่ม “ดูรายวัน” · `
           : "";
 
-      setDraft(nextDraft);
+      setDraft((current) =>
+        current.id === draft.id &&
+        !current.rows.some((row) => stockMaterialRowRef(row) === clientId)
+          ? { ...current, rows: [...current.rows, createdRow] }
+          : current,
+      );
       // Clear search so the new item is visible at the top of the table.
       setFilters((current) => ({ ...current, search: "" }));
       setSelectedDailyRowRef(null);
@@ -682,6 +1028,7 @@ export function StockRemainingMaterialsFfWorkspace() {
       readOnly ||
       loadLock.current ||
       saveLock.current ||
+      importLock.current ||
       !savedSheet ||
       pendingFilters ||
       confirmDeleteSaveOpen ||
@@ -714,7 +1061,12 @@ export function StockRemainingMaterialsFfWorkspace() {
   }
 
   function handleDiscard() {
-    if (loadLock.current || saveLock.current || confirmDeleteSaveOpen) return;
+    if (
+      loadLock.current ||
+      saveLock.current ||
+      importLock.current ||
+      confirmDeleteSaveOpen
+    ) return;
     if (!savedSheet) {
       setNotice({
         tone: "error",
@@ -740,6 +1092,7 @@ export function StockRemainingMaterialsFfWorkspace() {
       readOnly ||
       loadLock.current ||
       saveLock.current ||
+      importLock.current ||
       !savedSnapshot ||
       !hasUnsavedChanges ||
       isCreateOpen ||
@@ -749,7 +1102,7 @@ export function StockRemainingMaterialsFfWorkspace() {
     )
       return;
 
-    const nextErrors = validateStockMaterialSheet(draft);
+    const nextErrors = validateReportSheet(draft);
     setErrors(nextErrors);
     if (Object.keys(nextErrors).length > 0) {
       setNotice({
@@ -779,6 +1132,7 @@ export function StockRemainingMaterialsFfWorkspace() {
       setDraft(structuredClone(snapshot.sheet));
       setDeleteRefs([]);
       setErrors({});
+      setYearVersion((version) => version + 1);
       setNotice({
         tone: "success",
         text: deleteRefs.length > 0
@@ -802,39 +1156,79 @@ export function StockRemainingMaterialsFfWorkspace() {
   }
 
   function confirmPeriodChange() {
-    if (!pendingFilters || loadLock.current || saveLock.current) return;
-    openPeriod(pendingFilters);
+    if (
+      !pendingFilters || loadLock.current || saveLock.current || importLock.current
+    ) return;
+    openPeriod(pendingFilters, reloadPending || refreshRequired);
   }
 
   return (
     <div className="min-w-0 space-y-5">
       <PageHeader
         title="วัสดุคงเหลือ FF"
-        description="รายการวัสดุและบรรจุภัณฑ์ตามรูปแบบไฟล์ วัสดุคงเหลือFF-2569.xlsx"
-        actions={<><Badge variant="outline">ฐานข้อมูลจริง</Badge> {draft && (<Button
-            type="button"
-            variant="outline"
-            disabled={readOnly}
-            onClick={() => {
-              if (!readOnly && !loadLock.current && !saveLock.current) {
-                setIsCreateOpen(true);
-              }
-            }}
-          >
-            <PackagePlus className="size-4" aria-hidden="true" />
-            เพิ่มวัสดุ
-          </Button>)}</>}
+        description="รายการวัสดุและบรรจุภัณฑ์ตามปีรายงานและชีต Excel"
+        actions={
+          <>
+            <Badge variant="outline">ฐานข้อมูลจริง</Badge>
+            <Button
+              type="button"
+              variant="outline"
+              disabled={!canOpenImport}
+              onClick={handleOpenImport}
+            >
+              <FileSpreadsheet className="size-4" aria-hidden="true" />
+              นำเข้า Excel
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              disabled={readOnly}
+              onClick={() => {
+                if (
+                  !readOnly &&
+                  !loadLock.current &&
+                  !saveLock.current &&
+                  !importLock.current
+                ) {
+                  setIsCreateOpen(true);
+                }
+              }}
+            >
+              <PackagePlus className="size-4" aria-hidden="true" />
+              เพิ่มวัสดุ
+            </Button>
+          </>
+        }
       />
 
+      {hasUnsavedChanges && (
+        <p role="status" className="text-xs text-muted-foreground">
+          กรุณาบันทึกหรือยกเลิกการแก้ไขฉบับร่างก่อนนำเข้า Excel
+        </p>
+      )}
+
       <fieldset disabled={busy} className="min-w-0">
-        <StockMaterialFilters
+        <StockMaterialReportFilters
           value={filters}
+          reportYears={yearResult?.years ?? []}
+          disabled={busy}
           onChange={handleFiltersChange}
           onReset={() =>
-            handleFiltersChange(copyFilters(DEFAULT_STOCK_MATERIAL_FILTERS))
+            handleFiltersChange(copyFilters(DEFAULT_REPORT_FILTERS))
           }
         />
       </fieldset>
+
+      {yearStatus === null && (
+        <p role="status" className="text-xs text-muted-foreground">กำลังโหลดรายการปีรายงาน...</p>
+      )}
+      {yearStatus?.error && (
+        <Alert variant="destructive">
+          <AlertTriangle className="size-4" aria-hidden="true" />
+          <AlertTitle>โหลดรายการปีรายงานไม่สำเร็จ</AlertTitle>
+          <AlertDescription>{yearStatus.error} กรุณากดโหลดข้อมูลใหม่เพื่ออัปเดตรายการปี</AlertDescription>
+        </Alert>
+      )}
 
       {loadState.loading && (
         <p
@@ -957,7 +1351,7 @@ export function StockRemainingMaterialsFfWorkspace() {
             <AlertTriangle className="size-4" aria-hidden="true" />
             <AlertTitle>
               พบข้อมูลที่ไม่ผ่านการตรวจสอบ {errorCount.toLocaleString("th-TH")}{" "}
-              ช่อง
+              ช่อง/รายการ
             </AlertTitle>
             <AlertDescription>
               กรุณาตรวจสอบช่องตัวเลขที่มีสีเตือนในตารางหลักหรือในรายละเอียดรายวัน
@@ -978,17 +1372,31 @@ export function StockRemainingMaterialsFfWorkspace() {
         onNewSummaryChange={handleSummaryChange}
         onNewRemarkChange={handleRemarkChange}
         onNewSafetyStockChange={handleSafetyStockChange}
-        onViewDaily={(row) => setSelectedDailyRowRef(stockMaterialRowRef(row))}
-        onViewDailyNew={(row) =>
-          setSelectedDailyRowRef(stockMaterialRowRef(row))
-        }
+        onViewDaily={(row) => {
+          if (!importLock.current) setSelectedDailyRowRef(stockMaterialRowRef(row));
+        }}
+        onViewDailyNew={(row) => {
+          if (!importLock.current) setSelectedDailyRowRef(stockMaterialRowRef(row));
+        }}
+      />
+
+      <StockRemainingMaterialsFfImportDialog
+        open={isImportOpen}
+        onOpenChange={(open) => {
+          if (!open) closeImport();
+        }}
+        onImported={handleImported}
+        onReloadRequired={handleImportReloadRequired}
       />
 
       <StockRemainingMaterialsFfCreateForm
         open={isCreateOpen}
         period={draft.period}
         onOpenChange={(open) => {
-          if (!open || (!readOnly && !loadLock.current && !saveLock.current)) {
+          if (
+            !open ||
+            (!readOnly && !loadLock.current && !saveLock.current && !importLock.current)
+          ) {
             setIsCreateOpen(open);
           }
         }}
@@ -1057,7 +1465,7 @@ export function StockRemainingMaterialsFfWorkspace() {
         ข้อมูลจากฐานข้อมูล · การเพิ่ม แก้ไข และลบอยู่ในฉบับร่างจนกว่าจะกดบันทึก ·
         รายการเดิมแยกด้วยเลขแถว Excel และรายการที่สร้างผ่านเว็บใช้ client_id ·
         เพิ่มวัสดุเฉพาะเดือนที่เลือก · ไม่คำนวณราคาหรือยอดคงเหลืออัตโนมัติ ·
-        ไม่ได้นำเข้าข้อมูล Excel หรือ Mock โดยอัตโนมัติ
+        นำเข้า Excel เฉพาะเมื่อผู้ใช้ยืนยันในหน้าต่างนำเข้า · ไม่ใช้ข้อมูล Mock
       </p>
 
       <AlertDialog
@@ -1086,7 +1494,7 @@ export function StockRemainingMaterialsFfWorkspace() {
                   {row.item.name}
                   <span className="ml-2 text-xs text-muted-foreground">
                     {row.item.code ?? "-"} ·{" "}
-                    {row.item.client_id ?? `Excel ${row.item.source_row}`}
+                    {row.item.client_id === undefined ? `Excel ${row.item.source_row}` : "วัสดุเพิ่มผ่านระบบ"}
                   </span>
                 </li>
               ))}

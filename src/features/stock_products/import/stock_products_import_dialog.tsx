@@ -116,7 +116,25 @@ type PreviewSoSheet = {
   rows: PreviewSoRow[];
 };
 
-type ImportResult = { stock: number; so: number };
+// Client-side contracts for the shared unit master response. No server-only
+// imports: the API, not this dialog, resolves and creates master records.
+type CreatedUnit = { id: string; code: string; name: string };
+
+type UnitPlanEntry = {
+  key: string;
+  source_units: string[];
+  code: string;
+  name: string;
+} & (
+  | { action: "reuse"; master_id: string; version: string }
+  | { action: "create"; master_id: null; version: null }
+);
+
+type ImportResult = {
+  stock: number;
+  so: number;
+  createdUnits: CreatedUnit[];
+};
 
 type ImportPreview = {
   import_scope: typeof IMPORT_SCOPE;
@@ -143,6 +161,7 @@ type ImportPreview = {
   };
   rows: PreviewRow[];
   so_sheets: PreviewSoSheet[];
+  unit_plan: UnitPlanEntry[];
   issues: ImportIssue[];
 } & (
   | { can_confirm: true; preview_token: string }
@@ -196,6 +215,141 @@ function matchesPeriod(value: unknown, period: StockProductsMonth): boolean {
     value.year_be === period.year_be &&
     value.month === period.month
   );
+}
+
+// Keep the same normalization and blank handling as stock-unit-master.ts.
+function normalizeUnit(value: string): string {
+  return value.trim().toLocaleLowerCase("th");
+}
+
+function hasInvalidUnitCharacters(value: string): boolean {
+  for (const character of value) {
+    const code = character.codePointAt(0) ?? 0;
+    if (code <= 0x1f || code === 0x7f || (code >= 0xd800 && code <= 0xdfff)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function isBlankUnit(value: string | null): boolean {
+  return (
+    value === null || (value.trim() === "" && !hasInvalidUnitCharacters(value))
+  );
+}
+
+function isUnitText(value: unknown): value is string {
+  return (
+    typeof value === "string" &&
+    value.trim().length > 0 &&
+    value.trim().length <= 100 &&
+    !hasInvalidUnitCharacters(value)
+  );
+}
+
+function isUnitId(value: unknown): value is string {
+  return typeof value === "string" && /^[A-Za-z0-9_-]{1,100}$/.test(value);
+}
+
+function isUnitCode(value: unknown): value is string {
+  return typeof value === "string" && /^[A-Z0-9_-]{1,30}$/i.test(value);
+}
+
+function isCreatedUnit(value: unknown): value is CreatedUnit {
+  return (
+    isRecord(value) &&
+    isUnitId(value.id) &&
+    isUnitCode(value.code) &&
+    isUnitText(value.name)
+  );
+}
+
+function isUnitPlanEntry(value: unknown): value is UnitPlanEntry {
+  if (
+    !isRecord(value) ||
+    typeof value.key !== "string" ||
+    !value.key ||
+    value.key !== normalizeUnit(value.key) ||
+    !isUnitCode(value.code) ||
+    !isUnitText(value.name) ||
+    !Array.isArray(value.source_units) ||
+    value.source_units.length === 0 ||
+    !value.source_units.every(isUnitText)
+  ) {
+    return false;
+  }
+
+  const key = value.key;
+  const literals = value.source_units;
+  if (
+    new Set(literals).size !== literals.length ||
+    !literals.every((literal) => normalizeUnit(literal) === key)
+  ) {
+    return false;
+  }
+
+  return value.action === "reuse"
+    ? isUnitId(value.master_id) &&
+        typeof value.version === "string" &&
+        /^[1-9]\d*$/.test(value.version)
+    : value.action === "create" &&
+        value.master_id === null &&
+        value.version === null &&
+        normalizeUnit(value.name) === key;
+}
+
+function previewSourceUnits(
+  rows: readonly PreviewRow[],
+  soRows: readonly PreviewSoRow[],
+): (string | null)[] {
+  return [
+    ...rows.map((row) => row.item.unit),
+    ...soRows.map((row) => row.unit),
+  ];
+}
+
+/** Every nonblank source unit must be covered by exactly one plan group. */
+function matchesUnitPlan(
+  entries: readonly UnitPlanEntry[],
+  sourceUnits: readonly (string | null)[],
+): boolean {
+  const expected = new Set<string>();
+  for (const unit of sourceUnits) {
+    if (isBlankUnit(unit)) continue;
+    if (!isUnitText(unit)) return false;
+    expected.add(unit);
+  }
+
+  const keys = new Set<string>();
+  const codeOwners = new Map<string, string>();
+  const reusedMasters = new Map<string, string>();
+  for (const entry of entries) {
+    if (keys.has(entry.key)) return false;
+    keys.add(entry.key);
+
+    // Separate aliases can resolve to the same existing master. A new master
+    // must not reuse another group's code or an existing master's code.
+    const owner =
+      entry.action === "reuse"
+        ? `reuse:${entry.master_id}`
+        : `create:${entry.key}`;
+    const code = normalizeUnit(entry.code);
+    const priorOwner = codeOwners.get(code);
+    if (priorOwner !== undefined && priorOwner !== owner) return false;
+    codeOwners.set(code, owner);
+
+    if (entry.action === "reuse") {
+      const signature = JSON.stringify([entry.code, entry.name, entry.version]);
+      const prior = reusedMasters.get(entry.master_id);
+      if (prior !== undefined && prior !== signature) return false;
+      reusedMasters.set(entry.master_id, signature);
+    }
+
+    for (const literal of entry.source_units) {
+      if (!expected.delete(literal)) return false;
+    }
+  }
+  return expected.size === 0;
 }
 
 function isIssue(value: unknown): value is ImportIssue {
@@ -321,6 +475,8 @@ function isPreview(
     !value.rows.every(isPreviewRow) ||
     !Array.isArray(value.so_sheets) ||
     !value.so_sheets.every(isPreviewSoSheet) ||
+    !Array.isArray(value.unit_plan) ||
+    !value.unit_plan.every(isUnitPlanEntry) ||
     !Array.isArray(value.issues) ||
     !value.issues.every(isIssue)
   ) {
@@ -332,6 +488,7 @@ function isPreview(
   const soRows = soSheets.flatMap((sheet) => sheet.rows);
   const sheetNames = new Set(soSheets.map((sheet) => sheet.name));
   if (
+    !matchesUnitPlan(value.unit_plan, previewSourceUnits(rows, soRows)) ||
     soSheets.length !== STOCK_PRODUCTS_SO_SHEET_NAMES.length ||
     sheetNames.size !== soSheets.length ||
     !STOCK_PRODUCTS_SO_SHEET_NAMES.every((name) => sheetNames.has(name)) ||
@@ -497,11 +654,40 @@ function readImportResult(
     !isCount(saved.inserted) ||
     saved.inserted !== checked.summary.total_rows ||
     !isCount(saved.inserted_so) ||
-    saved.inserted_so !== checked.so_summary.total_rows
+    saved.inserted_so !== checked.so_summary.total_rows ||
+    !Array.isArray(saved.created_units) ||
+    !saved.created_units.every(isCreatedUnit)
   ) {
     throw new StockProductsImportError(UNCERTAIN_SAVE, true);
   }
-  return { stock: saved.inserted, so: saved.inserted_so };
+  // A successful confirm must create exactly the masters approved in preview.
+  // If the response cannot prove that, the write may already have committed.
+  // Force a reload instead of offering a second import.
+  const planned = new Map(
+    checked.unit_plan
+      .filter((entry) => entry.action === "create")
+      .map((entry) => [entry.code, entry.name]),
+  );
+  const usedIds = new Set(
+    checked.unit_plan.flatMap((entry) =>
+      entry.action === "reuse" ? [entry.master_id] : [],
+    ),
+  );
+  for (const unit of saved.created_units) {
+    if (usedIds.has(unit.id) || planned.get(unit.code) !== unit.name) {
+      throw new StockProductsImportError(UNCERTAIN_SAVE, true);
+    }
+    usedIds.add(unit.id);
+    planned.delete(unit.code);
+  }
+  if (planned.size !== 0) {
+    throw new StockProductsImportError(UNCERTAIN_SAVE, true);
+  }
+  return {
+    stock: saved.inserted,
+    so: saved.inserted_so,
+    createdUnits: saved.created_units,
+  };
 }
 
 function Pager({
@@ -773,7 +959,151 @@ function PreviewDetails({
   );
 }
 
-function ImportPreviewPanel({ preview }: { preview: ImportPreview }) {
+function UnitPlanPanel({
+  preview,
+  completed,
+}: {
+  preview: ImportPreview;
+  completed: boolean;
+}) {
+  const [page, setPage] = useState(1);
+  const { unit_plan: plan } = preview;
+  const toCreate = plan.filter((entry) => entry.action === "create");
+  const reused = plan.filter((entry) => entry.action === "reuse");
+  // Several source aliases may refer to one master; count its ID only once.
+  const reusedCount = new Set(reused.map((entry) => entry.master_id)).size;
+  const blankCount = previewSourceUnits(
+    preview.rows,
+    preview.so_sheets.flatMap((sheet) => sheet.rows),
+  ).filter(isBlankUnit).length;
+  const ordered = [...toCreate, ...reused];
+  const entries = ordered.slice(
+    (page - 1) * ROW_PAGE_SIZE,
+    page * ROW_PAGE_SIZE,
+  );
+
+  return (
+    <section
+      className="min-w-0 space-y-3 rounded-lg border p-3"
+      aria-label="หน่วยนับกลาง"
+    >
+      <div className="space-y-1">
+        <h3 className="text-sm font-semibold">หน่วยนับกลาง (Unit Master)</h3>
+        <p className="text-xs text-muted-foreground">
+          รวมหน่วยนับจาก Stock และ SO ทั้ง 16 ชีต โดยรักษาข้อความหน่วยนับจาก
+          Excel
+        </p>
+      </div>
+      <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+        {[
+          { label: "กลุ่มชื่อหน่วย", count: plan.length },
+          { label: "Master เดิม", count: reusedCount },
+          {
+            label: completed ? "สร้างแล้ว" : "จะสร้างใหม่",
+            count: toCreate.length,
+          },
+          { label: "แถวที่หน่วยว่าง", count: blankCount },
+        ].map(({ label, count }) => (
+          <div key={label} className="min-w-0 rounded-md border bg-card p-2.5">
+            <p className="text-xs text-muted-foreground">{label}</p>
+            <p className="mt-1 text-xl font-semibold tabular-nums">
+              {count.toLocaleString("th-TH")}
+            </p>
+          </div>
+        ))}
+      </div>
+      {!completed && toCreate.length > 0 && (
+        <p className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900 dark:border-amber-900 dark:bg-amber-950/40 dark:text-amber-300">
+          หากตรวจสอบผ่านและยืนยันแทนที่ข้อมูล ระบบจะสร้างหน่วยนับใหม่{" "}
+          {toCreate.length.toLocaleString("th-TH")} รายการในข้อมูลตั้งค่ากลาง
+          พร้อมกับบันทึก Stock และ SO
+        </p>
+      )}
+      <p className="text-xs text-muted-foreground">
+        หน่วยว่างจะไม่สร้าง Master และคำเรียกอื่น (alias) อาจอ้างอิง Master
+        เดียวกัน
+      </p>
+      <PreviewDetails
+        title="รายละเอียดหน่วยนับ"
+        description={`${plan.length.toLocaleString("th-TH")} กลุ่ม`}
+      >
+        <div className="overflow-hidden rounded-md border">
+          <Table
+            className="min-w-140 text-xs"
+            containerProps={{
+              className: "max-h-[40dvh] overflow-auto",
+              tabIndex: 0,
+              role: "region",
+              "aria-label": "ตารางผลตรวจสอบหน่วยนับกลาง",
+            }}
+          >
+            <TableHeader className="sticky top-0 z-10 bg-background">
+              <TableRow>
+                <TableHead>หน่วยจาก Excel</TableHead>
+                <TableHead>ชื่อ Master</TableHead>
+                <TableHead>รหัส Master</TableHead>
+                <TableHead>สถานะ</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {entries.length === 0 && (
+                <TableRow>
+                  <TableCell
+                    colSpan={4}
+                    className="py-6 text-center text-muted-foreground"
+                  >
+                    ไม่มีหน่วยนับที่ต้องเชื่อมโยงกับ Master
+                  </TableCell>
+                </TableRow>
+              )}
+              {entries.map((entry) => (
+                <TableRow key={entry.key}>
+                  <TableCell className="max-w-52 whitespace-normal wrap-break-word">
+                    {entry.source_units.join(" · ")}
+                  </TableCell>
+                  <TableCell className="max-w-52 whitespace-normal wrap-break-word">
+                    {entry.name}
+                  </TableCell>
+                  <TableCell className="whitespace-normal wrap-break-word">
+                    {entry.code}
+                  </TableCell>
+                  <TableCell
+                    className={
+                      entry.action === "create" && !completed
+                        ? "text-amber-700 dark:text-amber-400"
+                        : "text-emerald-700 dark:text-emerald-400"
+                    }
+                  >
+                    {entry.action === "reuse"
+                      ? "ใช้ Master เดิม"
+                      : completed
+                        ? "สร้างแล้ว"
+                        : "จะสร้างใหม่"}
+                  </TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+          <Pager
+            page={page}
+            total={plan.length}
+            pageSize={ROW_PAGE_SIZE}
+            disabled={false}
+            onPageChange={setPage}
+          />
+        </div>
+      </PreviewDetails>
+    </section>
+  );
+}
+
+function ImportPreviewPanel({
+  preview,
+  completed,
+}: {
+  preview: ImportPreview;
+  completed: boolean;
+}) {
   const searchId = useId();
   const [search, setSearch] = useState("");
   const [rowPage, setRowPage] = useState(1);
@@ -878,6 +1208,7 @@ function ImportPreviewPanel({ preview }: { preview: ImportPreview }) {
             "ไม่สามารถนำเข้าได้ กรุณาตรวจสอบข้อผิดพลาดด้านล่าง"}
         </div>
       )}
+      <UnitPlanPanel preview={preview} completed={completed} />
       <PreviewDetails
         title="รายการสินค้า Stock"
         description={`${preview.summary.total_rows.toLocaleString("th-TH")} รายการ`}
@@ -1329,7 +1660,7 @@ function ImportDialogSession({
                 <p className="text-xs text-muted-foreground">
                   {busy === "preview"
                     ? "ระบบกำลังอ่านและตรวจสอบไฟล์"
-                    : "ระบบกำลังบันทึก Stock และ SO พร้อมกัน"}
+                    : "ระบบกำลังบันทึกหน่วยนับกลาง Stock และ SO พร้อมกัน"}
                 </p>
                 <p className="text-xs text-muted-foreground">
                   กรุณาอย่าปิดหน้าต่างหรือรีเฟรชหน้าจนกว่าการนำเข้าจะเสร็จสิ้น
@@ -1355,6 +1686,10 @@ function ImportDialogSession({
                   Stock {result.stock.toLocaleString("th-TH")} รายการ · SO{" "}
                   {result.so.toLocaleString("th-TH")} รายการ
                 </p>
+                <p className="text-sm tabular-nums">
+                  สร้าง Master หน่วยนับใหม่{" "}
+                  {result.createdUnits.length.toLocaleString("th-TH")} รายการ
+                </p>
                 <p className="text-xs">
                   แทนที่ Stock ของงวด {periodLabel(period)} และ SO ทุกเดือนทุกปี
                   ตามข้อมูลจาก Excel ล่าสุดเรียบร้อยแล้ว
@@ -1363,17 +1698,14 @@ function ImportDialogSession({
             </div>
           )}
           {preview && (
-            <>
-              
-              <ImportPreviewPanel
-                key={preview.source.file_sha256}
-                preview={preview}
-              />
-            </>
+            <ImportPreviewPanel
+              key={preview.source.file_sha256}
+              preview={preview}
+              completed={result !== null}
+            />
           )}
         </div>
         <DialogFooter>
-        
           <Button
             type="button"
             variant="outline"

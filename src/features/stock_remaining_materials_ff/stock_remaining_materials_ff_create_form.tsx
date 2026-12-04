@@ -15,19 +15,31 @@ import { Label } from "@/src/components/ui/label";
 import { Textarea } from "@/src/components/ui/textarea";
 
 import {
+  MASTER_UNIT_PREFIX,
+  useUnitMaster,
+} from "@/src/features/master-data/use-unit-master";
+
+import {
   STOCK_MATERIAL_FF_DAILY_FIELDS,
+  STOCK_MATERIAL_FF_LEGACY_REPORT_YEAR_BE,
+  STOCK_MATERIAL_FF_SOURCE_SHEETS,
   blankStockMaterialCreateInput,
   blankStockMaterialDaily,
   isValidStockMaterialNumber,
-  isStockMaterialDateInPeriod,
+  resolveStockMaterialReportPeriod,
+  stockMaterialReportDateForDay,
+  stockMaterialReportDaysInPeriod,
+  stockMaterialReportPeriodKey,
   type StockMaterialCreateInput,
   type StockMaterialDailyField,
   type StockMaterialDailyValues,
   type StockMaterialPeriod,
+  type StockMaterialReportPeriodRef,
+  type StockMaterialResolvedReportPeriod,
 } from "./stock_remaining_materials_ff_domain";
 
 /**
- * UI mock: create one material and optionally several daily movements.
+ * Create one material in the workspace draft and optionally several daily movements.
  * Each date has one set of eight Excel daily cells; duplicate dates are not
  * supported by the existing material model. Monthly summary fields are not
  * entered here and remain blank in the new row, never auto-calculated.
@@ -35,31 +47,38 @@ import {
  */
 export interface StockRemainingMaterialsFfCreateFormProps {
   open: boolean;
-  period: StockMaterialPeriod;
+  period: StockMaterialPeriod | StockMaterialReportPeriodRef;
   onOpenChange: (open: boolean) => void;
   /** Returning false (or throwing) keeps the form open for correction. */
   onCreate: (input: StockMaterialCreateInput) => void | boolean;
   disabled?: boolean;
 }
 
-const MONTH_NAMES = [
-  "มกราคม",
-  "กุมภาพันธ์",
-  "มีนาคม",
-  "เมษายน",
-  "พฤษภาคม",
-  "มิถุนายน",
-  "กรกฎาคม",
-  "สิงหาคม",
-  "กันยายน",
-  "ตุลาคม",
-  "พฤศจิกายน",
-  "ธันวาคม",
-] as const;
+type CreateFormSessionProps = Omit<
+  StockRemainingMaterialsFfCreateFormProps,
+  "period"
+> & { period: StockMaterialResolvedReportPeriod };
+
+function resolveCreatePeriod(
+  period: StockRemainingMaterialsFfCreateFormProps["period"],
+): StockMaterialResolvedReportPeriod | null {
+  if ("report_year_be" in period) {
+    return resolveStockMaterialReportPeriod(period.report_year_be, period.sheet_name);
+  }
+  const source = STOCK_MATERIAL_FF_SOURCE_SHEETS.find(
+    (entry) => entry.year_be === period.year_be && entry.month === period.month,
+  );
+  return source
+    ? resolveStockMaterialReportPeriod(
+        STOCK_MATERIAL_FF_LEGACY_REPORT_YEAR_BE,
+        source.source_sheet_name,
+      )
+    : null;
+}
 
 type CreateTextField = Exclude<
   keyof StockMaterialCreateInput,
-  "summary" | "daily"
+  "summary" | "daily" | "unit"
 >;
 
 type DailyColumn = {
@@ -109,13 +128,13 @@ function hasDailyMovementValues(values: StockMaterialDailyValues): boolean {
   );
 }
 
-export function StockRemainingMaterialsFfCreateForm({
+function CreateFormSession({
   open,
   period,
   onOpenChange,
   onCreate,
   disabled = false,
-}: StockRemainingMaterialsFfCreateFormProps) {
+}: CreateFormSessionProps) {
   const formId = useId();
   const nextDailyRowId = useRef(1);
   const [values, setValues] = useState<StockMaterialCreateInput>(
@@ -126,9 +145,19 @@ export function StockRemainingMaterialsFfCreateForm({
   ]);
   const [nameError, setNameError] = useState("");
   const [submitError, setSubmitError] = useState("");
+  const [unitSelection, setUnitSelection] = useState("");
+  const [unitError, setUnitError] = useState("");
+  const { unitLoad, selectableUnits, reloadUnits } = useUnitMaster();
+  const selectedUnit = unitLoad.status === "ready"
+    ? selectableUnits.find((unit) => `${MASTER_UNIT_PREFIX}${unit.id}` === unitSelection)
+    : undefined;
+  const unitHintId = `${formId}-unit-hint`;
+  const unitErrorId = `${formId}-unit-error`;
 
-  const periodLabel = `${MONTH_NAMES[period.month - 1]} พ.ศ. ${period.year_be}`;
-  const fieldId = (field: CreateTextField): string => `${formId}-${field}`;
+  const periodLabel = period.kind === "CARRYOVER"
+    ? `${period.label} (ปีรายงาน พ.ศ. ${period.report_year_be})`
+    : period.label;
+  const fieldId = (field: CreateTextField | "unit"): string => `${formId}-${field}`;
   const nameErrorId = `${formId}-name-error`;
   const dailyNumberHelpId = `${formId}-daily-number-help`;
   const dailyFieldId = (
@@ -144,13 +173,13 @@ export function StockRemainingMaterialsFfCreateForm({
     field: StockMaterialDailyField,
   ): string => `${dailyFieldId(rowId, field)}-error`;
 
-  const calendarYear = period.year_be - 543;
-  const monthPrefix = `${calendarYear}-${String(period.month).padStart(2, "0")}`;
-  const firstDate = `${monthPrefix}-01`;
-  const daysInMonth = new Date(
-    Date.UTC(calendarYear, period.month, 0),
-  ).getUTCDate();
-  const lastDate = `${monthPrefix}-${String(daysInMonth).padStart(2, "0")}`;
+  const days = stockMaterialReportDaysInPeriod(period);
+  const daysInMonth = days.length;
+  const firstDate = stockMaterialReportDateForDay(period, 1) ?? "";
+  const lastDate = stockMaterialReportDateForDay(period, daysInMonth) ?? "";
+  const allowedDates = new Set(
+    days.map((day) => stockMaterialReportDateForDay(period, day)),
+  );
   const duplicateDates = new Set<string>();
   const seenDates = new Set<string>();
   for (const row of dailyRows) {
@@ -169,7 +198,7 @@ export function StockRemainingMaterialsFfCreateForm({
   );
   const invalidDailyDates = dailyRows.filter(
     (row) =>
-      (row.date !== "" && !isStockMaterialDateInPeriod(row.date, period)) ||
+      (row.date !== "" && !allowedDates.has(row.date)) ||
       (row.date === "" && hasDailyMovementValues(row.values)) ||
       (row.date !== "" && duplicateDates.has(row.date)),
   );
@@ -228,6 +257,8 @@ export function StockRemainingMaterialsFfCreateForm({
     setDailyRows([blankDailyDraftRow(0)]);
     nextDailyRowId.current = 1;
     setNameError("");
+    setUnitSelection("");
+    setUnitError("");
     setSubmitError("");
     onOpenChange(false);
   }
@@ -240,14 +271,20 @@ export function StockRemainingMaterialsFfCreateForm({
 
     const name = values.name.trim();
     setNameError(name ? "" : "กรุณาระบุชื่อวัสดุ");
+    const unit = selectedUnit?.name.trim() ?? "";
+    setUnitError(unit ? "" : "กรุณาเลือกหน่วยนับจาก Master ที่เปิดใช้งาน");
     if (
       !name ||
+      !unit ||
       invalidDailyFields.length > 0 ||
       invalidDailyDates.length > 0
     ) {
       const problems: string[] = [];
       if (!name) {
         problems.push("กรุณาระบุชื่อวัสดุ");
+      }
+      if (!unit) {
+        problems.push("กรุณาเลือกหน่วยนับจาก Master");
       }
       if (invalidDailyFields.length > 0) {
         problems.push(
@@ -267,7 +304,7 @@ export function StockRemainingMaterialsFfCreateForm({
       if (
         invalidDailyDates.some(
           (row) =>
-            row.date !== "" && !isStockMaterialDateInPeriod(row.date, period),
+            row.date !== "" && !allowedDates.has(row.date),
         )
       ) {
         problems.push("กรุณาเลือกวันที่ภายในเดือนที่เลือก");
@@ -285,6 +322,8 @@ export function StockRemainingMaterialsFfCreateForm({
       const accepted = onCreate({
         ...values,
         name,
+        // The current FF API accepts literal unit text, not a master UUID.
+        unit,
         daily,
       });
       if (accepted === false) {
@@ -321,7 +360,7 @@ export function StockRemainingMaterialsFfCreateForm({
             </DialogTitle>
           </div>
           <DialogDescription className="text-sm leading-relaxed">
-            เพิ่มวัสดุใหม่เฉพาะเดือน {periodLabel} โดยไม่กระทบข้อมูลเดือนอื่น
+            เพิ่มวัสดุใหม่เฉพาะงวด {periodLabel} โดยไม่กระทบงวดอื่น
           </DialogDescription>
         </div>
 
@@ -414,18 +453,71 @@ export function StockRemainingMaterialsFfCreateForm({
                 </div>
 
                 <div className="min-w-0 space-y-2">
-                  <Label htmlFor={fieldId("unit")}>หน่วยนับ</Label>
-                  <Input
+                  <Label htmlFor={fieldId("unit")}>
+                    หน่วยนับ
+                    <span className="ml-1 text-destructive" aria-hidden="true">
+                      *
+                    </span>
+                  </Label>
+                  <select
                     id={fieldId("unit")}
-                    type="text"
-                    autoComplete="off"
-                    value={values.unit}
-                    onChange={(event) =>
-                      updateField("unit", event.currentTarget.value)
-                    }
-                    placeholder="เช่น ขวด / ใบ / แผ่น"
-                    disabled={disabled}
-                  />
+                    value={selectedUnit ? unitSelection : ""}
+                    onChange={(event) => {
+                      setUnitSelection(event.currentTarget.value);
+                      setUnitError("");
+                      setSubmitError("");
+                    }}
+                    required
+                    aria-invalid={Boolean(unitError)}
+                    aria-describedby={`${unitHintId}${unitError ? ` ${unitErrorId}` : ""}`}
+                    disabled={disabled || unitLoad.status !== "ready" || selectableUnits.length === 0}
+                    className="h-10 w-full min-w-0 rounded-md border border-input bg-background px-3 text-sm shadow-xs outline-none focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/50 disabled:opacity-50"
+                  >
+                    <option value="" disabled>
+                      {unitLoad.status === "loading"
+                        ? "กำลังโหลดหน่วยนับ..."
+                        : "กรุณาเลือกหน่วยนับ"}
+                    </option>
+                    {selectableUnits.map((unit) => (
+                      <option key={unit.id} value={`${MASTER_UNIT_PREFIX}${unit.id}`}>
+                        {unit.name}
+                      </option>
+                    ))}
+                  </select>
+                  <p id={unitHintId} className="text-xs text-muted-foreground">
+                    เลือกจาก Master หน่วยนับส่วนกลาง ไม่สร้างหน่วยใหม่จากฟอร์มนี้
+                  </p>
+                  {unitLoad.status === "error" && (
+                    <p role="alert" className="text-xs text-destructive">
+                      {unitLoad.message}
+                    </p>
+                  )}
+                  {unitLoad.status === "ready" && selectableUnits.length === 0 && (
+                    <p role="status" className="text-xs text-muted-foreground">
+                      ไม่พบหน่วยนับที่เลือกได้ กรุณาตรวจสอบข้อมูลตั้งค่า
+                    </p>
+                  )}
+                  {unitLoad.status !== "loading" && (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      disabled={disabled}
+                      onClick={() => {
+                        setUnitSelection("");
+                        setUnitError("");
+                        setSubmitError("");
+                        reloadUnits();
+                      }}
+                    >
+                      โหลดหน่วยนับใหม่
+                    </Button>
+                  )}
+                  {unitError && (
+                    <p id={unitErrorId} role="alert" className="text-xs text-destructive">
+                      {unitError}
+                    </p>
+                  )}
                 </div>
 
                 <div className="min-w-0 space-y-2">
@@ -508,7 +600,7 @@ export function StockRemainingMaterialsFfCreateForm({
                   const badDate =
                     (row.date === "" && hasValues) ||
                     (row.date !== "" &&
-                      !isStockMaterialDateInPeriod(row.date, period)) ||
+                      !allowedDates.has(row.date)) ||
                     duplicate;
 
                   return (
@@ -692,7 +784,7 @@ export function StockRemainingMaterialsFfCreateForm({
                 <Button type="button" variant="outline" onClick={closeForm}>
                   ยกเลิก
                 </Button>
-                <Button type="submit" disabled={disabled}>
+                <Button type="submit" disabled={disabled || !selectedUnit}>
                   <PackagePlus className="size-4" aria-hidden="true" />
                   เพิ่มรายการวัสดุ
                 </Button>
@@ -702,5 +794,35 @@ export function StockRemainingMaterialsFfCreateForm({
         </form>
       </DialogContent>
     </Dialog>
+  );
+}
+
+/** A fresh open session reloads the master and cannot reuse another period's draft. */
+export function StockRemainingMaterialsFfCreateForm(
+  props: StockRemainingMaterialsFfCreateFormProps,
+) {
+  if (!props.open) return null;
+  const period = resolveCreatePeriod(props.period);
+  if (!period) {
+    return (
+      <Dialog open onOpenChange={props.onOpenChange}>
+        <DialogContent>
+          <DialogTitle>งวดรายงานไม่ถูกต้อง</DialogTitle>
+          <DialogDescription>
+            กรุณาปิดหน้าต่างและเลือกปีรายงานกับงวดใหม่ก่อนเพิ่มวัสดุ
+          </DialogDescription>
+          <Button type="button" onClick={() => props.onOpenChange(false)}>
+            ปิดหน้าต่าง
+          </Button>
+        </DialogContent>
+      </Dialog>
+    );
+  }
+  return (
+    <CreateFormSession
+      key={stockMaterialReportPeriodKey(period)}
+      {...props}
+      period={period}
+    />
   );
 }

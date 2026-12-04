@@ -9,6 +9,16 @@ import { Label } from "@/src/components/ui/label";
 import { SelectField } from "@/src/components/factory/patterns";
 
 import {
+  MASTER_UNIT_PREFIX,
+  canSelectUnit,
+  findUnitByValue,
+  isUnitReference,
+  useUnitMaster,
+  type UnitChoice,
+  type UnitLoadState,
+} from "@/src/features/master-data/use-unit-master";
+
+import {
   Dialog,
   DialogContent,
   DialogDescription,
@@ -24,6 +34,7 @@ import {
   type StockProductsSoSheetName,
   type StockProductsFormErrors,
   type StockProductsStockRow,
+  type StockProductsUnitReference,
 } from "./stock_products_domain";
 
 /* ---------------- types ---------------- */
@@ -36,12 +47,7 @@ interface StockProductsSoFormProps {
   onCancel: () => void;
 }
 
-type SoInputField =
-  | "date_raw"
-  | "customer_name"
-  | "so_number"
-  | "quantity"
-  | "unit";
+type SoInputField = "date_raw" | "customer_name" | "so_number" | "quantity";
 
 /* ---------------- constants ---------------- */
 
@@ -79,13 +85,6 @@ const SO_FIELDS = [
     type: "text",
     required: true,
   },
-  {
-    key: "unit",
-    label: "หน่วย",
-    placeholder: "เช่น ขวด กล่อง ลิตร",
-    type: "text",
-    required: false,
-  },
 ] as const satisfies readonly {
   key: SoInputField;
   label: string;
@@ -93,6 +92,50 @@ const SO_FIELDS = [
   type: string;
   required: boolean;
 }[];
+
+/* ---------------- Form-specific unit policy ---------------- */
+
+const PRODUCT_UNIT = "product";
+
+function resolveSoUnit(
+  product: StockProductsStockRow | undefined,
+  selection: string,
+  load: UnitLoadState,
+): Pick<StockProductsSoRow, "unit" | "unit_ref"> | null {
+  if (selection === "") return { unit: "" };
+  if (load.status !== "ready") return null;
+
+  let unit: UnitChoice | undefined;
+  let value: string;
+  if (selection === PRODUCT_UNIT) {
+    // A new SO must resolve against the current master, not a historical
+    // reference. Keep the selected product's literal unit when it matches.
+    value = product?.item.unit?.trim() ?? "";
+    if (!value) return null;
+    unit = findUnitByValue(value, load.units);
+    if (
+      !unit ||
+      (product?.item.unit_ref && product.item.unit_ref.id !== unit.id)
+    ) {
+      return null;
+    }
+  } else {
+    unit = load.units.find(
+      (candidate) => `${MASTER_UNIT_PREFIX}${candidate.id}` === selection,
+    );
+    if (!unit || !canSelectUnit(unit, load.units)) return null;
+    value = unit.name;
+  }
+  const reference: StockProductsUnitReference = {
+    kind: "units",
+    id: unit.id,
+    code: unit.code,
+    name: unit.name,
+    value,
+  };
+  if (!isUnitReference(reference)) return null;
+  return { unit: value, unit_ref: reference };
+}
 
 /* ---------------- component ---------------- */
 
@@ -113,12 +156,35 @@ export function StockProductsSoForm({
   );
 
   const [errors, setErrors] = useState<StockProductsFormErrors>({});
+  const [unitSelection, setUnitSelection] = useState("");
+  const { unitLoad, activeUnits, selectableUnits, reloadUnits } =
+    useUnitMaster();
 
   const availableStockRows = stockRows.filter((row) => row.item.name.trim());
   const selectedStockRow = availableStockRows.find(
     (row) => stockProductsRowKey(row) === draft.stock_row_key,
   );
   const productSelectId = `${formId}-stock-row-key`;
+  const unitInputId = `${formId}-unit`;
+  const selectedProductUnit = selectedStockRow?.item.unit?.trim() ?? "";
+  const resolvedUnit = resolveSoUnit(selectedStockRow, unitSelection, unitLoad);
+  const productUnitUnavailable =
+    Boolean(selectedProductUnit) &&
+    unitLoad.status === "ready" &&
+    resolveSoUnit(selectedStockRow, PRODUCT_UNIT, unitLoad) === null;
+
+  function updateUnit(value: string) {
+    setUnitSelection(value);
+    setErrors((previous) => {
+      const next = { ...previous };
+      delete next.unit;
+      return next;
+    });
+  }
+
+  function retryUnits() {
+    reloadUnits();
+  }
 
   /* ---------------- select sheet ---------------- */
 
@@ -156,13 +222,15 @@ export function StockProductsSoForm({
       ...previous,
       stock_row_key: selected ? stockProductsRowKey(selected) : "",
       product_name: selected?.item.name.trim() ?? "",
-      unit: selected?.item.unit?.trim() ?? "",
     }));
+    // Changing product resets the SO unit choice to the new product default.
+    setUnitSelection(selected?.item.unit?.trim() ? PRODUCT_UNIT : "");
 
     setErrors((previous) => {
       const next = { ...previous };
       delete next.stock_row_key;
       delete next.product_name;
+      delete next.unit;
       return next;
     });
   }
@@ -196,10 +264,13 @@ export function StockProductsSoForm({
       so_number: draft.so_number.trim(),
       product_name: selectedStockRow?.item.name.trim() ?? "",
       quantity: draft.quantity.trim(),
-      unit: draft.unit.trim(),
+      ...(resolvedUnit ?? { unit: "" }),
     };
 
     const nextErrors = validateStockProductsSoForStock(nextRow, stockRows);
+    if (resolvedUnit === null) {
+      nextErrors.unit = "กรุณาเลือกหน่วยนับที่เปิดใช้งานและไม่ซ้ำจาก Master หรือไม่ระบุหน่วยนับ";
+    }
 
     setErrors(nextErrors);
 
@@ -399,6 +470,92 @@ export function StockProductsSoForm({
                   </div>
                 );
               })}
+
+              <div className="grid min-w-0 gap-2">
+                <Label htmlFor={unitInputId}>หน่วยนับ</Label>
+                <select
+                  id={unitInputId}
+                  name="unit"
+                  value={unitSelection}
+                  aria-invalid={Boolean(errors.unit)}
+                  aria-describedby={
+                    errors.unit
+                      ? `${unitInputId}-hint ${unitInputId}-error`
+                      : `${unitInputId}-hint`
+                  }
+                  onChange={(event) => updateUnit(event.currentTarget.value)}
+                  className="h-9 w-full min-w-0 rounded-md border border-input bg-background px-3 py-1 text-sm shadow-xs outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 aria-invalid:border-destructive"
+                >
+                  {selectedProductUnit && (
+                    <option value={PRODUCT_UNIT}>
+                      ใช้หน่วยนับของสินค้าที่เลือก: {selectedProductUnit}
+                    </option>
+                  )}
+                  <option value="">ไม่ระบุหน่วยนับ</option>
+                  {selectableUnits.map((unit) => (
+                    <option
+                      key={unit.id}
+                      value={`${MASTER_UNIT_PREFIX}${unit.id}`}
+                    >
+                      {unit.name} ({unit.code})
+                    </option>
+                  ))}
+                </select>
+
+                <p
+                  id={`${unitInputId}-hint`}
+                  className="text-xs text-muted-foreground"
+                >
+                  เลือกหน่วยนับกลาง หรือใช้หน่วยนับของสินค้าที่เลือกโดยไม่แปลงจำนวน
+                </p>
+
+                {unitSelection === PRODUCT_UNIT && productUnitUnavailable && (
+                  <p role="alert" className="text-xs text-destructive">
+                    หน่วยนับของสินค้าไม่ตรงกับ Master ที่เปิดใช้งาน กรุณาเลือกหน่วยนับใหม่หรือไม่ระบุหน่วยนับ
+                  </p>
+                )}
+
+                {unitLoad.status === "loading" && (
+                  <p role="status" className="text-xs text-muted-foreground">
+                    กำลังโหลดหน่วยนับกลาง...
+                  </p>
+                )}
+                {unitLoad.status === "error" && (
+                  <div className="flex flex-wrap items-center gap-2">
+                    <p role="alert" className="text-xs text-destructive">
+                      {unitLoad.message}
+                    </p>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={retryUnits}
+                    >
+                      โหลดอีกครั้ง
+                    </Button>
+                  </div>
+                )}
+                {unitLoad.status === "ready" && selectableUnits.length === 0 && (
+                  <p className="text-xs text-muted-foreground">
+                    ไม่พบหน่วยนับที่สามารถเลือกได้ กรุณาตรวจสอบข้อมูลตั้งค่า
+                  </p>
+                )}
+                {unitLoad.status === "ready" &&
+                  activeUnits.length > selectableUnits.length && (
+                    <p className="text-xs text-amber-700 dark:text-amber-400">
+                      หน่วยนับที่มีชื่อหรือชื่อเรียกซ้ำกับ Master อื่นจะไม่แสดงให้เลือก
+                    </p>
+                  )}
+                {errors.unit && (
+                  <p
+                    id={`${unitInputId}-error`}
+                    role="alert"
+                    className="text-xs text-destructive"
+                  >
+                    {errors.unit}
+                  </p>
+                )}
+              </div>
             </div>
           </section>
 
@@ -411,8 +568,6 @@ export function StockProductsSoForm({
             </p>
 
             <p>การเพิ่มรายการ SO จะไม่หักยอดสต็อกสินค้าอัตโนมัติ</p>
-
-        
           </div>
 
           {/* Actions */}
@@ -422,7 +577,10 @@ export function StockProductsSoForm({
               ยกเลิก
             </Button>
 
-            <Button type="submit" disabled={availableStockRows.length === 0}>
+            <Button
+              type="submit"
+              disabled={!selectedStockRow || resolvedUnit === null}
+            >
               บันทึกรายการ SO
             </Button>
           </div>

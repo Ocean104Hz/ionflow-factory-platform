@@ -13,6 +13,8 @@
  * - Source summary and daily cells are not recalculated here.
  */
 
+import type { MasterSnapshot } from "@/src/features/master-data/master-domain";
+
 export const STOCK_PRODUCTS_SO_SHEET_NAMES = [
   "KA",
   "IB",
@@ -103,6 +105,11 @@ export interface StockProductsMonth {
   month: number;
 }
 
+/** Historical snapshot of an active unit selected from the shared master. */
+export type StockProductsUnitReference = MasterSnapshot & {
+  kind: "units";
+};
+
 export interface StockProductsItem {
   id?: string;
   added_date?: string | null;
@@ -113,7 +120,10 @@ export interface StockProductsItem {
   group: string | null;
   code: string | null;
   name: string;
+  /** Literal unit from Excel or the unit selected in a manual form. */
   unit: string | null;
+  /** Absent on historical, unresolved or blank-unit rows. */
+  unit_ref?: StockProductsUnitReference;
 }
 
 export interface StockProductsDailyEntry {
@@ -158,7 +168,10 @@ export interface StockProductsSoRow {
   so_number: string;
   product_name: string;
   quantity: string;
+  /** Literal unit from the SO worksheet or the manual form. */
   unit: string;
+  /** Absent on historical, unresolved or blank-unit rows. */
+  unit_ref?: StockProductsUnitReference;
   supplementary_cells: StockProductsRawCell[];
 }
 
@@ -439,6 +452,61 @@ export function blankStockProductsSoRow(
 
 export type StockProductsFormErrors = Record<string, string>;
 
+/** Match the unit master's text constraints without normalizing source text. */
+function isStockProductsUnitReferenceText(value: unknown): value is string {
+  if (
+    typeof value !== "string" ||
+    value.trim().length === 0 ||
+    value.trim().length > 100
+  ) {
+    return false;
+  }
+
+  for (const character of value) {
+    const code = character.codePointAt(0) ?? 0;
+    if (code <= 0x1f || code === 0x7f || (code >= 0xd800 && code <= 0xdfff)) {
+      return false;
+    }
+  }
+
+  return true;
+}
+
+/** Structural validation only; the server must verify the actual master. */
+export function isStockProductsUnitReference(
+  value: unknown,
+): value is StockProductsUnitReference {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    return false;
+  }
+
+  const reference = value as Record<string, unknown>;
+  return (
+    Object.keys(reference).length === 5 &&
+    ["kind", "id", "code", "name", "value"].every((key) =>
+      Object.hasOwn(reference, key),
+    ) &&
+    reference.kind === "units" &&
+    typeof reference.id === "string" &&
+    /^[A-Za-z0-9_-]{1,100}$/.test(reference.id) &&
+    typeof reference.code === "string" &&
+    /^[A-Z0-9_-]{1,30}$/i.test(reference.code) &&
+    isStockProductsUnitReferenceText(reference.name) &&
+    isStockProductsUnitReferenceText(reference.value)
+  );
+}
+
+/** Legacy/blank units may omit the reference; linked values must match exactly. */
+export function isValidStockProductsUnitLink(
+  reference: unknown,
+  unit: unknown,
+): boolean {
+  return (
+    reference === undefined ||
+    (isStockProductsUnitReference(reference) && reference.value === unit)
+  );
+}
+
 export function isValidStockProductsAddedDate(value: string): boolean {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) {
     return false;
@@ -461,6 +529,10 @@ export function validateStockProductsRow(
     errors.name = "กรุณาระบุชื่อสินค้า";
   }
 
+  if (!isValidStockProductsUnitLink(row.item.unit_ref, row.item.unit)) {
+    errors.unit = "ข้อมูลอ้างอิงหน่วยนับไม่ตรงกับหน่วยนับที่ระบุ";
+  }
+
   const addedDate = row.item.added_date?.trim() ?? "";
 
   if (!addedDate) {
@@ -478,9 +550,14 @@ export function validateStockProductsSoRow(
   row: Pick<
     StockProductsSoRow,
     "date_raw" | "customer_name" | "so_number" | "product_name" | "quantity"
-  >,
+  > &
+    Partial<Pick<StockProductsSoRow, "unit" | "unit_ref">>,
 ): StockProductsFormErrors {
   const errors: StockProductsFormErrors = {};
+
+  if (!isValidStockProductsUnitLink(row.unit_ref, row.unit)) {
+    errors.unit = "ข้อมูลอ้างอิงหน่วยนับไม่ตรงกับหน่วยนับที่ระบุ";
+  }
 
   if (row.date_raw === null || String(row.date_raw).trim() === "") {
     errors.date_raw = "กรุณาระบุวันที่";
@@ -579,7 +656,8 @@ export function validateStockProductsImportedSoRow(
         (typeof value === "number" && Number.isFinite(value)),
     )
   ) {
-    errors.supplementary_cells = "ข้อมูลเพิ่มเติม SO คอลัมน์ H ถึง N ไม่ถูกต้อง";
+    errors.supplementary_cells =
+      "ข้อมูลเพิ่มเติม SO คอลัมน์ H ถึง N ไม่ถูกต้อง";
   }
 
   return errors;
@@ -744,6 +822,7 @@ export function createStockProductWithSo(
     throw new Error("ไม่พบชีต SO ที่เลือก");
   }
 
+  const unit = row.item.unit?.trim() ?? "";
   const soRow: StockProductsSoRow = {
     ...blankStockProductsSoRow(soId, sheetName),
     date_raw: details.date_raw.trim(),
@@ -751,7 +830,10 @@ export function createStockProductWithSo(
     so_number: details.so_number.trim(),
     product_name: row.item.name.trim(),
     quantity: details.quantity.trim(),
-    unit: row.item.unit?.trim() ?? "",
+    unit,
+    ...(row.item.unit_ref
+      ? { unit_ref: { ...row.item.unit_ref, value: unit } }
+      : {}),
   };
 
   const stockRow: StockProductsStockRow = {
@@ -844,6 +926,7 @@ export function appendStockProductsSoForStock(
     throw new Error("พบ ID รายการ SO ซ้ำกัน");
   }
 
+  const unit = row.unit.trim();
   const nextRow: StockProductsSoRow = {
     ...blankStockProductsSoRow(row.id, row.sheet_name),
     stock_row_key: stockProductsRowKey(selected),
@@ -852,7 +935,8 @@ export function appendStockProductsSoForStock(
     so_number: row.so_number.trim(),
     product_name: selected.item.name.trim(),
     quantity: row.quantity.trim(),
-    unit: row.unit.trim(),
+    unit,
+    ...(row.unit_ref ? { unit_ref: { ...row.unit_ref, value: unit } } : {}),
   };
 
   return {
