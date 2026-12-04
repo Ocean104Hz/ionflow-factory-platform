@@ -20,7 +20,10 @@ import type { StockWriteQueries } from "./stock-write-database.ts";
 
 const UNIT_KIND = "units";
 
-export type StockUnitModule = "stock_customer_materials" | "stock_products";
+export type StockUnitModule =
+  | "stock_customer_materials"
+  | "stock_products"
+  | "stock_remaining_materials_ff";
 
 const UNIT_POLICIES = {
   stock_customer_materials: {
@@ -32,6 +35,11 @@ const UNIT_POLICIES = {
     allowBlank: true,
     requireAdminToCreate: false,
     fingerprintVersion: "stock-products-unit-plan-v1",
+  },
+  stock_remaining_materials_ff: {
+    allowBlank: false,
+    requireAdminToCreate: true,
+    fingerprintVersion: "remaining-materials-ff-unit-plan-v1",
   },
 } as const;
 

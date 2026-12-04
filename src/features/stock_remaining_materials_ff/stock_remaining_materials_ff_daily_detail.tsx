@@ -21,12 +21,19 @@ import {
 } from "@/src/components/ui/table";
 
 import {
-  isStockMaterialDateInPeriod,
+  STOCK_MATERIAL_FF_LEGACY_REPORT_YEAR_BE,
+  STOCK_MATERIAL_FF_SOURCE_SHEETS,
   isValidStockMaterialNumber,
+  resolveStockMaterialReportPeriod,
+  stockMaterialPeriodKey,
+  stockMaterialReportDateForDay,
+  stockMaterialReportDaysInPeriod,
+  stockMaterialReportPeriodKey,
   stockMaterialRowRef,
   type StockMaterialDailyField,
   type StockMaterialDailyValues,
-  type StockMaterialPeriod,
+  type StockMaterialReportSheet,
+  type StockMaterialResolvedReportPeriod,
   type StockMaterialRow,
   type StockMaterialSheet,
 } from "./stock_remaining_materials_ff_domain";
@@ -39,8 +46,9 @@ import {
  * four receiving/value columns followed by four issue columns.
  *
  * This component does not write to storage or recalculate the monthly totals.
- * Imported items use their Excel source_row; newly created mock items use a
- * separate client_id. Never route a mock row's source_row=0 into the Excel handler.
+ * Imported items use their Excel source_row; newly created materials use a
+ * separate client_id. Never route source_row=0 into the Excel handler.
+ * The report year and sheet identity distinguish December from carryover.
  */
 
 type DailyColumn = {
@@ -74,6 +82,7 @@ const DAY_FORMATTER = new Intl.DateTimeFormat("th-TH", {
 });
 
 const MONTH_FORMATTER = new Intl.DateTimeFormat("th-TH", {
+  calendar: "buddhist",
   month: "long",
   year: "numeric",
   timeZone: "UTC",
@@ -89,20 +98,52 @@ const DAILY_INPUT_CLASS =
   "focus-visible:ring-ring/50 dark:bg-transparent " +
   "dark:hover:bg-muted/30 dark:focus-visible:bg-accent/40";
 
-/** Return only dates that really exist in the selected Gregorian month. */
-function datesInStockMaterialPeriod(period: StockMaterialPeriod): string[] {
-  const year = period.year_be - 543;
-  const month = String(period.month).padStart(2, "0");
-  const lastDay = new Date(Date.UTC(year, period.month, 0)).getUTCDate();
+/** Resolve the original eleven sheets and the new year-aware sheets alike. */
+function resolveDailyPeriod(
+  sheet: StockMaterialSheet | StockMaterialReportSheet,
+): StockMaterialResolvedReportPeriod | null {
+  const { period } = sheet;
+  if ("report_year_be" in period) {
+    const resolved = resolveStockMaterialReportPeriod(
+      period.report_year_be,
+      period.sheet_name,
+    );
+    return resolved &&
+      sheet.source_sheet_name === resolved.sheet_name &&
+      sheet.id === stockMaterialReportPeriodKey(resolved)
+      ? resolved
+      : null;
+  }
 
-  return Array.from({ length: lastDay }, (_, index) =>
-    `${year}-${month}-${String(index + 1).padStart(2, "0")}`,
+  const source = STOCK_MATERIAL_FF_SOURCE_SHEETS.find(
+    (entry) => entry.year_be === period.year_be && entry.month === period.month,
+  );
+  if (
+    !source ||
+    period.view !== "MONTH" ||
+    sheet.source_sheet_name !== source.source_sheet_name ||
+    sheet.id !== stockMaterialPeriodKey(period)
+  ) {
+    return null;
+  }
+  return resolveStockMaterialReportPeriod(
+    STOCK_MATERIAL_FF_LEGACY_REPORT_YEAR_BE,
+    source.source_sheet_name,
   );
 }
 
+/** Generate real Gregorian dates using the shared report calendar. */
+function datesInStockMaterialPeriod(
+  period: StockMaterialResolvedReportPeriod,
+): string[] {
+  return stockMaterialReportDaysInPeriod(period)
+    .map((day) => stockMaterialReportDateForDay(period, day))
+    .filter((date): date is string => date !== null);
+}
+
 export interface StockRemainingMaterialsFfDailyDetailProps {
-  /** Use the currently selected Excel month from the Workspace draft. */
-  sheet: StockMaterialSheet;
+  /** Use the selected report sheet from the Workspace draft. */
+  sheet: StockMaterialSheet | StockMaterialReportSheet;
   /** Use the matching row from the current draft, not a saved snapshot. */
   row: StockMaterialRow;
   /** Existing Excel rows keep the numeric callback used by Workspace. */
@@ -112,7 +153,7 @@ export interface StockRemainingMaterialsFfDailyDetailProps {
     field: StockMaterialDailyField,
     value: string,
   ) => void;
-  /** Mock-created materials use client_id, never Excel source_row=0. */
+  /** Web-created materials use client_id, never Excel source_row=0. */
   onNewChange?: (
     clientId: string,
     date: string,
@@ -136,7 +177,7 @@ interface DailyNumberInputProps {
 function stockMaterialDailyItemLabel(row: StockMaterialRow): string {
   return row.item.client_id === undefined
     ? `แถว Excel ${row.item.source_row} ${row.item.name}`
-    : `วัสดุเพิ่มใหม่ ${row.item.name} รหัสรายการ ${row.item.client_id}`;
+    : `วัสดุเพิ่มใหม่ ${row.item.name}`;
 }
 
 function StockRemainingMaterialsFfDailyNumberInput({
@@ -186,28 +227,38 @@ export function StockRemainingMaterialsFfDailyDetail({
 }: StockRemainingMaterialsFfDailyDetailProps) {
   const rowRef = stockMaterialRowRef(row);
   const isNewRow = typeof rowRef === "string";
-  // Keep the existing Workspace compatible until its own update step.
-  const inputsDisabled = disabled || (isNewRow && !onNewChange);
+  const period = resolveDailyPeriod(sheet);
+  const dates = period ? datesInStockMaterialPeriod(period) : [];
+  const allowedDates = new Set(dates);
+  const dailyByDate = new Map<string, StockMaterialDailyValues>(
+    row.daily
+      .filter((entry) => allowedDates.has(entry.date))
+      .map((entry) => [entry.date, entry.values] as const),
+  );
+  // Invalid or duplicated stored dates must never be silently overwritten.
+  const invalidDailyDates = dailyByDate.size !== row.daily.length;
+  const validRowRef = typeof rowRef === "string"
+    ? rowRef.trim() !== "" && row.item.source_row === 0
+    : Number.isSafeInteger(rowRef) && rowRef >= 6;
+  const inputsDisabled =
+    disabled ||
+    !period ||
+    !validRowRef ||
+    invalidDailyDates ||
+    (isNewRow && !onNewChange);
 
   function handleDailyFieldChange(
     date: string,
     field: StockMaterialDailyField,
     value: string,
   ) {
+    if (inputsDisabled || !allowedDates.has(date)) return;
     if (typeof rowRef === "string") {
       onNewChange?.(rowRef, date, field, value);
     } else {
       onChange(rowRef, date, field, value);
     }
   }
-
-  const { period } = sheet;
-  const dates = datesInStockMaterialPeriod(period);
-  const dailyByDate = new Map<string, StockMaterialDailyValues>(
-    row.daily
-      .filter((entry) => isStockMaterialDateInPeriod(entry.date, period))
-      .map((entry) => [entry.date, entry.values] as const),
-  );
 
   const daysWithValues = dates.filter((date) => {
     const values = dailyByDate.get(date);
@@ -217,9 +268,10 @@ export function StockRemainingMaterialsFfDailyDetail({
     );
   }).length;
 
-  const monthLabel = MONTH_FORMATTER.format(
-    new Date(Date.UTC(period.year_be - 543, period.month - 1, 1)),
-  );
+  const firstDate = dates[0];
+  const monthLabel = firstDate
+    ? MONTH_FORMATTER.format(new Date(`${firstDate}T00:00:00Z`))
+    : "งวดรายงานไม่ถูกต้อง";
 
   return (
     <Card className="min-w-0 gap-4 rounded-lg py-4 shadow-none">
@@ -228,7 +280,7 @@ export function StockRemainingMaterialsFfDailyDetail({
           <div className="min-w-0 space-y-2">
             <div className="flex flex-wrap items-center gap-2">
               <CalendarDays className="size-4 text-primary" aria-hidden="true" />
-              <Badge variant="outline">UI MOCK</Badge>
+              <Badge variant="outline">ข้อมูลจาก Workspace</Badge>
               <Badge variant="secondary">รายวัน</Badge>
               {isNewRow && <Badge variant="outline">วัสดุเพิ่มใหม่</Badge>}
             </div>
@@ -242,13 +294,15 @@ export function StockRemainingMaterialsFfDailyDetail({
               รหัส {row.item.code ?? "ไม่มีรหัส"}
               {` · หน่วย ${row.item.unit ?? "ไม่ระบุ"}`}
               {isNewRow
-                ? " · รายการเพิ่มใหม่ในเดือนนี้"
+                ? " · รายการเพิ่มใหม่ในงวดนี้"
                 : ` · แถว Excel ${row.item.source_row}`}
               {row.item.category ? ` · ${row.item.category}` : ""}
             </p>
             <p className="text-xs leading-relaxed text-muted-foreground">
-              {sheet.source_sheet_name} · {monthLabel} · มีค่าบันทึก {daysWithValues}
-              /{dates.length} วัน (นับค่า 0 ด้วย)
+              {sheet.source_sheet_name} · {monthLabel}
+              {period && ` · ปีรายงาน พ.ศ. ${period.report_year_be}`}
+              {period?.kind === "CARRYOVER" && " · ยอดยกมา"}
+              {period && ` · มีค่าบันทึก ${daysWithValues}/${dates.length} วัน (นับค่า 0 ด้วย)`}
             </p>
           </div>
           <Button
@@ -266,13 +320,36 @@ export function StockRemainingMaterialsFfDailyDetail({
 
       <CardContent className="min-w-0 space-y-3 px-4 sm:px-5">
         <p className="rounded-md border bg-muted/30 px-3 py-2 text-xs leading-relaxed text-muted-foreground">
-          แสดงทุกวันของเดือนตามปฏิทิน แม้วันที่ไม่มีรายการ · {isNewRow
-            ? "รายการนี้เพิ่มใหม่ใน React State"
-            : "ค่าจาก Excel เป็นข้อมูลจำลอง"}
-          {" "}ไม่เชื่อมต่อฐานข้อมูล · การแก้ไขยังอยู่ใน Draft
+          แสดงทุกวันของงวดตามปฏิทิน แม้วันที่ไม่มีรายการ · การแก้ไขอยู่ในฉบับร่าง
           จนกว่าจะกดบันทึกจากหน้า วัสดุคงเหลือ FF · ไม่คำนวณยอดสรุป
           คงเหลือ หรือราคาใหม่อัตโนมัติ
         </p>
+
+        {!period && (
+          <p
+            role="alert"
+            className="rounded-md border border-destructive/30 p-3 text-sm text-destructive"
+          >
+            ปีรายงานหรือชื่อชีตไม่ถูกต้อง กรุณาปิดรายละเอียดและโหลดข้อมูลใหม่
+          </p>
+        )}
+        {!validRowRef && (
+          <p
+            role="alert"
+            className="rounded-md border border-destructive/30 p-3 text-sm text-destructive"
+          >
+            ไม่สามารถระบุรายการวัสดุได้อย่างถูกต้อง กรุณาปิดรายละเอียดและโหลดข้อมูลใหม่
+          </p>
+        )}
+        {period && invalidDailyDates && (
+          <p
+            role="alert"
+            className="rounded-md border border-destructive/30 p-3 text-sm text-destructive"
+          >
+            พบวันที่ซ้ำหรือวันที่ไม่อยู่ในงวดที่เลือก ระบบปิดการแก้ไขรายวันไว้
+            กรุณาตรวจสอบข้อมูลก่อนบันทึก
+          </p>
+        )}
 
         <div className="min-w-0 rounded-md border">
           <Table className="min-w-290">
@@ -361,13 +438,12 @@ export function StockRemainingMaterialsFfDailyDetail({
         </p>
         {disabled && (
           <p className="text-xs text-muted-foreground">
-            ขณะนี้อยู่ในโหมดดูข้อมูล หากต้องการแก้ไขให้เลือกโหมดแก้ไขจาก Workspace
+            ขณะนี้อยู่ในโหมดดูข้อมูล กรุณาตรวจสอบสถานะการโหลดหรือบันทึกจากหน้าหลัก
           </p>
         )}
         {isNewRow && !onNewChange && !disabled && (
           <p className="text-xs text-muted-foreground">
-            รายการเพิ่มใหม่ยังไม่เปิดให้แก้ไขรายวัน จนกว่า Workspace จะเชื่อม
-            Callback ของ client_id ในขั้นตอนถัดไป
+            รายการเพิ่มใหม่ยังไม่เปิดให้แก้ไขรายวัน เนื่องจากหน้าหลักยังไม่ได้เชื่อมการแก้ไขรายการนี้
           </p>
         )}
       </CardContent>
