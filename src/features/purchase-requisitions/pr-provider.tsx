@@ -60,13 +60,13 @@ function usePurchasing(user: User) {
   return {
     ...data, user, records: data.prs, loading, loadError,
     retry: () => { setLoading(true); setLoadError(""); setReload((count) => count + 1); },
-    create: (draft: PR, submit = false) => command("pr", "create", { draft, submit }),
+    create: (draft: PR, submit = false, reservationId?: string) => command("pr", "create", { draft, submit, reservationId }),
     save: (draft: PR, submit = false) => command("pr", "save", { draft, submit }),
     act: (id: string, action: PRAction, note?: string) => command("pr", action, { ids: [id], note }),
     remove: (id: string) => command("pr", "delete", { ids: [id] }),
     copy: (id: string) => command("pr", "copy", { ids: [id] }),
     batch: (ids: string[], action: PRAction, note?: string) => command("pr", action, { ids, note }),
-    savePO: (draft: PurchaseOrder, submit: boolean) => command("po", "save", { draft, submit }),
+    savePO: (draft: PurchaseOrder, submit: boolean, reservationId?: string) => command("po", "save", { draft, submit, reservationId }),
     actPO: (ids: string[], action: PoAction) => command("po", action, { ids }),
   };
 }

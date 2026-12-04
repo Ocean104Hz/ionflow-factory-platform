@@ -6,11 +6,13 @@ import { Button } from "@/src/components/ui/button";
 import { Input } from "@/src/components/ui/input";
 import { Label } from "@/src/components/ui/label";
 import { Checkbox } from "@/src/components/ui/checkbox";
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/src/components/ui/dialog";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/src/components/ui/dialog";
+import { DocumentNumberGeneratorDialog } from "@/src/components/factory/document-number-generator";
+import { canApplyNumberDate, numberMatchesDraft, type NumberReservation } from "@/src/lib/document-number/contract";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/src/components/ui/alert-dialog";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/src/components/ui/dropdown-menu";
 import { Tabs, TabsList, TabsTrigger } from "@/src/components/ui/tabs";
-import { StatusBadge, SelectField, FactoryDataTable, Pagination } from "@/src/components/factory/patterns";
+import { StatusBadge, FactoryDataTable, Pagination } from "@/src/components/factory/patterns";
 import { Card, CardHeader, CardTitle, CardDescription, CardContent } from "@/src/components/ui/card";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/src/components/ui/select";
 import { Popover, PopoverContent, PopoverTrigger } from "@/src/components/ui/popover";
@@ -21,7 +23,7 @@ import { PoPreview } from "./po-preview";
 import { usePR } from "../purchase-requisitions/pr-provider";
 import { remainingQuantity } from "../purchase-requisitions/pr-domain";
 import { useMasterData } from "../master-data/master-provider";
-import { allowedActions, blankItem, blankPo, money, poStatuses, poTotals, previewPoNo, savePo, withMaterial, type MasterOption, type PoAction, type PoErrors, type PurchaseOrder } from "./po-domain";
+import { allowedActions, blankItem, blankPo, money, poStatuses, poTotals, savePo, withMaterial, type MasterOption, type PoAction, type PoErrors, type PurchaseOrder } from "./po-domain";
 
 const actionLabels: Record<PoAction, string> = { submit: "ส่งอนุมัติ", approve: "อนุมัติ", reject: "ไม่อนุมัติ", return_draft: "คืนร่าง", cancel: "ยกเลิกเอกสาร", close: "ปิดเอกสาร", delete: "ลบ" };
 const tabs = [{ value: "all", label: "ทั้งหมด" }, { value: "draft", label: "ร่าง" }, { value: "pending_approval", label: "รออนุมัติ" }, { value: "receivable", label: "รอรับสินค้า" }, { value: "approved", label: "อนุมัติแล้ว" }, { value: "received", label: "รับเข้าแล้ว" }, { value: "rejected", label: "ไม่อนุมัติ" }, { value: "cancelled", label: "ยกเลิก" }, { value: "closed", label: "ปิดเอกสาร" }];
@@ -31,7 +33,7 @@ function matchesStatus(doc: PurchaseOrder, status: string) {
   return status === "received" ? ["received", "partial_received"].includes(doc.status) : doc.status === status;
 }
 function localDay() { return new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Bangkok", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date()); }
-type Editor = { doc: PurchaseOrder; baseline: string; mode: "create" | "edit" | "view" };
+type Editor = { doc: PurchaseOrder; baseline: string; mode: "create" | "edit" | "view"; reservation?: NumberReservation };
 export function PurchaseOrdersWorkspace({ initialPr = "" }: { initialPr?: string }) {
   const { loading, loadError, retry } = usePR();
   const masters = useMasterData();
@@ -43,7 +45,6 @@ export function PurchaseOrdersWorkspace({ initialPr = "" }: { initialPr?: string
 function PurchaseOrdersContent({ initialPr }: { initialPr: string }) {
   const { pos: records, references, canApprove, savePO, actPO } = usePR();
   const { state } = useMasterData();
-  const departments = state.rows.filter((row) => row.kind === "departments" && row.active && /^[A-Z0-9]{1,8}$/.test(row.code));
   const suppliers: MasterOption[] = state.rows.filter((row) => row.kind === "suppliers" && row.active);
   const warehouses: MasterOption[] = state.rows.filter((row) => row.kind === "warehouses" && row.active);
   const materials = state.rows.filter((row) => row.kind === "materials" && row.active)
@@ -85,7 +86,7 @@ function PurchaseOrdersContent({ initialPr }: { initialPr: string }) {
   const [errors, setErrors] = useState<PoErrors>({});
   const [busy, setBusy] = useState(false);
   const [picker, setPicker] = useState<{ kind: PickerKind; rowId?: string } | null>(null);
-  const [preview, setPreview] = useState<string[]>([]), [numberOpen, setNumberOpen] = useState(false), [department, setDepartment] = useState(departments[0]?.code ?? "none");
+  const [preview, setPreview] = useState<string[]>([]), [numberOpen, setNumberOpen] = useState(false);
   const [confirmation, setConfirmation] = useState<{ title: string; description: string; run: () => void | Promise<void> } | null>(null);
   const filtered = records.filter((r) => !invalidRange && matchesStatus(r, status) && (!from || r.po_date >= from) && (!to || r.po_date <= to) && `${r.po_no} ${r.supplier_name_snapshot} ${r.warehouse_name} ${r.items.map((x) => x.material_name_snapshot).join(" ")}`.toLowerCase().includes(search.trim().toLowerCase()));
   const safePage = Math.min(page, Math.max(1, Math.ceil(filtered.length / pageSize))), visible = filtered.slice((safePage - 1) * pageSize, safePage * pageSize);
@@ -99,12 +100,16 @@ function PurchaseOrdersContent({ initialPr }: { initialPr: string }) {
   }
   async function save(submit: boolean) {
     if (!editor || editor.mode === "view" || busy) return;
+    if (editor.mode === "create" && !numberMatchesDraft(editor.reservation, editor.doc.po_no, editor.doc.po_date, editor.doc.warehouse_code)) {
+      setErrors({ po_no: "กรุณาจองเลขที่ PO ใหม่ให้ตรงกับวันที่และคลังสินค้าก่อนบันทึก" });
+      return;
+    }
     const result = savePo(records, editor.doc, crypto.randomUUID(), new Date().toISOString(), submit);
     setErrors(result.errors);
     if (!result.saved) return;
     setBusy(true);
     try {
-      await savePO(editor.doc, submit);
+      await savePO(editor.doc, submit, editor.reservation?.id);
       setEditor(null);
       setMessage(submit ? "ส่งใบสั่งซื้อขออนุมัติแล้ว" : "บันทึกใบสั่งซื้อแล้ว");
     } catch (error) {
@@ -130,8 +135,17 @@ function PurchaseOrdersContent({ initialPr }: { initialPr: string }) {
         : { ...doc, items: doc.items.map((r) => r.id === picker.rowId ? withMaterial(r, option) : r) };
     setEditor({ ...editor, doc: next }); setPicker(null);
   }
-  let proposedNumber = "";
-  if (editor && department !== "none") { try { proposedNumber = previewPoNo(editor.doc.po_date, department, records); } catch { } }
+  function applyNumber(value: NumberReservation) {
+    if (!editor || editor.mode !== "create" || !canApplyNumberDate(editor.doc.po_date, value.documentDate))
+      throw new Error("วันที่เอกสารไม่ตรงกับเลขที่จอง");
+    if (editor.doc.request_ref_id && value.warehouseCode && value.warehouseCode !== editor.doc.warehouse_code)
+      throw new Error("คลังสินค้าต้องตรงกับใบขอซื้อที่อ้างอิง");
+    const warehouse = value.warehouseCode ? warehouses.find(row => row.code === value.warehouseCode) : undefined;
+    if (value.warehouseCode && !warehouse) throw new Error("ไม่พบคลังที่เปิดใช้งาน กรุณาโหลดข้อมูลใหม่");
+    setEditor({ ...editor, reservation: value, doc: { ...editor.doc, po_no: value.documentNo, po_date: value.documentDate,
+      ...(warehouse ? { warehouse_code: warehouse.code, warehouse_name: warehouse.name } : {}) } });
+    setErrors({});
+  }
   return <div className="factory-itech-theme min-w-0 space-y-5">
     <Card className="gap-0 overflow-hidden rounded-2xl border bg-surface py-0 shadow-sm">
       <CardHeader className="gap-2 border-b px-5 py-4">
@@ -222,7 +236,15 @@ function PurchaseOrdersContent({ initialPr }: { initialPr: string }) {
       if (!pr) return;
       setConfirmation({ title: `ใช้ข้อมูล ${pr.number}?`, description: "แทนที่รายการในฟอร์มด้วยยอดสั่งซื้อคงเหลือของ PR", run: () => { if (editor) setEditor({ ...editor, doc: fromPR(editor.doc, pr) }); setPicker(null); } });
     }} />}
-    <Dialog open={numberOpen} onOpenChange={setNumberOpen}><DialogContent><DialogHeader><DialogTitle>สร้างเลข PO</DialogTitle><DialogDescription>ใช้เดือนของวันที่เอกสาร · พรีวิวไม่ใช้เลขและไม่จองเลขจริง · ตรวจซ้ำตอนบันทึก</DialogDescription></DialogHeader><SelectField label="รหัสแผนก" value={department} onChange={setDepartment} options={[{ value: "none", label: "เลือกแผนก" }, ...departments.map((row) => ({ value: row.code, label: `${row.code} · ${row.name}` }))]} /><p>วันที่เอกสาร: {editor?.doc.po_date || "ยังไม่ระบุ"}</p><p role="status" className="break-all rounded-lg border bg-muted p-4 font-semibold">{proposedNumber || "กรุณาเลือกแผนกและระบุวันที่เอกสารที่ถูกต้อง"}</p><DialogFooter><Button variant="outline" onClick={() => setNumberOpen(false)}>ยกเลิก</Button><Button disabled={!proposedNumber} onClick={() => { if (editor) setEditor({ ...editor, doc: { ...editor.doc, po_no: proposedNumber } }); setNumberOpen(false); }}>ใช้เลขนี้</Button></DialogFooter></DialogContent></Dialog>
+    <DocumentNumberGeneratorDialog
+      open={numberOpen && editor?.mode === "create"}
+      onOpenChange={setNumberOpen}
+      type="purchase_orders"
+      date={editor?.doc.po_date ?? ""}
+      initialWarehouseCode={editor?.doc.warehouse_code ?? ""}
+      lockedWarehouseCode={editor?.doc.request_ref_id ? editor.doc.warehouse_code : undefined}
+      onApply={applyNumber}
+    />
     <PoPreview docs={records.filter((r) => preview.includes(r.id))} onClose={() => setPreview([])} />
     <AlertDialog open={!!confirmation} onOpenChange={(open) => { if (!open) setConfirmation(null); }}><AlertDialogContent><AlertDialogHeader><AlertDialogTitle>{confirmation?.title}</AlertDialogTitle><AlertDialogDescription>{confirmation?.description}</AlertDialogDescription></AlertDialogHeader><AlertDialogFooter><AlertDialogCancel>ยกเลิก</AlertDialogCancel><AlertDialogAction onClick={() => { confirmation?.run(); setConfirmation(null); }}>ยืนยัน</AlertDialogAction></AlertDialogFooter></AlertDialogContent></AlertDialog>
   </div>;

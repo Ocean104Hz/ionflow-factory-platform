@@ -1,6 +1,8 @@
 "use client";
 import { ThaiDateInput } from "@/src/components/ui/thai-date-input";
 import { useState } from "react";
+import { DocumentNumberGenerator } from "@/src/components/factory/document-number-generator";
+import { canApplyNumberDate, numberMatchesDraft, type NumberReservation } from "@/src/lib/document-number/contract";
 import { useRouter } from "next/navigation";
 import { Button } from "@/src/components/ui/button";
 import { Input } from "@/src/components/ui/input";
@@ -45,10 +47,22 @@ export function PREditor({
     },
   );
   const [error, setError] = useState("");
+  const [reservation, setReservation] = useState<NumberReservation | null>(null);
   const embedded = Boolean(onSaved);
   const update = <K extends keyof PR>(key: K, value: PR[K]) =>
     setForm((current) => ({ ...current, [key]: value }));
   const [saving, setSaving] = useState(false);
+  function applyNumber(value: NumberReservation) {
+    if (!canApplyNumberDate(form.date, value.documentDate)) throw new Error("วันที่เอกสารไม่ตรงกับเลขที่จอง");
+    const warehouse = value.warehouseCode ? masters.state.rows.find(row => row.kind === "warehouses" && row.active && row.code === value.warehouseCode) : undefined;
+    if (value.warehouseCode && !warehouse) throw new Error("ไม่พบคลังที่เปิดใช้งาน กรุณาโหลดข้อมูลใหม่");
+    setForm(current => ({ ...current, number: value.documentNo, date: value.documentDate,
+      ...(warehouse ? { warehouseCode: warehouse.code, warehouseName: warehouse.name,
+        masterRefs: { ...current.masterRefs, warehouse: { id: warehouse.id, kind: "warehouses" as const, code: warehouse.code, name: warehouse.name, value: warehouse.code } } } : {}),
+    }));
+    setReservation(value);
+    setError("");
+  }
   async function persist(submit: boolean) {
     if (saving) return;
     setSaving(true);
@@ -61,7 +75,9 @@ export function PREditor({
         if (onSaved) onSaved(original.id);
         else router.push(`/pr/${original.id}`);
       } else {
-        const id = await create(form, submit);
+        if (!reservation || !numberMatchesDraft(reservation, form.number, form.date, form.warehouseCode))
+          throw new Error("กรุณาจองเลขที่ PR ใหม่ให้ตรงกับวันที่และคลังสินค้าก่อนบันทึก");
+        const id = await create(form, submit, reservation.id);
         if (onSaved) onSaved(id);
         else router.push(`/pr/${id}`);
       }
@@ -105,7 +121,10 @@ export function PREditor({
         <div className={purchasingHeaderClass}>
           <div className="grid gap-2">
             <Label htmlFor="pr-number">เลขที่ PR</Label>
-            <Input id="pr-number" value={form.number} readOnly placeholder="ระบบสร้างเลขเมื่อบันทึก" />
+            <div className="flex min-w-0 flex-wrap items-start gap-2 sm:flex-nowrap">
+              <Input id="pr-number" value={form.number} readOnly className="min-w-0 flex-1" placeholder="สร้างเลขที่ PR" />
+              {!original && <DocumentNumberGenerator type="pr" date={form.date} initialWarehouseCode={form.warehouseCode} disabled={saving || masters.loading || !!masters.loadError} onApply={applyNumber} />}
+            </div>
           </div>
           <div className="grid gap-2">
             <Label htmlFor="pr-date">วันที่เอกสาร *</Label>

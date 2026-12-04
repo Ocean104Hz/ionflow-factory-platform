@@ -44,12 +44,12 @@ export function useQcDocuments<T extends { id: string }>(kind: QcKind) {
 
   return {
     records: data.records, loading, loadError, busy,
-    async persist(document: T) {
+    async persist(document: T, numberReservationId?: string) {
       const version = document.id ? data.versions[document.id] : null;
       const sample = document as T & { attachments?: SampleLogAttachment[] };
       const result = kind === "sample_submission_log" && sample.attachments !== undefined
         ? await write(() => prepareSampleLogAttachments(sample, version), "/api/sample-submission-log/attachments")
-        : await write({ action: "save", document, version });
+        : await write({ action: "save", document, version, ...(numberReservationId ? { numberReservationId } : {}) });
       if (!result) throw new Error("ระบบไม่คืนเอกสารที่บันทึก");
       const { saved, version: savedVersion } = result;
       setData(current => ({

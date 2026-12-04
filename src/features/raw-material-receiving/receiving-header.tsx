@@ -19,15 +19,7 @@ import { ReceivingHistory } from "./receiving-history";
 import { Label } from "@/src/components/ui/label";
 import { DocumentViewActions, PageHeader, SectionCard } from "@/src/components/factory/patterns";
 import { ConfirmDialog } from "@/src/components/factory/confirm-dialog";
-import {
-  Dialog,
-  DialogContent,
-  DialogHeader,
-  DialogTitle,
-  DialogDescription,
-  DialogFooter,
-  DialogClose,
-} from "@/src/components/ui/dialog";
+import { ExistingDocumentNumberDialog } from "@/src/components/factory/document-number-generator";
 import {
   type InboundNumberPreview,
   type InboundReservation,
@@ -470,8 +462,7 @@ export function ReceivingHeaderWorkspace() {
               id="inbound-number-hint"
               className="text-xs leading-relaxed text-muted-foreground"
             >
-              เลขเอกสารจำลองสำหรับทดสอบ ยังไม่ใช่การจองเลขกลางระหว่างผู้ใช้งาน ·
-              เลขจะจองไว้ 24 ชั่วโมงเมื่อกดยืนยัน
+              เลขเอกสารกลาง · เลขจะจองไว้ 24 ชั่วโมงเมื่อกดยืนยัน
             </p>
             {validation?.header.documentNo ? (
               <p role="alert" className="text-xs text-destructive">
@@ -664,64 +655,20 @@ export function ReceivingHeaderWorkspace() {
           <ReceivingHistory onOpen={openSavedDocument} />
         </div>)}
       </div>
-      <Dialog
+      <ExistingDocumentNumberDialog
         open={!!preview}
-        onOpenChange={(open) => {
-          if (!open && !generatingDocNo) {
-            setPreview(null);
-            setError("");
-          }
-        }}
-      >
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>ยืนยันเลข INB</DialogTitle>
-            <DialogDescription>
-              กดใช้เลขนี้เพื่อจองหมายเลขเอกสารกลางเป็นเวลา 24 ชั่วโมง
-            </DialogDescription>
-          </DialogHeader>
-          {preview && (
-            <div className="space-y-3">
-              <p
-                className="break-all text-xl font-semibold"
-                data-inbound-preview
-              >
-                {preview.documentNo}
-              </p>
-              <p>
-                ปี ค.ศ. {preview.year} · เดือน{" "}
-                {String(preview.month).padStart(2, "0")} · ลำดับ{" "}
-                {preview.sequence}
-              </p>
-              {form.documentNo && (
-                <p className="text-sm text-muted-foreground">
-                  เมื่อยืนยันเปลี่ยนเลข เลขเดิม {form.documentNo}{" "}
-                  ยังถูกจองจนหมดอายุ ไม่ได้ยกเลิกโดยอัตโนมัติ
-                </p>
-              )}
-            </div>
-          )}
-          {error && (
-            <p role="alert" className="text-sm text-destructive">
-              {error}
-            </p>
-          )}
-          <DialogFooter>
-            <DialogClose asChild>
-              <Button type="button" variant="outline">
-                ยกเลิก
-              </Button>
-            </DialogClose>
-            <Button
-              type="button"
-              onClick={confirmNumber}
-              disabled={generatingDocNo}
-            >
-              ใช้เลขนี้
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+        title="สร้างหมายเลข INB"
+        prefix="INB-"
+        date={form.receiveDate}
+        preview={preview?.documentNo ?? ""}
+        running={preview ? String(preview.sequence).padStart(3, "0") : "-"}
+        mode="reservation"
+        busy={generatingDocNo}
+        error={error}
+        selected={reservation}
+        onConfirm={() => void confirmNumber()}
+        onClose={() => { setPreview(null); setError(""); }}
+      />
     </div>
   );
 }

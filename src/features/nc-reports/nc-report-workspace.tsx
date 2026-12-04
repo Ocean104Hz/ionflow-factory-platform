@@ -2,6 +2,7 @@
 "use client";
 
 import { useState } from "react";
+import { canApplyNumberDate, type NumberReservation } from "@/src/lib/document-number/contract";
 import { PageHeader, DocumentViewActions } from "@/src/components/factory/patterns";
 import { useLocalTablePreview } from "@/src/components/factory/use-local-table-preview";
 import { localNCExamples } from "@/src/features/qc-documents/local-history-examples";
@@ -46,6 +47,7 @@ export function NCReportWorkspace() {
     : records;
 
   const [report, setReport] = useState(blankNC);
+  const [numberReservation, setNumberReservation] = useState<NumberReservation | null>(null);
 
   const [baseline, setBaseline] = useState(
     () => JSON.stringify(blankNC()),
@@ -61,6 +63,7 @@ export function NCReportWorkspace() {
   const dirty = JSON.stringify(report) !== baseline;
 
   function open(r: NCReport) {
+    setNumberReservation(null);
     setReport(structuredClone(r));
     setBaseline(JSON.stringify(r));
     setErrors({});
@@ -96,11 +99,18 @@ export function NCReportWorkspace() {
       return;
     }
 
+    if (!report.id && (!numberReservation || numberReservation.documentNo !== report.doc_no || numberReservation.documentDate !== report.doc_date || Date.parse(numberReservation.expiresAt) <= Date.now())) {
+      setErrors({ doc_no: "กรุณาจองเลขเอกสารใหม่ก่อนบันทึก" });
+      setMessage("เลขเอกสารไม่ได้จองหรือหมดอายุแล้ว");
+      return;
+    }
+
     try {
-      await persist(report);
+      await persist(report, report.id ? undefined : numberReservation?.id);
 
       const next = blankNC();
 
+      setNumberReservation(null);
       setReport(next);
       setBaseline(JSON.stringify(next));
       setErrors({});
@@ -155,8 +165,21 @@ export function NCReportWorkspace() {
               report={report}
               errors={errors}
               disabled={busy || loading || !!loadError}
+              numberReservation={numberReservation}
+              onNumberApply={(reservation) => {
+                if (report.id || !canApplyNumberDate(report.doc_date, reservation.documentDate)) return;
+                setNumberReservation(reservation);
+                setReport(current => ({ ...current, doc_no: reservation.documentNo, doc_date: reservation.documentDate }));
+                setErrors(current => ({ ...current, doc_no: undefined, doc_date: undefined }));
+                setMessage("");
+              }}
               onChange={(r) => {
-                setReport(r);
+                if (!report.id && r.doc_date !== report.doc_date) {
+                  setNumberReservation(null);
+                  setReport({ ...r, doc_no: "" });
+                } else {
+                  setReport(r);
+                }
                 setMessage("");
               }}
               onSave={save}

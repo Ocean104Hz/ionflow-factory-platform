@@ -6,6 +6,7 @@ import { createJiti } from "jiti";
 
 const jiti = createJiti(import.meta.url, { alias: { "server-only": fileURLToPath(import.meta.resolve("server-only")) } });
 const { getFactoryDatabasePool } = await jiti.import("../src/server/auth/access-repository.ts");
+const { readNumberState, reserveNumber } = await jiti.import("../src/server/document-number/service.ts");
 const { readQcDocuments, writeQcDocument, readFactoryAudit } = await jiti.import("../src/server/qc-documents.ts");
 const { blankReport } = await jiti.import("../src/features/qc-organic-fertilizer/qc-organic-domain.ts");
 const { blankNC } = await jiti.import("../src/features/nc-reports/nc-report-mock-helpers.ts");
@@ -55,7 +56,7 @@ test("six QC document types persist and audit in the same transaction", { skip: 
       lab_sample_receiving: [lab, "rows"],
       qc_product_weight_check: [weight, "remark"],
     };
-    const user = { id: actor.id, email: actor.email, displayName: actor.display_name, modules: [...Object.keys(cases), "audit_log"] };
+    const user = { id: actor.id, email: actor.email, displayName: actor.display_name, roles: [], modules: [...Object.keys(cases), "audit_log"] };
     const connect = async () => ({
       query(sql, params) {
         const savepoints = { BEGIN: "SAVEPOINT qc_check", COMMIT: "RELEASE SAVEPOINT qc_check", ROLLBACK: "ROLLBACK TO SAVEPOINT qc_check" };
@@ -63,11 +64,25 @@ test("six QC document types persist and audit in the same transaction", { skip: 
       },
       release() {},
     });
-    const operation = (kind, document, version) => writeQcDocument(user, kind, { action: "save", document, version }, connect);
+    const operation = (kind, document, version, numberReservationId) => writeQcDocument(user, kind, { action: "save", document, version, numberReservationId }, connect);
     const documentIds = [];
     for (const [kind, [draft, field]] of Object.entries(cases)) {
       await assert.rejects(operation(kind, { id: "" }, null), { status: 400 });
-      const created = await operation(kind, draft, null);
+      let reservation;
+      if (kind === "nc_reports") {
+        const prefix = `NC-${key.toUpperCase()}-`;
+        const state = await readNumberState(user, kind, day, prefix, client, { useWarehouseCode: false });
+        reservation = await reserveNumber(user, kind, { date: day, prefix, expected: state.preview.documentNo, useWarehouseCode: false }, connect);
+        draft.doc_no = reservation.documentNo;
+        await assert.rejects(operation(kind, draft, null), { status: 409 });
+      }
+      const created = await operation(kind, draft, null, reservation?.id);
+      if (reservation) {
+        const { rows: [used] } = await client.query("SELECT status,used_document_id FROM foliar_fertilizer.document_number_reservations WHERE id=$1", [reservation.id]);
+        assert.equal(used.status, "used");
+        assert.equal(used.used_document_id, created.saved.id);
+        await assert.rejects(operation(kind, { ...created.saved, doc_no: "NC-CHANGED" }, 1), { status: 409 });
+      }
       documentIds.push(created.saved.id);
       const snapshot = await readQcDocuments(user, kind, client);
       assert.equal(snapshot.versions[created.saved.id], 1);
@@ -85,7 +100,7 @@ test("six QC document types persist and audit in the same transaction", { skip: 
 
     const { rows: [count] } = await client.query("SELECT count(*)::int AS amount FROM foliar_fertilizer.qc_audit WHERE document_id=ANY($1::uuid[])", [documentIds]);
     assert.equal(count.amount, 18);
-    const mapped = (await readFactoryAudit(user, client)).filter(row => row.summary.includes(key) || row.summary.includes(documentIds[4]));
+    const mapped = (await readFactoryAudit(user, client)).filter(row => row.summary.toLowerCase().includes(key) || row.summary.includes(documentIds[4]));
     assert.equal(mapped.length, 18);
     assert.ok(mapped.every(row => row.email === user.email));
     assert.ok(!JSON.stringify(mapped).includes("private@example.invalid"));

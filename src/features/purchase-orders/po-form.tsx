@@ -30,14 +30,14 @@ export function PoForm({ doc, errors, onChange, onSave, onCancel, onPick, onNumb
     return <div className={`grid min-w-0 gap-2${wide ? " xl:col-span-2" : ""}`} key={key}><Label htmlFor={props.id}>{label}</Label><div className="flex min-w-0 flex-wrap items-start gap-2 sm:flex-nowrap"><div className="min-w-0 flex-1">{control}</div>{action}</div>{errors[key] && <p className="text-xs text-danger" id={`po-error-${key}`}>{errors[key]}</p>}</div>;
   }
   function header(key: keyof Pick<PurchaseOrder,"po_no" | "po_date" | "supplier_code_snapshot" | "supplier_name_snapshot" | "warehouse_code" | "warehouse_name" | "payment_term" | "credit_days" | "expected_delivery_date" | "request_ref_no" | "remarks">, label: string, type = "text", multiline = false, action?: ReactNode, wide = false) {
-    return field(key, label, doc[key], (value) => onChange({ ...doc, [key]: value, ...(["supplier_code_snapshot","supplier_name_snapshot"].includes(key) ? { supplier_id: "" } : {}) }), type, multiline, ["request_ref_no","supplier_code_snapshot","supplier_name_snapshot","warehouse_code","warehouse_name"].includes(key), action, wide);
+    return field(key, label, doc[key], (value) => onChange({ ...doc, [key]: value, ...(["supplier_code_snapshot","supplier_name_snapshot"].includes(key) ? { supplier_id: "" } : {}) }), type, multiline, ["po_no","request_ref_no","supplier_code_snapshot","supplier_name_snapshot","warehouse_code","warehouse_name"].includes(key), action, wide);
   }
   return <form noValidate className="min-w-0 space-y-5" onSubmit={(event) => { event.preventDefault(); onSave(false); }}>
     {!!Object.keys(errors).length && <div ref={summaryRef} tabIndex={-1} role="alert" className="rounded-lg border border-danger/30 bg-danger/5 p-4 text-sm text-danger"><p className="font-medium">กรุณาตรวจสอบข้อมูลก่อนบันทึก</p><ul className="mt-2 list-inside list-disc">{Object.entries(errors).map(([key,message]) => <li key={key}><a className="underline" href={`#po-${key}`}>{message}</a></li>)}</ul></div>}
     <SectionCard title="ข้อมูลใบสั่งซื้อ" subtitle="ช่อง * จำเป็นต้องกรอก">
       <fieldset disabled={readOnly} className={purchasingHeaderClass}>
         {header("po_date","วันที่เอกสาร *","date")}
-        {header("po_no","เลขที่ PO *","text",false,<Button type="button" variant="outline" className="shrink-0" onClick={onNumber}>สร้างเลข PO</Button>)}
+        {header("po_no","เลขที่ PO *","text",false,!doc.id && !readOnly ? <Button type="button" variant="outline" className="shrink-0" onClick={onNumber}>สร้างเลข PO</Button> : undefined)}
         {header("supplier_code_snapshot","รหัสผู้ขาย","text",false,<PurchasingSearchButton label="เลือกผู้ขาย" onClick={() => onPick("supplier")} />)}
         {header("supplier_name_snapshot","ชื่อผู้ขาย *")}
         {header("warehouse_code","รหัสคลัง / Site","text",false,<PurchasingSearchButton label="เลือกคลัง" disabled={Boolean(doc.request_ref_id)} onClick={() => onPick("warehouse")} />)}

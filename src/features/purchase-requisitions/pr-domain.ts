@@ -620,13 +620,14 @@ export function createPRRecord(
   actor: string,
   submit = false,
   imported = false,
+  reservedNumber?: string,
 ): PR {
   const issue = validatePR(draft, submit);
   if (issue) throw new Error(issue);
   const doc: PR = {
     ...structuredClone(draft),
     id: `pr-${crypto.randomUUID()}`,
-    number: nextPRNumber(records, draft.date),
+    number: reservedNumber ?? nextPRNumber(records, draft.date),
     status: "draft",
     revision: 1,
     history: [],

@@ -145,7 +145,7 @@ test("actual rendered form exposes original PO fields, selectors, independent it
   for(const key of [...headers,...doc.items.flatMap(r=>rowFields.map(key=>`items.${r.id}.${key}`))]) {
     const tag=[...html.matchAll(/<(?:input|textarea)\b[^>]*>/g)].map(m=>m[0]).find(t=>t.includes(`name="${key}"`));
     assert.ok(tag,key);
-    if(/^(?:request_ref_no|supplier_(?:code|name)_snapshot|warehouse_(?:code|name)|items\..+\.(?:material_(?:code|name)_snapshot|unit))$/.test(key)) assert.match(tag,/readOnly/i,key);
+    if(/^(?:po_no|request_ref_no|supplier_(?:code|name)_snapshot|warehouse_(?:code|name)|items\..+\.(?:material_(?:code|name)_snapshot|unit))$/.test(key)) assert.match(tag,/readOnly/i,key);
     else assert.doesNotMatch(tag,/\s(?:disabled|readonly)(?:=|\s|>)/i,key);
     assert.ok(html.includes(`for="po-${key}"`),key);
   }
@@ -163,7 +163,7 @@ test("preview retains all document/item notes, values and escapes user content",
 });
 test("PO uses the authenticated purchasing provider and includes discard confirmation",()=>{
   const source=readFileSync(path.join(root,"src/features/purchase-orders/po-workspace.tsx"),"utf8");
-  assert.match(source,/await savePO\(editor.doc, submit\)/);assert.match(source,/ละทิ้งข้อมูลที่ยังไม่บันทึก/);
+  assert.match(source,/await savePO\(editor.doc, submit, editor.reservation\?\.id\)/);assert.match(source,/DocumentNumberGeneratorDialog/);assert.match(source,/ละทิ้งข้อมูลที่ยังไม่บันทึก/);
   for(const name of ["po-domain.ts","po-form.tsx","po-workspace.tsx","po-preview.tsx"]) {
     const code=readFileSync(path.join(root,"src/features/purchase-orders",name),"utf8");
     assert.doesNotMatch(code,/fetch\s*\(|\/api\/|localStorage|sessionStorage|from ["'][^"']*server\//);

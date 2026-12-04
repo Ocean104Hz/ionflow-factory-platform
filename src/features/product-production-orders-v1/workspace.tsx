@@ -3,6 +3,7 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { AlertCircle, Eye, FileSpreadsheet, Link2, LockKeyhole, Pencil, Plus, Printer, Search, Trash2 } from "lucide-react";
 import { Button } from "@/src/components/ui/button";
+import { ExistingDocumentNumberDialog } from "@/src/components/factory/document-number-generator";
 import { DocumentEditBanner } from "@/src/components/factory/document-edit-banner";
 // import { Card, CardContent, CardHeader, CardTitle } from "@/src/components/ui/card";
 import { DropdownMenuItem } from "@/src/components/ui/dropdown-menu";
@@ -793,84 +794,20 @@ export function ProductProductionOrdersV1Workspace() {
         </DialogContent>
       </Dialog>
 
-      <Dialog
+      <ExistingDocumentNumberDialog
         open={docNumberOpen}
-        onOpenChange={(open) => { if (!prdBusy) setDocNumberOpen(open); }}
-      >
-        <DialogContent className="max-h-[90vh] gap-0 overflow-y-auto rounded-xl bg-card p-0 sm:max-w-5xl [&>button]:text-white [&>button]:opacity-100">
-          <DialogHeader className="rounded-t-xl bg-[#173b63] px-5 py-4 text-left text-white">
-            <DialogTitle className="text-base font-semibold text-white">
-              สร้างหมายเลข PRD
-            </DialogTitle>
-
-            <DialogDescription className="text-white/80">
-              เลข PRD จะถูกจองจริงหลังจากกดใช้เลขนี้
-            </DialogDescription>
-          </DialogHeader>
-
-          <div className="space-y-5 p-5">
-            {/* Document Number */}
-
-            <div className="space-y-2">
-              <Label>เลขที่ใบสั่งผลิต</Label>
-
-              <div className="rounded-xl border border-border bg-muted/30 px-4 py-4 text-lg font-bold text-[#173b63] dark:text-foreground">
-                {prdBusy && !prdCandidate ? "กำลังโหลดเลข PRD…" : prdCandidate?.docNo ?? "-"}
-              </div>
-            </div>
-
-            {/* Document Number Components */}
-
-            <div className="grid gap-3 sm:grid-cols-2 md:grid-cols-7">
-              {[
-                ["สัญลักษณ์ที่ 1", "P"],
-                ["สัญลักษณ์ที่ 2", "R"],
-                ["สัญลักษณ์ที่ 3", "D"],
-                ["สัญลักษณ์ที่ 4", "-"],
-                ["ปี", prdCandidate?.yy ?? "-"],
-                ["เดือน", prdCandidate?.mm ?? "-"],
-                ["ลำดับหมายเลข", prdCandidate ? String(prdCandidate.seq).padStart(3, "0") : "-"],
-              ].map(([label, value]) => (
-                <div
-                  key={label}
-                  className="min-w-0 space-y-2"
-                >
-                  <Label>{label}</Label>
-
-                  <Input
-                    value={value}
-                    readOnly
-                    className="h-9 rounded-lg bg-muted/30"
-                  />
-                </div>
-              ))}
-            </div>
-
-            {/* Information */}
-
-            <p className="rounded-lg border border-[#173b63]/10 bg-[#173b63]/5 px-4 py-3 text-sm text-[#173b63] dark:text-foreground">
-              ถ้าปิด Modal โดยไม่กดใช้เลขนี้ ระบบจะยังไม่จองเลขลงฐานข้อมูล
-            </p>
-            {prdError && <p role="alert" className="text-sm text-destructive">{prdError}</p>}
-          </div>
-
-          <DialogFooter className="border-t px-5 py-4">
-            <DialogClose asChild>
-              <Button
-                type="button"
-                variant="outline"
-                className="factory-itech-button-outline"
-                disabled={prdBusy}
-              >
-                ปิด
-              </Button>
-            </DialogClose>
-            <Button type="button" className="factory-itech-button-primary" disabled={prdBusy || !prdCandidate} onClick={() => void reservePrd()}>
-              {prdBusy ? "กำลังดำเนินการ…" : "ใช้เลขนี้"}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+        title="สร้างหมายเลข PRD"
+        prefix="PRD-"
+        date={date}
+        preview={prdCandidate?.docNo ?? ""}
+        running={prdCandidate ? String(prdCandidate.seq).padStart(3, "0") : "-"}
+        mode="reservation"
+        busy={prdBusy}
+        error={prdError}
+        selected={prdReservation ? { documentNo: prdReservation.docNo, expiresAt: prdReservation.expiresAt } : null}
+        onConfirm={() => void reservePrd()}
+        onClose={() => setDocNumberOpen(false)}
+      />
 
 
 
