@@ -72,7 +72,7 @@ import {
   resolveCustomerMaterialsReportPeriod,
   replaceCustomerMaterialsRow,
   updateCustomerMaterialsCount,
-  upsertCustomerMaterialsRow,
+  validateCustomerMaterialsRow,
   type CustomerMaterialsCanonicalSoSheetName,
   type CustomerMaterialsDailyValues,
   type CustomerMaterialsFormMode,
@@ -657,6 +657,7 @@ async function saveSnapshot(
 interface LoadRequest {
   name: CustomerMaterialsReportSheetName;
   year: number;
+  openCreate?: true;
 }
 
 function requestPeriod(request: LoadRequest): CustomerMaterialsReportPeriodRef {
@@ -696,6 +697,7 @@ type EditorState = EditorBase &
 type DialogState =
   | EditorState
   | { kind: "DETAIL"; key: string }
+  | { kind: "CREATE_PERIOD"; year: number }
   | {
       kind: "IMPORT";
       sheetName: CustomerMaterialsReportSheetName;
@@ -708,6 +710,163 @@ type DialogState =
     }
   | { kind: "SAVE_DELETE"; snapshot: LoadedSheet; deletedRefs: string[] }
   | null;
+
+/** Use the legacy blank factory only for the common material fields. */
+function createMaterialEditor(sheet: ReportSheet): EditorState {
+  const period = sheetPeriod(sheet);
+  if (requirePeriod(period.report_year_be, period.sheet_name).month === null) {
+    throw new Error("กรุณาเลือกเดือนก่อนเพิ่มวัสดุ");
+  }
+  const { item, summary, remark, daily } = blankCustomerMaterialsRow(
+    crypto.randomUUID(),
+    "JAN",
+  );
+  const row: ReportRow = {
+    sheet_name: period.sheet_name,
+    item,
+    summary,
+    remark,
+    daily,
+    report_year_be: period.report_year_be,
+  };
+  return {
+    kind: "MATERIAL",
+    mode: "CREATE",
+    row,
+    snapshot: sheet,
+    returnToDetail: false,
+  };
+}
+
+/** Stage only material fields in the actual selected report period.
+ * Daily movements and count fields still belong to their dedicated editors. */
+function upsertReportMaterialRow(
+  sheet: ReportSheet,
+  row: ReportRow,
+  mode: CustomerMaterialsFormMode,
+): ReportSheet {
+  const period = sheetPeriod(sheet);
+  if (
+    requirePeriod(period.report_year_be, period.sheet_name).month === null ||
+    !isReportRow(row, period)
+  ) {
+    throw new Error("งวดข้อมูลไม่ถูกต้อง");
+  }
+  const key = reportRowKey(row);
+  const previous = sheet.rows.find((entry) => reportRowKey(entry) === key);
+  if (
+    (mode === "CREATE" && (previous || row.item.source_row !== 0)) ||
+    (mode === "EDIT" && !previous)
+  ) {
+    throw new Error(UNCERTAIN_SAVE);
+  }
+  if (
+    mode === "CREATE" &&
+    (!row.item.unit_ref ||
+      !row.item.unit?.trim() ||
+      row.daily.length > 0 ||
+      row.summary.physical_count !== "" ||
+      row.summary.count_difference !== "")
+  ) {
+    throw new Error(UNCERTAIN_SAVE);
+  }
+  // Match the server: common material-field validation only, never a
+  // different persisted period or a legacy calendar for the report row.
+  const errors = validateCustomerMaterialsRow(
+    { ...row, sheet_name: "JAN" },
+    mode,
+    previous ? { ...previous, sheet_name: "JAN" } : undefined,
+  );
+  if (Object.keys(errors).length > 0) {
+    throw new Error(Object.values(errors).join(" / "));
+  }
+  const saved = previous
+    ? {
+        ...row,
+        daily: previous.daily,
+        summary: {
+          ...row.summary,
+          physical_count: previous.summary.physical_count,
+          count_difference: previous.summary.count_difference,
+        },
+      }
+    : row;
+  return {
+    ...sheet,
+    rows: previous
+      ? sheet.rows.map((entry) => (reportRowKey(entry) === key ? saved : entry))
+      : [...sheet.rows, saved],
+  };
+}
+
+function WorkspaceCreatePeriodDialog({
+  year,
+  onSelect,
+  onCancel,
+}: {
+  year: number;
+  onSelect: (name: CustomerMaterialsReportSheetName) => void;
+  onCancel: () => void;
+}) {
+  const inputId = useId();
+  const [name, setName] = useState("");
+  const months = customerMaterialsReportPeriodsForYear(year).filter(
+    (period) => period.month !== null,
+  );
+  const selected = months.find((period) => period.sheet_name === name);
+  return (
+    <Dialog
+      open
+      onOpenChange={(open) => {
+        if (!open) onCancel();
+      }}
+    >
+      <DialogContent className="w-[calc(100vw-2rem)] sm:max-w-md">
+        <DialogTitle>เลือกเดือนที่จะเพิ่มวัสดุ</DialogTitle>
+        <DialogDescription>
+          โหลดข้อมูลของเดือนที่เลือกก่อนเปิดฟอร์มเพิ่มวัสดุ
+        </DialogDescription>
+        <div className="space-y-3">
+          <div className="rounded-lg border border-border bg-muted/25 p-3 text-sm">
+            ปี (พ.ศ.) {year}
+          </div>
+          <div className="grid gap-2">
+            <Label htmlFor={inputId}>เดือน</Label>
+            <select
+              id={inputId}
+              value={name}
+              onChange={(event) => setName(event.currentTarget.value)}
+              className="h-10 w-full min-w-0 rounded-md border border-input bg-background px-3 text-sm shadow-xs outline-none focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/50"
+            >
+              <option value="" disabled>
+                กรุณาเลือกเดือน
+              </option>
+              {months.map((period) => (
+                <option key={period.sheet_name} value={period.sheet_name}>
+                  {period.label}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div className="flex flex-wrap justify-end gap-2">
+            <Button type="button" variant="outline" onClick={onCancel}>
+              ยกเลิก
+            </Button>
+            <Button
+              type="button"
+              disabled={!selected}
+              onClick={() => {
+                if (selected) onSelect(selected.sheet_name);
+              }}
+            >
+              เปิดฟอร์มเพิ่มวัสดุ
+            </Button>
+          </div>
+        </div>
+      </DialogContent>
+    </Dialog>
+  );
+}
 
 function displayValue(value: string | null | undefined): string {
   return value === null || value === undefined || value === "" ? "–" : value;
@@ -1061,8 +1220,6 @@ function filterAnnualMaterials(
 
 type WorkspaceAnnualSummary = ReturnType<typeof buildWorkspaceAnnualSummary>;
 
-
-
 /** Aggregated rows are read-only; only the original period table can be edited. */
 function WorkspaceAnnualMaterialsTable({
   year,
@@ -1103,7 +1260,6 @@ function WorkspaceAnnualMaterialsTable({
             รายการวัสดุ · ภาพรวมทั้งหมด {year}
             {soLabel && ` · ${soLabel}`}
           </h2>
-      
         </div>
         {report && !error && (
           <Badge variant="outline">
@@ -1775,6 +1931,14 @@ export function StockCustomerMaterialsWorkspace() {
         setLoaded({ request: loadRequest, baseline, draft: baseline.sheet });
         setLoadFailure(null);
         setReloadRequired(false);
+        // The create intent belongs to this exact, successfully loaded period.
+        if (loadRequest.openCreate) {
+          try {
+            setDialog(createMaterialEditor(baseline.sheet));
+          } catch (error) {
+            setSaveError(error instanceof Error ? error.message : LOAD_FAILED);
+          }
+        }
       })
       .catch((error: unknown) => {
         if (controller.signal.aborted) return;
@@ -1883,8 +2047,15 @@ export function StockCustomerMaterialsWorkspace() {
     setNotice("");
   }
 
-  function beginLoad(request: LoadRequest) {
-    if (savingRef.current || dialog !== null) return;
+  function beginLoad(request: LoadRequest, fromCreatePicker = false) {
+    if (
+      savingRef.current ||
+      (dialog !== null &&
+        !(fromCreatePicker && dialog.kind === "CREATE_PERIOD"))
+    ) {
+      return;
+    }
+    if (fromCreatePicker) setDialog(null);
     clearFeedback();
     setPendingLoad(null);
     if (!sameRequest(request, loadRequest)) {
@@ -2113,35 +2284,67 @@ export function StockCustomerMaterialsWorkspace() {
   }
 
   function openCreate() {
-    if (readOnly || !sheet || savingRef.current || !legacyEditorsSupported)
+    if (
+      readOnly ||
+      !active ||
+      !sheet ||
+      savingRef.current ||
+      dialog !== null ||
+      pendingLoad !== null
+    ) {
       return;
+    }
     clearFeedback();
+    if (selectedSheet === overviewSheet) {
+      // Never silently discard a local draft when moving to a target month.
+      if (hasUnsavedChanges) return;
+      setDialog({ kind: "CREATE_PERIOD", year: selectedYear });
+      return;
+    }
     try {
-      const name = legacySheetName(sheetPeriod(sheet));
-      if (name === undefined) return;
-      const row = fromLegacyRow(
-        blankCustomerMaterialsRow(crypto.randomUUID(), name),
-        sheetPeriod(sheet),
-      );
-      setDialog({
-        kind: "MATERIAL",
-        mode: "CREATE",
-        row,
-        snapshot: sheet,
-        returnToDetail: false,
-      });
+      setDialog(createMaterialEditor(sheet));
     } catch (error) {
-      setSaveError(
-        error instanceof Error
-          ? error.message
-          : "ไม่สามารถสร้างรหัสรายการใหม่ได้",
-      );
+      setSaveError(error instanceof Error ? error.message : LOAD_FAILED);
     }
   }
 
-  function openMaterialEditor(row: ReportRow, returnToDetail = false) {
-    if (readOnly || !sheet || savingRef.current || !legacyEditorsSupported)
+  function confirmCreatePeriod(name: CustomerMaterialsReportSheetName) {
+    if (
+      dialog?.kind !== "CREATE_PERIOD" ||
+      dialog.year !== selectedYear ||
+      selectedSheet !== overviewSheet ||
+      !active ||
+      readOnly ||
+      savingRef.current ||
+      pendingLoad !== null ||
+      hasUnsavedChanges
+    ) {
       return;
+    }
+    const target = resolveCustomerMaterialsReportPeriod(dialog.year, name);
+    if (!target || target.month === null) return;
+    beginLoad(
+      {
+        name: target.sheet_name,
+        year: target.report_year_be,
+        openCreate: true,
+      },
+      true,
+    );
+  }
+
+  function openMaterialEditor(row: ReportRow, returnToDetail = false) {
+    if (
+      readOnly ||
+      !sheet ||
+      savingRef.current ||
+      selectedSheet === overviewSheet ||
+      pendingLoad !== null ||
+      (dialog !== null && dialog.kind !== "DETAIL") ||
+      !samePeriod(row, sheetPeriod(sheet))
+    ) {
+      return;
+    }
     clearFeedback();
     setDialog({
       kind: "MATERIAL",
@@ -2215,7 +2418,7 @@ export function StockCustomerMaterialsWorkspace() {
     setLoaded({ ...active, draft: nextSheet });
   }
 
-  function saveEditor(legacyRow: CustomerMaterialsRow) {
+  function saveEditor(editedRow: CustomerMaterialsRow | ReportRow) {
     if (
       !sheet ||
       !dialog ||
@@ -2226,7 +2429,17 @@ export function StockCustomerMaterialsWorkspace() {
       return;
     clearFeedback();
     try {
-      const row = fromLegacyRow(legacyRow, sheetPeriod(sheet));
+      const reportMode = "report_year_be" in editedRow;
+      if (reportMode !== (dialog.kind === "MATERIAL")) {
+        throw new Error(UNCERTAIN_SAVE);
+      }
+      const row =
+        "report_year_be" in editedRow
+          ? editedRow
+          : fromLegacyRow(editedRow, sheetPeriod(sheet));
+      if (!isReportRow(row, sheetPeriod(sheet))) {
+        throw new Error(UNCERTAIN_SAVE);
+      }
       const key = reportRowKey(row);
       if (
         !samePeriod(row, requestPeriod(loadRequest)) ||
@@ -2241,14 +2454,7 @@ export function StockCustomerMaterialsWorkspace() {
       let message: string;
 
       if (dialog.kind === "MATERIAL") {
-        nextSheet = fromLegacySheet(
-          upsertCustomerMaterialsRow(
-            toLegacySheet(sheet),
-            legacyRow,
-            dialog.mode,
-          ),
-          sheetPeriod(sheet),
-        );
+        nextSheet = upsertReportMaterialRow(sheet, row, dialog.mode);
         message =
           dialog.mode === "CREATE"
             ? "เพิ่มวัสดุลงฉบับร่างแล้ว"
@@ -2373,17 +2579,21 @@ export function StockCustomerMaterialsWorkspace() {
               />
               นำเข้า Excel
             </Button>
-            {selectedSheet !== overviewSheet && sheet && (
-              <Button
-                variant="outline"
-                type="button"
-                disabled={readOnly || !sheet || !legacyEditorsSupported}
-                onClick={openCreate}
-                className="w-full xl:w-auto"
-              >
-                <Plus className="size-4" aria-hidden="true" /> เพิ่มวัสดุ
-              </Button>
-            )}
+            <Button
+              variant="outline"
+              type="button"
+              disabled={
+                readOnly ||
+                !sheet ||
+                dialog !== null ||
+                pendingLoad !== null ||
+                (selectedSheet === overviewSheet && hasUnsavedChanges)
+              }
+              onClick={openCreate}
+              className="w-full xl:w-auto"
+            >
+              <Plus className="size-4" aria-hidden="true" /> เพิ่มวัสดุ
+            </Button>
           </>
         }
       />
@@ -2633,16 +2843,15 @@ export function StockCustomerMaterialsWorkspace() {
         </div>
       </section>
 
-      {!legacyEditorsSupported && (
+      {!legacyEditorsSupported && selectedSheet !== overviewSheet && (
         <p className="rounded-lg border border-border bg-muted/25 p-3 text-sm text-muted-foreground">
-          ฟอร์มเดิมยังไม่รองรับงวดนี้ ดูข้อมูลและนำเข้า Excel ได้
-          แต่ยังแก้ไขด้วยฟอร์มไม่ได้
+          เพิ่มและแก้ไขวัสดุในงวดรายเดือนได้
+          แต่ฟอร์มรับ-จ่ายและตรวจนับเดิมยังไม่รองรับงวดนี้
         </p>
       )}
 
       {selectedSheet === overviewSheet && (
         <>
-  
           <WorkspaceAnnualMaterialsTable
             key={`${selectedYear}:${selectedSo}:${search}`}
             year={selectedYear}
@@ -2811,7 +3020,7 @@ export function StockCustomerMaterialsWorkspace() {
                             </Button>
                             <RowActionItem
                               type="button"
-                              disabled={readOnly || !legacyEditorsSupported}
+                              disabled={readOnly}
                               aria-label={`แก้ไข ${name}`}
                               title="แก้ไขวัสดุ"
                               onClick={() => openMaterialEditor(row)}
@@ -2986,9 +3195,16 @@ export function StockCustomerMaterialsWorkspace() {
       {detailRow && !legacyEditorsSupported && (
         <ReportReadOnlyDetail row={detailRow} onClose={() => setDialog(null)} />
       )}
-      {dialog?.kind === "MATERIAL" && legacyEditorsSupported && (
+      {dialog?.kind === "CREATE_PERIOD" && (
+        <WorkspaceCreatePeriodDialog
+          year={dialog.year}
+          onSelect={confirmCreatePeriod}
+          onCancel={() => setDialog(null)}
+        />
+      )}
+      {dialog?.kind === "MATERIAL" && (
         <CustomerMaterialsForm
-          row={toLegacyRow(dialog.row)}
+          row={dialog.row}
           mode={dialog.mode}
           onSave={saveEditor}
           onCancel={closeEditor}
