@@ -56,3 +56,32 @@ test("updates preserve identity and creation timestamp, and the same PR/PO may h
   assert.deepEqual(validateInspection(draft, [first]), {});
   assert.ok(validateInspection({ ...draft, id: "missing" }, [first]).id);
 });
+
+
+test("purchasing reference rows use the saved numbers for each document type", async () => {
+  const { inspectionReferenceRows } = await import("../src/features/material-receiving-inspection/inspection-purchasing-reference-domain.ts");
+  const prs = [{ id: "pr-1", number: "PR-001", date: "2026-12-04" }, { id: "empty", number: "", date: "2026-12-04" }];
+  const pos = [{ id: "po-1", po_no: "PO-002", po_date: "2026-12-04" }];
+  assert.deepEqual(inspectionReferenceRows(prs, pos, "pr"), [{ id: "pr-1", code: "PR-001", name: "PR", detail: "2026-12-04" }]);
+  assert.deepEqual(inspectionReferenceRows(prs, pos, "po"), [{ id: "po-1", code: "PO-002", name: "PO", detail: "2026-12-04" }]);
+  assert.deepEqual(inspectionReferenceRows([], pos, "pr"), []);
+  assert.deepEqual(inspectionReferenceRows(prs, [], "po"), []);
+  assert.deepEqual(inspectionReferenceRows([{ id: "long", number: "A".repeat(101), date: "" }], [], "pr"), []);
+});
+
+test("inspection form keeps its header, measurement and signer fields and connects the lookup to doc_no", async () => {
+  const { readFileSync } = await import("node:fs");
+  const read = path => readFileSync(new URL(path, import.meta.url), "utf8");
+  const form = read("../src/features/material-receiving-inspection/material-receiving-inspection-form.tsx");
+  const picker = read("../src/features/material-receiving-inspection/inspection-purchasing-reference.tsx");
+  assert.match(form, /value=\{draft\.receive_date\}/);
+  for (const name of ["quantity", "supplier", "inspector"]) assert.ok(form.includes(`field("${name}"`));
+  assert.match(form, /<InspectionPurchasingReference value=\{draft\.doc_no\}[^\n]*updateHeader\("doc_no", value\)/);
+  for (const field of ["group.spec", "row.measurements[key]", "row.result", "row.note"]) assert.ok(form.includes(field));
+  assert.match(picker, /usePR\(\)/);
+  assert.match(picker, /allowed \? inspectionReferenceRows\(prs, pos, kind\) : \[\]/);
+  assert.match(picker, /onSelect=\{row => choose\(row\.code\)\}/);
+  assert.match(picker, /choose\(manual\.trim\(\)\)/);
+  assert.match(picker, /readOnly \? <Input/);
+  assert.match(picker, /<PurchasingLookupField/);
+});

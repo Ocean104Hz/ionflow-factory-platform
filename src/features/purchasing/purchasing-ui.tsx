@@ -17,8 +17,18 @@ export function PurchasingSearchButton({ label, onClick, disabled }: { label: st
   return <Button type="button" variant="outline" className="h-9 shrink-0 gap-1.5" disabled={disabled} onClick={onClick} aria-label={label} title={label}><Search className="size-4" aria-hidden="true" /><span className="sr-only">{label}</span></Button>;
 }
 
-export function PurchasingPickerDialog<T extends PurchasingLookupRow>({ title, description, rows, onSelect, onClose, onClear, loading = false, error = "", selectedId }: {
-  title: string; description: string; rows: readonly T[]; onSelect: (row: T) => void; onClose: () => void; onClear?: () => void; loading?: boolean; error?: string; selectedId?: string;
+export function PurchasingLookupField({ id, value, placeholder, onClick, disabled, invalid }: {
+  id: string; value: string; placeholder: string; onClick: () => void; disabled?: boolean; invalid?: boolean;
+}) {
+  return <Button id={id} type="button" variant="outline" aria-haspopup="dialog" aria-invalid={invalid} disabled={disabled}
+    onClick={onClick} title={value || placeholder} className="h-9 w-full min-w-0 justify-between gap-2 border-input bg-transparent px-3 font-normal">
+    <span className={`min-w-0 flex-1 truncate text-left ${value ? "text-foreground" : "text-muted-foreground"}`}>{value || placeholder}</span>
+    <span className="flex shrink-0 items-center border-l border-input pl-3 text-muted-foreground"><Search className="size-4" aria-hidden="true" /></span>
+  </Button>;
+}
+
+export function PurchasingPickerDialog<T extends PurchasingLookupRow>({ title, description, rows, onSelect, onClose, onClear, loading = false, error = "", selectedId, extraControls }: {
+  title: string; description: string; rows: readonly T[]; onSelect: (row: T) => void; onClose: () => void; onClear?: () => void; loading?: boolean; error?: string; selectedId?: string; extraControls?: ReactNode;
 }) {
   const id = useId();
   const [query, setQuery] = useState("");
@@ -30,6 +40,7 @@ export function PurchasingPickerDialog<T extends PurchasingLookupRow>({ title, d
   return <Dialog open onOpenChange={open => { if (!open) onClose(); }}>
     <DialogContent className="factory-itech-theme flex max-h-[90dvh] w-[min(96vw,1000px)] max-w-none flex-col overflow-hidden rounded-2xl sm:max-w-none">
       <DialogHeader className="shrink-0 pr-8"><DialogTitle>{title}</DialogTitle><DialogDescription>{description}</DialogDescription></DialogHeader>
+      {extraControls}
       <div className="grid shrink-0 gap-2"><Label htmlFor={id}>ค้นหารหัส / ชื่อ</Label><div className="flex items-center gap-2"><Input id={id} value={query} onChange={event => { setQuery(event.target.value); setPage(1); }} placeholder="พิมพ์รหัส ชื่อ หรือข้อมูลอ้างอิง" /><Button type="button" variant="outline" disabled={!query} onClick={() => { setQuery(""); setPage(1); }}>ล้างคำค้น</Button></div></div>
       {error ? <p role="alert" className="text-sm text-danger">{error}</p> : loading ? <p role="status" className="text-sm">กำลังโหลดข้อมูลหลัก…</p> : <div className="min-h-0 min-w-0 flex-1 overflow-auto rounded-xl border">
         <table className="w-full min-w-[480px] border-collapse text-sm"><thead className="sticky top-0 bg-muted"><tr className="border-b"><th scope="col" className="px-4 py-3 text-left">รหัส</th><th scope="col" className="px-4 py-3 text-left">ชื่อ</th>{showDetail && <th scope="col" className="px-4 py-3 text-left">รายละเอียด</th>}<th scope="col" className="w-28 px-4 py-3 text-center">เลือก</th></tr></thead><tbody>

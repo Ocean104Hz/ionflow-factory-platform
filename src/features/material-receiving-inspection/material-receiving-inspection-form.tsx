@@ -1,5 +1,6 @@
 "use client";
 
+import { InspectionPurchasingReference } from "./inspection-purchasing-reference";
 import { SectionCard } from "@/src/components/factory/patterns";
 import { Input } from "@/src/components/ui/input";
 import { Label } from "@/src/components/ui/label";
@@ -34,7 +35,7 @@ export function MaterialReceivingInspectionForm({ draft, errors, onChange, readO
         <div className="grid min-w-0 items-start gap-4 sm:grid-cols-2 xl:grid-cols-4 [&_label]:leading-5">
           <ThaiBuddhistDatePicker label="วันที่รับ *" value={draft.receive_date} error={errors.receive_date} disabled={readOnly} onChange={(value) => updateHeader("receive_date", value)} />
           {field("quantity", "จำนวน", 40)}
-          {field("doc_no", "เลขที่ PR/PO", 100)}
+          <InspectionPurchasingReference value={draft.doc_no} invalid={Boolean(errors.doc_no)} readOnly={readOnly} onChange={(value) => updateHeader("doc_no", value)} />
           {field("supplier", "ผู้ส่งมอบ", 200)}
         </div>
       </SectionCard>
