@@ -5,6 +5,9 @@ import { Search } from "lucide-react";
 import { MaterialIssueProductPickerModal } from "./material-issue-product-picker-modal";
 import { SectionCard } from "@/src/components/factory/patterns";
 import { Input } from "@/src/components/ui/input";
+import { Button } from "@/src/components/ui/button";
+import { DocumentNumberGeneratorDialog } from "@/src/components/factory/document-number-generator";
+import type { NumberReservation } from "@/src/lib/document-number/contract";
 import { Label } from "@/src/components/ui/label";
 import ThaiBuddhistDatePicker from "@/src/components/ui/thai-buddhist-date-picker";
 import { MasterSelect } from "@/src/features/master-data/master-select";
@@ -13,7 +16,9 @@ import type { MaterialIssueHeaderValues } from "./material-issue-domain";
 
 type MaterialIssueHeaderProps = {
     documentNo?: string;
-    onDocumentNoChange: (value: string) => void;
+    editing: boolean;
+    saving: boolean;
+    onNumberApply: (reservation: NumberReservation) => void;
     values: MaterialIssueHeaderValues;
     onChange: (
         field: keyof MaterialIssueHeaderValues,
@@ -23,12 +28,15 @@ type MaterialIssueHeaderProps = {
 
 export function MaterialIssueHeader({
     documentNo = "",
-    onDocumentNoChange,
+    editing,
+    saving,
+    onNumberApply,
     values,
     onChange,
 }: MaterialIssueHeaderProps) {
     const [productPickerOpen, setProductPickerOpen] =
         useState(false);
+    const [numberDialogOpen, setNumberDialogOpen] = useState(false);
 
     return (
         <SectionCard
@@ -59,24 +67,19 @@ export function MaterialIssueHeader({
                 />
 
                 {/* เลขที่เอกสาร */}
-                <div className="space-y-2">
-                    <Label htmlFor="issue-document-no">
-                        เลขที่เอกสาร
-                    </Label>
-
-                    <Input
-                        id="issue-document-no"
-                        type="text"
-                        inputMode="numeric"
-                        value={documentNo}
-                        placeholder="กรอกเลขที่เอกสาร"
-                        maxLength={100}
-                        onChange={(event) =>
-                            onDocumentNoChange(
-                                event.target.value.replace(/[^0-9]/g, ""),
-                            )
-                        }
-                    />
+                <div className="min-w-0 space-y-2">
+                    <Label htmlFor="issue-document-no">เลขที่เอกสาร</Label>
+                    <div className="flex min-w-0 items-center gap-2">
+                        <Input id="issue-document-no" value={documentNo} placeholder="กดสร้างเลขเอกสาร" readOnly className="h-9 min-w-0 flex-1" />
+                        {!editing && <DocumentNumberGeneratorDialog
+                            type="material_issues"
+                            date={values.issueDate}
+                            open={numberDialogOpen}
+                            onOpenChange={setNumberDialogOpen}
+                            onApply={onNumberApply}
+                            trigger={<Button type="button" variant="outline" disabled={saving} className="h-9 shrink-0 rounded-lg">สร้างเลข</Button>}
+                        />}
+                    </div>
                 </div>
 
                 {/* ชื่อผลิตภัณฑ์ */}

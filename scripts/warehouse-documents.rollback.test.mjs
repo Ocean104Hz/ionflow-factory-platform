@@ -10,6 +10,7 @@ const { blankReceivingItem, blankReceivingSigners } = await jiti.import("../src/
 const { blankRequisition, newMaterial, newWip } = await jiti.import("../src/features/material-requisitions/material-requisition-domain.ts");
 const { listReceipts, listRequisitions, previewReceipt, reserveReceipt, saveReceipt, writeRequisition } = await jiti.import("../src/server/warehouse-documents.ts");
 const { createMaterialIssue, updateMaterialIssue, deleteMaterialIssue } = await jiti.import("../src/server/material-issues/material-issue-repository.ts");
+const { readNumberState, reserveNumber } = await jiti.import("../src/server/document-number/service.ts");
 const { validateMaterialIssueInput } = await jiti.import("../src/server/material-issues/material-issue-validation.ts");
 
 test("warehouse documents persist with dates, version guards and protected reservations", { skip: process.env.FACTORY_WAREHOUSE_ROLLBACK_CHECK !== "1" }, async () => {
@@ -96,14 +97,26 @@ test("existing material issue repository creates, edits and archives against the
         throw error;
       }
     };
-    const ref = randomUUID();
-    const number = BigInt("0x" + ref.replaceAll("-", "").slice(0, 16)).toString();
+    const user = { ...actor, roles: ["factory_admin"], modules: ["material_issues"] };
+    const date = "2026-11-25";
+    const prefix = "MI-" + randomUUID().slice(0, 8).toUpperCase();
+    const preview = await readNumberState(user, "material_issues", date, prefix, client);
+    const reservation = await reserveNumber(user, "material_issues", {
+      date, prefix, expected: preview.preview.documentNo,
+    }, async () => ({
+      query(sql, values) {
+        const control = { BEGIN: "SAVEPOINT issue_reserve", COMMIT: "RELEASE SAVEPOINT issue_reserve", ROLLBACK: "ROLLBACK TO SAVEPOINT issue_reserve" };
+        return client.query(control[sql] ?? sql, values);
+      },
+      release() {},
+    }));
+    const number = reservation.documentNo;
     const form = {
       header: { location: "โรงงานกาญ 2", productName: "ทดสอบ", quantity: "1", issueDate: "2026-11-25", department: "QC" },
       items: [{ id: "row-1", materialCode: "QA", materialName: "ทดสอบ", quantity: "2.5", unit: "Bag", damagedQuantity: "", additionalQuantity: "" }],
       signers: { requestedBy: "ผู้เบิก", issuedBy: "ผู้จ่าย", inspectedBy: "ผู้ตรวจ" },
     };
-    const created = await createMaterialIssue(validateMaterialIssueInput(form), number, actor, transaction);
+    const created = await createMaterialIssue(validateMaterialIssueInput(form), number, actor, user, reservation.id, transaction);
     assert.equal(created.items[0].materialCode, "QA");
     const edited = await updateMaterialIssue(created.id, created.version, validateMaterialIssueInput({
       ...created, header: { ...created.header, productName: "แก้ไข" },

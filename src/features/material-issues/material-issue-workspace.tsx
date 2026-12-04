@@ -2,6 +2,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { numberMatchesDraft, canApplyNumberDate, type NumberReservation } from "@/src/lib/document-number/contract";
 import { Save } from "lucide-react";
 import { Button } from "@/src/components/ui/button";
 import { PageHeader, DocumentViewActions } from "@/src/components/factory/patterns";
@@ -175,6 +176,7 @@ export function MaterialIssueWorkspace() {
     const [editingId, setEditingId] = useState<string | null>(null);
     const [editingVersion, setEditingVersion] = useState<string | null>(null);
     const [documentNo, setDocumentNo] = useState("");
+    const [numberReservation, setNumberReservation] = useState<NumberReservation | null>(null);
     const [baselineDocumentNo, setBaselineDocumentNo] = useState("");
 
     const [viewRecordId, setViewRecordId] = useState<string | null>(null);
@@ -229,10 +231,27 @@ export function MaterialIssueWorkspace() {
         return () => controller.abort();
     }, []);
 
+    function handleNumberApply(reservation: NumberReservation): void {
+        if (savingRef.current || editingId) return;
+        if (!canApplyNumberDate(header.issueDate, reservation.documentDate)) {
+            setError("วันที่เอกสารไม่ตรงกับเลขที่จอง");
+            return;
+        }
+        setHeader(previous => ({ ...previous, issueDate: reservation.documentDate }));
+        setDocumentNo(reservation.documentNo);
+        setNumberReservation(reservation);
+        clearMessages();
+    }
+
     async function handleSave(): Promise<void> {
         if (savingRef.current) return;
 
         clearMessages();
+
+        if (!editingId && !numberMatchesDraft(numberReservation, documentNo, header.issueDate, numberReservation?.warehouseCode ?? "")) {
+            setError("กรุณาสร้างเลขเอกสารใหม่ก่อนบันทึก");
+            return;
+        }
 
         const requiredFields = [
             { label: "เลขที่เอกสาร", value: documentNo },
@@ -296,7 +315,7 @@ export function MaterialIssueWorkspace() {
                         header,
                         items,
                         signers,
-                        ...(editingId ? { version: editingVersion } : {}),
+                        ...(editingId ? { version: editingVersion } : { reservationId: numberReservation?.id }),
                     }),
                 },
             );
@@ -365,6 +384,10 @@ export function MaterialIssueWorkspace() {
     ): void {
         if (savingRef.current) return;
 
+        if (!editingId && field === "issueDate" && value !== header.issueDate) {
+            setDocumentNo("");
+            setNumberReservation(null);
+        }
         setHeader((previous) => ({
             ...previous,
             [field]: value,
@@ -445,6 +468,7 @@ export function MaterialIssueWorkspace() {
         setEditingVersion(null);
         setDocumentNo("");
         setBaselineDocumentNo("");
+        setNumberReservation(null);
 
         setBaseline(JSON.stringify(draft));
 
@@ -474,6 +498,7 @@ export function MaterialIssueWorkspace() {
         setEditingVersion(record.version);
         setDocumentNo(record.documentNo);
         setBaselineDocumentNo(record.documentNo);
+        setNumberReservation(null);
 
         setBaseline(JSON.stringify(draft));
 
@@ -702,11 +727,9 @@ export function MaterialIssueWorkspace() {
 
                         <MaterialIssueHeader
                             documentNo={documentNo}
-                            onDocumentNoChange={(value) => {
-                                if (savingRef.current) return;
-                                setDocumentNo(value);
-                                clearMessages();
-                            }}
+                            editing={Boolean(editingId)}
+                            saving={saving}
+                            onNumberApply={handleNumberApply}
                             values={header}
                             onChange={handleHeaderChange}
                         />

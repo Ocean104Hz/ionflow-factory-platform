@@ -2,6 +2,7 @@ import "server-only";
 import { randomUUID } from "node:crypto";
 import type { PoolClient } from "pg";
 import { getFactoryDatabasePool } from "../auth/access-repository.ts";
+import type { MaterialIssueQueries } from "../material-issues/material-issue-database";
 import type { WriteQueries } from "../database/database.ts";
 import { requireFactoryModule, requireFactoryRole, type AuthenticatedFactoryUser } from "../auth/auth-service.ts";
 import { documentNumberTypes, purchasingNumberKind, documentPeriod, formatDocumentNumber, matchesReservedNumber, numberStem, parseNumberFormat, normalizeNumberPrefix, normalizeWarehouseCode, selectNextNumber, validDocumentDate, type DocumentNumberType, type NumberReservation, type NumberState, type NumberPreview, type NumberFormat, type NumberSettings, type YearFormat, type SequenceDigits } from "../../lib/document-number/contract.ts";
@@ -17,7 +18,7 @@ export function parseNumberType(value: unknown): DocumentNumberType {
 }
 function authorizeNumberType(user: AuthenticatedFactoryUser, type: DocumentNumberType) {
   requireFactoryModule(user,type);
-  if (type === "qc_raw_material") requireFactoryRole(user,"factory_admin");
+  if (type === "qc_raw_material" || type === "material_issues") requireFactoryRole(user,"factory_admin");
 }
 function dateValue(value: unknown): string {
   if (typeof value !== "string" || !validDocumentDate(value)) throw new DocumentNumberError(400,"กรุณาเลือกวันที่เอกสารให้ถูกต้อง");
@@ -85,6 +86,9 @@ async function nextNumber(client: Database,type: DocumentNumberType,date: string
     : kind
     ? await client.query<{number:string}>(`SELECT upper(btrim(document_no)) AS number FROM foliar_fertilizer.purchasing_documents
         WHERE kind=$1 AND left(upper(btrim(document_no)),length($2))=$2`,[kind,stem])
+    : type === "material_issues"
+    ? await client.query<{number:string}>(`SELECT upper(btrim(document_number)) AS number FROM foliar_fertilizer.m_material_issues
+        WHERE left(upper(btrim(document_number)),length($1))=$1`,[stem])
     : type === "wip_receiving_issuing"
     ? await client.query<{number:string}>(`SELECT upper(btrim(payload->>'doc_no')) AS number FROM foliar_fertilizer.organic_documents
         WHERE kind=$1 AND left(upper(btrim(payload->>'doc_no')),length($2))=$2`,[type,stem])
@@ -174,6 +178,11 @@ export async function consumePaperNumber(tx: WriteQueries,user: AuthenticatedFac
   await tx.query("SELECT pg_catalog.pg_advisory_xact_lock(20261125, pg_catalog.hashtext($1))",["qc_raw_material"]);
   await consumeNumberRows((sql, values) => tx.query(sql, values),user,"qc_raw_material",input);
 }
+export async function consumeMaterialIssueNumber(tx: MaterialIssueQueries, user: AuthenticatedFactoryUser, input: ConsumptionInput) {
+  authorizeNumberType(user,"material_issues");
+  await tx.query("SELECT pg_catalog.pg_advisory_xact_lock(20261125, pg_catalog.hashtext($1))",["material_issues"]);
+  await consumeNumberRows((sql, values) => tx.query(sql, values).then(result => result.rows),user,"material_issues",input);
+}
 async function consumeNumberRows(query: ConsumptionQuery,user: AuthenticatedFactoryUser,type: DocumentNumberType,input:ConsumptionInput) {
   authorizeNumberType(user,type);
   if (typeof input.reservationId!=="string" || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(input.reservationId) || typeof input.documentNo!=="string") throw new DocumentNumberError(409,"กรุณาจองเลขเอกสารก่อนบันทึก");
@@ -189,6 +198,8 @@ async function consumeNumberRows(query: ConsumptionQuery,user: AuthenticatedFact
     ? await query("SELECT 1 FROM foliar_fertilizer.m_qc_receiving_sheet WHERE upper(btrim(document_number))=$1 UNION ALL SELECT 1 FROM foliar_fertilizer.m_qc_raw_material WHERE upper(btrim(document_number))=$1 LIMIT 1",[input.documentNo])
     : kind
       ? await query("SELECT 1 FROM foliar_fertilizer.purchasing_documents WHERE kind=$1 AND upper(btrim(document_no))=$2 LIMIT 1",[kind,input.documentNo])
+      : type === "material_issues"
+        ? await query("SELECT 1 FROM foliar_fertilizer.m_material_issues WHERE upper(btrim(document_number))=$1 LIMIT 1",[input.documentNo])
       : type === "wip_receiving_issuing"
         ? await query("SELECT 1 FROM foliar_fertilizer.organic_documents WHERE kind=$1 AND upper(btrim(payload->>'doc_no'))=$2 LIMIT 1",[type,input.documentNo])
         : await query("SELECT 1 FROM foliar_fertilizer.qc_documents WHERE kind=$1 AND upper(btrim(payload->>'doc_no'))=$2 LIMIT 1",[type,input.documentNo]);

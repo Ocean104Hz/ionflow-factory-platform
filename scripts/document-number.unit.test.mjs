@@ -90,7 +90,7 @@ test("a reservation fills an empty document date but cannot replace an explicit 
 });
 
 test("PR and PO use distinct authorized module keys and purchasing table kinds",()=>{
-  assert.deepEqual(documentNumberTypes,["nc_reports","pr","purchase_orders","qc_raw_material","sample_submission_log","qc_product_weight_check","wip_receiving_issuing"]);
+  assert.deepEqual(documentNumberTypes,["nc_reports","pr","purchase_orders","qc_raw_material","sample_submission_log","qc_product_weight_check","wip_receiving_issuing","material_issues"]);
   assert.equal(purchasingNumberKind("pr"),"pr");assert.equal(purchasingNumberKind("purchase_orders"),"po");assert.equal(purchasingNumberKind("nc_reports"),null);
   assert.equal(selectNextNumber("PR-",date,2,["PR-2026120005"],[],[],{yearFormat:"YYYY",sequenceDigits:4}).documentNo,"PR-2026120006");
   assert.equal(selectNextNumber("PO-",date,0,[],[]).documentNo,"PO-2612001");
