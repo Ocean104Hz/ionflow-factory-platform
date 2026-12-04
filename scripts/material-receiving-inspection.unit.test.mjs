@@ -81,7 +81,8 @@ test("inspection form keeps its header, measurement and signer fields and connec
   assert.match(picker, /usePR\(\)/);
   assert.match(picker, /allowed \? inspectionReferenceRows\(prs, pos, kind\) : \[\]/);
   assert.match(picker, /onSelect=\{row => choose\(row\.code\)\}/);
-  assert.match(picker, /choose\(manual\.trim\(\)\)/);
+  assert.doesNotMatch(picker, /inspection-manual-reference|setManual|choose\(manual/);
+  assert.match(picker, /onClick=\{\(\) => setOpen\(true\)\}/);
   assert.match(picker, /readOnly \? <Input/);
   assert.match(picker, /<PurchasingLookupField/);
 });
