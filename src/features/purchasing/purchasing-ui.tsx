@@ -27,8 +27,30 @@ export function PurchasingLookupField({ id, value, placeholder, onClick, disable
   </Button>;
 }
 
-export function PurchasingPickerDialog<T extends PurchasingLookupRow>({ title, description, rows, onSelect, onClose, onClear, loading = false, error = "", selectedId, extraControls }: {
-  title: string; description: string; rows: readonly T[]; onSelect: (row: T) => void; onClose: () => void; onClear?: () => void; loading?: boolean; error?: string; selectedId?: string; extraControls?: ReactNode;
+export function PurchasingPickerDialog<T extends PurchasingLookupRow>({
+  title,
+  description,
+  rows,
+  onSelect,
+  onClose,
+  onClear,
+  loading = false,
+  error = "",
+  selectedId,
+  extraControls,
+  hideCloseButton = false,
+}: {
+  title: string;
+  description: string;
+  rows: readonly T[];
+  onSelect: (row: T) => void;
+  onClose: () => void;
+  onClear?: () => void;
+  loading?: boolean;
+  error?: string;
+  selectedId?: string;
+  extraControls?: ReactNode;
+  hideCloseButton?: boolean;
 }) {
   const id = useId();
   const [query, setQuery] = useState("");
@@ -37,19 +59,35 @@ export function PurchasingPickerDialog<T extends PurchasingLookupRow>({ title, d
   const filtered = filterPurchasingRows(rows, query);
   const currentPage = Math.min(page, Math.max(1, Math.ceil(filtered.length / pageSize)));
   const showDetail = rows.some(row => Boolean(row.detail));
+
   return <Dialog open onOpenChange={open => { if (!open) onClose(); }}>
     <DialogContent className="factory-itech-theme flex max-h-[90dvh] w-[min(96vw,1000px)] max-w-none flex-col overflow-hidden rounded-2xl sm:max-w-none">
       <DialogHeader className="shrink-0 pr-8"><DialogTitle>{title}</DialogTitle><DialogDescription>{description}</DialogDescription></DialogHeader>
       {extraControls}
       <div className="grid shrink-0 gap-2"><Label htmlFor={id}>ค้นหารหัส / ชื่อ</Label><div className="flex items-center gap-2"><Input id={id} value={query} onChange={event => { setQuery(event.target.value); setPage(1); }} placeholder="พิมพ์รหัส ชื่อ หรือข้อมูลอ้างอิง" /><Button type="button" variant="outline" disabled={!query} onClick={() => { setQuery(""); setPage(1); }}>ล้างคำค้น</Button></div></div>
       {error ? <p role="alert" className="text-sm text-danger">{error}</p> : loading ? <p role="status" className="text-sm">กำลังโหลดข้อมูลหลัก…</p> : <div className="min-h-0 min-w-0 flex-1 overflow-auto rounded-xl border">
-        <table className="w-full min-w-[480px] border-collapse text-sm"><thead className="sticky top-0 bg-muted"><tr className="border-b"><th scope="col" className="px-4 py-3 text-left">รหัส</th><th scope="col" className="px-4 py-3 text-left">ชื่อ</th>{showDetail && <th scope="col" className="px-4 py-3 text-left">รายละเอียด</th>}<th scope="col" className="w-28 px-4 py-3 text-center">เลือก</th></tr></thead><tbody>
-          {filtered.slice((currentPage - 1) * pageSize, currentPage * pageSize).map(row => <tr key={row.id} className="border-b last:border-b-0 hover:bg-muted/30"><td className="px-4 py-3 font-medium">{row.code}</td><td className="px-4 py-3 break-words">{row.name}</td>{showDetail && <td className="px-4 py-3 text-muted-foreground">{row.detail || "—"}</td>}<td className="px-4 py-3 text-center"><Button type="button" size="sm" variant={row.id === selectedId ? "outline" : "default"} onClick={() => onSelect(row)} aria-label={`เลือก ${row.code} ${row.name}`}>{row.id === selectedId ? "เลือกอยู่" : "เลือก"}</Button></td></tr>)}
+        <table className="w-full min-w-120 border-collapse text-sm"><thead className="sticky top-0 bg-muted"><tr className="border-b"><th scope="col" className="px-4 py-3 text-left">รหัส</th><th scope="col" className="px-4 py-3 text-left">ชื่อ</th>{showDetail && <th scope="col" className="px-4 py-3 text-left">รายละเอียด</th>}<th scope="col" className="w-28 px-4 py-3 text-center">เลือก</th></tr></thead><tbody>
+          {filtered.slice((currentPage - 1) * pageSize, currentPage * pageSize).map(row => <tr key={row.id} className="border-b last:border-b-0 hover:bg-muted/30"><td className="px-4 py-3 font-medium">{row.code}</td><td className="px-4 py-3 wrap-break-word">{row.name}</td>{showDetail && <td className="px-4 py-3 text-muted-foreground">{row.detail || "—"}</td>}<td className="px-4 py-3 text-center"><Button type="button" size="sm" variant={row.id === selectedId ? "outline" : "default"} onClick={() => onSelect(row)} aria-label={`เลือก ${row.code} ${row.name}`}>{row.id === selectedId ? "เลือกอยู่" : "เลือก"}</Button></td></tr>)}
           {!filtered.length && <tr><td colSpan={showDetail ? 4 : 3} className="px-4 py-10 text-center text-muted-foreground">{rows.length ? "ไม่พบข้อมูลที่ค้นหา" : "ยังไม่มีข้อมูลที่เลือกได้"}</td></tr>}
         </tbody></table>
       </div>}
       {!loading && !error && <Pagination page={currentPage} pageSize={pageSize} total={filtered.length} onChange={setPage} />}
-      <DialogFooter className="shrink-0 border-t pt-3">{onClear && <Button type="button" variant="outline" onClick={onClear}>ล้างค่าที่เลือก</Button>}<Button type="button" variant="outline" onClick={onClose}>ปิด</Button></DialogFooter>
+
+      {(onClear || !hideCloseButton) && (
+        <DialogFooter className="shrink-0 border-t pt-3">
+          {onClear && (
+            <Button type="button" variant="outline" onClick={onClear}>
+              ล้างค่าที่เลือก
+            </Button>
+          )}
+          {!hideCloseButton && (
+            <Button type="button" variant="outline" onClick={onClose}>
+              ปิด
+            </Button>
+          )}
+        </DialogFooter>
+      )}
+
     </DialogContent>
   </Dialog>;
 }
@@ -59,6 +97,7 @@ export function PurchasingLineTable({ label, columns, minWidth, children }: { la
     <table className="w-full table-fixed border-collapse text-sm" style={{ minWidth }}><colgroup>{columns.map((column, index) => <col key={index} style={column.width ? { width: column.width } : undefined} />)}</colgroup><thead className="sticky top-0 z-10 bg-muted"><tr className="border-b">{columns.map((column, index) => <th scope="col" key={index} className="px-3 py-3 text-left font-semibold whitespace-nowrap">{column.label}</th>)}</tr></thead><tbody>{children}</tbody></table>
   </div></div>;
 }
+
 export function PurchasingCell({ children, className = "" }: { children: ReactNode; className?: string }) {
   return <td className={`min-w-0 border-b px-2 py-2 align-top [&_label]:sr-only ${className}`}>{children}</td>;
 }

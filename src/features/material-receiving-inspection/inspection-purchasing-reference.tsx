@@ -23,12 +23,12 @@ export function InspectionPurchasingReference({ value, invalid, readOnly, onChan
     onChange(number);
     setOpen(false);
   }
-  return <div className="grid min-w-0 gap-2 [&>button:hover]:bg-transparent! [&>button:hover]:text-foreground! [&>button:focus]:border-input! [&>button:focus]:ring-0! [&>button:focus-visible]:outline-offset-2! [&>button:focus-visible]:outline-1! [&>button:focus-visible]:outline-muted-foreground!">
+  return <div className="grid min-w-0 gap-2 [&>button]:transition-none! [&>button]:transform-none! [&>button:hover]:transform-none! [&>button:active]:transform-none! [&>button]:bg-surface! [&>button:hover]:bg-surface! [&>button:hover]:text-foreground! [&>button:not([aria-invalid=true])]:border-input! [&>button:focus]:ring-0! [&>button:focus-visible]:outline-1! [&>button:focus-visible]:outline-muted-foreground! [&>button:focus-visible]:outline-offset-2!">
     <Label htmlFor="inspection-doc_no">เลขที่ PR/PO <span className="text-danger">*</span></Label>
     {readOnly ? <Input id="inspection-doc_no" value={value} readOnly /> :
       <PurchasingLookupField id="inspection-doc_no" value={value} placeholder="คลิกเพื่อค้นหา PR/PO" invalid={invalid}
         onClick={() => setOpen(true)} />}
-    {open && !readOnly && <PurchasingPickerDialog title="ค้นหาเอกสาร PR/PO" description="เลือกเลขเอกสารจากระบบจัดซื้อ"
+    {open && !readOnly && <PurchasingPickerDialog hideCloseButton title="ค้นหาเอกสาร PR/PO" description="เลือกเลขเอกสารจากระบบจัดซื้อ"
       rows={rows} loading={allowed && loading} error={allowed ? loadError : "คุณไม่มีสิทธิ์ดูเอกสารประเภทนี้"}
       selectedId={rows.find(row => row.code === value)?.id} onClose={() => setOpen(false)} onSelect={row => choose(row.code)}
       extraControls={<div className="grid shrink-0 gap-3">
