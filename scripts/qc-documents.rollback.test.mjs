@@ -69,8 +69,9 @@ test("six QC document types persist and audit in the same transaction", { skip: 
     for (const [kind, [draft, field]] of Object.entries(cases)) {
       await assert.rejects(operation(kind, { id: "" }, null), { status: 400 });
       let reservation;
-      if (kind === "nc_reports") {
-        const prefix = `NC-${key.toUpperCase()}-`;
+      if (["nc_reports", "sample_submission_log", "qc_product_weight_check"].includes(kind)) {
+        draft.doc_date = day;
+        const prefix = `TEST-${key.toUpperCase()}-`;
         const state = await readNumberState(user, kind, day, prefix, client, { useWarehouseCode: false });
         reservation = await reserveNumber(user, kind, { date: day, prefix, expected: state.preview.documentNo, useWarehouseCode: false }, connect);
         draft.doc_no = reservation.documentNo;

@@ -28,8 +28,9 @@ test("all existing document form fields are retained", () => {
 
   assert.ok(docNoInput);
   assert.match(docNoInput, /value=\{document\.doc_no\}/);
-  assert.match(docNoInput, /updateHeader\("doc_no", event\.currentTarget\.value\)/);
-  assert.doesNotMatch(docNoInput, /\breadOnly\b/);
+  assert.match(docNoInput, /\breadOnly\b/);
+  assert.doesNotMatch(docNoInput, /\bonChange\s*=/);
+  assert.match(source.form, /<DocumentNumberGenerator type="qc_product_weight_check"/);
   assert.equal(domain.blankQcWeightEntryDocument("row-1").doc_no, "");
   assert.match(source.form, /\[field\]: value/);
 });
@@ -111,7 +112,7 @@ test("opt-in theme, form-first tabs and live document actions are preserved", ()
 
   assert.match(source.workspace, /useQcDocuments<QcProductWeightCheckDocument>\("qc_product_weight_check"\)/);
   assert.match(source.workspace, /validateQcWeightDocument\(draft, records\)/);
-  assert.match(source.workspace, /await persist\(draft\)/);
+  assert.match(source.workspace, /await persist\(draft, draft.id \? undefined : numberReservation\?\.id\)/);
   assert.match(source.workspace, /await remove\(deletedId\)/);
 
   assert.match(source.form, /factory-itech-form-table/);

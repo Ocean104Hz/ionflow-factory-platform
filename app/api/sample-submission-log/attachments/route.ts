@@ -44,10 +44,10 @@ export async function POST(request: NextRequest) {
     const user = await currentUser();
     const body = await readBoundedJson(request);
     if (typeof body !== "object" || body === null || Array.isArray(body)) throw new QcError(400,"ข้อมูลเอกสารไม่ถูกต้อง");
-    const { action, document, version, files } = body as Record<string,unknown>;
+    const { action, document, version, files, numberReservationId } = body as Record<string,unknown>;
     if (action !== "save" || !Array.isArray(files)) throw new QcError(400,"คำสั่งไฟล์แนบไม่ถูกต้อง");
     if (Buffer.byteLength(JSON.stringify(document) ?? "") > 512 * 1024) throw new QcError(413,"เอกสารมีขนาดเกินกำหนด");
-    return NextResponse.json({ ok: true, data: await writeQcDocument(user,"sample_submission_log",{ action, document, version },undefined,files) }, { headers });
+    return NextResponse.json({ ok: true, data: await writeQcDocument(user,"sample_submission_log",{ action, document, version, numberReservationId },undefined,files) }, { headers });
   } catch (error) { return failure(error); }
 }
 export async function GET(request: NextRequest) {

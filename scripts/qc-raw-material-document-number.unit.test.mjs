@@ -69,7 +69,7 @@ test("QC paper keeps the existing write transaction and saved numbers; generator
   assert.match(route,/createPaperRecord\(input,actor,body\.numberReservationId\)/);
   assert.match(ui,/<DocumentNumberGeneratorDialog type="qc_raw_material"/);
   assert.match(ui,/สร้างเลขที่เอกสาร/);
-  assert.match(read("src/components/factory/document-number-generator.tsx"),/settingsInitiallyOpen=\{type === "qc_raw_material"\}/);
+  assert.match(read("src/components/factory/document-number-generator.tsx"),/settingsInitiallyOpen=\{type === "qc_raw_material" \|\| type === "sample_submission_log" \|\| type === "qc_product_weight_check"\}/);
   assert.match(ui,/setReservation\(null\); setNumber\(""\)/);
   assert.match(ui,/numberReservationId: reservation\?\.id/);
 });

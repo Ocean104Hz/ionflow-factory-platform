@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useId, useState, type ReactNode } from "react";
-import { LoaderCircle, Save, Settings2 } from "lucide-react";
+import { LoaderCircle, Save, Settings2, Hash } from "lucide-react";
 import { Button } from "@/src/components/ui/button";
 import { Input } from "@/src/components/ui/input";
 import { Label } from "@/src/components/ui/label";
@@ -187,7 +187,7 @@ function ModalBody({type,date:documentDate,onApply,onClose,onBusy,initialWarehou
     finally{setBusy(false);onBusy(false);}
   }
   return <NumberModalLayout title="สร้างหมายเลขเอกสาร"
-    settingsInitiallyOpen={type === "qc_raw_material"}
+    settingsInitiallyOpen={type === "qc_raw_material" || type === "sample_submission_log" || type === "qc_product_weight_check"}
     description="ใช้คลังสินค้าและวันที่ของเอกสาร เลขจะถูกจอง 10 นาทีเมื่อกดใช้เลขนี้"
     preview={preview?.documentNo??"-"}
     prefixField={<Field label="Prefix">{id=><Input id={id} value={prefix} maxLength={20} disabled={!initial||busy} onChange={e=>{setPrefix(e.currentTarget.value.toUpperCase());setNotice("");setError("");}} className="h-11 rounded-xl shadow-none" style={editStyle}/>}</Field>}
@@ -234,5 +234,5 @@ export function DocumentNumberGeneratorDialog({type,date,onApply,initialWarehous
 export function DocumentNumberGenerator({disabled,...props}:Props) {
   const [open,setOpen]=useState(false);
   return <DocumentNumberGeneratorDialog {...props} open={open} onOpenChange={setOpen}
-    trigger={<Button type="button" variant="outline" disabled={disabled} className="h-10 shrink-0 rounded-lg">สร้างเลข</Button>}/>;
+    trigger={<Button type="button" variant="outline" disabled={disabled} className="h-10 shrink-0 rounded-lg">{props.type === "qc_product_weight_check" && <Hash className="size-4"/>}สร้างเลข</Button>}/>;
 }

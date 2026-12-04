@@ -1,4 +1,6 @@
 "use client";
+import type { NumberReservation } from "@/src/lib/document-number/contract";
+import { DocumentNumberGenerator } from "@/src/components/factory/document-number-generator";
 import { SubmissionLogAttachments } from "./submission_log_attachments";
 import { Input } from "@/src/components/ui/input";
 import ThaiBuddhistDatePicker from "@/src/components/ui/thai-buddhist-date-picker";
@@ -36,11 +38,13 @@ export function SubmissionLogSections({
   onChange,
   errors = {},
   disabled = false,
+  onNumberApply,
 }: {
   row: SubmissionLog;
   onChange?: (row: SubmissionLog) => void;
   errors?: LogErrors;
   disabled?: boolean;
+  onNumberApply?: (reservation: NumberReservation) => void;
 }) {
   const readOnly = !onChange,
     prefix = readOnly ? "read-log" : "log",
@@ -100,6 +104,11 @@ export function SubmissionLogSections({
             error={issue}
             disabled={disabled}
           />
+        ) : key === "doc_no" ? (
+          <div className="flex min-w-0 items-center gap-2">
+            <Input id={id} value={value} readOnly aria-required={required} aria-invalid={!!issue} aria-describedby={issue ? `log-error-${key}` : undefined} className="min-w-0" />
+            {!row.id && onNumberApply && <DocumentNumberGenerator type="sample_submission_log" date={row.doc_date ?? ""} disabled={disabled} onApply={onNumberApply} />}
+          </div>
         ) : multiline ? (
           <Textarea
             id={id}

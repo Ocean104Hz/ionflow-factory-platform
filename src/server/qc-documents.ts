@@ -154,7 +154,7 @@ export async function writeQcDocument(
     if (id && (!previous || previous.version !== version)) throw new QcError(409, "มีการแก้ไขหรือลบเอกสารแล้ว กรุณาโหลดข้อมูลใหม่");
     const at = new Date().toISOString();
     const saved = draft ? qcKinds[kind].save(draft, all.map(row => row.payload), at) : undefined;
-    if (kind === "nc_reports" && saved && draft) {
+    if ((kind === "nc_reports" || kind === "sample_submission_log" || kind === "qc_product_weight_check") && saved && draft) {
       if (previous) {
         if (saved.doc_no !== previous.payload.doc_no) throw new QcError(409, "ไม่สามารถเปลี่ยนเลขเอกสารเดิมได้");
       } else {

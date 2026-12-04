@@ -1,6 +1,7 @@
 // NAN_QC_WEIGHT_ITECH_V1
 "use client";
 
+import { canApplyNumberDate, type NumberReservation } from "@/src/lib/document-number/contract";
 import { useRef, useState } from "react";
 
 import { PageHeader, DocumentViewActions } from "@/src/components/factory/patterns";
@@ -67,6 +68,8 @@ export function QcProductWeightCheckWorkspace() {
       createNewDocument(INITIAL_ROW_ID),
     );
 
+  const [numberReservation, setNumberReservation] = useState<NumberReservation | null>(null);
+
   /* ---------------- UI state ---------------- */
 
   const [tab, setTab] = useState<TabKey>("history");
@@ -103,6 +106,7 @@ export function QcProductWeightCheckWorkspace() {
   ) {
     const next = structuredClone(document);
 
+    setNumberReservation(null);
     setDraft(next);
 
     setErrors({});
@@ -130,6 +134,9 @@ export function QcProductWeightCheckWorkspace() {
     const validationErrors =
       validateQcWeightDocument(draft, records);
 
+    if (!draft.id && (!numberReservation || numberReservation.documentNo !== draft.doc_no || numberReservation.documentDate !== draft.doc_date || Date.parse(numberReservation.expiresAt) <= Date.now())) {
+      validationErrors.doc_no = "กรุณาจองเลขเอกสารก่อนบันทึก";
+    }
     setErrors(validationErrors);
 
     if (Object.keys(validationErrors).length > 0) {
@@ -142,7 +149,8 @@ export function QcProductWeightCheckWorkspace() {
     }
 
     try {
-      const saved = await persist(draft);
+      const saved = await persist(draft, draft.id ? undefined : numberReservation?.id);
+      setNumberReservation(null);
       setDraft(saved);
 
 
@@ -313,7 +321,17 @@ export function QcProductWeightCheckWorkspace() {
             <QcProductWeightCheckForm
               document={draft}
               errors={errors}
+              disabled={busy}
+              onNumberApply={(reservation) => {
+                if (draft.id || !canApplyNumberDate(draft.doc_date, reservation.documentDate)) return;
+                setNumberReservation(reservation);
+                setDraft(current => ({ ...current, doc_no: reservation.documentNo, doc_date: reservation.documentDate }));
+              }}
               onChange={(nextDocument) => {
+                if (!draft.id && nextDocument.doc_date !== draft.doc_date) {
+                  setNumberReservation(null);
+                  nextDocument = { ...nextDocument, doc_no: "" };
+                }
                 setDraft(nextDocument);
                 setMessage("");
               }}

@@ -48,7 +48,7 @@ export function useQcDocuments<T extends { id: string }>(kind: QcKind) {
       const version = document.id ? data.versions[document.id] : null;
       const sample = document as T & { attachments?: SampleLogAttachment[] };
       const result = kind === "sample_submission_log" && sample.attachments !== undefined
-        ? await write(() => prepareSampleLogAttachments(sample, version), "/api/sample-submission-log/attachments")
+        ? await write(() => prepareSampleLogAttachments(sample, version, numberReservationId), "/api/sample-submission-log/attachments")
         : await write({ action: "save", document, version, ...(numberReservationId ? { numberReservationId } : {}) });
       if (!result) throw new Error("ระบบไม่คืนเอกสารที่บันทึก");
       const { saved, version: savedVersion } = result;

@@ -1,5 +1,7 @@
 // NAN_QC_WEIGHT_ITECH_V1
 "use client";
+import type { NumberReservation } from "@/src/lib/document-number/contract";
+import { DocumentNumberGenerator } from "@/src/components/factory/document-number-generator";
 
 import { Fragment } from "react";
 import { Plus, Trash2 } from "lucide-react";
@@ -57,6 +59,8 @@ type Props = {
   errors: QcWeightErrors;
   onChange: (document: QcProductWeightCheckDocument) => void;
   onSave: () => void;
+  onNumberApply: (reservation: NumberReservation) => void;
+  disabled?: boolean;
 };
 
 /* ---------------- styles ---------------- */
@@ -79,6 +83,8 @@ export function QcProductWeightCheckForm({
   errors,
   onChange,
   onSave,
+  onNumberApply,
+  disabled,
 }: Props) {
   /* ---------------- update header ---------------- */
 
@@ -306,6 +312,7 @@ export function QcProductWeightCheckForm({
               <span className="text-danger">*</span>
             </Label>
 
+            <div className="flex min-w-0 items-center gap-2">
             <Input
               id="qc-weight-doc-no"
               value={document.doc_no}
@@ -317,12 +324,12 @@ export function QcProductWeightCheckForm({
                   ? "qc-weight-error-doc_no"
                   : undefined
               }
-              onChange={(event) =>
-                updateHeader("doc_no", event.currentTarget.value)
-              }
+              readOnly
               className={inputClass}
             />
 
+            {!document.id && <DocumentNumberGenerator type="qc_product_weight_check" date={document.doc_date} disabled={disabled} onApply={onNumberApply} />}
+            </div>
             {fieldError("doc_no")}
           </div>
 
