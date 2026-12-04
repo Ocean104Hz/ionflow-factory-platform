@@ -164,6 +164,12 @@ export const navigation: FactoryNavigationItem[] = [
   // },
   {
     group: "WAREHOUSE",
+    title: "ทะเบียนรหัสวัตถุดิบ RM",
+    href: "/stock_raw_material_codes",
+    icon: ClipboardList,
+  },
+  {
+    group: "WAREHOUSE",
     title: "วัสดุคงเหลือลูกค้า",
     href: "/stock_customer_materials",
     icon: Boxes,

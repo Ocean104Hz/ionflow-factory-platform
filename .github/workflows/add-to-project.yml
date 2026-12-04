@@ -1,0 +1,49 @@
+name: Add work to project
+
+on:
+  issues:
+    types: [opened, reopened, transferred]
+  # Run only trusted workflow code. Never check out or execute PR code in this job.
+  pull_request_target:
+    types: [opened, reopened, ready_for_review]
+
+permissions: {}
+
+jobs:
+  add-to-project:
+    name: Add issue or pull request to Project 11
+    runs-on: ubuntu-latest
+    steps:
+      - name: Add to project
+        env:
+          GH_TOKEN: ${{ secrets.PROJECT_PAT }}
+          CONTENT_ID: ${{ github.event.issue.node_id || github.event.pull_request.node_id }}
+        shell: bash
+        run: |
+          if [[ -z "$GH_TOKEN" ]]; then
+            echo '::error::Set the PROJECT_PAT repository secret with write access to Project 11.'
+            exit 1
+          fi
+          if [[ -z "$CONTENT_ID" ]]; then
+            echo '::error::The event has no issue or pull request node ID.'
+            exit 1
+          fi
+
+          project_id=$(gh api graphql --jq '.data.user.projectV2.id // empty' -f query='
+            query { user(login: "Donlawat129") { projectV2(number: 11) { id } } }')
+          if [[ -z "$project_id" ]]; then
+            echo '::error::PROJECT_PAT cannot access Project 11.'
+            exit 1
+          fi
+
+          item_id=$(gh api graphql --jq '.data.addProjectV2ItemById.item.id // empty' -f query='
+            mutation($projectId: ID!, $contentId: ID!) {
+              addProjectV2ItemById(input: {projectId: $projectId, contentId: $contentId}) {
+                item { id }
+              }
+            }' -f projectId="$project_id" -f contentId="$CONTENT_ID")
+          if [[ -z "$item_id" ]]; then
+            echo '::error::GitHub did not return a Project 11 item ID.'
+            exit 1
+          fi
+          printf 'Project item: %s\n' "$item_id"

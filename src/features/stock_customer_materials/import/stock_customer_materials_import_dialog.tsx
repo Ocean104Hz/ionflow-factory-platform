@@ -14,7 +14,6 @@ import { Button } from "@/src/components/ui/button";
 import {
   Dialog,
   DialogContent,
-  DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogTitle,
@@ -41,9 +40,11 @@ import {
   customerMaterialsCarryoverSheetName,
   customerMaterialsReportDaysInPeriod,
   customerMaterialsReportRowKey,
+  isCustomerMaterialsCanonicalSoSheetName,
   isCustomerMaterialsReportYear,
   isCustomerMaterialsRow,
   resolveCustomerMaterialsReportPeriod,
+  resolveCustomerMaterialsSoSheetName,
   type CustomerMaterialsDailyValues,
   type CustomerMaterialsRow,
   type CustomerMaterialsReportPeriodRef,
@@ -106,9 +107,9 @@ type ImportUnitPlanEntry = Pick<ImportUnitIdentity, "code" | "name"> & {
   key: string;
   source_units: string[];
 } & (
-  | { action: "reuse"; master_id: string; version: string }
-  | { action: "create"; master_id: null; version: null }
-);
+    | { action: "reuse"; master_id: string; version: string }
+    | { action: "create"; master_id: null; version: null }
+  );
 
 type CustomerMaterialsImportPreview = {
   import_scope: typeof IMPORT_SCOPE;
@@ -408,6 +409,8 @@ function isImportSummary(
  * Local IDs belong to manually created rows, not Excel source rows.
  * Use structural validation, not CREATE/EDIT form validation: the source
  * may have literal text quantities, an absent added date or no SO group.
+ * New imports accept canonical SO codes only; legacy stored rows are validated
+ * separately by the shared domain and are not Excel preview rows.
  */
 function isCustomerMaterialsImportRow(
   value: unknown,
@@ -427,6 +430,9 @@ function isCustomerMaterialsImportRow(
     isCustomerMaterialsRow(common) &&
     common.item.id === undefined &&
     common.item.unit_ref === undefined &&
+    (common.item.so_sheet === null ||
+      common.item.so_sheet === undefined ||
+      isCustomerMaterialsCanonicalSoSheetName(common.item.so_sheet)) &&
     Number.isSafeInteger(common.item.source_row) &&
     common.item.source_row >= 6
   );
@@ -1307,12 +1313,82 @@ function ImportUnitPlanPanel({
             หากบันทึกไม่สำเร็จจะย้อนกลับทั้งสองส่วน
           </p>
         )}
-        <p>
-          หน่วยนับในตารางวัสดุด้านล่างยังเป็นข้อความจาก Excel ต้นฉบับ
-        </p>
+        <p>หน่วยนับในตารางวัสดุด้านล่างยังเป็นข้อความจาก Excel ต้นฉบับ</p>
       </div>
     </section>
   );
+}
+
+/* ---------------- SO preview filters and warnings ---------------- */
+
+const SO_GROUP_ISSUE_CODES = new Set([
+  "UNKNOWN_SO_GROUP",
+  "AMBIGUOUS_SO_GROUP",
+  "UNASSIGNED_SO_GROUP",
+  "AMBIGUOUS_SO_SEPARATOR",
+]);
+
+function filterImportPreviewRows(
+  rows: readonly CustomerMaterialsReportImportRow[],
+  search: string,
+  selectedSo: CustomerMaterialsSoFilter,
+): CustomerMaterialsReportImportRow[] {
+  const query = search.trim().toLocaleLowerCase("th-TH");
+  // A confirmed alias may find the entire canonical group, even when the
+  // literal Excel customer cell on an individual material row is blank.
+  // Searching never assigns or changes a row's group.
+  const searchGroup = resolveCustomerMaterialsSoSheetName(search);
+
+  return rows.filter((row) => {
+    const group = row.item.so_sheet ?? "UNASSIGNED";
+    if (selectedSo !== "ALL" && selectedSo !== group) return false;
+    return (
+      (searchGroup !== null && group === searchGroup) ||
+      [
+        row.item.sales_customer,
+        row.item.material_type,
+        row.item.code,
+        row.item.no,
+        row.item.description,
+        row.item.unit,
+        row.item.so_sheet,
+      ].some((value) =>
+        (value ?? "").toLocaleLowerCase("th-TH").includes(query),
+      )
+    );
+  });
+}
+
+function buildImportPreviewGroups(
+  rows: readonly CustomerMaterialsReportImportRow[],
+) {
+  const counts = new Map<CustomerMaterialsSoFilter, number>();
+  for (const row of rows) {
+    const group = row.item.so_sheet ?? "UNASSIGNED";
+    counts.set(group, (counts.get(group) ?? 0) + 1);
+  }
+  const names: CustomerMaterialsSoFilter[] = [
+    "ALL",
+    ...CUSTOMER_MATERIALS_SO_SHEET_NAMES,
+    "UNASSIGNED",
+  ];
+  return names.map((name) => ({
+    name,
+    count: name === "ALL" ? rows.length : (counts.get(name) ?? 0),
+  }));
+}
+
+function countImportPreviewGroupIssues(
+  issues: readonly CustomerMaterialsImportIssue[],
+  selectedSheet: CustomerMaterialsReportSheetName | "ALL",
+): number {
+  return issues.filter(
+    (issue) =>
+      SO_GROUP_ISSUE_CODES.has(issue.code) &&
+      (selectedSheet === "ALL" ||
+        issue.sheet_name === undefined ||
+        issue.sheet_name === selectedSheet),
+  ).length;
 }
 
 function ImportPreviewPanel({
@@ -1358,41 +1434,21 @@ function ImportPreviewPanel({
     [preview.sheets, selectedSheet],
   );
 
-  const matchingRows = useMemo(() => {
-    const query = search.trim().toLocaleLowerCase("th-TH");
-    return visibleSheetRows.filter((row) => {
-      const group = row.item.so_sheet ?? "UNASSIGNED";
-      if (selectedSo !== "ALL" && selectedSo !== group) return false;
-      return [
-        row.item.sales_customer,
-        row.item.material_type,
-        row.item.code,
-        row.item.no,
-        row.item.description,
-        row.item.unit,
-        row.item.so_sheet,
-      ].some((value) =>
-        (value ?? "").toLocaleLowerCase("th-TH").includes(query),
-      );
-    });
-  }, [visibleSheetRows, search, selectedSo]);
+  const matchingRows = useMemo(
+    () => filterImportPreviewRows(visibleSheetRows, search, selectedSo),
+    [visibleSheetRows, search, selectedSo],
+  );
 
-  const groups = useMemo(() => {
-    const counts = new Map<CustomerMaterialsSoFilter, number>();
-    for (const row of visibleSheetRows) {
-      const group = row.item.so_sheet ?? "UNASSIGNED";
-      counts.set(group, (counts.get(group) ?? 0) + 1);
-    }
-    const names: CustomerMaterialsSoFilter[] = [
-      "ALL",
-      ...CUSTOMER_MATERIALS_SO_SHEET_NAMES,
-      "UNASSIGNED",
-    ];
-    return names.map((name) => ({
-      name,
-      count: name === "ALL" ? visibleSheetRows.length : (counts.get(name) ?? 0),
-    }));
-  }, [visibleSheetRows]);
+  const groups = useMemo(
+    () => buildImportPreviewGroups(visibleSheetRows),
+    [visibleSheetRows],
+  );
+  const unassignedCount =
+    groups.find(({ name }) => name === "UNASSIGNED")?.count ?? 0;
+  const groupIssueCount = countImportPreviewGroupIssues(
+    preview.issues,
+    selectedSheet,
+  );
 
   const rows = matchingRows.slice(
     (rowPage - 1) * ROW_PAGE_SIZE,
@@ -1426,6 +1482,8 @@ function ImportPreviewPanel({
         </p>
         <p className="text-xs text-muted-foreground">
           แสดงค่าจาก Excel ต้นฉบับ ไม่คำนวณยอดใหม่หรืออนุมานกลุ่ม SO
+          {" · "}กลุ่ม SO แสดงตามผลการจัดหมวดจากระบบนำเข้า ส่วนฝ่ายขาย /
+          ลูกค้าเป็นข้อความต้นฉบับ
         </p>
       </div>
       <div className="space-y-3 border-b p-3">
@@ -1471,6 +1529,26 @@ function ImportPreviewPanel({
             ))}
           </div>
         </PreviewDetails>
+        {(unassignedCount > 0 || groupIssueCount > 0) && (
+          <div
+            role="status"
+            className="space-y-1 text-xs text-amber-700 dark:text-amber-400"
+          >
+            {unassignedCount > 0 && (
+              <p>
+                ยังไม่ระบุ SO {unassignedCount.toLocaleString("th-TH")} รายการ ·
+                เลือกตัวกรองยังไม่ระบุ SO เพื่อดูรายการที่ต้องตรวจสอบ
+              </p>
+            )}
+            {groupIssueCount > 0 && (
+              <p>
+                พบคำเตือนหรือข้อผิดพลาดเกี่ยวกับกลุ่ม SO{" "}
+                {groupIssueCount.toLocaleString("th-TH")} รายการ ·
+                ตรวจสอบชื่อชีตและตำแหน่งแถวในหัวข้อผลการตรวจสอบด้านล่าง
+              </p>
+            )}
+          </div>
+        )}
         <div className="space-y-2">
           <Label htmlFor={searchId}>ค้นหารายการวัสดุ</Label>
           <div className="relative max-w-xl">
@@ -1648,7 +1726,7 @@ function ImportPreviewPanel({
       )}
 
       <ImportUnitPlanPanel entries={preview.unit_plan} />
-   
+
       <div className="space-y-2">
         <p className="text-sm font-medium">
           เลือกงวดเพื่อดูสรุปและรายละเอียด (เฉพาะ Preview)
@@ -1768,9 +1846,8 @@ function ImportDialogSession(props: StockCustomerMaterialsImportDialogProps) {
     null,
   );
 
-  const newUnitCount = preview?.unit_plan.filter(
-    (entry) => entry.action === "create",
-  ).length ?? 0;
+  const newUnitCount =
+    preview?.unit_plan.filter((entry) => entry.action === "create").length ?? 0;
   const disabled = busy !== null || reloadRequired || result !== null;
   const workspaceCompatible =
     preview !== null && canImportInWorkspace(preview, reportYearBe);
@@ -1958,10 +2035,6 @@ function ImportDialogSession(props: StockCustomerMaterialsImportDialogProps) {
             />
             นำเข้า Excel
           </DialogTitle>
-          <DialogDescription>
-            วัสดุคงเหลือลูกค้า · ตรวจพบปีจาก Excel โดยอัตโนมัติ
-            และแทนที่เฉพาะชีตในปีรายงานนั้น
-          </DialogDescription>
         </DialogHeader>
         <div className="min-h-0 flex-1 space-y-3 overflow-y-auto pr-1">
           {file && (
@@ -2052,22 +2125,6 @@ function ImportDialogSession(props: StockCustomerMaterialsImportDialogProps) {
                     </li>
                   ))}
                 </ul>
-                <div className="space-y-1 border-t border-emerald-200 pt-2 dark:border-emerald-900">
-                  <p className="text-sm font-medium">
-                    {result.created_units.length > 0
-                      ? `สร้าง Master หน่วยนับสำเร็จ ${result.created_units.length.toLocaleString("th-TH")} หน่วย`
-                      : "ใช้ Master หน่วยนับเดิมทั้งหมด ไม่ได้สร้างหน่วยใหม่"}
-                  </p>
-                  {result.created_units.length > 0 && (
-                    <ul className="max-h-40 space-y-1 overflow-y-auto text-xs">
-                      {result.created_units.map((unit) => (
-                        <li key={unit.id} className="wrap-break-word">
-                          {unit.name} ({unit.code})
-                        </li>
-                      ))}
-                    </ul>
-                  )}
-                </div>
               </div>
             </div>
           )}

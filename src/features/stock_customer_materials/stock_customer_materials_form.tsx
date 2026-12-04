@@ -17,8 +17,10 @@ import {
   CUSTOMER_MATERIALS_PERIODS,
   CUSTOMER_MATERIALS_SO_SHEET_NAMES,
   CUSTOMER_MATERIALS_SUMMARY_LABELS,
-  isCustomerMaterialsSoSheetName,
+  isCustomerMaterialsCanonicalSoSheetName,
+  isCustomerMaterialsLegacySoSheetName,
   isCustomerMaterialsUnitReference,
+  resolveCustomerMaterialsSoSheetName,
   validateCustomerMaterialsRow,
   type CustomerMaterialsFormErrors,
   type CustomerMaterialsFormMode,
@@ -265,6 +267,11 @@ export function CustomerMaterialsForm({
 }: CustomerMaterialsFormProps) {
   const formId = useId();
   const isCreate = mode === "CREATE";
+  // Keep an existing legacy code unless the user explicitly changes the group.
+  const originalLegacySoSheet =
+    !isCreate && isCustomerMaterialsLegacySoSheetName(row.item.so_sheet)
+      ? row.item.so_sheet
+      : null;
   const [draft, setDraft] = useState<CustomerMaterialsRow>(() => {
     if (!isCreate || row.item.added_date) {
       return row;
@@ -353,7 +360,11 @@ export function CustomerMaterialsForm({
   }
 
   function updateSoSheet(value: string) {
-    const soSheet = isCustomerMaterialsSoSheetName(value) ? value : null;
+    const soSheet = isCustomerMaterialsCanonicalSoSheetName(value)
+      ? value
+      : originalLegacySoSheet !== null && value === originalLegacySoSheet
+        ? originalLegacySoSheet
+        : null;
     if (value !== "" && soSheet === null) {
       return;
     }
@@ -537,7 +548,12 @@ export function CustomerMaterialsForm({
                 <select
                   id={`${formId}-so-sheet`}
                   name="so_sheet"
-                  value={draft.item.so_sheet ?? ""}
+                  value={
+                    isCreate &&
+                    !isCustomerMaterialsCanonicalSoSheetName(draft.item.so_sheet)
+                      ? ""
+                      : (draft.item.so_sheet ?? "")
+                  }
                   required={isCreate}
                   aria-invalid={Boolean(errors.so_sheet)}
                   aria-describedby={
@@ -551,6 +567,14 @@ export function CustomerMaterialsForm({
                   <option value="" disabled={isCreate}>
                     {isCreate ? "กรุณาเลือก SO" : "ยังไม่ระบุ SO"}
                   </option>
+                  {originalLegacySoSheet !== null && (
+                    <option value={originalLegacySoSheet}>
+                      {resolveCustomerMaterialsSoSheetName(
+                        originalLegacySoSheet,
+                      )}{" "}
+                      (คงข้อมูลเดิม: {originalLegacySoSheet})
+                    </option>
+                  )}
                   {CUSTOMER_MATERIALS_SO_SHEET_NAMES.map((name) => (
                     <option key={name} value={name}>
                       {name}

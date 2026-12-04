@@ -132,38 +132,105 @@ export const CUSTOMER_MATERIALS_EXCEL_COLUMNS = {
 
 /* ---------------- SO groups ---------------- */
 
-/** Same 16 SO identifiers as the stock-products feature. */
+/** Canonical customer-materials groups, in the approved Excel order. */
 export const CUSTOMER_MATERIALS_SO_SHEET_NAMES = [
   "KA",
-  "IB",
-  "TY",
-  "IV",
-  "MAXNIC",
-  "IFK",
-  "K-ONE",
-  "IAM",
   "IAT",
-  "PN(พรีออนิค)",
+  "ODM",
   "MKS",
-  "GREENNAX",
-  "ODM-OLM",
-  "FTW",
-  "SAT",
+  "BIO",
+  "IFK",
+  "IB",
+  "MAXNIC",
+  "IAM",
+  "พรีออนิค",
+  "กรีนแนกซ์",
+  "ไอยวี",
+  "K-ONE",
+  "FW",
+  "TY",
   "WM",
+  "SAT",
 ] as const;
 
-export type CustomerMaterialsSoSheetName =
+export type CustomerMaterialsCanonicalSoSheetName =
   (typeof CUSTOMER_MATERIALS_SO_SHEET_NAMES)[number];
+
+/** Old stored identifiers remain readable; do not rewrite persisted rows. */
+export const CUSTOMER_MATERIALS_LEGACY_SO_SHEET_ALIASES = {
+  IV: "ไอยวี",
+  "PN(พรีออนิค)": "พรีออนิค",
+  GREENNAX: "กรีนแนกซ์",
+  "ODM-OLM": "ODM",
+  FTW: "FW",
+} as const satisfies Record<string, CustomerMaterialsCanonicalSoSheetName>;
+
+export type CustomerMaterialsLegacySoSheetName =
+  keyof typeof CUSTOMER_MATERIALS_LEGACY_SO_SHEET_ALIASES;
+
+/** Only the additional Excel names explicitly approved by the user. */
+export const CUSTOMER_MATERIALS_EXCEL_SO_ALIASES = {
+  "บ.ไฟติ้ง วูล์ฟ": "FW",
+  เติบโตและยั่งยืน: "TY",
+  วาสนามหาอุจจ์: "WM",
+  "บ.สมาร์ท อะกรี-เทค": "SAT",
+  "สมาร์ท อะ-กรีเทค": "SAT",
+} as const satisfies Record<string, CustomerMaterialsCanonicalSoSheetName>;
+
+/** Stored values may contain either a canonical identifier or a legacy code. */
+export type CustomerMaterialsSoSheetName =
+  | CustomerMaterialsCanonicalSoSheetName
+  | CustomerMaterialsLegacySoSheetName;
 
 export type CustomerMaterialsSoFilter =
   | CustomerMaterialsSoSheetName
   | "ALL"
   | "UNASSIGNED";
 
+export function isCustomerMaterialsCanonicalSoSheetName(
+  value: unknown,
+): value is CustomerMaterialsCanonicalSoSheetName {
+  return CUSTOMER_MATERIALS_SO_SHEET_NAMES.some((name) => name === value);
+}
+
+export function isCustomerMaterialsLegacySoSheetName(
+  value: unknown,
+): value is CustomerMaterialsLegacySoSheetName {
+  return Object.keys(CUSTOMER_MATERIALS_LEGACY_SO_SHEET_ALIASES).some(
+    (name) => name === value,
+  );
+}
+
+/** Strict persistence validation: raw Excel aliases are not stored SO codes. */
 export function isCustomerMaterialsSoSheetName(
   value: unknown,
 ): value is CustomerMaterialsSoSheetName {
-  return CUSTOMER_MATERIALS_SO_SHEET_NAMES.some((name) => name === value);
+  return (
+    isCustomerMaterialsCanonicalSoSheetName(value) ||
+    isCustomerMaterialsLegacySoSheetName(value)
+  );
+}
+
+/**
+ * Resolve approved names to a canonical group without mutating the source.
+ * Only trim surrounding whitespace. Unknown/blank names return null; callers
+ * must distinguish missing cells from unknown names and handle group boundaries.
+ */
+export function resolveCustomerMaterialsSoSheetName(
+  value: unknown,
+): CustomerMaterialsCanonicalSoSheetName | null {
+  if (typeof value !== "string") return null;
+
+  const name = value.trim();
+  if (isCustomerMaterialsCanonicalSoSheetName(name)) return name;
+  if (isCustomerMaterialsLegacySoSheetName(name)) {
+    return CUSTOMER_MATERIALS_LEGACY_SO_SHEET_ALIASES[name];
+  }
+
+  const alias = Object.entries(CUSTOMER_MATERIALS_EXCEL_SO_ALIASES).find(
+    ([candidate]) => candidate === name,
+  );
+  return alias?.[1] ?? null;
 }
 
 /* ---------------- Domain contracts ---------------- */
@@ -178,7 +245,7 @@ export interface CustomerMaterialsItem {
   id?: string;
   /** Date the material was added (ISO YYYY-MM-DD); absent in original Excel rows. */
   added_date?: string | null;
-  /** SO group is independent of the original sales/customer cell (A). */
+  /** Canonical group or legacy stored code; independent of literal cell A. */
   so_sheet?: CustomerMaterialsSoSheetName | null;
   /** Excel row number, or 0 for a locally created row. */
   source_row: number;
@@ -372,7 +439,10 @@ export function filterCustomerMaterialsRows(
     if (soFilter === "UNASSIGNED") {
       return row.item.so_sheet === undefined || row.item.so_sheet === null;
     }
-    return row.item.so_sheet === soFilter;
+    const group = resolveCustomerMaterialsSoSheetName(row.item.so_sheet);
+    return (
+      group !== null && group === resolveCustomerMaterialsSoSheetName(soFilter)
+    );
   });
 
   const query = normalizeSearch(search);
@@ -383,6 +453,7 @@ export function filterCustomerMaterialsRows(
   return matchingSo.filter((row) =>
     [
       row.item.so_sheet ?? "",
+      resolveCustomerMaterialsSoSheetName(row.item.so_sheet) ?? "",
       row.item.sales_customer ?? "",
       row.item.material_type ?? "",
       row.item.code ?? "",
@@ -478,6 +549,13 @@ export function validateCustomerMaterialsRow(
     }
   } else if (!isCustomerMaterialsSoSheetName(soSheet)) {
     errors.so_sheet = "กรุณาเลือกกลุ่ม SO ที่ถูกต้อง";
+  } else if (
+    !isCustomerMaterialsCanonicalSoSheetName(soSheet) &&
+    (mode === "CREATE" ||
+      (previous !== undefined && soSheet !== previous.item.so_sheet))
+  ) {
+    // Unchanged legacy codes remain valid. New group assignments use canonical codes.
+    errors.so_sheet = "กรุณาเลือกกลุ่ม SO จากรายชื่อหลัก";
   }
 
   for (const field of CUSTOMER_MATERIALS_SUMMARY_FIELDS) {
