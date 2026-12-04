@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { getFactoryDatabasePool } from "../src/server/auth/access-repository.ts";
 import { readOrganicDocuments, writeOrganicDocument } from "../src/server/organic-documents.ts";
+import { readNumberState, reserveNumber } from "../src/server/document-number/service.ts";
 import { blankWipSheet } from "../src/features/wip_receiving_issuing/wip_receiving_issuing_domain.ts";
 import { blankOrganicRawMaterialSheet } from "../src/features/organic_raw_material_receiving/organic_raw_material_receiving_domain.ts";
 import { blankOrganicExtractionSheet } from "../src/features/organic_extraction_temperature/organic_extraction_temperature_domain.ts";
@@ -35,7 +36,7 @@ test("all five organic forms round-trip through PostgreSQL", {
       organic_extraction_material_ledger: extraction,
       effervescent_material_ledger: effervescent,
     };
-    const user = { id: actor.rows[0].id, modules: Object.keys(fixtures) };
+    const user = { id: actor.rows[0].id, modules: Object.keys(fixtures), roles: [] };
     const modules = await client.query("SELECT module_key FROM foliar_fertilizer.app_modules WHERE is_active AND module_key=ANY($1)", [user.modules]);
     assert.equal(modules.rowCount, 5);
     const connect = async () => ({
@@ -49,7 +50,17 @@ test("all five organic forms round-trip through PostgreSQL", {
     for (const [kind, document] of Object.entries(fixtures)) {
       const dayField = "record_date" in document ? "record_date" : "document_date";
       document[dayField] = "2099-11-25";
-      const save = (value) => writeOrganicDocument(user, kind, { action: "save", document: value }, connect);
+      let numberReservationId;
+      if (kind === "wip_receiving_issuing") {
+        const format = { yearFormat: "YYYY", sequenceDigits: 3, useWarehouseCode: false };
+        const state = await readNumberState(user, kind, document[dayField], "WIP-", client, format);
+        const reservation = await reserveNumber(user, kind, {
+          date: document[dayField], prefix: "WIP-", expected: state.preview.documentNo, ...format,
+        }, connect);
+        document.doc_no = reservation.documentNo;
+        numberReservationId = reservation.id;
+      }
+      const save = (value) => writeOrganicDocument(user, kind, { action: "save", document: value, numberReservationId }, connect);
       const saved = await save(document);
       const records = await readOrganicDocuments(user, kind, client);
       assert.deepEqual(records.find((row) => row.id === saved.id), { ...document, id: saved.id, created_at: saved.created_at, updated_at: saved.updated_at }, kind);

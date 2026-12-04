@@ -2,6 +2,7 @@
 
 import { OrganicLoadStatus, useOrganicDocuments } from "../organic-documents/use-organic-documents";
 import { useRef, useState } from "react";
+import { canApplyNumberDate, type NumberReservation } from "@/src/lib/document-number/contract";
 
 import { Button } from "@/src/components/ui/button";
 
@@ -50,6 +51,7 @@ export function WipReceivingIssuingWorkspace() {
 
   const documents = useOrganicDocuments<WipReceivingIssuingSheet>("wip_receiving_issuing");
   const { records, busy, loading, loadError } = documents;
+  const [numberReservation, setNumberReservation] = useState<NumberReservation | null>(null);
   const [draft, setDraft] =
     useState<WipReceivingIssuingSheet>(() =>
       blankWipSheet(),
@@ -97,6 +99,7 @@ export function WipReceivingIssuingWorkspace() {
 
   function openSheet(sheet: WipReceivingIssuingSheet) {
     const next = structuredClone(sheet);
+    setNumberReservation(null);
 
     setDraft(next);
     setBaseline(JSON.stringify(next));
@@ -128,6 +131,10 @@ export function WipReceivingIssuingWorkspace() {
   async function handleSave() {
     if (busy || loading || loadError) return;
     const validationErrors = validateWipSheet(draft);
+    if (!draft.id && (!numberReservation || numberReservation.documentNo !== draft.doc_no ||
+      numberReservation.documentDate !== draft.document_date || Date.parse(numberReservation.expiresAt) <= Date.now())) {
+      validationErrors.doc_no = "กรุณาสร้างและจองเลขเอกสารก่อนบันทึก";
+    }
 
     setErrors(validationErrors);
 
@@ -143,7 +150,8 @@ export function WipReceivingIssuingWorkspace() {
     }
 
     try {
-      const saved = await documents.save(draft);
+      const saved = await documents.save(draft, draft.id ? undefined : numberReservation?.id);
+      setNumberReservation(null);
       setDraft(saved);
 
       setBaseline(JSON.stringify(saved));
@@ -264,7 +272,7 @@ export function WipReceivingIssuingWorkspace() {
               <div className="text-sm text-foreground">
                 กำลังแก้ไขแบบบันทึก
                 <span className="ml-2 font-semibold">
-                  {draft.id}
+                  {draft.doc_no || draft.id}
                 </span>
               </div>
 
@@ -309,8 +317,22 @@ export function WipReceivingIssuingWorkspace() {
             <WipReceivingIssuingForm
               sheet={draft}
               errors={errors}
+              numberReservation={numberReservation}
+              disabled={busy || loading || Boolean(loadError)}
+              onNumberApply={(reservation) => {
+                if (draft.id || !canApplyNumberDate(draft.document_date, reservation.documentDate)) return;
+                setNumberReservation(reservation);
+                setDraft(current => ({ ...current, doc_no: reservation.documentNo, document_date: reservation.documentDate }));
+                setErrors(current => Object.fromEntries(Object.entries(current).filter(([key]) => key !== "doc_no" && key !== "document_date")));
+                setMessage("");
+              }}
               onChange={(nextSheet) => {
-                setDraft(nextSheet);
+                if (!draft.id && nextSheet.document_date !== draft.document_date) {
+                  setNumberReservation(null);
+                  setDraft({ ...nextSheet, doc_no: "" });
+                } else {
+                  setDraft(nextSheet);
+                }
                 setMessage("");
               }}
               onSave={handleSave}

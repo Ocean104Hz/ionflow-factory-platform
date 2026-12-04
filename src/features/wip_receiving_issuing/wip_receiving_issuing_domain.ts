@@ -53,6 +53,8 @@ export interface WipReceivingIssuingRow
 /** รูปแบบวันที่และเวลาใช้ string เหมือน Domain ของ Lab */
 export interface WipReceivingIssuingSheet {
   id: string;
+  // Missing on legacy documents created before number generation.
+  doc_no?: string;
   document_date: string;
   prepared_by: string;
   checked_by: string;
@@ -98,6 +100,7 @@ export function getUnconfirmedWipItems(): WipItemId[] {
 export function blankWipSheet(): WipReceivingIssuingSheet {
   return {
     id: "",
+    doc_no: "",
     document_date: "",
     prepared_by: "",
     checked_by: "",
@@ -397,6 +400,7 @@ export function filterWipSheets(
 
     const searchableValues = [
       sheet.id,
+      sheet.doc_no ?? "",
       sheet.document_date,
       sheet.prepared_by,
       sheet.checked_by,

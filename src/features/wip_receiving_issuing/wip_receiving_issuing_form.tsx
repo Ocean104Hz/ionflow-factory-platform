@@ -12,9 +12,11 @@ import {
   TableRow,
 } from "@/src/components/ui/table";
 import { SectionCard } from "@/src/components/factory/patterns";
+import { DocumentNumberGenerator } from "@/src/components/factory/document-number-generator";
+import { Label } from "@/src/components/ui/label";
+import type { NumberReservation } from "@/src/lib/document-number/contract";
 
 import {
-  WIP_FORM_CODE,
   WIP_MASTER_ITEMS,
   WIP_QUANTITY_FIELDS,
   calculateWipClosingBalance,
@@ -33,6 +35,9 @@ type Props = {
   onChange: (sheet: WipReceivingIssuingSheet) => void;
   onSave: () => void;
   onReset: () => void;
+  numberReservation: NumberReservation | null;
+  onNumberApply: (reservation: NumberReservation) => void;
+  disabled?: boolean;
 };
 
 type QuantityFieldProps = {
@@ -48,7 +53,7 @@ const text = {
   title: "บันทึกการรับ-จ่าย WIP",
   subtitle: "",
   date: "วันที่เอกสาร",
-  code: "รหัสแบบฟอร์ม",
+  code: "เอกสารเลขที่",
   number: "ลำดับ",
   item: "รายการ",
   unit: "หน่วย",
@@ -141,6 +146,9 @@ export function WipReceivingIssuingForm({
   onChange,
   onSave,
   onReset,
+  numberReservation,
+  onNumberApply,
+  disabled,
 }: Props) {
   function updateRow(itemId: WipItemId, field: WipRowField, value: string) {
     onChange({
@@ -170,6 +178,7 @@ export function WipReceivingIssuingForm({
             <div className="min-w-0 space-y-2">
               <ThaiBuddhistDatePicker
                 label={`${text.date} *`}
+                labelClassName="leading-5"
                 value={sheet.document_date}
                 onChange={(document_date) =>
                   onChange({
@@ -181,10 +190,14 @@ export function WipReceivingIssuingForm({
               />
             </div>
             <div className="min-w-0 space-y-2">
-              <p className="text-sm font-medium leading-5">{text.code}</p>
-              <div className="flex h-9 items-center rounded-md border border-border bg-muted/30 px-3 text-sm font-medium">
-                {WIP_FORM_CODE}
+              <Label htmlFor="wip-doc-no" className="block leading-5">{text.code}{!sheet.id && <span className="text-danger"> *</span>}</Label>
+              <div className="flex min-w-0 items-center gap-2 [&>button]:h-9! [&>button]:rounded-md!">
+                <Input id="wip-doc-no" readOnly value={sheet.doc_no ?? ""} aria-invalid={Boolean(errors.doc_no)}
+                  placeholder={sheet.id ? "ไม่มีเลขเอกสาร (ข้อมูลเดิม)" : "กดสร้างเลขเอกสาร"}
+                  className="h-9 min-w-0 flex-1 rounded-md bg-muted/40 shadow-none" />
+                {!sheet.id && <DocumentNumberGenerator type="wip_receiving_issuing" date={sheet.document_date} disabled={disabled} onApply={onNumberApply} />}
               </div>
+              {!sheet.id && numberReservation && <p className="text-xs text-muted-foreground">หมดเวลาจอง {new Date(numberReservation.expiresAt).toLocaleTimeString("th-TH", { hour: "2-digit", minute: "2-digit", timeZone: "Asia/Bangkok" })} น.</p>}
             </div>
           </div>
 

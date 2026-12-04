@@ -6,7 +6,7 @@ import { Button } from "@/src/components/ui/button";
 import type { OrganicKind } from "@/src/server/organic-documents";
 
 type Identity = { id: string; updated_at: string };
-type Command<T> = { action: "save"; document: T } | ({ action: "delete" } & Identity);
+type Command<T> = { action: "save"; document: T; numberReservationId?: string } | ({ action: "delete" } & Identity);
 
 async function request<T>(kind: OrganicKind, command?: unknown, signal?: AbortSignal): Promise<T> {
   const response = await fetch(`/api/organic-documents?kind=${kind}`, {
@@ -51,8 +51,8 @@ export function useOrganicDocuments<T extends Identity>(kind: OrganicKind) {
   return {
     records, busy, loading, loadError,
     retry() { setLoading(true); setLoadError(""); setReload((value) => value + 1); },
-    async save(document: T) {
-      const saved = await mutate<T>({ action: "save", document });
+    async save(document: T, numberReservationId?: string) {
+      const saved = await mutate<T>({ action: "save", document, ...(numberReservationId ? { numberReservationId } : {}) });
       setRecords((rows) => [saved, ...rows.filter((row) => row.id !== saved.id)]);
       return saved;
     },

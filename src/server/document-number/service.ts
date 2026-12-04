@@ -34,6 +34,7 @@ function toReservation(row: ReservationRow): NumberReservation {
 // Match each persistence service lock so a reservation and document save cannot race.
 async function lockType(client: Database, type: DocumentNumberType) {
   if (purchasingNumberKind(type)) await client.query("SELECT pg_catalog.pg_advisory_xact_lock(20261125, 1)");
+  else if (type === "wip_receiving_issuing") await client.query("SELECT pg_catalog.pg_advisory_xact_lock(20261126, hashtext($1))",[type]);
   else await client.query("SELECT pg_catalog.pg_advisory_xact_lock(20261125, pg_catalog.hashtext($1))",[type]);
 }
 async function storedSettings(client: Database,type: DocumentNumberType): Promise<NumberSettings> {
@@ -84,6 +85,9 @@ async function nextNumber(client: Database,type: DocumentNumberType,date: string
     : kind
     ? await client.query<{number:string}>(`SELECT upper(btrim(document_no)) AS number FROM foliar_fertilizer.purchasing_documents
         WHERE kind=$1 AND left(upper(btrim(document_no)),length($2))=$2`,[kind,stem])
+    : type === "wip_receiving_issuing"
+    ? await client.query<{number:string}>(`SELECT upper(btrim(payload->>'doc_no')) AS number FROM foliar_fertilizer.organic_documents
+        WHERE kind=$1 AND left(upper(btrim(payload->>'doc_no')),length($2))=$2`,[type,stem])
     : await client.query<{number:string}>(`SELECT upper(btrim(payload->>'doc_no')) AS number FROM foliar_fertilizer.qc_documents
         WHERE kind=$1 AND left(upper(btrim(payload->>'doc_no')),length($2))=$2`,[type,stem]);
   const {rows:reservations} = await client.query<ReservationRow>(`SELECT id,document_no,sequence,prefix,period_key,scope_key,warehouse_code,year_format,sequence_digits,status,expires_at>clock_timestamp() AS active
@@ -185,7 +189,9 @@ async function consumeNumberRows(query: ConsumptionQuery,user: AuthenticatedFact
     ? await query("SELECT 1 FROM foliar_fertilizer.m_qc_receiving_sheet WHERE upper(btrim(document_number))=$1 UNION ALL SELECT 1 FROM foliar_fertilizer.m_qc_raw_material WHERE upper(btrim(document_number))=$1 LIMIT 1",[input.documentNo])
     : kind
       ? await query("SELECT 1 FROM foliar_fertilizer.purchasing_documents WHERE kind=$1 AND upper(btrim(document_no))=$2 LIMIT 1",[kind,input.documentNo])
-      : await query("SELECT 1 FROM foliar_fertilizer.qc_documents WHERE kind=$1 AND upper(btrim(payload->>'doc_no'))=$2 LIMIT 1",[type,input.documentNo]);
+      : type === "wip_receiving_issuing"
+        ? await query("SELECT 1 FROM foliar_fertilizer.organic_documents WHERE kind=$1 AND upper(btrim(payload->>'doc_no'))=$2 LIMIT 1",[type,input.documentNo])
+        : await query("SELECT 1 FROM foliar_fertilizer.qc_documents WHERE kind=$1 AND upper(btrim(payload->>'doc_no'))=$2 LIMIT 1",[type,input.documentNo]);
   if(collision.length) throw new DocumentNumberError(409,"เลขเอกสารนี้ถูกใช้แล้ว");
   const updated=await query("UPDATE foliar_fertilizer.document_number_reservations SET status='used',used_at=clock_timestamp(),used_document_id=$2 WHERE id=$1 AND status='reserved' AND expires_at>clock_timestamp() RETURNING id",[input.reservationId,input.documentId]);
   if(!updated.length) throw new DocumentNumberError(409,"เลขเอกสารหมดอายุ กรุณาจองใหม่");

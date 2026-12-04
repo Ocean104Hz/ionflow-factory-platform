@@ -1,5 +1,6 @@
 import "server-only";
 import type { PoolClient } from "pg";
+import { consumeNumber, DocumentNumberError } from "./document-number/service.ts";
 import { getFactoryDatabasePool } from "./auth/access-repository.ts";
 import { requireFactoryModule, type AuthenticatedFactoryUser } from "./auth/auth-service.ts";
 import { blankWipSheet, saveWipSheet, validateWipSheet } from "../features/wip_receiving_issuing/wip_receiving_issuing_domain.ts";
@@ -14,7 +15,7 @@ export class OrganicDocumentError extends Error {
   constructor(readonly status: number, message: string) { super(message); }
 }
 
-type SheetIdentity = { id: string; created_at: string; updated_at: string };
+type SheetIdentity = { id: string; created_at: string; updated_at: string; doc_no?: string };
 type SaveSheet<T> = (records: T[], draft: T, id: string, savedAt: string) => { saved: T };
 
 function object(input: unknown): Record<string, unknown> {
@@ -115,7 +116,9 @@ export async function writeOrganicDocument(
   requireFactoryModule(user, kind);
   const command = object(input);
   const definition = organicSheets[kind];
-  const draft = command.action === "save" ? definition.parse(command.document) : null;
+  const rawDocument = command.action === "save" && kind === "wip_receiving_issuing" ? object(command.document) : null;
+  const draft = command.action === "save" ? definition.parse(rawDocument && !Object.hasOwn(rawDocument, "doc_no")
+    ? { ...rawDocument, doc_no: "" } : command.document) : null;
   const id = draft?.id ?? command.id;
   const version = draft?.updated_at ?? command.updated_at;
   if ((command.action !== "save" && command.action !== "delete") ||
@@ -148,6 +151,23 @@ export async function writeOrganicDocument(
     }
     const savedAt = new Date(Math.max(Date.now(), previous ? Date.parse(previous.updated_at) + 1 : 0)).toISOString();
     const saved = definition.save(records, draft, crypto.randomUUID(), savedAt);
+    if (kind === "wip_receiving_issuing") {
+      const documentNo = "doc_no" in saved ? saved.doc_no : undefined;
+      if (previous) {
+        if ((documentNo ?? "") !== (previous.doc_no ?? ""))
+          throw new OrganicDocumentError(409, "ไม่สามารถเปลี่ยนเลขเอกสารเดิมได้");
+      } else {
+        try {
+          await consumeNumber(client, user, kind, {
+            reservationId: command.numberReservationId, documentNo,
+            date: documentDate, documentId: saved.id,
+          });
+        } catch (error) {
+          if (error instanceof DocumentNumberError) throw new OrganicDocumentError(error.status, error.message);
+          throw error;
+        }
+      }
+    }
     await client.query(
       `INSERT INTO foliar_fertilizer.organic_documents (id,kind,document_date,payload,actor_id,updated_at)
        VALUES ($1,$2,$3,$4,$5,$6)

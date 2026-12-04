@@ -97,6 +97,7 @@ export function WipReceivingIssuingPaper({ sheet }: Props) {
         <h2 className="pt-[3mm] text-[13px] font-bold leading-5">
           {labels.title}
         </h2>
+        {sheet.doc_no && <p className="absolute bottom-0 left-0 text-[10px]">เอกสารเลขที่ {sheet.doc_no}</p>}
         <p className="absolute bottom-0 right-0 text-[10px]">
           {labels.date} {formatWipDate(sheet.document_date) || "........................"}
         </p>

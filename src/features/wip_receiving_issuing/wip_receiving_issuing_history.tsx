@@ -248,9 +248,9 @@ export function WipReceivingIssuingHistory({
                 </Button>
                 <p
                   className="mt-1 truncate text-xs text-muted-foreground"
-                  title={sheet.id}
+                  title={sheet.doc_no || sheet.id}
                 >
-                  ID: {sheet.id}
+                  {sheet.doc_no || `ID: ${sheet.id}`}
                 </p>
               </div>
             ),
