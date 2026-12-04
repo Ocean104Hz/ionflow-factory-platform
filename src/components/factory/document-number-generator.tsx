@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useId, useState, type ReactNode } from "react";
-import { LoaderCircle, Save, Settings2, Hash } from "lucide-react";
+import { LoaderCircle, Save, Settings2 } from "lucide-react";
 import { Button } from "@/src/components/ui/button";
 import { Input } from "@/src/components/ui/input";
 import { Label } from "@/src/components/ui/label";
@@ -234,5 +234,5 @@ export function DocumentNumberGeneratorDialog({type,date,onApply,initialWarehous
 export function DocumentNumberGenerator({disabled,...props}:Props) {
   const [open,setOpen]=useState(false);
   return <DocumentNumberGeneratorDialog {...props} open={open} onOpenChange={setOpen}
-    trigger={<Button type="button" variant="outline" disabled={disabled} className="h-10 shrink-0 rounded-lg">{props.type === "qc_product_weight_check" && <Hash className="size-4"/>}สร้างเลข</Button>}/>;
+    trigger={<Button type="button" variant="outline" disabled={disabled} className="h-10 shrink-0 rounded-lg">สร้างเลข</Button>}/>;
 }
