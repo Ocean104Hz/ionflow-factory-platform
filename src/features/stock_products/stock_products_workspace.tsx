@@ -46,6 +46,7 @@ import {
   filterStockProductsRows,
   filterStockProductsSoRows,
   isValidStockProductsAddedDate,
+  isValidStockProductsUnitLink,
   stockProductsRowKey,
   stockProductsSoRowKey,
   upsertStockProductsRow,
@@ -65,6 +66,7 @@ import {
   type StockProductsWorkbook,
   type StockProductsStockRow,
   type StockProductsSummaryField,
+  type StockProductsUnitReference,
 } from "./stock_products_domain";
 
 /**
@@ -86,16 +88,15 @@ const COPY = {
   allStockGroups: "สรุปสินค้าสำเร็จรูปคงเหลือ FF",
   unassignedStockGroup: "ไม่ระบุหมวด",
   stockSearch: "ค้นหาสินค้า",
-  stockPlaceholder: "ค้นหารหัสสินค้า ชื่อ หรือประเภท",
+  stockPlaceholder: "ค้นหารหัสสินค้า ชื่อ ประเภท หรือหน่วยนับ",
   soSearch: "ค้นหารายการ SO",
-  soPlaceholder: "ค้นหาวันที่ เลข SO ลูกค้า หรือชื่อสินค้า",
+  soPlaceholder: "ค้นหาวันที่ เลข SO ลูกค้า สินค้า หรือหน่วยนับ",
   noSo: "ไม่พบรายการที่มีเลข SO ในชีตหรือคำค้นหาที่เลือก",
   soDate: "วันที่ SO",
   soNumber: "เลข SO",
   customer: "ลูกค้า",
   soQuantity: "จำนวน SO",
-  sheetHint:
-    "",
+  sheetHint: "",
   noStock: "ไม่พบรายการสินค้าที่ตรงกับการค้นหา",
   dailyButton: "ดูรายวัน",
   dailyTitle: "รายละเอียดรับ-จ่ายรายวัน",
@@ -264,11 +265,64 @@ function filterStockRowsByGroup(
     selectedGroup === ALL_STOCK_GROUPS
       ? rows
       : rows.filter((row) => stockGroupValue(row.item.group) === selectedGroup);
-  return filterStockProductsRows(groupRows, search);
+  const matching = new Set(filterStockProductsRows(groupRows, search));
+  return groupRows.filter(
+    (row) => matching.has(row) || matchesUnitMaster(row.item.unit_ref, search),
+  );
 }
 
 function originalCell(value: string | number | boolean | null): string {
   return value === null || value === "" ? "-" : String(value);
+}
+
+function matchesUnitMaster(
+  reference: StockProductsUnitReference | undefined,
+  search: string,
+): boolean {
+  const query = search.trim().toLocaleLowerCase("th-TH");
+  return Boolean(
+    query &&
+    reference &&
+    [reference.name, reference.code].some((value) =>
+      value.toLocaleLowerCase("th-TH").includes(query),
+    ),
+  );
+}
+
+function filterSoRowsByUnit(
+  sheets: StockProductsWorkbook["so_sheets"],
+  sheet: StockProductsSoSheetName,
+  search: string,
+): StockProductsSoRow[] {
+  const matching = new Set(
+    filterStockProductsSoRows(sheets, { sheet, search }),
+  );
+  return filterStockProductsSoRows(sheets, { sheet, search: "" }).filter(
+    (row) =>
+      hasSoNumber(row) &&
+      (matching.has(row) || matchesUnitMaster(row.unit_ref, search)),
+  );
+}
+
+/** Display the saved master snapshot, not a newly resolved historical value. */
+function StockUnitDisplay({
+  unit,
+  reference,
+}: {
+  unit: string | null;
+  reference?: StockProductsUnitReference;
+}) {
+  if (!reference) return <span>{originalCell(unit)}</span>;
+
+  return (
+    <span className="inline-flex flex-col gap-0.5 align-middle">
+      <span>{reference.name}</span>
+      <span className="text-xs text-muted-foreground">
+        {reference.code}
+        {unit !== reference.name ? ` · ต้นฉบับ: ${originalCell(unit)}` : ""}
+      </span>
+    </span>
+  );
 }
 
 function monthLabel(yearBe: number, month: number): string {
@@ -333,6 +387,7 @@ function isStockRow(value: unknown): value is StockProductsStockRow {
     isNullableString(item.code) &&
     typeof item.name === "string" &&
     isNullableString(item.unit) &&
+    isValidStockProductsUnitLink(item.unit_ref, item.unit) &&
     typeof value.remark === "string" &&
     hasStringFields(value.summary, STOCK_PRODUCTS_SUMMARY_FIELDS) &&
     Array.isArray(value.daily) &&
@@ -382,6 +437,7 @@ function isSoRow(value: unknown): value is StockProductsSoRow {
     !value.quantity.trim() ||
     !Number.isFinite(Number(value.quantity)) ||
     typeof value.unit !== "string" ||
+    !isValidStockProductsUnitLink(value.unit_ref, value.unit) ||
     !Array.isArray(value.supplementary_cells) ||
     value.supplementary_cells.length !== supplementaryCount ||
     !value.supplementary_cells.every(isSoRawCell)
@@ -619,8 +675,15 @@ async function writeStock(
 }
 
 function productFields(row: StockProductsStockRow) {
-  const { code, name, group, unit, added_date } = row.item;
-  return { code, name, group, unit, added_date: added_date ?? null };
+  const { code, name, group, unit, unit_ref, added_date } = row.item;
+  return {
+    code,
+    name,
+    group,
+    unit,
+    ...(unit_ref ? { unit_ref } : {}),
+    added_date: added_date ?? null,
+  };
 }
 
 function productBody(
@@ -648,16 +711,40 @@ function productBody(
   };
 }
 
+type ProductUnit = Pick<StockProductsStockRow["item"], "unit" | "unit_ref">;
+
+function sameSavedUnit(actual: ProductUnit, submitted: ProductUnit): boolean {
+  // The API canonicalizes blank product units to null. Nonblank Excel text
+  // and historical reference snapshots must remain unchanged.
+  const canonicalUnit = (unit: string | null) =>
+    unit === null || unit.trim() === "" ? null : unit;
+  if (canonicalUnit(actual.unit) !== canonicalUnit(submitted.unit)) {
+    return false;
+  }
+  const left = actual.unit_ref;
+  const right = submitted.unit_ref;
+  if (!left || !right) return left === right;
+  return (
+    left.kind === right.kind &&
+    left.id === right.id &&
+    left.code === right.code &&
+    left.name === right.name &&
+    left.value === right.value
+  );
+}
+
 function readSavedProduct(
   payload: Record<string, unknown>,
   period: StockProductsMonth,
   expectedId?: string,
+  submittedUnit?: ProductUnit,
 ): StockProductsStockRow {
   const row = payload.row;
   if (
     !isStockRow(row) ||
     !hasValidDailyDates(row, period) ||
-    (expectedId !== undefined && row.item.id !== expectedId)
+    (expectedId !== undefined && row.item.id !== expectedId) ||
+    (submittedUnit !== undefined && !sameSavedUnit(row.item, submittedUnit))
   ) {
     throw new StockApiError(UNCERTAIN_SAVE, true);
   }
@@ -769,7 +856,10 @@ function StockProductsDailyView({
         <p className="font-semibold text-foreground">{row.item.name.trim()}</p>
         <p className="mt-1 text-xs text-muted-foreground">
           {COPY.code}: {originalCell(row.item.code)} · {COPY.unit}:{" "}
-          {originalCell(row.item.unit)}
+          <StockUnitDisplay
+            unit={row.item.unit}
+            reference={row.item.unit_ref}
+          />
         </p>
         <p className="mt-2 text-xs text-muted-foreground">{COPY.dailyHint}</p>
       </div>
@@ -909,7 +999,9 @@ function StockProductsSoTable({
               <TableCell className={QUANTITY_CLASSES}>
                 {originalCell(row.quantity)}
               </TableCell>
-              <TableCell>{originalCell(row.unit)}</TableCell>
+              <TableCell>
+                <StockUnitDisplay unit={row.unit} reference={row.unit_ref} />
+              </TableCell>
             </TableRow>
           ))
         )}
@@ -983,10 +1075,7 @@ export function StockProductsWorkspace() {
   const soRows = useMemo(
     () =>
       selectedSoSheet
-        ? filterStockProductsSoRows(soSheets, {
-            sheet: selectedSoSheet,
-            search: stockSearch,
-          }).filter(hasSoNumber)
+        ? filterSoRowsByUnit(soSheets, selectedSoSheet, stockSearch)
         : [],
     [soSheets, selectedSoSheet, stockSearch],
   );
@@ -1167,6 +1256,7 @@ export function StockProductsWorkspace() {
           payload,
           stock.period,
           isCreate ? undefined : editor.row.item.id,
+          row.item,
         );
         if (
           isCreate &&
@@ -1443,8 +1533,7 @@ export function StockProductsWorkspace() {
       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-2">
         {[
           { label: COPY.productCount, value: stock.rows.length, Icon: Boxes },
-          { label: COPY.dailyCount, value: movementDays, Icon: CalendarDays }
-  
+          { label: COPY.dailyCount, value: movementDays, Icon: CalendarDays },
         ].map(({ label, value, Icon }) => (
           <div
             key={label}
@@ -1592,7 +1681,10 @@ export function StockProductsWorkspace() {
                         {row.item.name.trim()}
                       </TableCell>
                       <TableCell className="whitespace-nowrap">
-                        {originalCell(row.item.unit)}
+                        <StockUnitDisplay
+                          unit={row.item.unit}
+                          reference={row.item.unit_ref}
+                        />
                       </TableCell>
                       {STOCK_COLUMNS.map((column) => (
                         <TableCell
