@@ -1,7 +1,6 @@
 /**
- * Stock RM FF 2569: UI MOCK ONLY.
- *
- * Domain types and pure helpers for editable Excel snapshots in React State.
+ * Stock RM FF: shared domain for persisted snapshots, editable drafts,
+ * and Excel import. This module contains pure helpers only.
  * No API, database, browser storage, or automatic Excel recalculation.
  *
  * Source workbook: Stock RM FF 2569.xlsx
@@ -12,7 +11,7 @@
  *
  * The Excel heading "ราคา" is represented as "value" (total monetary
  * value). "เฉลี่ย" is represented as "average_price". Neither is derived
- * automatically from weight in this UI mock.
+ * automatically from weight.
  */
 
 export const STOCK_RM_MONTHS = [
@@ -21,10 +20,74 @@ export const STOCK_RM_MONTHS = [
 
 export type StockRmMonth = (typeof STOCK_RM_MONTHS)[number];
 
-/** Annual snapshots exist for 2568/2569; monthly sheets exist for 2569 only. */
-export type StockRmPeriod =
-  | { view: "YEAR"; year_be: 2568 | 2569 }
-  | { view: "MONTH"; year_be: 2569; month: StockRmMonth };
+/** The default report stays on the original workbook year. */
+export const STOCK_RM_LEGACY_REPORT_YEAR_BE = 2569;
+
+export const STOCK_RM_MONTH_SHEETS = [
+  { month: 1, sheet_name: "Jan", label: "มกราคม" },
+  { month: 2, sheet_name: "Feb", label: "กุมภาพันธ์" },
+  { month: 3, sheet_name: "Mar", label: "มีนาคม" },
+  { month: 4, sheet_name: "Apr", label: "เมษายน" },
+  { month: 5, sheet_name: "May", label: "พฤษภาคม" },
+  { month: 6, sheet_name: "Jun", label: "มิถุนายน" },
+  { month: 7, sheet_name: "Jul", label: "กรกฎาคม" },
+  { month: 8, sheet_name: "Aug", label: "สิงหาคม" },
+  { month: 9, sheet_name: "Sep", label: "กันยายน" },
+  { month: 10, sheet_name: "Oct", label: "ตุลาคม" },
+  { month: 11, sheet_name: "Nov", label: "พฤศจิกายน" },
+  { month: 12, sheet_name: "Dec", label: "ธันวาคม" },
+] as const satisfies readonly {
+  month: StockRmMonth;
+  sheet_name: string;
+  label: string;
+}[];
+
+export type StockRmMonthSheetName =
+  (typeof STOCK_RM_MONTH_SHEETS)[number]["sheet_name"];
+
+/** A period identifies an independent saved snapshot, not a workbook index. */
+export type StockRmAnnualPeriod = { view: "YEAR"; year_be: number };
+export type StockRmMonthlyPeriod = {
+  view: "MONTH";
+  year_be: number;
+  month: StockRmMonth;
+};
+export type StockRmPeriod = StockRmAnnualPeriod | StockRmMonthlyPeriod;
+
+/** Four-digit Buddhist Era years keep the existing period key/ISO contract. */
+export function isStockRmYear(value: unknown): value is number {
+  return (
+    typeof value === "number" &&
+    Number.isSafeInteger(value) &&
+    value >= 1000 &&
+    value <= 9999
+  );
+}
+
+export function isStockRmMonth(value: unknown): value is StockRmMonth {
+  return STOCK_RM_MONTHS.some((month) => month === value);
+}
+
+/** Convert only from an explicitly known calendar; never guess from a suffix. */
+export function normalizeStockRmYear(
+  value: unknown,
+  calendar: "BE" | "AD",
+): number | null {
+  if (typeof value !== "number" || !Number.isSafeInteger(value)) return null;
+  if (calendar !== "BE" && calendar !== "AD") return null;
+  const yearBe = calendar === "AD" ? value + 543 : value;
+  return isStockRmYear(yearBe) ? yearBe : null;
+}
+
+export function isStockRmPeriod(value: unknown): value is StockRmPeriod {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    return false;
+  }
+  const period = value as Record<string, unknown>;
+  if (!isStockRmYear(period.year_be)) return false;
+  if (period.view === "YEAR") return period.month === undefined;
+  return period.view === "MONTH" && isStockRmMonth(period.month);
+}
 
 /** First 15 numeric columns (C:Q), each source group has three metrics. */
 export const STOCK_RM_MAIN_GROUPS = [
@@ -151,7 +214,7 @@ export interface StockRmFilters {
 }
 
 export const DEFAULT_STOCK_RM_FILTERS: StockRmFilters = {
-  period: { view: "MONTH", year_be: 2569, month: 1 },
+  period: { view: "MONTH", year_be: STOCK_RM_LEGACY_REPORT_YEAR_BE, month: 1 },
   search: "",
 };
 
@@ -183,23 +246,115 @@ export interface StockRmReceiptReport {
 }
 
 export function stockRmPeriodKey(period: StockRmPeriod): string {
+  if (!isStockRmPeriod(period)) throw new Error("The Stock RM period is invalid.");
   return period.view === "YEAR"
     ? `year-${period.year_be}`
     : `month-${period.year_be}-${String(period.month).padStart(2, "0")}`;
 }
 
+/** Canonical stored name; preserve the legacy trailing space for 2568. */
 export function stockRmSourceSheetName(period: StockRmPeriod): string {
+  if (!isStockRmPeriod(period)) throw new Error("The Stock RM period is invalid.");
   if (period.view === "YEAR") {
-    // Do not trim: the workbook's 2568 worksheet really ends in a space.
-    return period.year_be === 2568 ? "ST.RM 68 " : "ST.RM 69";
+    return period.year_be === 2568
+      ? "ST.RM 68 "
+      : `ST.RM ${String(period.year_be).slice(-2)}`;
   }
+  return STOCK_RM_MONTH_SHEETS[period.month - 1].sheet_name;
+}
 
-  const names = [
-    "Jan", "Feb", "Mar", "Apr", "May", "Jun",
-    "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
-  ] as const;
+/**
+ * Candidate worksheet periods for the existing workbook layout: prior year,
+ * current year, and twelve months of the explicitly supplied report year.
+ * Candidates do not imply that a worksheet exists or should be imported.
+ */
+export function stockRmImportPeriodsForYear(
+  reportYearBe: number,
+): StockRmPeriod[] {
+  if (!isStockRmYear(reportYearBe)) return [];
+  const annual: StockRmAnnualPeriod[] = [];
+  if (isStockRmYear(reportYearBe - 1)) {
+    annual.push({ view: "YEAR", year_be: reportYearBe - 1 });
+  }
+  annual.push({ view: "YEAR", year_be: reportYearBe });
+  return [
+    ...annual,
+    ...STOCK_RM_MONTHS.map(
+      (month): StockRmMonthlyPeriod => ({
+        view: "MONTH",
+        year_be: reportYearBe,
+        month,
+      }),
+    ),
+  ];
+}
 
-  return names[period.month - 1];
+/**
+ * Resolve a stock worksheet only within an independently verified full BE year.
+ * A two-digit annual sheet name alone is never sufficient evidence of its year.
+ * Outer whitespace is tolerated on the Excel name, while stored names remain
+ * canonical. The separate receipt report is not a StockRmPeriod.
+ */
+export function resolveStockRmImportPeriod(
+  reportYearBe: unknown,
+  sheetName: unknown,
+): StockRmPeriod | null {
+  if (!isStockRmYear(reportYearBe) || typeof sheetName !== "string") return null;
+  return (
+    stockRmImportPeriodsForYear(reportYearBe).find(
+      (period) => stockRmSourceSheetName(period).trim() === sheetName.trim(),
+    ) ?? null
+  );
+}
+
+/* ---------------- Excel layout (one-based columns) ---------------- */
+
+export const STOCK_RM_EXCEL_COLUMNS = {
+  header_rows: 4,
+  first_data_row: 5,
+  no: 1, // A
+  code_new: 2, // B
+  main_start: 3, // C:Q (15 fields)
+  remark: 18, // R
+  total_start: 21, // U:Z (6 fields)
+  movement_start: 28, // AB
+  movement_width: 5,
+  annual_slots: 12, // AB:CI
+  daily_slots: 31, // AB:FZ, including dates outside a shorter month
+} as const;
+
+export function stockRmExcelSummaryColumn(field: StockRmSummaryField): number {
+  const mainIndex = STOCK_RM_MAIN_FIELDS.findIndex((key) => key === field);
+  if (mainIndex >= 0) return STOCK_RM_EXCEL_COLUMNS.main_start + mainIndex;
+  const totalIndex = STOCK_RM_TOTAL_FIELDS.findIndex((key) => key === field);
+  if (totalIndex >= 0) return STOCK_RM_EXCEL_COLUMNS.total_start + totalIndex;
+  throw new Error("The Stock RM Excel summary field is invalid.");
+}
+
+/**
+ * Physical Excel slot, not a validated calendar day. The parser must inspect
+ * slots 29-31 even for short months to detect non-zero out-of-calendar cells.
+ * For YEAR, slot is the month number; for MONTH, slot is the column's day.
+ */
+export function stockRmExcelMovementColumn(
+  period: StockRmPeriod,
+  slot: number,
+  field: StockRmMovementField,
+): number {
+  if (!isStockRmPeriod(period)) throw new Error("The Stock RM period is invalid.");
+  const slots =
+    period.view === "YEAR"
+      ? STOCK_RM_EXCEL_COLUMNS.annual_slots
+      : STOCK_RM_EXCEL_COLUMNS.daily_slots;
+  const index = STOCK_RM_MOVEMENT_FIELDS.findIndex((key) => key === field);
+  if (!Number.isInteger(slot) || slot < 1 || slot > slots || index < 0) {
+    throw new Error("The Stock RM Excel movement column is invalid.");
+  }
+  return (
+    STOCK_RM_EXCEL_COLUMNS.movement_start +
+    (slot - 1) * STOCK_RM_EXCEL_COLUMNS.movement_width +
+    index
+  );
 }
 
 export function blankStockRmSummary(): StockRmSummaryValues {
@@ -246,26 +401,43 @@ export function blankStockRmSheet(
   };
 }
 
+/** Actual Gregorian days only; annual/invalid periods have no daily slots. */
+export function stockRmDaysInMonth(period: StockRmPeriod): number[] {
+  if (!isStockRmPeriod(period) || period.view !== "MONTH") return [];
+  const lastDay = new Date(
+    Date.UTC(period.year_be - 543, period.month, 0),
+  ).getUTCDate();
+  return Array.from({ length: lastDay }, (_, index) => index + 1);
+}
+
+/** Convert a real calendar day to Gregorian ISO; never roll into next month. */
+export function stockRmDateForDay(
+  period: StockRmPeriod,
+  day: number,
+): string | null {
+  if (
+    !isStockRmPeriod(period) ||
+    period.view !== "MONTH" ||
+    !Number.isInteger(day) ||
+    day < 1 ||
+    day > new Date(Date.UTC(period.year_be - 543, period.month, 0)).getUTCDate()
+  ) {
+    return null;
+  }
+  const year = String(period.year_be - 543).padStart(4, "0");
+  const month = String(period.month).padStart(2, "0");
+  return `${year}-${month}-${String(day).padStart(2, "0")}`;
+}
+
 /** Reject non-existent dates and dates outside the selected month. */
 export function isStockRmDateInMonth(
   date: string,
   period: StockRmPeriod,
 ): boolean {
-  if (period.view !== "MONTH" || !/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+  if (typeof date !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(date)) {
     return false;
   }
-
-  const [year, month, day] = date.split("-").map(Number);
-  const parsed = new Date(Date.UTC(year, month - 1, day));
-
-  return (
-    year === period.year_be - 543 &&
-    month === period.month &&
-    day >= 1 &&
-    parsed.getUTCFullYear() === year &&
-    parsed.getUTCMonth() + 1 === month &&
-    parsed.getUTCDate() === day
-  );
+  return stockRmDateForDay(period, Number(date.slice(-2))) === date;
 }
 
 /**
@@ -401,6 +573,10 @@ export function validateStockRmSheet(
 ): StockRmValidationErrors {
   const errors: StockRmValidationErrors = {};
 
+  if (!isStockRmPeriod(sheet.period)) {
+    errors.period = "The Stock RM period is invalid.";
+    return errors;
+  }
   if (sheet.id !== stockRmPeriodKey(sheet.period)) {
     errors.id = "Sheet id does not match its period.";
   }
@@ -412,10 +588,13 @@ export function validateStockRmSheet(
 
   for (const row of sheet.rows) {
     const code = row.item.code_new;
-    if (!code.trim() || itemCodes.has(code)) {
+    const trimmedCode = code.trim();
+    // Match the existing API: Code New is unique within a single period.
+    // The display ordinal may restart for a new material group.
+    if (!trimmedCode || itemCodes.has(trimmedCode)) {
       errors[`item.${code || "blank"}`] = "The RM item code is missing or duplicated.";
     }
-    itemCodes.add(code);
+    itemCodes.add(trimmedCode);
 
     if (!Number.isInteger(row.item.no) || row.item.no < 1) {
       errors[`${code}.item.no`] = "The item number must be a positive integer.";
