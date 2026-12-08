@@ -4,6 +4,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import {
   FactoryAuthError,
   requireFactoryModule,
+  type AuthenticatedFactoryUser,
 } from "@/src/server/auth/auth-service.ts";
 import {
   assertCsrf,
@@ -25,6 +26,8 @@ import {
   type StockProductsDailyEntry,
   type StockProductsDailyValues,
   isValidStockProductsAddedDate,
+  isStockProductsUnitReference,
+  type StockProductsUnitReference,
   STOCK_PRODUCTS_SUMMARY_FIELDS,
   type StockProductsStockRow,
   type StockProductsSummaryValues,
@@ -44,6 +47,18 @@ import {
   type StockProductsImportedSoRow,
 } from "../_lib/stock-products-import-parser.ts";
 
+import {
+  StockUnitMasterError,
+  confirmStockUnitPlan,
+  isBlankStockUnit,
+  lockStockUnitMasters,
+  readStockUnitPlan,
+  resolveExistingStockUnitReferences,
+  type StockUnitPlan,
+  type StockUnitReference,
+} from "../_lib/stock-unit-master";
+
+const MODULE_KEY = "stock_products";
 const headers = { "Cache-Control": "no-store" };
 const maxBodyBytes = 12_000;
 
@@ -69,6 +84,114 @@ function text(value: unknown): string {
 
 function optionalText(value: unknown): string | null {
   return value == null ? null : text(value).trim() || null;
+}
+
+/* ---------------- Shared unit master ---------------- */
+
+function readUnitReference(
+  value: unknown,
+  unit: string | null,
+  onInvalid: () => never,
+): StockProductsUnitReference | undefined {
+  if (value === undefined) return undefined;
+  if (!isStockProductsUnitReference(value) || value.value !== unit) {
+    return onInvalid();
+  }
+  return value;
+}
+
+function sameUnitReference(
+  left: StockProductsUnitReference | undefined,
+  right: StockProductsUnitReference | undefined,
+): boolean {
+  if (!left || !right) return left === right;
+  return (
+    left.kind === right.kind &&
+    left.id === right.id &&
+    left.code === right.code &&
+    left.name === right.name &&
+    left.value === right.value
+  );
+}
+
+// Preserve nonblank source text. A truly blank unit has no master reference.
+function parseProductUnit(value: unknown): string | null {
+  if (value == null) return null;
+  const unit = text(value);
+  return isBlankStockUnit(unit) ? null : unit;
+}
+
+function referenceForUnit(
+  references: ReadonlyMap<string, StockUnitReference>,
+  unit: string | null,
+): StockProductsUnitReference | undefined {
+  if (isBlankStockUnit(unit)) return undefined;
+  const reference = unit === null ? undefined : references.get(unit);
+  if (
+    !reference ||
+    !isStockProductsUnitReference(reference) ||
+    reference.value !== unit
+  ) {
+    throw new StockUnitMasterError(
+      "UNIT_MASTER_INVALID",
+      "ไม่สามารถเชื่อมโยงหน่วยนับกับ Master ได้ กรุณาตรวจสอบข้อมูลตั้งค่า",
+    );
+  }
+  return reference;
+}
+
+/** Caller must take the unit master lock before other Stock/SO locks. */
+async function resolveManualUnitReference(
+  db: StockWriteQueries,
+  user: AuthenticatedFactoryUser,
+  unit: string | null,
+  submitted: StockProductsUnitReference | undefined,
+  previous?: Pick<StockProductsStockRow["item"], "unit" | "unit_ref">,
+): Promise<StockProductsUnitReference | undefined> {
+  // Retain historical references (including unresolved legacy text) on an
+  // unrelated edit; never silently replace a historical unit snapshot.
+  if (
+    previous &&
+    previous.unit === unit &&
+    (submitted === undefined || sameUnitReference(submitted, previous.unit_ref))
+  ) {
+    return previous.unit_ref;
+  }
+
+  const references = await resolveExistingStockUnitReferences(
+    db,
+    MODULE_KEY,
+    [unit],
+    user,
+  );
+  const reference = referenceForUnit(references, unit);
+  if (submitted !== undefined && !sameUnitReference(submitted, reference)) {
+    throw new StockUnitMasterError(
+      "UNIT_PLAN_STALE",
+      "ข้อมูลหน่วยนับไม่ตรงกับ Master ปัจจุบัน กรุณาโหลดข้อมูลใหม่และเลือกอีกครั้ง",
+    );
+  }
+  return reference;
+}
+
+function unitErrorResponse(error: StockUnitMasterError) {
+  const status =
+    error.code === "UNIT_MASTER_INVALID"
+      ? 503
+      : error.code === "UNIT_INVALID"
+        ? 400
+        : 409;
+  return NextResponse.json(
+    {
+      ok: false,
+      code: error.code,
+      message: error.message,
+      issues: [
+        { severity: "error", code: error.code, message: error.message },
+      ],
+    },
+    { status, headers },
+  );
 }
 
 async function readBody(request: NextRequest): Promise<unknown> {
@@ -146,7 +269,7 @@ function parseProduct(
   const item = record(input.item);
   const itemFields = ["added_date", "code", "name", "group", "unit"];
 
-  onlyFields(item, itemFields);
+  onlyFields(item, [...itemFields, "unit_ref"]);
 
   if (
     action === "update_product" &&
@@ -156,6 +279,8 @@ function parseProduct(
   }
 
   const name = text(item.name).trim();
+  const unit = parseProductUnit(item.unit);
+  const unitReference = readUnitReference(item.unit_ref, unit, invalid);
 
   const addedDate =
     action === "create_product"
@@ -198,7 +323,8 @@ function parseProduct(
       code: optionalText(item.code),
       name,
       group: optionalText(item.group),
-      unit: optionalText(item.unit),
+      unit,
+      ...(unitReference ? { unit_ref: unitReference } : {}),
       added_date: addedDate,
     },
     summary,
@@ -279,7 +405,11 @@ async function insertProduct(
       [
         documentId,
         itemId,
-        JSON.stringify({ ...input.summary, daily }),
+        JSON.stringify({
+          ...input.summary,
+          daily,
+          unit_ref: input.item.unit_ref,
+        }),
         input.remark,
         input.source?.file_name ?? null,
         input.source?.sheet_name ?? null,
@@ -688,7 +818,7 @@ async function insertImportedSo(
   );
 
   // Preserve zero/negative quantity in JSON, without violating the positive
-  // SQL quantity constraint. Do not create a master or infer an item link.
+  // SQL quantity constraint. Never infer an item link for independent SO.
   const numericQuantity = Number(row.quantity) > 0 ? row.quantity : null;
   const sourceData = {
     import_kind: importedSoKind,
@@ -699,6 +829,7 @@ async function insertImportedSo(
     product_name: row.product_name,
     quantity: row.quantity,
     supplementary_cells: row.supplementary_cells,
+    unit_ref: row.unit_ref,
   };
   singleId(
     await db.query(
@@ -754,12 +885,19 @@ function importWarnings(rows: readonly StockProductsStockRow[]) {
   });
 }
 
-async function importProducts(request: NextRequest, userId: string) {
+async function importProducts(
+  request: NextRequest,
+  user: AuthenticatedFactoryUser,
+) {
   const input = await readImportRequest(request);
   const bytes = await input.file.arrayBuffer();
   const workbook = await parseStockProductsWorkbookExcel(bytes, input.period);
   const sheet = workbook.stock;
   const soRows = workbook.so_sheets.flatMap((soSheet) => soSheet.rows);
+  const sourceUnits = [
+    ...sheet.rows.map((row) => row.item.unit),
+    ...soRows.map((row) => row.unit),
+  ];
   const fileSha256 = createHash("sha256")
     .update(new Uint8Array(bytes))
     .digest("hex");
@@ -797,12 +935,15 @@ async function importProducts(request: NextRequest, userId: string) {
 
   // Bind preview to both replacement scopes, file and user. The token is
   // not an authorization secret. Any changed Stock or SO requires re-preview.
-  const createPreviewToken = (state: StockProductsWorkbookReplaceState) =>
+  const createPreviewToken = (
+    state: StockProductsWorkbookReplaceState,
+    unitPlan: StockUnitPlan,
+  ) =>
     createHash("sha256")
       .update(
         JSON.stringify([
-          "replace-stock-all-so-v2",
-          userId,
+          "replace-stock-all-so-units-v3",
+          String(user.id),
           input.periodDate,
           input.file.name,
           fileSha256,
@@ -810,16 +951,19 @@ async function importProducts(request: NextRequest, userId: string) {
           state.stock.fingerprint,
           state.so.fingerprint,
           state.supportsSo,
+          unitPlan.fingerprint,
         ]),
       )
       .digest("hex");
 
   if (input.action === "import_preview") {
-    const state = await withStockWriteTransaction(async (db) => {
+    const { state, unitPlan } = await withStockWriteTransaction(async (db) => {
       await db.query(
         "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY",
       );
-      return readWorkbookReplaceState(db, input.periodDate, false);
+      const state = await readWorkbookReplaceState(db, input.periodDate, false);
+      const unitPlan = await readStockUnitPlan(db, MODULE_KEY, sourceUnits);
+      return { state, unitPlan };
     });
     const issues = [
       ...importWarnings(sheet.rows).map((issue) => ({
@@ -827,6 +971,13 @@ async function importProducts(request: NextRequest, userId: string) {
         sheet_name: sheet.source_sheet_name,
       })),
       ...workbook.issues,
+      ...unitPlan.entries
+        .filter((entry) => entry.action === "create")
+        .map((entry) => ({
+          severity: "warning" as const,
+          code: "UNIT_WILL_BE_CREATED",
+          message: `เมื่อยืนยันนำเข้า ระบบจะสร้าง Master หน่วยนับ ${entry.name} (${entry.code})`,
+        })),
       ...(state.stock.rowCount > 0
         ? [
             {
@@ -927,9 +1078,10 @@ async function importProducts(request: NextRequest, userId: string) {
             daily_count: row.daily.length,
           })),
           so_sheets: workbook.so_sheets,
+          unit_plan: unitPlan.entries,
           issues,
           can_confirm: canConfirm,
-          preview_token: canConfirm ? createPreviewToken(state) : null,
+          preview_token: canConfirm ? createPreviewToken(state, unitPlan) : null,
         },
       },
       { headers },
@@ -938,6 +1090,8 @@ async function importProducts(request: NextRequest, userId: string) {
 
   const result = await withStockWriteTransaction(async (db) => {
     await db.query("SET TRANSACTION ISOLATION LEVEL READ COMMITTED");
+    // Global unit lock precedes the existing SO and period locks.
+    await lockStockUnitMasters(db);
     await lockSoScope(db);
     await lockProductPeriod(db, input.periodDate);
 
@@ -945,16 +1099,25 @@ async function importProducts(request: NextRequest, userId: string) {
     if (!state.supportsSo) return { kind: "schema" } as const;
     if (state.stock.shared) return { kind: "stock_shared" } as const;
     if (state.so.shared) return { kind: "so_shared" } as const;
-    if (input.previewToken !== createPreviewToken(state)) {
+    const unitPlan = await readStockUnitPlan(db, MODULE_KEY, sourceUnits);
+    if (input.previewToken !== createPreviewToken(state, unitPlan)) {
       return { kind: "stale" } as const;
     }
 
-    // No writes before validation. Cancel both scopes and insert the full
-    // workbook atomically. Never return a failure result after writes begin.
+    // No writes before validation. Master and both replacement scopes share
+    // this transaction. Every failure after this point must throw to roll back.
+    const { references, created } = await confirmStockUnitPlan(
+      db,
+      MODULE_KEY,
+      sourceUnits,
+      unitPlan.fingerprint,
+      user,
+    );
     await cancelProductSnapshots(db, input.periodDate, state.stock);
     await cancelSoDocuments(db, state.so);
 
     for (const row of sheet.rows) {
+      const unitReference = referenceForUnit(references, row.item.unit);
       await insertProduct(db, {
         periodDate: input.periodDate,
         item: {
@@ -962,6 +1125,7 @@ async function importProducts(request: NextRequest, userId: string) {
           name: row.item.name,
           group: row.item.group,
           unit: row.item.unit,
+          ...(unitReference ? { unit_ref: unitReference } : {}),
           added_date: null,
         },
         summary: row.summary,
@@ -975,12 +1139,18 @@ async function importProducts(request: NextRequest, userId: string) {
       });
     }
     for (const row of soRows) {
-      await insertImportedSo(db, row, input.file.name);
+      const unitReference = referenceForUnit(references, row.unit);
+      await insertImportedSo(
+        db,
+        { ...row, ...(unitReference ? { unit_ref: unitReference } : {}) },
+        input.file.name,
+      );
     }
     return {
       kind: "inserted",
       count: sheet.rows.length,
       soCount: soRows.length,
+      createdUnits: created.map(({ id, code, name }) => ({ id, code, name })),
     } as const;
   });
 
@@ -1008,7 +1178,7 @@ async function importProducts(request: NextRequest, userId: string) {
   if (result.kind === "stale") {
     return importError(
       "STALE_PREVIEW",
-      "ไฟล์ งวดรายงาน หรือข้อมูล Stock/SO เปลี่ยนไป กรุณาตรวจสอบ Excel ใหม่",
+      "ไฟล์ งวดรายงาน ข้อมูล Stock/SO หรือ Master หน่วยนับเปลี่ยนไป กรุณาตรวจสอบ Excel ใหม่",
       409,
     );
   }
@@ -1021,12 +1191,14 @@ async function importProducts(request: NextRequest, userId: string) {
       period: input.period,
       inserted: result.count,
       inserted_so: result.soCount,
+      created_units: result.createdUnits,
     },
     { status: 201, headers },
   );
 }
 
 function importErrorResponse(error: unknown) {
+  if (error instanceof StockUnitMasterError) return unitErrorResponse(error);
   if (error instanceof StockProductsExcelError) {
     return NextResponse.json(
       {
@@ -1080,10 +1252,10 @@ export async function POST(request: NextRequest) {
     const user = await readCurrentFactoryUser();
     if (!user) throw new FactoryAuthError("INVALID_CREDENTIALS", 401);
 
-    requireFactoryModule(user, "stock_products");
+    requireFactoryModule(user, MODULE_KEY);
 
     if (importing) {
-      return await importProducts(request, String(user.id));
+      return await importProducts(request, user);
     }
 
     const body = record(await readBody(request));
@@ -1095,21 +1267,33 @@ export async function POST(request: NextRequest) {
 
     if (body.action === "create_so") {
       creatingSo = true;
-      return await createSo(body);
+      return await createSo(body, user);
     }
 
     const input = parseProduct(body);
 
     const row = await withStockWriteTransaction(async (db) => {
       await db.query("SET TRANSACTION ISOLATION LEVEL READ COMMITTED");
+      await lockStockUnitMasters(db);
       await lockProductPeriod(db, input.periodDate);
-      return insertProduct(db, { ...input, daily: [] });
+      const unitReference = await resolveManualUnitReference(
+        db,
+        user,
+        input.item.unit,
+        input.item.unit_ref,
+      );
+      return insertProduct(db, {
+        ...input,
+        item: { ...input.item, ...(unitReference ? { unit_ref: unitReference } : {}) },
+        daily: [],
+      });
     });
 
     return NextResponse.json({ ok: true, row }, { status: 201, headers });
   } catch (error) {
     if (error instanceof FactoryAuthError) return authErrorResponse(error);
     if (importing) return importErrorResponse(error);
+    if (error instanceof StockUnitMasterError) return unitErrorResponse(error);
     if (error instanceof BackendError) {
       const uncertain = error.code === "DB_TRANSACTION_FAILED";
       return NextResponse.json(
@@ -1205,6 +1389,9 @@ function readSnapshotRow(
   }
 
   const values = source_data as Record<string, unknown>;
+  const unitReference = readUnitReference(values.unit_ref, unit, () => {
+    throw new Error("STOCK_PRODUCT_SNAPSHOT_INVALID");
+  });
   const summary = blankStockProductsSummary();
 
   for (const field of STOCK_PRODUCTS_SUMMARY_FIELDS) {
@@ -1225,6 +1412,7 @@ function readSnapshotRow(
       name,
       group,
       unit,
+      ...(unitReference ? { unit_ref: unitReference } : {}),
       source_row: 0,
       no: null,
     },
@@ -1244,7 +1432,7 @@ export async function GET(request: NextRequest) {
       throw new FactoryAuthError("INVALID_CREDENTIALS", 401);
     }
 
-    requireFactoryModule(user, "stock_products");
+    requireFactoryModule(user, MODULE_KEY);
 
     const { period, periodDate } = readReportPeriod(
       request.nextUrl.searchParams,
@@ -1373,6 +1561,21 @@ function productSignature(value: unknown, itemId: string): string {
   ]);
 }
 
+// Older clients omit unit_ref from expected; new clients can compare it as
+// well. Validate submitted snapshots but never trust them for master writes.
+function matchesExpectedUnitReference(
+  value: unknown,
+  current: StockProductsStockRow,
+): boolean {
+  const item = record(record(value).item);
+  if (!Object.hasOwn(item, "unit_ref")) return true;
+  const unit = item.unit === null ? null : text(item.unit);
+  return sameUnitReference(
+    readUnitReference(item.unit_ref, unit, invalid),
+    current.item.unit_ref,
+  );
+}
+
 /* ---------------- PATCH: update product ---------------- */
 
 async function lockProductSnapshot(
@@ -1420,7 +1623,7 @@ export async function PATCH(request: NextRequest) {
       throw new FactoryAuthError("INVALID_CREDENTIALS", 401);
     }
 
-    requireFactoryModule(user, "stock_products");
+    requireFactoryModule(user, MODULE_KEY);
 
     const body = record(await readBody(request));
 
@@ -1430,6 +1633,7 @@ export async function PATCH(request: NextRequest) {
 
     const result = await withStockWriteTransaction(async (db) => {
       await db.query("SET TRANSACTION ISOLATION LEVEL READ COMMITTED");
+      await lockStockUnitMasters(db);
       await lockProductPeriod(db, input.periodDate);
 
       /* 1. Find and lock existing product */
@@ -1454,10 +1658,20 @@ export async function PATCH(request: NextRequest) {
 
       /* 2. Verify previous data */
 
-      if (productSignature(current, itemId) !== expected) {
+      if (
+        productSignature(current, itemId) !== expected ||
+        !matchesExpectedUnitReference(body.expected, current)
+      ) {
         return { kind: "stale" } as const;
       }
 
+      const unitReference = await resolveManualUnitReference(
+        db,
+        user,
+        input.item.unit,
+        input.item.unit_ref,
+        current.item,
+      );
       const lineId = singleId([{ id: existing.line_id }]);
 
       /* 3. Update product master */
@@ -1506,6 +1720,7 @@ export async function PATCH(request: NextRequest) {
               ...record(existing.source_data),
               ...input.summary,
               daily: current.daily,
+              unit_ref: unitReference,
             }),
             input.remark,
           ],
@@ -1517,6 +1732,7 @@ export async function PATCH(request: NextRequest) {
       const row: StockProductsStockRow = {
         item: {
           ...input.item,
+          ...(unitReference ? { unit_ref: unitReference } : {}),
           id: itemId,
           source_row: 0,
           no: null,
@@ -1585,6 +1801,8 @@ export async function PATCH(request: NextRequest) {
         { status: 503, headers },
       );
     }
+
+    if (error instanceof StockUnitMasterError) return unitErrorResponse(error);
 
     console.error("STOCK_PRODUCT_UPDATE_FAILED");
 
@@ -1804,6 +2022,7 @@ function parseSo(body: Record<string, unknown>) {
     "so_number",
     "quantity",
     "unit",
+    "unit_ref",
   ]);
 
   const itemId = parseItemId(body.item_id);
@@ -1813,7 +2032,9 @@ function parseSo(body: Record<string, unknown>) {
   const customerName = text(body.customer_name).trim();
   const soNumber = text(body.so_number).trim();
   const quantity = text(body.quantity).trim();
-  const unit = text(body.unit).trim();
+  const rawUnit = text(body.unit);
+  const unit = isBlankStockUnit(rawUnit) ? "" : rawUnit;
+  const unitReference = readUnitReference(body.unit_ref, unit, invalid);
 
   if (
     !sheetName ||
@@ -1847,6 +2068,7 @@ function parseSo(body: Record<string, unknown>) {
     quantity,
     numericQuantity,
     unit,
+    ...(unitReference ? { unit_ref: unitReference } : {}),
   };
 }
 
@@ -1890,6 +2112,11 @@ function readSoRow(row: Record<string, unknown>): StockProductsSoRow {
 
   const source = source_data as Record<string, unknown>;
   const { customer_name, product_name, quantity } = source;
+  const unitReference = readUnitReference(
+    source.unit_ref,
+    unit ?? "",
+    invalidStoredSo,
+  );
 
   if (
     typeof customer_name !== "string" ||
@@ -1931,6 +2158,7 @@ function readSoRow(row: Record<string, unknown>): StockProductsSoRow {
       product_name,
       quantity,
       unit: unit ?? "",
+      ...(unitReference ? { unit_ref: unitReference } : {}),
       supplementary_cells,
     };
     if (Object.keys(validateStockProductsImportedSoRow(imported)).length > 0) {
@@ -1951,6 +2179,7 @@ function readSoRow(row: Record<string, unknown>): StockProductsSoRow {
     product_name,
     quantity,
     unit: unit ?? "",
+    ...(unitReference ? { unit_ref: unitReference } : {}),
   };
 }
 
@@ -1998,11 +2227,15 @@ async function readSoSheets(
 
 /* ---------------- POST action: create_so ---------------- */
 
-async function createSo(body: Record<string, unknown>) {
+async function createSo(
+  body: Record<string, unknown>,
+  user: AuthenticatedFactoryUser,
+) {
   const input = parseSo(body);
 
   const result = await withStockWriteTransaction(async (db) => {
     await db.query("SET TRANSACTION ISOLATION LEVEL READ COMMITTED");
+    await lockStockUnitMasters(db);
     await lockSoScope(db);
     await lockProductPeriod(db, input.periodDate);
 
@@ -2019,6 +2252,12 @@ async function createSo(body: Record<string, unknown>) {
     const existing = matches[0];
     if (!existing) throw new Error("STOCK_PRODUCT_SNAPSHOT_INVALID");
     const current = readSnapshotRow(existing, input.periodDate);
+    const unitReference = await resolveManualUnitReference(
+      db,
+      user,
+      input.unit,
+      input.unit_ref,
+    );
 
     const documentId = singleId(
       await db.query(
@@ -2035,6 +2274,7 @@ async function createSo(body: Record<string, unknown>) {
       customer_name: input.customerName,
       product_name: productName,
       quantity: input.quantity,
+      unit_ref: unitReference,
     };
 
     const lineId = singleId(
@@ -2063,6 +2303,7 @@ async function createSo(body: Record<string, unknown>) {
       product_name: productName,
       quantity: input.quantity,
       unit: input.unit,
+      ...(unitReference ? { unit_ref: unitReference } : {}),
     };
 
     return { kind: "created", row } as const;
@@ -2119,7 +2360,7 @@ export async function DELETE(request: NextRequest) {
 
     const user = await readCurrentFactoryUser();
     if (!user) throw new FactoryAuthError("INVALID_CREDENTIALS", 401);
-    requireFactoryModule(user, "stock_products");
+    requireFactoryModule(user, MODULE_KEY);
 
     const body = record(await readBody(request));
     onlyFields(body, [
@@ -2163,6 +2404,7 @@ export async function DELETE(request: NextRequest) {
       // Verify the selected snapshot and daily data before permanent deletion.
       if (
         productSignature(current, itemId) !== expectedProduct ||
+        !matchesExpectedUnitReference(expected, current) ||
         JSON.stringify(current.daily) !== JSON.stringify(expectedDaily)
       ) {
         return "stale" as const;

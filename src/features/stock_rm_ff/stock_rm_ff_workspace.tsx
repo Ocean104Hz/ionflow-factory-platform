@@ -982,7 +982,7 @@ export function StockRmWorkspace() {
 
       {savedSnapshot && (
         <>
-          <StockRmSummary rows={visibleRows} />
+          <StockRmSummary />
           <StockRmTable {...tableProps} />
         </>
       )}

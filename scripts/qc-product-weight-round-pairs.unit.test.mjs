@@ -29,7 +29,7 @@ test("one time selection updates both readings and preserves other pairs and mea
   const next = domain.updateQcWeightRoundTime(doc, 0, "10:15");
   assert.deepEqual(next.rows.map(row => row.time), ["10:15", "10:15", "", ""]);
   assert.deepEqual(doc.rows.map(row => row.time), ["", "", "", ""]);
-  assert.deepEqual(next.rows.map(({time, ...row}) => row), doc.rows.map(({time, ...row}) => row));
+  assert.deepEqual(next.rows.map(row => ({ ...row, time: "" })), doc.rows);
   assert.deepEqual(spans(next.rows), [2, 0, 2, 0]);
   const cleared = domain.updateQcWeightRoundTime(next, 0, "");
   assert.deepEqual(cleared.rows.map(row => row.time), ["", "", "", ""]);

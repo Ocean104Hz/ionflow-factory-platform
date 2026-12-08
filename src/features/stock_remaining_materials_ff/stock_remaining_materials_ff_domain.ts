@@ -720,3 +720,227 @@ export function saveStockMaterialSheet(
     ? sheets.map((sheet) => (sheet.id === saved.id ? saved : sheet))
     : [...sheets, saved];
 }
+
+/* ---------------- Excel import: multi-year report periods ---------------- */
+
+// Keep the original 2568/2569 period contract for existing callers.
+// New import callers identify each worksheet by its report year AND name.
+export const STOCK_MATERIAL_FF_LEGACY_REPORT_YEAR_BE = 2569;
+
+export const STOCK_MATERIAL_FF_REPORT_MONTHS = [
+  { sheet_name: "JAN", month: 1, label: "มกราคม" },
+  { sheet_name: "FEB", month: 2, label: "กุมภาพันธ์" },
+  { sheet_name: "MAR", month: 3, label: "มีนาคม" },
+  { sheet_name: "APR", month: 4, label: "เมษายน" },
+  { sheet_name: "MAY", month: 5, label: "พฤษภาคม" },
+  { sheet_name: "JUN", month: 6, label: "มิถุนายน" },
+  { sheet_name: "JULY", month: 7, label: "กรกฎาคม" },
+  { sheet_name: "AUG", month: 8, label: "สิงหาคม" },
+  { sheet_name: "SEP", month: 9, label: "กันยายน" },
+  { sheet_name: "OCT", month: 10, label: "ตุลาคม" },
+  { sheet_name: "NOV", month: 11, label: "พฤศจิกายน" },
+  { sheet_name: "DEC", month: 12, label: "ธันวาคม" },
+] as const;
+
+export type StockMaterialReportMonth =
+  (typeof STOCK_MATERIAL_FF_REPORT_MONTHS)[number]["month"];
+
+export type StockMaterialReportMonthName =
+  (typeof STOCK_MATERIAL_FF_REPORT_MONTHS)[number]["sheet_name"];
+
+export type StockMaterialCarryoverSheetName = `ยอดยกมา${number}`;
+
+export type StockMaterialReportSheetName =
+  | StockMaterialReportMonthName
+  | StockMaterialCarryoverSheetName;
+
+export interface StockMaterialReportPeriodRef {
+  report_year_be: number;
+  sheet_name: StockMaterialReportSheetName;
+}
+
+export interface StockMaterialResolvedReportPeriod
+  extends StockMaterialReportPeriodRef {
+  kind: "MONTH" | "CARRYOVER";
+  source_year_be: number;
+  month: StockMaterialReportMonth;
+  label: string;
+}
+
+// Preserve the existing row shape, summary values and ISO daily dates.
+export type StockMaterialReportSheet = Omit<
+  StockMaterialSheet,
+  "period" | "source_sheet_name"
+> & {
+  period: StockMaterialReportPeriodRef;
+  source_sheet_name: StockMaterialReportSheetName;
+};
+
+/** The report year and its previous year must both use four BE digits. */
+export function isStockMaterialReportYear(value: unknown): value is number {
+  return (
+    typeof value === "number" &&
+    Number.isSafeInteger(value) &&
+    value >= 1001 &&
+    value <= 9999
+  );
+}
+
+/** Convert only when the caller knows the source calendar; never guess. */
+export function normalizeStockMaterialReportYear(
+  value: unknown,
+  calendar: "BE" | "AD",
+): number | null {
+  if (typeof value !== "number" || !Number.isSafeInteger(value)) return null;
+  const yearBe = calendar === "AD" ? value + 543 : value;
+  return isStockMaterialReportYear(yearBe) ? yearBe : null;
+}
+
+export function stockMaterialCarryoverSheetName(
+  reportYearBe: number,
+): StockMaterialCarryoverSheetName {
+  if (!isStockMaterialReportYear(reportYearBe)) {
+    throw new Error("ปี พ.ศ. ของรายงานไม่ถูกต้อง");
+  }
+  return `ยอดยกมา${reportYearBe - 1}`;
+}
+
+export function resolveStockMaterialReportPeriod(
+  reportYearBe: unknown,
+  sheetName: unknown,
+): StockMaterialResolvedReportPeriod | null {
+  if (!isStockMaterialReportYear(reportYearBe)) return null;
+
+  const carryover = stockMaterialCarryoverSheetName(reportYearBe);
+  if (sheetName === carryover) {
+    // The original FF carryover caption explicitly states 31 December.
+    return {
+      report_year_be: reportYearBe,
+      sheet_name: carryover,
+      kind: "CARRYOVER",
+      source_year_be: reportYearBe - 1,
+      month: 12,
+      label: `ยอดยกมา ${reportYearBe - 1}`,
+    };
+  }
+
+  const monthly = STOCK_MATERIAL_FF_REPORT_MONTHS.find(
+    (candidate) => candidate.sheet_name === sheetName,
+  );
+  if (!monthly) return null;
+
+  return {
+    report_year_be: reportYearBe,
+    sheet_name: monthly.sheet_name,
+    kind: "MONTH",
+    source_year_be: reportYearBe,
+    month: monthly.month,
+    label: `${monthly.label} ${reportYearBe}`,
+  };
+}
+
+function requireStockMaterialReportPeriod(
+  period: StockMaterialReportPeriodRef,
+): StockMaterialResolvedReportPeriod {
+  const resolved = resolveStockMaterialReportPeriod(
+    period.report_year_be,
+    period.sheet_name,
+  );
+  if (!resolved) throw new Error("ปีและชื่อชีตไม่ตรงกัน");
+  return resolved;
+}
+
+/** Supported periods are not a claim that all periods contain data. */
+export function stockMaterialReportPeriodsForYear(
+  reportYearBe: number,
+): StockMaterialResolvedReportPeriod[] {
+  const names = [
+    stockMaterialCarryoverSheetName(reportYearBe),
+    ...STOCK_MATERIAL_FF_REPORT_MONTHS.map(({ sheet_name }) => sheet_name),
+  ];
+  return names.map((sheet_name) =>
+    requireStockMaterialReportPeriod({ report_year_be: reportYearBe, sheet_name }),
+  );
+}
+
+export function stockMaterialReportPeriodKey(
+  period: StockMaterialReportPeriodRef,
+): string {
+  const resolved = requireStockMaterialReportPeriod(period);
+  return `${resolved.report_year_be}:${resolved.sheet_name}`;
+}
+
+/** Only the original eleven sheets may use their existing storage identity. */
+export function stockMaterialReportLegacyPeriod(
+  period: StockMaterialReportPeriodRef,
+): StockMaterialPeriod | null {
+  const resolved = requireStockMaterialReportPeriod(period);
+  if (resolved.report_year_be !== STOCK_MATERIAL_FF_LEGACY_REPORT_YEAR_BE) {
+    return null;
+  }
+  if (resolved.kind === "CARRYOVER") {
+    return { view: "MONTH", year_be: 2568, month: 12 };
+  }
+  const month = STOCK_MATERIAL_FF_MONTHS_2569.find(
+    (candidate) => candidate === resolved.month,
+  );
+  return month === undefined
+    ? null
+    : { view: "MONTH", year_be: 2569, month };
+}
+
+export function stockMaterialReportDaysInPeriod(
+  period: StockMaterialReportPeriodRef,
+): number[] {
+  const resolved = requireStockMaterialReportPeriod(period);
+  const lastDay = new Date(
+    Date.UTC(resolved.source_year_be - 543, resolved.month, 0),
+  ).getUTCDate();
+  return Array.from({ length: lastDay }, (_, index) => index + 1);
+}
+
+export function stockMaterialReportDateForDay(
+  period: StockMaterialReportPeriodRef,
+  day: number,
+): string | null {
+  const resolved = requireStockMaterialReportPeriod(period);
+  if (!stockMaterialReportDaysInPeriod(resolved).includes(day)) return null;
+  const year = String(resolved.source_year_be - 543).padStart(4, "0");
+  const month = String(resolved.month).padStart(2, "0");
+  return `${year}-${month}-${String(day).padStart(2, "0")}`;
+}
+
+export const STOCK_MATERIAL_FF_EXCEL_COLUMNS = {
+  first_data_row: 6,
+  no: 1, // A
+  category: 2, // B
+  code: 3, // C
+  name: 4, // D
+  unit: 5, // E
+  summary_first: 6, // F
+  summary_last: 21, // U
+  remark: 22, // V
+  safety_stock: 23, // W
+  daily_first: 25, // Y; X is not a daily field
+  daily_field_count: STOCK_MATERIAL_FF_DAILY_FIELDS.length,
+  last_day: 31,
+  daily_last: 272, // JL
+} as const;
+
+/** ExcelJS uses one-based column indices. Calendar validity is separate. */
+export function stockMaterialExcelDailyColumn(
+  day: number,
+  field: StockMaterialDailyField,
+): number {
+  const columns = STOCK_MATERIAL_FF_EXCEL_COLUMNS;
+  const fieldIndex = STOCK_MATERIAL_FF_DAILY_FIELDS.indexOf(field);
+  if (
+    !Number.isInteger(day) ||
+    day < 1 ||
+    day > columns.last_day ||
+    fieldIndex < 0
+  ) {
+    throw new Error("ตำแหน่งข้อมูลรายวันใน Excel ไม่ถูกต้อง");
+  }
+  return columns.daily_first + (day - 1) * columns.daily_field_count + fieldIndex;
+}
