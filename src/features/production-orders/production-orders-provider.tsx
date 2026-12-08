@@ -37,7 +37,7 @@ export function ProductionOrdersProvider({ children }: { children: ReactNode }) 
     return combine(hub, local);
   }
   useEffect(() => {
-    let active = true; setLoading(true); setError("");
+    let active = true;
     loadOrders().then((next) => { if (active) { current.current = next; setData(next); } })
       .catch((e: unknown) => { if (active) setError(e instanceof Error ? e.message : "โหลดข้อมูลไม่ได้"); })
       .finally(() => { if (active) setLoading(false); });
@@ -51,7 +51,8 @@ export function ProductionOrdersProvider({ children }: { children: ReactNode }) 
     finally { locked.current = false; setBusy(false); }
   }
   const save = (order: ProductionOrder, expectedVersion: string | null = current.current.versions[order.id] ?? null) => mutate("POST", { order, expectedVersion });
-  return <ProductionContext.Provider value={{ ...data, loading, busy, error, refresh: () => setRevision((n) => n + 1), save,
+  const refresh = () => { setLoading(true); setError(""); setRevision((n) => n + 1); };
+  return <ProductionContext.Provider value={{ ...data, loading, busy, error, refresh, save,
     updateOrder: async (id, patch, description) => {
       const old = current.current.orders.find((row) => row.id === id);
       if (!old) throw Error("ไม่พบเอกสาร");
