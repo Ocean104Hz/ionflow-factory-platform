@@ -2,6 +2,7 @@ import "server-only";
 import type { PoolClient } from "pg";
 import { getFactoryDatabasePool } from "./auth/access-repository.ts";
 import { requireFactoryModule, type AuthenticatedFactoryUser } from "./auth/auth-service.ts";
+import { consumeNumber, DocumentNumberError } from "./document-number/service.ts";
 import { loadMasters } from "./factory-masters.ts";
 import { blankMaster, deleteFormula, deleteMaster, saveFormula, saveMaster, selectDefault, type BOMState, type Formula, type Master } from "../features/bom/bom-domain.ts";
 import { validDay } from "../features/purchase-orders/po-domain.ts";
@@ -393,7 +394,7 @@ async function createReceipt(client: PoolClient, user: AuthenticatedFactoryUser,
 
 async function updateReport(client: PoolClient, user: AuthenticatedFactoryUser, input: unknown) {
   const raw = obj(input);
-  const fieldsToSave = fields(raw, ["id", "orderId", "reportDate", "shift", "productionLine", "startTime", "endTime", "operator", "note"]);
+  const fieldsToSave = fields(raw, ["id", "orderId", "documentNumber", "reportDate", "shift", "productionLine", "startTime", "endTime", "operator", "note"]);
   const orders = await listDocuments<ProductionOrderV1>(client, "order");
   const order = orders.find((row) => row.id === fieldsToSave.orderId);
   if (!order) invalid("ไม่พบใบสั่งผลิต V1 ที่อ้างอิง");
@@ -411,7 +412,10 @@ async function updateReport(client: PoolClient, user: AuthenticatedFactoryUser, 
       !(raw.wasteQuantity === null || typeof raw.wasteQuantity === "number") || !Array.isArray(raw.materials)) invalid();
   const submitted = raw.materials.map(obj);
   const day = fieldsToSave.reportDate || order.date;
-  const number = previous?.documentNumber ?? await numberFor(client, "report", "RP", day);
+  const number = previous?.documentNumber ?? str(fieldsToSave.documentNumber, 100);
+  if (!previous) {
+    if (typeof raw.reservationId !== "string") throw new DocumentNumberError(409, "กรุณาจองเลขรายงานก่อนบันทึก");
+  }
   const report = newProductionReport(order.sheet, order.id, number);
   if (submitted.length !== report.materials.length) invalid("รายการวัตถุดิบไม่ตรงกับสูตร");
   const materials = report.materials.map((row) => {
@@ -420,9 +424,14 @@ async function updateReport(client: PoolClient, user: AuthenticatedFactoryUser, 
     return { ...row, actualQuantity: amount };
   });
   const result = saveProductionReport(reports, [], {
-    ...report, ...fieldsToSave, materials, status, goodQuantity: raw.goodQuantity, wasteQuantity: raw.wasteQuantity,
+    ...report, ...fieldsToSave, documentNumber: number, materials, status, goodQuantity: raw.goodQuantity, wasteQuantity: raw.wasteQuantity,
   }, [order.sheet], crypto.randomUUID(), new Date().toISOString());
-  if (result.saved) await writeDocument(client, user, "report", result.saved.id, number, day, order.id, result.saved);
+  if (result.saved) {
+    if (!previous) await consumeNumber(client, user, "production_reports", {
+      reservationId: raw.reservationId, documentNo: number, date: day, documentId: result.saved.id,
+    });
+    await writeDocument(client, user, "report", result.saved.id, number, day, order.id, result.saved);
+  }
   return result;
 }
 
