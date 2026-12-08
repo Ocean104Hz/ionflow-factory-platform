@@ -1,6 +1,6 @@
 "use client";
 import { ThaiDateInput } from "@/src/components/ui/thai-date-input";
-import { useId, useState } from "react";
+import { useId, useState, type ReactNode } from "react";
 import { Plus, Trash2 } from "lucide-react";
 import { Button } from "@/src/components/ui/button";
 import { Input } from "@/src/components/ui/input";
@@ -44,6 +44,7 @@ import {
   type PackagingSet,
 } from "./packaging-domain";
 import { usePackaging } from "./packaging-provider";
+import type { NumberReservation } from "@/src/lib/document-number/contract";
 
 function Field({
   label,
@@ -51,18 +52,24 @@ function Field({
   onChange,
   type = "text",
   error,
+  readOnly = false,
+  action,
 }: {
   label: string;
   value: string;
   onChange?: (v: string) => void;
   type?: string;
   error?: string;
+  readOnly?: boolean;
+  action?: ReactNode;
 }) {
   const id = useId();
   return (
     <div className="min-w-0 space-y-2">
       <Label htmlFor={id}>{label}</Label>
-      {onChange ? (
+      {action ? (
+        <div className="flex min-w-0 gap-2"><Input id={id} type={type} value={value} readOnly={readOnly} aria-invalid={!!error} onChange={(e) => onChange?.(e.target.value)} />{action}</div>
+      ) : onChange ? (
         (type === "date" ? <ThaiDateInput id={id} type="date" value={value} onValueChange={(nanDateValue) => onChange(nanDateValue)} aria-invalid={!!error} /> : <Input
           id={id}
           type={type}
@@ -634,10 +641,14 @@ export function PackagingForm({
   report,
   onChange,
   onSaved,
+  numberReservation,
+  onGenerateNumber,
 }: {
   report: PackagingReport;
   onChange: (r: PackagingReport) => void;
   onSaved: (r: PackagingReport) => void;
+  numberReservation: NumberReservation | null;
+  onGenerateNumber: () => void;
 }) {
   const { records, save, busy, loading, error } = usePackaging();
   const [errors, setErrors] = useState<Record<string, string>>({}),
@@ -658,6 +669,11 @@ export function PackagingForm({
   };
   async function submit(status: PackagingReport["status"]) {
     if (busy || loading || error) return;
+    if (!report.id && (!numberReservation || numberReservation.documentNo !== report.documentNumber ||
+      numberReservation.documentDate !== report.documentDate || !(Date.parse(numberReservation.expiresAt) > Date.now()))) {
+      setErrors({ documentNumber: "Generate a new document number matching the document date." });
+      return;
+    }
     const candidate = { ...report, status },
       e = validateReport(candidate, records);
     setErrors(e);
@@ -667,7 +683,7 @@ export function PackagingForm({
       return;
     }
     try {
-      const saved = await save(candidate);
+      const saved = await save(candidate, numberReservation?.id);
       onSaved(saved);
       setFailed(false);
       setMessage("บันทึกเอกสารเรียบร้อยแล้ว");
@@ -736,8 +752,9 @@ export function PackagingForm({
           <Field
             label="เลขที่เอกสาร"
             value={report.documentNumber}
-            onChange={(documentNumber) => patch({ documentNumber })}
+            readOnly
             error={errors.documentNumber}
+            action={<Button type="button" variant="outline" disabled={Boolean(report.id)} onClick={onGenerateNumber}>Generate</Button>}
           />
           <Field
             label="วันที่เอกสาร"

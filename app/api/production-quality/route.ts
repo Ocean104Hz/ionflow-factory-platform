@@ -2,6 +2,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { FactoryAuthError } from "@/src/server/auth/auth-service";
 import { assertCsrf, assertTrustedAuthRequest, authErrorResponse } from "@/src/server/auth/auth-http";
 import { BackendError } from "@/src/server/database/config";
+import { DocumentNumberError } from "@/src/server/document-number/service";
 import { QualityValidationError } from "@/src/features/production-quality/production-quality-contract";
 import { QualityConflictError } from "@/src/server/production-quality/quality-repository";
 import { qualityService } from "@/src/server/production-quality/quality-service";
@@ -11,6 +12,7 @@ function response(data: unknown, status = 200) { return NextResponse.json({ok:tr
 function fail(message: string,status: number,field?: string) { return NextResponse.json({ok:false,message,...(field ? {field} : {})},{status,headers:{"Cache-Control":"no-store"}}); }
 function error(e: unknown) {
   if (e instanceof FactoryAuthError) return authErrorResponse(e);
+  if (e instanceof DocumentNumberError) return fail(e.message,e.status);
   if (e instanceof QualityValidationError) return fail(e.message,400,e.field);
   if (e instanceof QualityConflictError) return fail(e.message,409);
   if (typeof e === "object" && e !== null && "code" in e && e.code === "23505") return fail("เลขที่เอกสารซ้ำในโรงงานนี้",409,"documentNumber");

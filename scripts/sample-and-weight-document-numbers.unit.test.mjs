@@ -13,8 +13,8 @@ const service = await import(dataUrl(transpile(read("src/server/document-number/
   .replace(/(["'])\.\.\/auth\/access-repository\.ts\1/,JSON.stringify(accessUrl))
   .replace(/(["'])\.\.\/auth\/auth-service\.ts\1/,JSON.stringify(authUrl))
   .replace(/(["'])\.\.\/\.\.\/lib\/document-number\/contract\.ts\1/,JSON.stringify(contractUrl))));
-const kinds = ["sample_submission_log", "qc_product_weight_check"];
-const prefixes = ["SA-", "QC-W-"];
+const kinds = ["sample_submission_log", "qc_product_weight_check", "sample_submissions", "qc_organic_fertilizer"];
+const prefixes = ["SA-", "QC-W-", "SS-", "QC-OF-"];
 const date = "2026-12-04";
 const reservationId = "01234567-89ab-4cde-8fab-0123456789ab";
 const documentId = "01234567-89ab-4cde-8fab-0123456789ac";
@@ -46,6 +46,9 @@ for (const [index, kind] of kinds.entries()) {
       await assert.rejects(service.consumeNumber(rejected,actor,kind,{...input,...changes}),{status:409});
       assert.ok(!rejected.calls.some(call=>call.sql.startsWith("UPDATE")));
     }
+    const wrongType=database();
+    await assert.rejects(service.consumeNumber(wrongType,user,kinds.find(value=>value!==kind),input),{status:409});
+    assert.ok(!wrongType.calls.some(call=>call.sql.startsWith("UPDATE")));
     await assert.rejects(service.consumeNumber(database(),{...user,modules:[]},kind,input),{status:403});
   });
   test(`${kind}: monthly counter and legacy collision query use only this kind`,async()=>{

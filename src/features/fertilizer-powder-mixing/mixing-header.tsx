@@ -1,8 +1,9 @@
 "use client";
 import { ThaiDateInput } from "@/src/components/ui/thai-date-input";
-import { useId, type ComponentProps } from "react";
+import { useId, type ComponentProps, type ReactNode } from "react";
 import { Input } from "@/src/components/ui/input";
 import { Label } from "@/src/components/ui/label";
+import { Button } from "@/src/components/ui/button";
 import {
   SectionCard,
   SelectField,
@@ -21,13 +22,14 @@ export function MixingField({
   label,
   error,
   onDateChange,
+  action,
   ...props
-}: ComponentProps<typeof Input> & { label: string; error?: string; onDateChange?: (value: string) => void }) {
+}: ComponentProps<typeof Input> & { label: string; error?: string; onDateChange?: (value: string) => void; action?: ReactNode }) {
   const id = useId();
   return (
     <div className="grid min-w-0 content-start gap-2">
       <Label htmlFor={id}>{label}</Label>
-      {props.type === "date" && onDateChange ? <ThaiDateInput id={id} value={String(props.value ?? "")} onValueChange={onDateChange} disabled={props.disabled} readOnly={props.readOnly} required={props.required} min={props.min} max={props.max} name={props.name} form={props.form} className={props.className} aria-invalid={!!error} aria-describedby={error ? `${id}-error` : undefined} /> : (
+      {action ? <div className="flex min-w-0 gap-2"><Input {...props} id={id} aria-invalid={!!error} aria-describedby={error ? `${id}-error` : undefined} />{action}</div> : props.type === "date" && onDateChange ? <ThaiDateInput id={id} value={String(props.value ?? "")} onValueChange={onDateChange} disabled={props.disabled} readOnly={props.readOnly} required={props.required} min={props.min} max={props.max} name={props.name} form={props.form} className={props.className} aria-invalid={!!error} aria-describedby={error ? `${id}-error` : undefined} /> : (
       <Input
         {...props}
         id={id}
@@ -47,10 +49,12 @@ export function MixingHeader({
   row,
   onChange,
   errors = {},
+  onGenerateNumber,
 }: {
   row: MixingReport;
   onChange?: (patch: Partial<MixingReport>) => void;
   errors?: FieldErrors;
+  onGenerateNumber?: () => void;
 }) {
   const { state } = useMasterData();
   return (
@@ -98,8 +102,9 @@ export function MixingHeader({
           <MixingField
             label="เลขที่เอกสาร *"
             value={row.doc_no}
-            onChange={(e) => onChange({ doc_no: e.target.value })}
+            readOnly
             error={errors.doc_no}
+            action={<Button type="button" variant="outline" disabled={Boolean(row.id)} onClick={onGenerateNumber}>Generate</Button>}
           />
           <div>
             <MasterSelect

@@ -1,6 +1,7 @@
 "use client";
 import { ThaiDateInput } from "@/src/components/ui/thai-date-input";
 import { useId, useState } from "react";
+import type { ReactNode } from "react";
 import { Plus, Trash2 } from "lucide-react";
 import { Button } from "@/src/components/ui/button";
 import { Input } from "@/src/components/ui/input";
@@ -47,6 +48,7 @@ import {
 import { QualityMatrix } from "./production-quality-matrix";
 import { useProductionQuality } from "./production-quality-provider";
 import { MasterSelect } from "@/src/features/master-data/master-select";
+import type { NumberReservation } from "@/src/lib/document-number/contract";
 
 function Field({
   label,
@@ -55,6 +57,7 @@ function Field({
   type = "text",
   error,
   readOnly = false,
+  action,
 }: {
   label: string;
   value: string;
@@ -62,12 +65,13 @@ function Field({
   type?: string;
   error?: string;
   readOnly?: boolean;
+  action?: ReactNode;
 }) {
   const id = useId();
   return (
     <div className="min-w-0 space-y-2">
       <Label htmlFor={id}>{label}</Label>
-      {type === "date" ? <ThaiDateInput id={id} type="date" value={value} readOnly={readOnly} onValueChange={(nanDateValue) => onChange?.(nanDateValue)} aria-invalid={!!error} /> : <Input
+      {action ? <div className="flex min-w-0 gap-2"><Input id={id} type={type} value={value} readOnly={readOnly} onChange={(e) => onChange?.(e.target.value)} aria-invalid={!!error} />{action}</div> : type === "date" ? <ThaiDateInput id={id} type="date" value={value} readOnly={readOnly} onValueChange={(nanDateValue) => onChange?.(nanDateValue)} aria-invalid={!!error} /> : <Input
         id={id}
         type={type}
         value={value}
@@ -210,10 +214,14 @@ export function QualityForm({
   row,
   onChange,
   onSaved,
+  numberReservation,
+  onGenerateNumber,
 }: {
   row: Inspection;
   onChange: (row: Inspection) => void;
   onSaved: (row: Inspection) => void;
+  numberReservation: NumberReservation | null;
+  onGenerateNumber: () => void;
 }) {
   const { records, save, busy, loaded } = useProductionQuality();
   const [errors, setErrors] = useState<Record<string, string>>({});
@@ -227,6 +235,11 @@ export function QualityForm({
   async function submit(status: Inspection["recordStatus"]) {
     if (busy || !loaded) return;
     const candidate = { ...row, recordStatus: status };
+    if (!row.id && (!numberReservation || numberReservation.documentNo !== row.documentNumber ||
+      numberReservation.documentDate !== row.inspectionDate || !(Date.parse(numberReservation.expiresAt) > Date.now()))) {
+      setMessage("Generate a new document number matching the inspection date.");
+      return;
+    }
     const nextErrors = validateInspection(candidate, records);
     setErrors(nextErrors);
     if (Object.keys(nextErrors).length) {
@@ -234,7 +247,7 @@ export function QualityForm({
       return;
     }
     try {
-      const saved = await save(candidate);
+      const saved = await save(candidate, numberReservation?.id);
       onSaved(saved);
       setMessage(
         `บันทึก${status === "DRAFT" ? "แบบร่าง" : "ผลตรวจ"}แล้ว`,
@@ -320,8 +333,9 @@ export function QualityForm({
           <Field
             label="เลขที่เอกสาร *"
             value={row.documentNumber}
-            onChange={(documentNumber) => patch({ documentNumber })}
+            readOnly
             error={errors.documentNumber}
+            action={<Button type="button" variant="outline" disabled={Boolean(row.id)} onClick={onGenerateNumber}>Generate</Button>}
           />
           <div className="min-w-0 space-y-2">
             <MasterSelect

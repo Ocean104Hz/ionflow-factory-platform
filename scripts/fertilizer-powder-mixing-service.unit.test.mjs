@@ -45,8 +45,16 @@ export function getDevelopmentDatabase() {
   } }); } };
 }`);
 const configUrl = compile("src/server/database/config.ts");
+const numberingContractUrl = compile("src/lib/document-number/contract.ts");
+const accessUrl = moduleUrl("export function getFactoryDatabasePool(){ throw new Error('Unexpected real DB access'); }");
+const numberingUrl = compile("src/server/document-number/service.ts", {
+  "../auth/access-repository.ts": accessUrl,
+  "../auth/auth-service.ts": authUrl,
+  "../../lib/document-number/contract.ts": numberingContractUrl,
+});
 const repoSourceUrl = compile("src/server/fertilizer-powder-mixing/mixing-repository.ts", {
   "../database/database": dbUrl,
+  "../document-number/service": numberingUrl,
 });
 const repoUrl = moduleUrl(`import { state } from ${JSON.stringify(stateUrl)};
 export { MixingConflictError } from ${JSON.stringify(repoSourceUrl)};
@@ -62,6 +70,7 @@ const serviceUrl = compile("src/server/fertilizer-powder-mixing/mixing-service.t
 });
 const routeUrl = compile("app/api/fertilizer-powder-mixing/route.ts", {
   "next/server": nextUrl,
+  "@/src/server/document-number/service": numberingUrl,
   "@/src/server/auth/auth-service": authUrl,
   "@/src/server/auth/auth-http": authHttpUrl,
   "@/src/server/database/config": configUrl,

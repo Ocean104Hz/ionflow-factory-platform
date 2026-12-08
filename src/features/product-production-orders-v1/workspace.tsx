@@ -3,7 +3,8 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { AlertCircle, Eye, FileSpreadsheet, Link2, LockKeyhole, Pencil, Plus, Printer, Search, Trash2 } from "lucide-react";
 import { Button } from "@/src/components/ui/button";
-import { ExistingDocumentNumberDialog } from "@/src/components/factory/document-number-generator";
+import { DocumentNumberGeneratorDialog } from "@/src/components/factory/document-number-generator";
+import type { NumberReservation } from "@/src/lib/document-number/contract";
 import { DocumentEditBanner } from "@/src/components/factory/document-edit-banner";
 // import { Card, CardContent, CardHeader, CardTitle } from "@/src/components/ui/card";
 import { DropdownMenuItem } from "@/src/components/ui/dropdown-menu";
@@ -40,9 +41,6 @@ import { MasterSelect } from "@/src/features/master-data/master-select";
 
 type ManagedProductionOrder = ProductionOrderV1 & { revision?: string };
 
-type PrdCandidate = { docNo: string; yy: string; mm: string; seq: number };
-type PrdReservation = PrdCandidate & { reservationId: string; expiresAt: string };
-type PrdReserveResult = { reserved: true; reservation: PrdReservation } | { reserved: false; candidate: PrdCandidate };
 
 type ProductionLine = {
   id: string;
@@ -206,10 +204,8 @@ export function ProductProductionOrdersV1Workspace() {
   const [historyTo, setHistoryTo] = useState("");
   const [pageSize, setPageSize] = useState("10");
   const [docNumberOpen, setDocNumberOpen] = useState(false);
-  const [prdCandidate, setPrdCandidate] = useState<PrdCandidate | null>(null);
-  const [prdReservation, setPrdReservation] = useState<PrdReservation | null>(null);
-  const [prdBusy, setPrdBusy] = useState(false);
-  const [prdError, setPrdError] = useState("");
+  const [prdReservation, setPrdReservation] = useState<(NumberReservation & { docNo: string }) | null>(null);
+  const prdBusy = false;
   const [formulaOpen, setFormulaOpen] = useState(false);
   const [formulaSearch, setFormulaSearch] = useState("");
   const [referenceOpen, setReferenceOpen] = useState(false);
@@ -230,37 +226,11 @@ export function ProductProductionOrdersV1Workspace() {
   const historyDateError = Boolean(historyFrom && historyTo && historyFrom > historyTo);
   const activeHistoryFilter = Boolean(historySearch || historyFrom || historyTo);
 
-  async function openPrd() {
-    if (prdBusy || saving || prdReservation || editing) return;
-    if (!date) { setSaveError("กรุณาเลือกวันที่ก่อนสร้างเลข PRD"); return; }
-    setSaveError(""); setPrdError(""); setPrdCandidate(null);
-    setDocNumberOpen(true); setPrdBusy(true);
-    try {
-      setPrdCandidate(await productionRequest<PrdCandidate>("order", { action: "preview_doc_no", date }));
-    } catch (issue) { setPrdError(issue instanceof Error ? issue.message : "โหลดเลข PRD ไม่สำเร็จ"); }
-    finally { setPrdBusy(false); }
-  }
-
-  async function reservePrd() {
-    if (prdBusy || !prdCandidate || prdReservation) return;
-    setPrdBusy(true); setPrdError("");
-    try {
-      const result = await productionRequest<PrdReserveResult>("order", { action: "reserve_doc_no", date, expectedDocNo: prdCandidate.docNo });
-      if (!result.reserved) {
-        setPrdCandidate(result.candidate);
-        setPrdError("เลขนี้ถูกจองแล้ว กรุณาตรวจสอบเลขใหม่และกดใช้เลขนี้อีกครั้ง");
-        return;
-      }
-      setPrdReservation(result.reservation); setDocNumberOpen(false);
-    } catch (issue) { setPrdError(issue instanceof Error ? issue.message : "จองเลข PRD ไม่สำเร็จ"); }
-    finally { setPrdBusy(false); }
-  }
-
   function resetOrderForm() {
     const today = todayInBangkok();
     draftBaseline.current = { date: today, location: "" };
     setEditing(null); setDate(today); setLocation("");
-    setPrdReservation(null); setPrdCandidate(null); setPrdError("");
+    setPrdReservation(null);
     setFormula(""); setAmount(""); setNote(""); setMixingReference(""); setRows([newLine()]);
     setSigners({ preparedBy: "", qaOfficer: "", productionOfficer: "", manager: "" });
   }
@@ -279,7 +249,7 @@ export function ProductProductionOrdersV1Workspace() {
     setEditing(order); setDate(order.date); setLocation(order.location); setFormula(order.formulaId);
     setAmount(order.amount); setNote(order.note); setMixingReference(order.mixingReference);
     setRows(order.rows.map((row) => ({ ...row })));
-    setSigners({ ...order.signers }); setPrdReservation(null); setPrdCandidate(null);
+    setSigners({ ...order.signers }); setPrdReservation(null);
     setSaveError(""); setNotice(""); setTab("form");
   }
 
@@ -341,13 +311,13 @@ export function ProductProductionOrdersV1Workspace() {
       const result = await productionRequest<ManagedProductionOrder>("order", editing ? {
         action: "edit", id: editing.id, expectedRevision: editing.revision ?? editing.createdAt, row,
       } : {
-        action: "save", row: { ...row, reservationId: prdReservation?.reservationId },
+        action: "save", row: { ...row, documentNumber: prdReservation?.documentNo, numberReservationId: prdReservation?.id },
       });
       setNotice(`${editing ? "แก้ไข" : "บันทึก"} ${result.documentNumber} แล้ว`);
       if (editing) resetOrderForm();
       else {
         draftBaseline.current = { date, location };
-        setPrdReservation(null); setPrdCandidate(null);
+        setPrdReservation(null);
         setFormula(""); setAmount(""); setNote(""); setMixingReference(""); setRows([newLine()]);
         setSigners({ preparedBy: "", qaOfficer: "", productionOfficer: "", manager: "" });
       }
@@ -426,17 +396,17 @@ export function ProductProductionOrdersV1Workspace() {
             }
           >
             <div className="grid grid-cols-1 gap-4 md:grid-cols-7">
-              <Field label="วันที่" type="date" value={date} onChange={(value) => { if (value !== date) { setPrdReservation(null); setPrdCandidate(null); } setDate(value); }} />
+              <Field label="วันที่" type="date" value={date} onChange={(value) => { if (value !== date) { setPrdReservation(null); } setDate(value); }} />
               <div className="min-w-0 space-y-2 md:col-span-2">
                 <Label>เลขที่เอกสาร</Label>
                 <div className="flex flex-col gap-2 sm:flex-row">
-                  <Input value={editing?.documentNumber ?? prdReservation?.docNo ?? ""} readOnly placeholder="กรุณาสร้างเลข PRD" className="min-w-0 flex-1 bg-muted/40" />
+                  <Input value={editing?.documentNumber ?? prdReservation?.documentNo ?? ""} readOnly placeholder="กรุณาสร้างเลข PRD" className="min-w-0 flex-1 bg-muted/40" />
                   <Button
                     type="button"
                     variant="outline"
                     className="factory-itech-button-outline"
                     disabled={prdBusy || saving || Boolean(editing)}
-                    onClick={() => { if (prdReservation) { setPrdReservation(null); setPrdCandidate(null); } else { void openPrd(); } }}
+                    onClick={() => { if (prdReservation) setPrdReservation(null); else setDocNumberOpen(true); }}
                   >
                     {editing ? "เลขเดิม" : prdReservation ? "ล้างเลข PRD" : "สร้างเลข PRD"}
                   </Button>
@@ -794,23 +764,13 @@ export function ProductProductionOrdersV1Workspace() {
         </DialogContent>
       </Dialog>
 
-      <ExistingDocumentNumberDialog
-        open={docNumberOpen}
-        title="สร้างหมายเลข PRD"
-        prefix="PRD-"
-        date={date}
-        preview={prdCandidate?.docNo ?? ""}
-        running={prdCandidate ? String(prdCandidate.seq).padStart(3, "0") : "-"}
-        mode="reservation"
-        busy={prdBusy}
-        error={prdError}
-        selected={prdReservation ? { documentNo: prdReservation.docNo, expiresAt: prdReservation.expiresAt } : null}
-        onConfirm={() => void reservePrd()}
-        onClose={() => setDocNumberOpen(false)}
-      />
 
 
 
+
+      <DocumentNumberGeneratorDialog type="product_production_orders_v1" date={date} open={docNumberOpen} onOpenChange={setDocNumberOpen}
+        onApply={(reservation) => { setPrdReservation({ ...reservation, docNo: reservation.documentNo }); setDocNumberOpen(false); }}
+        />
       <Dialog open={formulaOpen} onOpenChange={setFormulaOpen}>
         <DialogContent className="max-h-[85vh] gap-0 overflow-y-auto rounded-xl bg-card p-0 sm:max-w-5xl [&>button]:text-white [&>button]:opacity-100">
           <DialogHeader className="rounded-t-xl bg-[#173b63] px-5 py-4 text-left text-white">

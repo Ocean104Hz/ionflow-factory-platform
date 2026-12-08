@@ -4,7 +4,7 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { createJiti } from "jiti";
 
-const jiti = createJiti(import.meta.url, { alias: { "server-only": fileURLToPath(import.meta.resolve("server-only")) } });
+const jiti = createJiti(import.meta.url, { alias: { "server-only": fileURLToPath(new URL("../node_modules/server-only/empty.js", import.meta.url)) } });
 const { getFactoryDatabasePool } = await jiti.import("../src/server/auth/access-repository.ts");
 const { readNumberState, reserveNumber } = await jiti.import("../src/server/document-number/service.ts");
 const { readQcDocuments, writeQcDocument, readFactoryAudit } = await jiti.import("../src/server/qc-documents.ts");

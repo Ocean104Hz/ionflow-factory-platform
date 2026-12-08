@@ -1,6 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { assertCsrf, assertTrustedAuthRequest, authErrorResponse } from "@/src/server/auth/auth-http.ts";
 import { FactoryAuthError } from "@/src/server/auth/auth-service.ts";
+import { DocumentNumberError } from "@/src/server/document-number/service.ts";
 import { readCurrentFactoryUser } from "@/src/server/auth/server-auth.ts";
 import { PackagingError, readPackaging, writePackaging, type PackagingKind } from "@/src/server/packaging-documents.ts";
 
@@ -17,6 +18,7 @@ async function access(request: NextRequest): Promise<{ user: NonNullable<Awaited
 
 function failure(error: unknown) {
   if (error instanceof FactoryAuthError) return authErrorResponse(error);
+  if (error instanceof DocumentNumberError) return NextResponse.json({ ok: false, message: error.message }, { status: error.status, headers });
   const known = error instanceof PackagingError;
   if (!known) console.error("Packaging document request failed", error);
   return NextResponse.json({ ok: false, message: known ? error.message : "เชื่อมต่อข้อมูลบรรจุสินค้าไม่สำเร็จ" },

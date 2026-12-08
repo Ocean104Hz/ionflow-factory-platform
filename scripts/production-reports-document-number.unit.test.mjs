@@ -189,3 +189,35 @@ test('behavior: invalid domain data does not consume a reservation', async () =>
   assert.equal(db.reservation().status, 'reserved'); assert.equal(db.report(), null);
   assert.ok(!db.calls.some(({ q }) => q.includes('document_number_reservations') || q.startsWith('INSERT INTO')));
 });
+
+for (const [type, docNo, collisionSql] of [
+  ['product_production_orders_v1', 'PRD-2611001', "production_v1_documents WHERE kind='order'"],
+  ['production_receipts_v1', 'PRV-2611001', "production_v1_documents WHERE kind='receipt'"],
+  ['raw_material_receiving', 'INB-2611001', 'warehouse_receipts WHERE upper'],
+]) {
+  test(`behavior: ${type} reservation is owned, typed and consumed against its backing table`, async () => {
+    const calls = [];
+    const owner = { ...user, modules: [type] };
+    const row = { id: reservationId, document_type: type, reserved_by: user.id, document_no: docNo, document_date: day,
+      prefix: docNo.slice(0, docNo.indexOf(String(day.slice(2,4))+day.slice(5,7))), sequence: 1,
+      expires_at: new Date('2099-01-01'), status: 'reserved', year_format: 'YY', sequence_digits: 3, warehouse_code: '' };
+    const client = { async query(sql, args = []) {
+      const q = sql.replace(/\s+/g, ' ').trim(); calls.push({ q, args });
+      if (q.startsWith('SELECT id,document_no,document_date::text')) {
+        assert.equal(args[1], type); assert.equal(args[2], user.id); assert.equal(args[3], docNo); assert.equal(args[4], day);
+        return { rows: [row] };
+      }
+      if (q.startsWith('SELECT 1 FROM foliar_fertilizer.')) {
+        assert.ok(q.includes(collisionSql)); return { rows: [] };
+      }
+      if (q.startsWith('UPDATE foliar_fertilizer.document_number_reservations')) {
+        assert.equal(args[0], reservationId); return { rows: [{ id: reservationId }] };
+      }
+      throw Error(`Unexpected SQL: ${q}`);
+    } };
+    await numberService.consumeNumber(client, owner, type, { reservationId, documentNo: docNo, date: day, documentId: orderId });
+    assert.equal(calls.length, 3);
+    assert.ok(calls[0].q.includes("reserved_by=$3 AND document_no=$4 AND document_date=$5"));
+    assert.ok(calls[2].q.includes("status='used'"));
+  });
+}

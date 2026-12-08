@@ -9,6 +9,15 @@ export const documentNumberTypes = [
   "material_issues",
   "product_production_orders_v1",
   "production_reports",
+  "sample_submissions",
+  "qc_organic_fertilizer",
+  "raw_material_receiving",
+  "production_receipts_v1",
+  "material_requisitions",
+  "fertilizer_powder_mixing",
+  "production_quality",
+  "packaging_report",
+  "packing_summary",
 ] as const;
 export type DocumentNumberType = (typeof documentNumberTypes)[number];
 export type NumberReservation = {

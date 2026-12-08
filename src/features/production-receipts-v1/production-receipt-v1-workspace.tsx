@@ -7,6 +7,8 @@ import { PageHeader, DocumentViewActions, FactoryDataTable, HistoryFilterBar, Pa
 import { formatThaiDate } from "@/src/lib/date/thai-date";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/src/components/ui/dialog";
 import { Button } from "@/src/components/ui/button";
+import { DocumentNumberGeneratorDialog } from "@/src/components/factory/document-number-generator";
+import type { NumberReservation } from "@/src/lib/document-number/contract";
 import { Input } from "@/src/components/ui/input";
 import { Label } from "@/src/components/ui/label";
 import { useSettingsPostgres } from "@/src/components/factory/use-settings-postgres";
@@ -65,6 +67,8 @@ export function ProductionReceiptV1Workspace() {
   const [doc, setDoc] = useState<ReceiptDocumentV1>(newReceiptDocumentV1);
   const [orderId, setOrderId] = useState("none");
   const [saving, setSaving] = useState(false);
+  const [numberOpen, setNumberOpen] = useState(false);
+  const [numberReservation, setNumberReservation] = useState<NumberReservation | null>(null);
   const [saveError, setSaveError] = useState("");
   const [notice, setNotice] = useState("");
   const [view, setView] = useState<SavedReceipt | null>(null);
@@ -90,13 +94,19 @@ export function ProductionReceiptV1Workspace() {
 
   async function save() {
     if (saving) return;
+    if (!numberReservation || Date.parse(numberReservation.expiresAt) <= Date.now()) {
+      setNumberReservation(null);
+      setSaveError("เลข PRV หมดอายุหรือยังไม่ได้จอง กรุณาสร้างเลขใหม่");
+      return;
+    }
     setSaving(true);
     setSaveError("");
     setNotice("");
     try {
-      const result = await productionRequest<SavedReceipt>("receipt", { action: "save", row: { ...doc, orderId } });
+      const result = await productionRequest<SavedReceipt>("receipt", { action: "save", row: { ...doc, orderId, reservationId: numberReservation.id } });
       setNotice(`บันทึก ${result.documentNumber} แล้ว`);
       setDoc(newReceiptDocumentV1());
+      setNumberReservation(null);
       setOrderId("none");
       setTab("history");
       refresh();
@@ -184,16 +194,20 @@ export function ProductionReceiptV1Workspace() {
                 <ThaiBuddhistDatePicker labelClassName="leading-none"
                   label="วันที่เอกสาร"
                   value={doc.documentDate}
-                  onChange={(documentDate: string) =>
-                    updateDocument({ documentDate })
-                  }
+                  onChange={(documentDate: string) => {
+                    if (documentDate !== doc.documentDate) {
+                      setNumberReservation(null);
+                      updateDocument({ documentDate, documentNumber: "" });
+                    }
+                  }}
                 />
-                <Field
-                  label="เอกสารเลขที่"
-                  value={doc.documentNumber}
-                  readOnly
-                  placeholder="ระบบออกเลขเมื่อบันทึก"
-                />
+                <div className="min-w-0 space-y-2">
+                  <Label>เอกสารเลขที่</Label>
+                  <div className="flex min-w-0 gap-2">
+                    <Input value={doc.documentNumber} readOnly placeholder="สร้างเลข PRV" className="min-w-0 flex-1 rounded-xl bg-muted/40" />
+                    <Button type="button" variant="outline" disabled={saving} onClick={() => setNumberOpen(true)}>สร้างเลข PRV</Button>
+                  </div>
+                </div>
               </div>
             </SectionCard>
 
@@ -450,6 +464,12 @@ export function ProductionReceiptV1Workspace() {
           </>}
         </DialogContent>
       </Dialog>
+      <DocumentNumberGeneratorDialog type="production_receipts_v1" date={doc.documentDate} open={numberOpen} onOpenChange={setNumberOpen}
+        onApply={(reservation) => {
+          setNumberReservation(reservation);
+          updateDocument({ documentNumber: reservation.documentNo, documentDate: reservation.documentDate });
+          setNumberOpen(false);
+        }} />
     </div>
   );
 }

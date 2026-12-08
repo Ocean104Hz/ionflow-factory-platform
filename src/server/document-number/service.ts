@@ -33,9 +33,11 @@ function toReservation(row: ReservationRow): NumberReservation {
   return { id:row.id, documentNo:row.document_no, documentDate:row.document_date, expiresAt:row.expires_at.toISOString(), warehouseCode:row.warehouse_code || "" };
 }
 // Match each persistence service lock so a reservation and document save cannot race.
-async function lockType(client: Database, type: DocumentNumberType) {
+async function lockType(client: Database, type: DocumentNumberType, date: string) {
   if (purchasingNumberKind(type)) await client.query("SELECT pg_catalog.pg_advisory_xact_lock(20261125, 1)");
-  else if (type === "production_reports") await client.query("SELECT pg_catalog.pg_advisory_xact_lock(20261125, 1)");
+  else if (type === "production_reports" || type === "product_production_orders_v1" || type === "production_receipts_v1") await client.query("SELECT pg_catalog.pg_advisory_xact_lock(20261125, 1)");
+  else if (type === "packaging_report" || type === "packing_summary") await client.query("SELECT pg_catalog.pg_advisory_xact_lock(20261127, 1)");
+  else if (type === "raw_material_receiving") await client.query("SELECT pg_catalog.pg_advisory_xact_lock(20261127, pg_catalog.hashtext($1))",[date.slice(0,7)]);
   else if (type === "wip_receiving_issuing") await client.query("SELECT pg_catalog.pg_advisory_xact_lock(20261126, hashtext($1))",[type]);
   else await client.query("SELECT pg_catalog.pg_advisory_xact_lock(20261125, pg_catalog.hashtext($1))",[type]);
 }
@@ -96,13 +98,42 @@ async function nextNumber(client: Database,type: DocumentNumberType,date: string
     : type === "production_reports"
     ? await client.query<{number:string}>(`SELECT upper(btrim(document_no)) AS number FROM foliar_fertilizer.production_v1_documents
         WHERE kind='report' AND left(upper(btrim(document_no)),length($1))=$1`,[stem])
+    : type === "production_receipts_v1"
+    ? await client.query<{number:string}>(`SELECT upper(btrim(document_no)) AS number FROM foliar_fertilizer.production_v1_documents
+        WHERE kind='receipt' AND left(upper(btrim(document_no)),length($1))=$1`,[stem])
+    : type === "product_production_orders_v1"
+    ? await client.query<{number:string}>(`SELECT upper(btrim(document_no)) AS number FROM foliar_fertilizer.production_v1_documents
+        WHERE kind='order' AND left(upper(btrim(document_no)),length($1))=$1`,[stem])
+    : type === "raw_material_receiving"
+    ? await client.query<{number:string}>(`SELECT upper(btrim(document_no)) AS number FROM foliar_fertilizer.warehouse_receipts
+        WHERE left(upper(btrim(document_no)),length($1))=$1`,[stem])
+    : type === "material_requisitions"
+    ? await client.query<{number:string}>(`SELECT upper(btrim(document_no)) AS number FROM foliar_fertilizer.warehouse_requisitions
+        WHERE left(upper(btrim(document_no)),length($1))=$1`,[stem])
+    : type === "fertilizer_powder_mixing"
+    ? await client.query<{number:string}>(`SELECT upper(btrim(document_number)) AS number FROM foliar_fertilizer.m_fertilizer_powder_mixing
+        WHERE left(upper(btrim(document_number)),length($1))=$1`,[stem])
+    : type === "production_quality"
+    ? await client.query<{number:string}>(`SELECT upper(btrim(document_number)) AS number FROM foliar_fertilizer.m_production_quality
+        WHERE left(upper(btrim(document_number)),length($1))=$1`,[stem])
+    : type === "packaging_report"
+    ? await client.query<{number:string}>(`SELECT upper(btrim(document_no)) AS number FROM foliar_fertilizer.packaging_reports
+        WHERE left(upper(btrim(document_no)),length($1))=$1`,[stem])
+    : type === "packing_summary"
+    ? await client.query<{number:string}>(`SELECT upper(btrim(document_no)) AS number FROM foliar_fertilizer.packing_summaries
+        WHERE left(upper(btrim(document_no)),length($1))=$1`,[stem])
     : await client.query<{number:string}>(`SELECT upper(btrim(payload->>'doc_no')) AS number FROM foliar_fertilizer.qc_documents
         WHERE kind=$1 AND left(upper(btrim(payload->>'doc_no')),length($2))=$2`,[type,stem]);
   const {rows:reservations} = await client.query<ReservationRow>(`SELECT id,document_no,sequence,prefix,period_key,scope_key,warehouse_code,year_format,sequence_digits,status,expires_at>clock_timestamp() AS active
     FROM foliar_fertilizer.document_number_reservations WHERE document_type=$1 AND (period_key=$2 OR left(document_no,length($3))=$3)`,[type,period,stem]);
+  const legacyReservations = type === "product_production_orders_v1"
+    ? (await client.query<{document_no:string}>(`SELECT doc_no AS document_no FROM foliar_fertilizer.production_order_doc_no_reservations WHERE status='reserved' AND expires_at>clock_timestamp()`)).rows.map(row=>row.document_no)
+    : type === "raw_material_receiving"
+    ? (await client.query<{document_no:string}>(`SELECT document_no FROM foliar_fertilizer.warehouse_receipts WHERE payload IS NULL AND expires_at>clock_timestamp()`)).rows.map(row=>row.document_no)
+    : [];
   const expired = reservations.filter(row=>row.status==='reserved' && !row.active && row.prefix===prefix && row.period_key===period && row.scope_key==='' && row.warehouse_code===(format.warehouseCode??'') && row.year_format===format.yearFormat && row.sequence_digits===format.sequenceDigits && row.document_no===formatDocumentNumber(prefix,date,row.sequence,format));
   const expiredIds = new Set(expired.map(row=>row.id));
-  const occupied = [...existing.map(row=>row.number),...reservations.filter(row=>!expiredIds.has(row.id)).map(row=>row.document_no)];
+  const occupied = [...existing.map(row=>row.number),...reservations.filter(row=>!expiredIds.has(row.id)).map(row=>row.document_no),...legacyReservations];
   const unavailable = reservations.map(row=>row.document_no);
   return selectNextNumber(prefix,date,counter?.last_seq??0,occupied,expired.map(row=>row.sequence),unavailable,format);
 }
@@ -149,7 +180,7 @@ export async function reserveNumber(user: AuthenticatedFactoryUser,type: Documen
   const client=await connect(); let broken=false;
   try {
     await client.query("BEGIN");
-    await lockType(client,type);
+    await lockType(client,type,date);
     const format=numberFormatWithWarehouse(await listWarehouses(client),input,await storedSettings(client,type));
     const candidate=await nextNumber(client,type,date,prefix,format);
     if (input.expected!==candidate.documentNo) throw new DocumentNumberError(409,"เลขตัวอย่างเปลี่ยนแล้ว กรุณาโหลดเลขล่าสุดและยืนยันใหม่");
@@ -175,6 +206,22 @@ type ConsumptionInput = { reservationId:unknown; documentNo:unknown; date:unknow
 type ConsumptionQuery = (sql: string, values: string[]) => Promise<Record<string, unknown>[]>;
 export async function consumeNumber(client: Database,user: AuthenticatedFactoryUser,type: DocumentNumberType,input:ConsumptionInput) {
   await consumeNumberRows((sql, values) => client.query(sql, values).then(result => result.rows),user,type,input);
+}
+// Database repositories use row-array queries instead of pg QueryResult; keep
+// reservation consumption on their existing transaction and numbering lock.
+export async function consumeWriteNumber(tx: WriteQueries,user: AuthenticatedFactoryUser,type: DocumentNumberType,input: ConsumptionInput) {
+  authorizeNumberType(user,type);
+  const date=dateValue(input.date);
+  if (purchasingNumberKind(type) || type === "production_reports" || type === "product_production_orders_v1" || type === "production_receipts_v1")
+    await tx.query("SELECT pg_catalog.pg_advisory_xact_lock(20261125, 1)");
+  else if (type === "packaging_report" || type === "packing_summary")
+    await tx.query("SELECT pg_catalog.pg_advisory_xact_lock(20261127, 1)");
+  else if (type === "raw_material_receiving")
+    await tx.query("SELECT pg_catalog.pg_advisory_xact_lock(20261127, pg_catalog.hashtext($1))",[date.slice(0,7)]);
+  else if (type === "wip_receiving_issuing")
+    await tx.query("SELECT pg_catalog.pg_advisory_xact_lock(20261126, hashtext($1))",[type]);
+  else await tx.query("SELECT pg_catalog.pg_advisory_xact_lock(20261125, pg_catalog.hashtext($1))",[type]);
+  await consumeNumberRows((sql,values)=>tx.query(sql,values),user,type,input);
 }
 // Use the existing QC paper transaction, including its verified application role.
 export async function consumePaperNumber(tx: WriteQueries,user: AuthenticatedFactoryUser,input:ConsumptionInput) {
@@ -208,6 +255,22 @@ async function consumeNumberRows(query: ConsumptionQuery,user: AuthenticatedFact
         ? await query("SELECT 1 FROM foliar_fertilizer.organic_documents WHERE kind=$1 AND upper(btrim(payload->>'doc_no'))=$2 LIMIT 1",[type,input.documentNo])
       : type === "production_reports"
         ? await query("SELECT 1 FROM foliar_fertilizer.production_v1_documents WHERE kind='report' AND upper(btrim(document_no))=$1 LIMIT 1",[input.documentNo])
+      : type === "production_receipts_v1"
+        ? await query("SELECT 1 FROM foliar_fertilizer.production_v1_documents WHERE kind='receipt' AND upper(btrim(document_no))=$1 LIMIT 1",[input.documentNo])
+      : type === "product_production_orders_v1"
+        ? await query("SELECT 1 FROM foliar_fertilizer.production_v1_documents WHERE kind='order' AND upper(btrim(document_no))=$1 LIMIT 1",[input.documentNo])
+      : type === "raw_material_receiving"
+        ? await query("SELECT 1 FROM foliar_fertilizer.warehouse_receipts WHERE upper(btrim(document_no))=$1 LIMIT 1",[input.documentNo])
+      : type === "material_requisitions"
+        ? await query("SELECT 1 FROM foliar_fertilizer.warehouse_requisitions WHERE upper(btrim(document_no))=$1 LIMIT 1",[input.documentNo])
+      : type === "fertilizer_powder_mixing"
+        ? await query("SELECT 1 FROM foliar_fertilizer.m_fertilizer_powder_mixing WHERE upper(btrim(document_number))=$1 LIMIT 1",[input.documentNo])
+      : type === "production_quality"
+        ? await query("SELECT 1 FROM foliar_fertilizer.m_production_quality WHERE upper(btrim(document_number))=$1 LIMIT 1",[input.documentNo])
+      : type === "packaging_report"
+        ? await query("SELECT 1 FROM foliar_fertilizer.packaging_reports WHERE upper(btrim(document_no))=$1 LIMIT 1",[input.documentNo])
+      : type === "packing_summary"
+        ? await query("SELECT 1 FROM foliar_fertilizer.packing_summaries WHERE upper(btrim(document_no))=$1 LIMIT 1",[input.documentNo])
         : await query("SELECT 1 FROM foliar_fertilizer.qc_documents WHERE kind=$1 AND upper(btrim(payload->>'doc_no'))=$2 LIMIT 1",[type,input.documentNo]);
   if(collision.length) throw new DocumentNumberError(409,"เลขเอกสารนี้ถูกใช้แล้ว");
   const updated=await query("UPDATE foliar_fertilizer.document_number_reservations SET status='used',used_at=clock_timestamp(),used_document_id=$2 WHERE id=$1 AND status='reserved' AND expires_at>clock_timestamp() RETURNING id",[input.reservationId,input.documentId]);

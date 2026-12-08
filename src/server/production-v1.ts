@@ -159,10 +159,12 @@ async function listDocuments<T>(client: PoolClient, kind: Exclude<ProductionArea
 
 async function numberFor(client: PoolClient, kind: Exclude<ProductionArea, "bom">, prefix: string, date: string) {
   const monthly = `${prefix}-${date.slice(2, 4)}${date.slice(5, 7)}`;
-  const result = await client.query(
-    `SELECT coalesce(max(substring(document_no from $3::int)::int),0)+1 AS next
-       FROM foliar_fertilizer.production_v1_documents WHERE kind=$1 AND document_no LIKE $2`,
-    [kind, monthly + "%", monthly.length + 1],
+  const result = await client.query<{ next: number }>(
+    `SELECT greatest(
+       coalesce((SELECT max(substring(document_no from $3::int)::int) FROM foliar_fertilizer.production_v1_documents WHERE kind=$1 AND document_no LIKE $2),0),
+       coalesce((SELECT max(sequence) FROM foliar_fertilizer.document_number_reservations WHERE document_type=$4 AND document_no LIKE $2 AND status='reserved' AND expires_at>clock_timestamp()),0)
+     )+1 AS next`,
+    [kind, monthly + "%", monthly.length + 1, productionModules[kind]],
   );
   return monthly + String(result.rows[0].next).padStart(3, "0");
 }
@@ -195,6 +197,7 @@ async function nextPrdCandidate(client: PoolClient, date: string) {
       SELECT greatest(
         coalesce((SELECT last_seq FROM foliar_fertilizer.production_order_doc_no_counters WHERE prefix='PRD' AND yy=$1 AND mm=$2),0),
         coalesce((SELECT max(seq) FROM foliar_fertilizer.production_order_doc_no_reservations WHERE prefix='PRD' AND yy=$1 AND mm=$2),0),
+        coalesce((SELECT max(sequence) FROM foliar_fertilizer.document_number_reservations WHERE document_type='product_production_orders_v1' AND period_key='20'||$1||$2),0),
         coalesce((SELECT max(substring(document_no from 9)::integer) FROM foliar_fertilizer.production_v1_documents
           WHERE kind='order' AND document_no ~ '^PRD-[0-9]{2}(0[1-9]|1[0-2])[0-9]{3,}$' AND left(document_no,8)=$3),0)
       ) AS seq
@@ -331,8 +334,9 @@ async function createOrder(client: PoolClient, user: AuthenticatedFactoryUser, i
     return { ...item, code: material.code, name: material.name, quantity };
   });
   const id = previous?.id ?? crypto.randomUUID();
-  const reservationId = previous ? "" : str(raw.reservationId, 36);
-  const number = previous?.documentNumber ?? await requirePrdReservation(client, user, head.date, reservationId);
+  const reservationId = previous ? "" : (typeof raw.numberReservationId === "string" ? str(raw.numberReservationId, 36) : str(raw.reservationId, 36));
+  const centralReservationId = typeof raw.numberReservationId === "string" ? str(raw.numberReservationId, 36) : "";
+  const number = previous?.documentNumber ?? (centralReservationId ? str(raw.documentNumber, 100) : await requirePrdReservation(client, user, head.date, reservationId));
   const at = new Date().toISOString();
   const sheet: ProductionFormulaSheet = {
     id, orderId: id, orderNumber: number, orderDate: head.date, issuedAt: at, issuedBy: user.displayName,
@@ -348,11 +352,14 @@ async function createOrder(client: PoolClient, user: AuthenticatedFactoryUser, i
     await updateStoredOrder(client, user, order);
     return order;
   }
+  if (centralReservationId) await consumeNumber(client, user, "product_production_orders_v1", {
+    reservationId: centralReservationId, documentNo: number, date: head.date, documentId: id,
+  });
   await writeDocument(client, user, "order", id, number, head.date, null, order);
-  const used = await client.query(`UPDATE foliar_fertilizer.production_order_doc_no_reservations
+  const used = centralReservationId ? null : await client.query(`UPDATE foliar_fertilizer.production_order_doc_no_reservations
     SET status='used',used_at=now(),production_order_id=$2,updated_at=now()
     WHERE id=$1 AND reserved_by=$3 AND status='reserved'`, [reservationId,id,user.id]);
-  if (used.rowCount !== 1) throw new ProductionError(409,"ไม่สามารถยืนยันการใช้เลข PRD ได้");
+  if (used && used.rowCount !== 1) throw new ProductionError(409,"ไม่สามารถยืนยันการใช้เลข PRD ได้");
   return order;
 }
 
@@ -383,11 +390,15 @@ async function createReceipt(client: PoolClient, user: AuthenticatedFactoryUser,
   const p1Items = items("p1Items"), p2Items = items("p2Items"), moldingItems = items("moldingItems");
   const all = [...p1Items, ...p2Items, ...moldingItems];
   if (!all.length || new Set(all.map((row) => row.id)).size !== all.length) invalid("กรุณาเพิ่มรายการรับยอดผลิตอย่างน้อย 1 รายการ");
-  const documentNumber = await numberFor(client, "receipt", "PRV", header.documentDate);
+  const documentNumber = typeof raw.documentNumber === "string" ? str(raw.documentNumber,100) : await numberFor(client, "receipt", "PRV", header.documentDate);
+  const reservationId = typeof raw.reservationId === "string" ? raw.reservationId : "";
   const doc = {
     ...header, id: crypto.randomUUID(), orderId: order.id, productionOrderNumber: order.documentNumber,
     documentNumber, p1Items, p2Items, moldingItems, createdAt: new Date().toISOString(),
   };
+  if (reservationId) await consumeNumber(client, user, "production_receipts_v1", {
+    reservationId, documentNo: documentNumber, date: header.documentDate, documentId: doc.id,
+  });
   await writeDocument(client, user, "receipt", doc.id, documentNumber, doc.documentDate, order.id, doc);
   return doc;
 }

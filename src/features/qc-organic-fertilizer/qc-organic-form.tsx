@@ -71,12 +71,14 @@ export function OrganicFormSections({
   row,
   onChange,
   onProfile,
+  onGenerate,
   errors = {},
   print = false,
 }: {
   row: OrganicReport;
   onChange?: (row: OrganicReport) => void;
   onProfile?: (profile: Profile) => void;
+  onGenerate?: () => void;
   errors?: Errors;
   print?: boolean;
 }) {
@@ -129,7 +131,7 @@ export function OrganicFormSections({
               onChange={(v) => onProfile?.(v as Profile)}
             />
           )}
-          {(["date", "doc_no", "location"] as const).map(field)}
+          {(["date", "doc_no", "location"] as const).map((key) => key === "doc_no" && !readOnly ? <div key={key} className="grid gap-2"><OrganicField id={`${prefix}-${key}`} label="เลขที่เอกสาร" value={row.doc_no} readOnly /><Button type="button" variant="outline" onClick={onGenerate} disabled={!!row.id}>สร้างเลข</Button>{errors.doc_no && <p className="text-xs text-danger">{errors.doc_no}</p>}</div> : field(key))}
           {readOnly ? (
             <p>Line การผลิต: {row.line || "—"}</p>
           ) : (

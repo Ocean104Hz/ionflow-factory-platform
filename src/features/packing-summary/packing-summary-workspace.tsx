@@ -1,6 +1,8 @@
 "use client";
 
 import { useMemo, useState } from "react";
+import { DocumentNumberGeneratorDialog } from "@/src/components/factory/document-number-generator";
+import type { NumberReservation } from "@/src/lib/document-number/contract";
 import { Plus, Trash2, Upload, PackageSearch, Link2 } from "lucide-react";
 import {
   DocumentViewActions,
@@ -47,6 +49,8 @@ export function PackingSummaryWorkspace() {
   const [location, setLocation] = useState("");
   const [date, setDate] = useState("");
   const [documentNo, setDocumentNo] = useState("");
+  const [numberOpen, setNumberOpen] = useState(false);
+  const [numberReservation, setNumberReservation] = useState<NumberReservation | null>(null);
   const [items, setItems] = useState<PackingItem[]>([emptyItem("initial-item")]);
   const [signers, setSigners] = useState(blankSigners);
   const [reportIds, setReportIds] = useState<string[]>([]);
@@ -74,6 +78,7 @@ export function PackingSummaryWorkspace() {
   const activePage = Math.min(page, Math.max(1, Math.ceil(filtered.length / pageSize)));
 
   function open(record: PackingSummary | null) {
+    setNumberReservation(null);
     setEditing(record);
     setLocation(record?.location ?? "");
     setDate(record?.date ?? "");
@@ -88,12 +93,18 @@ export function PackingSummaryWorkspace() {
 
   async function save() {
     if (busy || loading || error) return;
+    if (!editing && (!numberReservation || numberReservation.documentNo !== documentNo ||
+      numberReservation.documentDate !== date || !(Date.parse(numberReservation.expiresAt) > Date.now()))) {
+      setSaveError("Generate a new document number matching the date.");
+      return;
+    }
     setNotice("");
     setSaveError("");
     try {
       const saved = await source.mutate<PackingSummary>({
         action: "save",
         document: { id: editing?.id ?? "", updatedAt: editing?.updatedAt ?? "", location, date, documentNo, items, signers, reportIds },
+        ...(!editing ? { numberReservationId: numberReservation?.id } : {}),
       });
       open(saved);
       setNotice(`บันทึก ${saved.documentNo} เรียบร้อยแล้ว`);
@@ -177,17 +188,18 @@ export function PackingSummaryWorkspace() {
                   <ThaiBuddhistDatePicker labelClassName="leading-none"
                     label="วันที่"
                     value={date}
-                    onChange={setDate}
+                    onChange={(next) => { if (!editing && next !== date) setNumberReservation(null); setDate(next); }}
                   />
 
                   <div className="space-y-2">
                     <Label htmlFor="pack-number">
                       เลขที่เอกสาร
                     </Label>
+                    <Button type="button" variant="outline" disabled={Boolean(editing)} onClick={() => setNumberOpen(true)}>Generate</Button>
                     <Input
                       id="pack-number"
                       value={documentNo}
-                      onChange={(e) => setDocumentNo(e.target.value)}
+                      readOnly
                       placeholder="กรอกเลขที่เอกสาร"
                     />
                   </div>
@@ -585,6 +597,14 @@ export function PackingSummaryWorkspace() {
           </>}
         </DialogContent>
       </Dialog>
+      <DocumentNumberGeneratorDialog type="packing_summary" date={date} open={numberOpen} onOpenChange={setNumberOpen}
+        onApply={(reservation) => {
+          if (editing) return;
+          setDate(reservation.documentDate);
+          setDocumentNo(reservation.documentNo);
+          setNumberReservation(reservation);
+          setNumberOpen(false);
+        }} />
     </div>
   );
 }

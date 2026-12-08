@@ -35,6 +35,7 @@ export function MaterialRequisitionForm({
   onProfileChange,
   onSave,
   onReset,
+  onGenerateNumber,
 }: {
   row: Requisition;
   errors: Errors;
@@ -42,6 +43,7 @@ export function MaterialRequisitionForm({
   onProfileChange: (profile: FactoryProfile) => void;
   onSave: () => void;
   onReset: () => void;
+  onGenerateNumber: () => void;
 }) {
   const patch = (value: Partial<Requisition>) => onChange({ ...row, ...value });
   const summary = summarize(row);
@@ -137,17 +139,20 @@ export function MaterialRequisitionForm({
             (date) => patch({ date }),
             "date",
           )}
-          {field("doc_no", "เอกสารเลขที่ *", row.doc_no, (doc_no) =>
-            patch({ doc_no }),
-          )}
+          <div className="grid min-w-0 content-start gap-2">
+            <Label htmlFor="doc_no">{ "\u0e40\u0e2d\u0e01\u0e2a\u0e32\u0e23\u0e40\u0e25\u0e02\u0e17\u0e35\u0e48 *" }</Label>
+            <div className="flex min-w-0 gap-2">
+              <Input id="doc_no" name="doc_no" value={row.doc_no} readOnly aria-invalid={!!errors.doc_no}
+                aria-describedby={errors.doc_no ? "doc_no-error" : undefined} placeholder={"\u0e2a\u0e23\u0e49\u0e32\u0e07\u0e40\u0e25\u0e02 ST"} />
+              <Button type="button" variant="outline" disabled={Boolean(row.id)} onClick={onGenerateNumber}>{"\u0e2a\u0e23\u0e49\u0e32\u0e07\u0e40\u0e25\u0e02"}</Button>
+            </div>
+            {errors.doc_no && <p id="doc_no-error" className="text-xs text-danger">{errors.doc_no}</p>}
+          </div>
         </div>
         <datalist id="req-locations">
           <option value={profiles[row.profile].location} />
         </datalist>
-        <p className="mt-3 text-xs text-muted-foreground">
-          กรอกเลข ST ด้วยตนเอง เช่น ST-DEMO-007 · ระบบแสดงคำนำหน้า ST
-          เพียงครั้งเดียว ไม่มีการจองเลขกลาง
-        </p>
+        <p className="mt-3 text-xs text-muted-foreground">{"\u0e23\u0e30\u0e1a\u0e1a\u0e08\u0e30\u0e08\u0e2d\u0e07\u0e40\u0e25\u0e02\u0e40\u0e2d\u0e01\u0e2a\u0e32\u0e23\u0e01\u0e25\u0e32\u0e07\u0e40\u0e1b\u0e47\u0e19\u0e40\u0e27\u0e25\u0e32 10 \u0e19\u0e32\u0e17\u0e35"}</p>
       </SectionCard>
       <SectionCard
         title="รายการเบิกวัสดุ/วัตถุดิบ"

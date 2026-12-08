@@ -154,14 +154,14 @@ export async function writeQcDocument(
     if (id && (!previous || previous.version !== version)) throw new QcError(409, "มีการแก้ไขหรือลบเอกสารแล้ว กรุณาโหลดข้อมูลใหม่");
     const at = new Date().toISOString();
     const saved = draft ? qcKinds[kind].save(draft, all.map(row => row.payload), at) : undefined;
-    if ((kind === "nc_reports" || kind === "sample_submission_log" || kind === "qc_product_weight_check") && saved && draft) {
+    if ((kind === "nc_reports" || kind === "sample_submission_log" || kind === "qc_product_weight_check" || kind === "sample_submissions" || kind === "qc_organic_fertilizer") && saved && draft) {
       if (previous) {
         if (saved.doc_no !== previous.payload.doc_no) throw new QcError(409, "ไม่สามารถเปลี่ยนเลขเอกสารเดิมได้");
       } else {
         try {
           await consumeNumber(client, user, kind, {
             reservationId: command.numberReservationId, documentNo: saved.doc_no,
-            date: object(saved).doc_date, documentId: saved.id,
+            date: kind === "qc_organic_fertilizer" ? object(saved).date : object(saved).doc_date, documentId: saved.id,
           });
         } catch (error) {
           if (error instanceof DocumentNumberError) throw new QcError(error.status, error.message);
