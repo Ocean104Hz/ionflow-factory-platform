@@ -1361,7 +1361,7 @@ export function StockRemainingMaterialsFfWorkspace() {
         </div>
       )}
 
-      <StockRemainingMaterialsFfSummary rows={visibleRows} />
+      <StockRemainingMaterialsFfSummary />
 
       <StockRemainingMaterialsFfTable
         rows={visibleRows}

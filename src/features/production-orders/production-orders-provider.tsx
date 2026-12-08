@@ -7,37 +7,38 @@ import type { ProductionSnapshot } from "@/src/server/production-orders-postgres
 const initial: ProductionSnapshot = { orders: [], versions: {}, history: {} };
 type Context = ProductionSnapshot & { loading: boolean; busy: boolean; error: string; refresh: () => void; save: (order: ProductionOrder, expectedVersion?: string | null) => Promise<void>; updateOrder: (id: string, patch: Partial<ProductionOrder>, description?: string) => Promise<void>; remove: (id: string) => Promise<void> };
 const ProductionContext = createContext<Context | null>(null);
+async function request(method = "GET", body?: unknown, hub = false): Promise<ProductionSnapshot> {
+  let response: Response;
+  try { response = await fetch(hub ? "/api/sales-hub/orders" : "http://127.0.0.1:4318/orders", { method, cache: "no-store", credentials: hub ? "same-origin" : "omit", headers: body ? { "Content-Type": "application/json", ...(hub ? { "x-csrf-token": await readFactoryCsrfToken() } : {}) } : undefined, body: body ? JSON.stringify(body) : undefined, signal: AbortSignal.timeout(10000) }); }
+  catch { throw Error(hub ? "เชื่อมข้อมูลคำสั่งผลิตจาก Sales Hub ไม่สำเร็จ" : "เชื่อมต่อ Local Production Orders API ไม่ได้"); }
+  const result = await response.json();
+  if (!response.ok || result.ok !== true) throw Error(result.error || "Production Orders PostgreSQL ไม่พร้อมใช้งาน");
+  if (!Array.isArray(result.data?.orders) || !result.data.versions || !result.data.history) throw Error("ข้อมูลตอบกลับไม่ถูกต้อง");
+  return result.data;
+}
+function combine(hub: ProductionSnapshot, local: ProductionSnapshot): ProductionSnapshot {
+  return {
+    orders: [...hub.orders, ...local.orders.filter((order) => !hub.versions[order.id])],
+    versions: { ...local.versions, ...hub.versions },
+    history: { ...local.history, ...hub.history },
+  };
+}
+async function loadOrders() {
+  const [hub, local] = await Promise.all([
+    request("GET", undefined, true),
+    process.env.NODE_ENV === "development" ? request().catch(() => initial) : initial,
+  ]);
+  return combine(hub, local);
+}
+
 export function ProductionOrdersProvider({ children }: { children: ReactNode }) {
   const [data, setData] = useState(initial);
   const current = useRef(data);
   const locked = useRef(false);
   const [loading, setLoading] = useState(true), [busy, setBusy] = useState(false), [error, setError] = useState("");
   const [revision, setRevision] = useState(0);
-  async function request(method = "GET", body?: unknown, hub = false): Promise<ProductionSnapshot> {
-    let response: Response;
-    try { response = await fetch(hub ? "/api/sales-hub/orders" : "http://127.0.0.1:4318/orders", { method, cache: "no-store", credentials: hub ? "same-origin" : "omit", headers: body ? { "Content-Type": "application/json", ...(hub ? { "x-csrf-token": await readFactoryCsrfToken() } : {}) } : undefined, body: body ? JSON.stringify(body) : undefined, signal: AbortSignal.timeout(10000) }); }
-    catch { throw Error(hub ? "เชื่อมข้อมูลคำสั่งผลิตจาก Sales Hub ไม่สำเร็จ" : "เชื่อมต่อ Local Production Orders API ไม่ได้"); }
-    const result = await response.json();
-    if (!response.ok || result.ok !== true) throw Error(result.error || "Production Orders PostgreSQL ไม่พร้อมใช้งาน");
-    if (!Array.isArray(result.data?.orders) || !result.data.versions || !result.data.history) throw Error("ข้อมูลตอบกลับไม่ถูกต้อง");
-    return result.data;
-  }
-  function combine(hub: ProductionSnapshot, local: ProductionSnapshot): ProductionSnapshot {
-    return {
-      orders: [...hub.orders, ...local.orders.filter((order) => !hub.versions[order.id])],
-      versions: { ...local.versions, ...hub.versions },
-      history: { ...local.history, ...hub.history },
-    };
-  }
-  async function loadOrders() {
-    const [hub, local] = await Promise.all([
-      request("GET", undefined, true),
-      process.env.NODE_ENV === "development" ? request().catch(() => initial) : initial,
-    ]);
-    return combine(hub, local);
-  }
   useEffect(() => {
-    let active = true; setLoading(true); setError("");
+    let active = true;
     loadOrders().then((next) => { if (active) { current.current = next; setData(next); } })
       .catch((e: unknown) => { if (active) setError(e instanceof Error ? e.message : "โหลดข้อมูลไม่ได้"); })
       .finally(() => { if (active) setLoading(false); });
@@ -51,7 +52,8 @@ export function ProductionOrdersProvider({ children }: { children: ReactNode }) 
     finally { locked.current = false; setBusy(false); }
   }
   const save = (order: ProductionOrder, expectedVersion: string | null = current.current.versions[order.id] ?? null) => mutate("POST", { order, expectedVersion });
-  return <ProductionContext.Provider value={{ ...data, loading, busy, error, refresh: () => setRevision((n) => n + 1), save,
+  const refresh = () => { setLoading(true); setError(""); setRevision((n) => n + 1); };
+  return <ProductionContext.Provider value={{ ...data, loading, busy, error, refresh, save,
     updateOrder: async (id, patch, description) => {
       const old = current.current.orders.find((row) => row.id === id);
       if (!old) throw Error("ไม่พบเอกสาร");

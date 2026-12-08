@@ -1,4 +1,5 @@
 /* Focused UI interactions. Actual TSX compiled; React, provider and DOM are test doubles. */
+/* eslint-disable @typescript-eslint/no-require-imports -- CommonJS test harness loads compiled modules with a custom require. */
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
 const fs = require('node:fs');

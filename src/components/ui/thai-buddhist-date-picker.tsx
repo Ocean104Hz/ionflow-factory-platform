@@ -409,7 +409,6 @@ export default function ThaiBuddhistDatePicker({
           aria-controls={
             open ? `${id}-calendar` : undefined
           }
-          aria-invalid={Boolean(error)}
           aria-describedby={
             error ? `${id}-error` : undefined
           }
