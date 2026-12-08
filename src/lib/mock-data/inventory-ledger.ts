@@ -14,8 +14,8 @@ import {
 // Identity-only registry: zero positions stay visible without injecting snapshot quantities.
 export const inventoryPositions: readonly StockPosition[] = Object.freeze(
   inventoryBalances.map(
-    ({ onHandQty: _quantity, updatedAt: _updated, ...position }) =>
-      Object.freeze(position),
+    ({ id, itemId, siteId, warehouseId, locationLabel, lotCode, inventoryStatus, unit }) =>
+      Object.freeze({ id, itemId, siteId, warehouseId, locationLabel, lotCode, inventoryStatus, unit }),
   ),
 );
 const position = (id: string) =>
@@ -30,10 +30,7 @@ const posting = (
   id: string,
   source: StockPosition,
   quantityDelta: string,
-): StockPosting => {
-  const { id: _positionId, ...key } = source;
-  return Object.freeze({ ...key, id, quantityDelta });
-};
+): StockPosting => Object.freeze({ ...source, id, quantityDelta });
 const event = (
   id: string,
   eventType: LedgerEventType,

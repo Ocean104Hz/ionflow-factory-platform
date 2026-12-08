@@ -290,7 +290,7 @@ test("actual rendered form parity for both profiles: every source field, 16×21 
       );
     assert.match(html, /<textarea[^>]*id="organic-remark"/);
     assert.equal((html.match(/data-metric=/g) || []).length, 16);
-    for (const [key, kind] of referenceMetrics)
+    for (const [key] of referenceMetrics)
       for (const time of d.timeSlots) {
         const label = d.metricLabel(profile, key) + " " + time;
         assert.ok(html.includes(`aria-label="${label}"`), profile + key + time);

@@ -217,7 +217,7 @@ export function MixingProvider({ children }: { children: ReactNode }) {
     });
   }
 
-  function importRows(_rows: MixingReport[]): void {
+  function importRows(): void {
     // The current Import Preview supplies demo rows, not parsed Excel data.
     // Never persist those rows to the real database.
     throw new Error("ยังไม่รองรับการนำเข้าไฟล์จริง ไม่สามารถบันทึกข้อมูลตัวอย่างได้");
