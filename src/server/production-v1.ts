@@ -192,6 +192,9 @@ async function nextPrdCandidate(client: PoolClient, date: string) {
       WHERE r.prefix='PRD' AND r.yy=$1 AND r.mm=$2
         AND r.status='reserved' AND r.expires_at <= now()
         AND NOT EXISTS (SELECT 1 FROM foliar_fertilizer.production_v1_documents d WHERE d.kind='order' AND d.document_no=r.doc_no)
+        AND NOT EXISTS (SELECT 1 FROM foliar_fertilizer.document_number_reservations shared
+          WHERE shared.document_type='product_production_orders_v1' AND (shared.document_no=r.doc_no OR
+            (shared.period_key='20'||r.yy||r.mm AND shared.sequence=r.seq)))
       ORDER BY r.seq LIMIT 1
     ), highest AS (
       SELECT greatest(
@@ -234,6 +237,9 @@ async function requirePrdReservation(client: PoolClient, user: AuthenticatedFact
   const result = await client.query<{ doc_no: string }>(`SELECT r.doc_no FROM foliar_fertilizer.production_order_doc_no_reservations r
     WHERE r.id=$1 AND r.reserved_by=$2 AND r.yy=$3 AND r.mm=$4 AND r.status='reserved' AND r.expires_at>now()
     AND NOT EXISTS (SELECT 1 FROM foliar_fertilizer.production_v1_documents d WHERE d.kind='order' AND d.document_no=r.doc_no)
+    AND NOT EXISTS (SELECT 1 FROM foliar_fertilizer.document_number_reservations shared
+      WHERE shared.document_type='product_production_orders_v1' AND (shared.document_no=r.doc_no OR
+        (shared.period_key='20'||r.yy||r.mm AND shared.sequence=r.seq)))
     FOR UPDATE`, [reservationId,user.id,date.slice(2,4),date.slice(5,7)]);
   if (!result.rows[0]) throw new ProductionError(409,"เลข PRD ไม่สามารถใช้ได้ กรุณาล้างเลขและสร้างใหม่");
   return result.rows[0].doc_no;

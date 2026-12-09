@@ -62,7 +62,7 @@ type ReceiptRow = { payload: SavedReceivingDocument | null; receive_date: string
 type ReceiptDraft = Pick<SavedReceivingDocument, "header" | "items" | "note" | "signers">;
 const headerTemplate = { location: "", receiveDate: "", poDate: "", documentNo: "", poNo: "", supplierCode: "",
   supplierName: "", prNo: "", warehouseCode: "", vendorBookNo: "", vendorDocumentNo: "" };
-function parseReceipt(value: unknown): ReceiptDraft {
+function parseReceipt(value: unknown, sharedNumber = false): ReceiptDraft {
   const data = object(value);
   const rawHeader = object(data.header);
   const header: ReceivingHeaderValues = { ...fields(headerTemplate, rawHeader), qcDocumentNumbers: list(rawHeader.qcDocumentNumbers, text) };
@@ -71,7 +71,7 @@ function parseReceipt(value: unknown): ReceiptDraft {
     if (item.source !== "manual") throw invalid("รายการรับเข้าต้องเป็นรายการที่กรอกเอง");
     return item as ReceivingItem;
   });
-  const validation = validateReceivingDraft(header, items);
+  const validation = validateReceivingDraft(header, items, sharedNumber ? "shared" : "legacy");
   if (!validation.valid) throw invalid(validation.general || Object.values(validation.header)[0] ||
     Object.values(Object.values(validation.items)[0] ?? {})[0] || "ตรวจสอบรายการรับเข้า");
   return { header, items, note: text(data.note), signers: fields(blankReceivingSigners(), data.signers) };
@@ -87,9 +87,11 @@ async function nextNumber(date: string, database: ReadDatabase): Promise<Inbound
   const { rows: [row] } = await database.query<{ sequence: number }>(`
     SELECT coalesce(
       min(w.sequence) FILTER (WHERE w.payload IS NULL AND w.expires_at<=clock_timestamp()
-        AND NOT EXISTS (SELECT 1 FROM foliar_fertilizer.document_number_reservations r WHERE r.document_type='raw_material_receiving' AND r.document_no=w.document_no AND r.status='reserved' AND r.expires_at>clock_timestamp())),
+        AND NOT EXISTS (SELECT 1 FROM foliar_fertilizer.document_number_reservations r
+          WHERE r.document_type='raw_material_receiving' AND (r.document_no=w.document_no OR
+            (r.period_key=replace($1,'-','') AND r.sequence=w.sequence)))),
       greatest(coalesce(max(w.sequence),0),coalesce((SELECT max(r.sequence) FROM foliar_fertilizer.document_number_reservations r
-        WHERE r.document_type='raw_material_receiving' AND r.period_key=replace($1,'-','') AND r.status='reserved'),0))+1) AS sequence
+        WHERE r.document_type='raw_material_receiving' AND r.period_key=replace($1,'-','')),0))+1) AS sequence
     FROM foliar_fertilizer.warehouse_receipts w WHERE w.period=$1`, [period]);
   const result = inboundNumberPreview(date, row.sequence);
   // INB includes a two-digit year. Skip any number already allocated to a different century.
@@ -135,16 +137,17 @@ export async function reserveReceipt(user: AuthenticatedFactoryUser, date: unkno
 export async function saveReceipt(user: AuthenticatedFactoryUser, input: unknown, connect?: Connect) {
   requireFactoryModule(user, "raw_material_receiving");
   const command = object(input);
-  const draft = parseReceipt(command.document);
+  const draft = parseReceipt(
+    command.document,
+    typeof command.reservationId === "string" || command.version != null,
+  );
   const { documentNo, receiveDate: date } = draft.header;
   const numberReservationId = typeof command.reservationId === "string" ? command.reservationId : "";
   return transaction(async client => {
     if (numberReservationId) {
-      const sequence = Number(documentNo.slice(-3));
-      const expected = inboundNumberPreview(date, sequence);
-      if (expected.documentNo !== documentNo) throw new DocumentNumberError(409, "เลข INB ไม่ตรงกับวันที่รับเข้า");
+      await client.query("SELECT pg_catalog.pg_advisory_xact_lock(20261127, pg_catalog.hashtext($1))", [date.slice(0, 7)]);
       const documentId = randomUUID();
-      await consumeNumber(client, user, "raw_material_receiving", {
+      const sequence = await consumeNumber(client, user, "raw_material_receiving", {
         reservationId: numberReservationId, documentNo, date, documentId,
       });
       const at = new Date().toISOString();

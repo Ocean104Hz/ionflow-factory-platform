@@ -236,7 +236,7 @@ export function ReceivingHeaderWorkspace() {
 
   async function saveDocument() {
     if (saving) return;
-    const nextValidation = validateReceivingDraft(form, items);
+    const nextValidation = validateReceivingDraft(form, items, "shared");
     setValidation(nextValidation.valid ? null : nextValidation);
     setSaveNotice("");
     if (!nextValidation.valid) {
@@ -245,9 +245,13 @@ export function ReceivingHeaderWorkspace() {
       );
       return;
     }
-    if (!isEditing && (!reservation || Date.parse(reservation.expiresAt) <= Date.now())) {
+    if (!isEditing && (
+      !reservation || reservation.documentNo !== form.documentNo ||
+      reservation.documentDate !== form.receiveDate ||
+      !(Date.parse(reservation.expiresAt) > Date.now())
+    )) {
       setReservation(null);
-      setSaveError("??? INB ??????????????????????? ?????????????????");
+      setSaveError("กรุณาสร้างเลขเอกสารใหม่ เนื่องจากเลขที่จองไม่ตรงกับเอกสารหรือหมดอายุแล้ว");
       return;
     }
     setSaving(true);

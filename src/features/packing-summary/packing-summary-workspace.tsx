@@ -191,17 +191,28 @@ export function PackingSummaryWorkspace() {
                     onChange={(next) => { if (!editing && next !== date) setNumberReservation(null); setDate(next); }}
                   />
 
-                  <div className="space-y-2">
+                  <div className="min-w-0 space-y-2">
                     <Label htmlFor="pack-number">
                       เลขที่เอกสาร
                     </Label>
-                    <Button type="button" variant="outline" disabled={Boolean(editing)} onClick={() => setNumberOpen(true)}>Generate</Button>
-                    <Input
-                      id="pack-number"
-                      value={documentNo}
-                      readOnly
-                      placeholder="กรอกเลขที่เอกสาร"
-                    />
+                    <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+                      <Input
+                        id="pack-number"
+                        value={documentNo}
+                        readOnly
+                        placeholder="กรุณาสร้างเลขเอกสาร"
+                        className="min-w-0 flex-1 bg-muted/40"
+                      />
+                      <Button
+                        type="button"
+                        variant="outline"
+                        className="shrink-0 factory-itech-button-outline"
+                        disabled={Boolean(editing)}
+                        onClick={() => setNumberOpen(true)}
+                      >
+                        สร้างเลข
+                      </Button>
+                    </div>
                   </div>
 
                   <div className="space-y-2 md:col-span-3">

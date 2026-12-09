@@ -1,9 +1,13 @@
 "use client";
 
-import { useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
+import { DocumentNumberGeneratorDialog } from "@/src/components/factory/document-number-generator";
+import { canApplyNumberDate, type NumberReservation } from "@/src/lib/document-number/contract";
+import type { FinishedGoodsOrder, FinishedGoodsOrderDraft } from "./finished-goods-order-domain";
+import { filterFinishedGoodsOrders, hasUsableFinishedGoodsNumber, loadFinishedGoodsOrders, saveFinishedGoodsOrder, sortFinishedGoodsOrders } from "./finished-goods-order-client";
 import { Plus, Trash2 } from "lucide-react";
 import { DocumentViewActions, FactoryDataTable, HistoryFilterBar, PageHeader, Pagination, SectionCard } from "@/src/components/factory/patterns";
-import { useSettingsPostgres } from "@/src/components/factory/use-settings-postgres";
+import { readFactoryCsrfToken, useSettingsPostgres } from "@/src/components/factory/use-settings-postgres";
 import { Button } from "@/src/components/ui/button";
 import { Checkbox } from "@/src/components/ui/checkbox";
 import { Input } from "@/src/components/ui/input";
@@ -16,7 +20,6 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 type Item = { id: number; code: string; name: string; quantity: string; unit: string; note: string };
 type ItemField = Exclude<keyof Item, "id">;
 type Signer = { name: string; date: string };
-type HistoryRow = { id: string; documentNumber: string; date: string; location: string; reason: string };
 const title = "ใบสั่งผลิตสินค้าสำเร็จรูป";
 const fields: { key: ItemField; label: string }[] = [
   { key: "code", label: "รหัสสินค้า" }, { key: "name", label: "รายการสินค้า" },
@@ -44,6 +47,16 @@ export function FinishedGoodsOrderWorkspace() {
   const [page, setPage] = useState(1);
   const [location, setLocation] = useState("");
   const [date, setDate] = useState("");
+  const [numberOpen, setNumberOpen] = useState(false);
+  const [reservation, setReservation] = useState<NumberReservation | null>(null);
+  const [records, setRecords] = useState<FinishedGoodsOrder[]>([]);
+  const [historyLoading, setHistoryLoading] = useState(true);
+  const [historyError, setHistoryError] = useState("");
+  const [reload, setReload] = useState(0);
+  const [saving, setSaving] = useState(false);
+  const savingRef = useRef(false);
+  const [saveError, setSaveError] = useState("");
+  const [notice, setNotice] = useState("");
   const [stock, setStock] = useState(false);
   const [other, setOther] = useState(false);
   const [otherReason, setOtherReason] = useState("");
@@ -54,31 +67,70 @@ export function FinishedGoodsOrderWorkspace() {
   const { state, loading, loadError, retry } = useSettingsPostgres();
   const sites = state.rows.filter(row => row.kind === "sites" && row.active);
   const units = state.rows.filter(row => row.kind === "units" && row.active);
-  const dirty = Boolean(location || date || stock || other || otherReason || items.length !== 7 || items.some(item => fields.some(field => item[field.key] !== "")) || responsible.name || responsible.date || approver.name || approver.date);
-  function clearForm() { setLocation(""); setDate(""); setStock(false); setOther(false); setOtherReason(""); setItems(blankRows()); setNextId(8); setResponsible(blankSigner()); setApprover(blankSigner()); }
-  function reset() { if (!dirty || window.confirm("ต้องการล้างข้อมูลที่กรอกไว้ทั้งหมดหรือไม่?")) clearForm(); }
-  function back() { if (dirty && !window.confirm("ข้อมูลที่กรอกยังไม่ได้บันทึก ต้องการกลับประวัติหรือไม่?")) return; clearForm(); setTab("history"); }
+  const dirty = Boolean(location || date || reservation || stock || other || otherReason || items.length !== 7 || items.some(item => fields.some(field => item[field.key] !== "")) || responsible.name || responsible.date || approver.name || approver.date);
+  function clearForm() { setLocation(""); setDate(""); setReservation(null); setNumberOpen(false); setSaveError(""); setStock(false); setOther(false); setOtherReason(""); setItems(blankRows()); setNextId(8); setResponsible(blankSigner()); setApprover(blankSigner()); }
+  function reset() { if (savingRef.current) return; if (!dirty || window.confirm("ต้องการล้างข้อมูลที่กรอกไว้ทั้งหมดหรือไม่?")) clearForm(); }
+  function back() { if (savingRef.current) return; if (dirty && !window.confirm("ข้อมูลที่กรอกยังไม่ได้บันทึก ต้องการกลับประวัติหรือไม่?")) return; clearForm(); setTab("history"); }
   function updateItem(id: number, field: ItemField, value: string) { setItems(previous => previous.map(item => item.id === id ? { ...item, [field]: value } : item)); }
   function addItem() { if (items.length >= 100) return; setItems(previous => [...previous, blankItem(nextId)]); setNextId(previous => previous + 1); }
   function updateFilter(key: keyof typeof filters, value: string) { setFilters(current => ({ ...current, [key]: value })); setPage(1); }
+  const filtered = filterFinishedGoodsOrders(records, filters);
+  const activePage = Math.min(page, Math.max(1, Math.ceil(filtered.length / pageSize)));
+  useEffect(() => {
+    const controller = new AbortController();
+    void loadFinishedGoodsOrders(controller.signal).then(value => {
+      if (!controller.signal.aborted) { setRecords(sortFinishedGoodsOrders(value)); setHistoryError(""); }
+    }).catch((error: unknown) => {
+      if (!controller.signal.aborted) setHistoryError(error instanceof Error ? error.message : "โหลดประวัติไม่สำเร็จ");
+    }).finally(() => { if (!controller.signal.aborted) setHistoryLoading(false); });
+    return () => controller.abort();
+  }, [reload]);
+  function retryHistory() { setHistoryError(""); setHistoryLoading(true); setReload(value => value + 1); }
+  function changeDate(value: string) { if (value !== date) { setReservation(null); setSaveError(""); } setDate(value); }
+  async function save() {
+    if (savingRef.current || loading || loadError || historyLoading || historyError) return;
+    setNotice("");
+    if (!reservation || !hasUsableFinishedGoodsNumber(reservation, date)) {
+      setReservation(null); setSaveError("กรุณาสร้างเลขเอกสารใหม่ให้ตรงกับวันที่สั่งผลิต"); return;
+    }
+    if (!location) { setSaveError("กรุณาเลือกสถานที่ผลิต"); return; }
+    const document: FinishedGoodsOrderDraft = { location, date, documentNumber: reservation.documentNo, stock, other, otherReason, items, responsible, approver };
+    savingRef.current = true; setSaving(true); setSaveError("");
+    try {
+      const saved = await saveFinishedGoodsOrder(document, reservation.id, await readFactoryCsrfToken());
+      setRecords(previous => sortFinishedGoodsOrders([saved, ...previous.filter(row => row.id !== saved.id)]));
+      clearForm(); setFilters({ search: "", from: "", to: "" }); setPage(1); setTab("history");
+      setNotice(`บันทึก ${saved.documentNumber} เรียบร้อยแล้ว`);
+    } catch (error) {
+      setSaveError(error instanceof Error ? error.message : "บันทึกเอกสารไม่สำเร็จ");
+    } finally { savingRef.current = false; setSaving(false); }
+  }
   return (
     <div className="factory-itech-theme min-w-0 space-y-5">
-      <PageHeader title={title} description="FR-P2-04/Rev.00 · โรงงานกาญจนบุรี 2" actions={<DocumentViewActions showingForm={tab === "form"} createLabel="สร้างเอกสาร" onCreate={() => { clearForm(); setTab("form"); }} onHistory={back} />} />
+      <PageHeader title={title} description="FR-P2-04/Rev.00 · โรงงานกาญจนบุรี 2" actions={<DocumentViewActions showingForm={tab === "form"} createLabel="สร้างเอกสาร" disabled={saving} onCreate={() => { clearForm(); setNotice(""); setTab("form"); }} onHistory={back} />} />
+      {notice && <p role="status" className="rounded-xl border bg-surface p-3 text-sm text-primary">{notice}</p>}
       {tab === "history" ? (
         <div className="min-w-0 space-y-4">
-          <HistoryFilterBar title={`ประวัติ${title}`} filteredCount={0} totalCount={0} search={filters.search} from={filters.from} to={filters.to} pageSize={pageSize} searchPlaceholder="ค้นหา (เลขที่เอกสาร/สถานที่/รายการสินค้า)" onSearchChange={value => updateFilter("search", value)} onFromChange={value => updateFilter("from", value)} onToChange={value => updateFilter("to", value)} onPageSizeChange={value => { setPageSize(value); setPage(1); }} onClear={() => { setFilters({ search: "", from: "", to: "" }); setPage(1); }} />
-          <FactoryDataTable<HistoryRow> variant="history" rows={[]} rowKey={row => row.id} minWidth={720} emptyMessage="ยังไม่ได้เชื่อมระบบประวัติเอกสาร" pagination={<Pagination variant="history" page={page} pageSize={pageSize} total={0} onChange={setPage} />} columns={[
-            { key: "number", label: "เลขที่เอกสาร", render: row => row.documentNumber }, { key: "date", label: "วันที่", render: row => formatThaiDate(row.date) || "-" }, { key: "location", label: "สถานที่", render: row => row.location }, { key: "reason", label: "เหตุผล", render: row => row.reason }, { key: "action", label: "จัดการ", render: () => "-" },
+          {historyError && <div role="alert" className="flex flex-wrap items-center gap-2 text-sm text-danger">{historyError}<Button type="button" variant="outline" onClick={retryHistory}>ลองใหม่</Button></div>}
+          <HistoryFilterBar title={`ประวัติ${title}`} filteredCount={filtered.length} totalCount={records.length} search={filters.search} from={filters.from} to={filters.to} pageSize={pageSize} searchPlaceholder="ค้นหา (เลขที่เอกสาร/สถานที่/รายการสินค้า)" onSearchChange={value => updateFilter("search", value)} onFromChange={value => updateFilter("from", value)} onToChange={value => updateFilter("to", value)} onPageSizeChange={value => { setPageSize(value); setPage(1); }} onClear={() => { setFilters({ search: "", from: "", to: "" }); setPage(1); }} />
+          <FactoryDataTable<FinishedGoodsOrder> variant="history" rows={filtered.slice((activePage - 1) * pageSize, activePage * pageSize)} rowKey={row => row.id} minWidth={720} emptyMessage={historyLoading ? "กำลังโหลดประวัติเอกสาร..." : historyError ? "โหลดประวัติไม่สำเร็จ" : "ไม่พบเอกสาร"} pagination={<Pagination variant="history" page={activePage} pageSize={pageSize} total={filtered.length} onChange={setPage} />} columns={[
+            { key: "number", label: "เลขที่เอกสาร", render: row => row.documentNumber }, { key: "date", label: "วันที่", render: row => formatThaiDate(row.date) || "-" }, { key: "location", label: "สถานที่", render: row => row.locationName }, { key: "reason", label: "เหตุผล", render: row => row.reason }, { key: "action", label: "จัดการ", render: () => "-" },
           ]} />
         </div>
       ) : (
-        <div className="min-w-0 space-y-5">
+        <fieldset disabled={saving} className="min-w-0 space-y-5">
           <SectionCard title="ส่วนหัวเอกสาร">
             {loadError && <div role="alert" className="mb-3 flex flex-wrap items-center gap-2 text-sm text-danger">โหลดข้อมูลหลักไม่สำเร็จ: {loadError}<Button type="button" variant="outline" onClick={retry}>ลองใหม่</Button></div>}
             <div className="grid items-end gap-4 md:grid-cols-3">
               <div className="min-w-0 space-y-2"><Label htmlFor="fg-location">สถานที่</Label><Select value={location} disabled={loading || Boolean(loadError)} onValueChange={value => setLocation(value === "__clear_site__" ? "" : value)}><SelectTrigger id="fg-location" className="w-full min-w-0 bg-surface"><SelectValue placeholder={loading ? "กำลังโหลด..." : "เลือกสถานที่ผลิต"} /></SelectTrigger><SelectContent><SelectItem value="__clear_site__">เลือกสถานที่ผลิต</SelectItem>{sites.map(site => <SelectItem key={site.id} value={site.id}>{site.name}</SelectItem>)}</SelectContent></Select></div>
-              <ThaiBuddhistDatePicker labelClassName="leading-none" label="วันที่สั่งผลิต" value={date} onChange={setDate} />
-              <div className="min-w-0 space-y-2"><Label htmlFor="fg-number">เอกสารเลขที่</Label><Input id="fg-number" readOnly value="" placeholder="ระบบออกเลขเมื่อเชื่อมการบันทึก" className="bg-muted/40" /></div>
+              <ThaiBuddhistDatePicker labelClassName="leading-none" label="วันที่สั่งผลิต" value={date} onChange={changeDate} />
+              <div className="min-w-0 space-y-2">
+                <Label htmlFor="fg-number">เอกสารเลขที่</Label>
+                <div className="flex flex-col gap-2 sm:flex-row">
+                  <Input id="fg-number" readOnly value={reservation?.documentNo ?? ""} placeholder="กรุณาสร้างเลขเอกสาร" className="min-w-0 flex-1 bg-muted/40" />
+                  <Button type="button" variant="outline" className="factory-itech-button-outline shrink-0" disabled={saving} onClick={() => { if (reservation) { setReservation(null); setSaveError(""); } else setNumberOpen(true); }}>{reservation ? "ล้างเลข" : "สร้างเลข"}</Button>
+                </div>
+              </div>
             </div>
             <div role="group" aria-label="เหตุผล" className="mt-4 flex flex-wrap items-center gap-x-4 gap-y-3 border-t pt-4">
               <span className="shrink-0 text-sm font-medium">เหตุผล:</span>
@@ -103,9 +155,21 @@ export function FinishedGoodsOrderWorkspace() {
               <SignerCard title="ผู้อนุมัติ" value={approver} onChange={setApprover} />
             </div>
           </SectionCard>
-          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-surface p-4"><p role="status" className="text-xs text-muted-foreground">แบบฟอร์มเตรียมระบบ: ยังไม่เชื่อม API บันทึกข้อมูลและยังไม่ใช่การอนุมัติจริง</p><div className="flex gap-2"><Button type="button" variant="outline" onClick={reset}>ล้างข้อมูล</Button><Button type="button" className="factory-itech-button-primary" disabled>บันทึก</Button></div></div>
-        </div>
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-surface p-4">
+            <div className="min-w-0 space-y-1">
+              {saveError && <p role="alert" className="text-sm text-danger">{saveError}</p>}
+              {historyError && <div role="alert" className="flex flex-wrap items-center gap-2 text-sm text-danger">{historyError}<Button type="button" variant="outline" onClick={retryHistory}>ลองใหม่</Button></div>}
+              {historyLoading && <p role="status" className="text-xs text-muted-foreground">กำลังโหลดประวัติเอกสาร...</p>}
+              <p className="text-xs text-muted-foreground">การลงชื่อในแบบฟอร์มยังไม่ใช่การอนุมัติจริง</p>
+            </div>
+            <div className="flex gap-2"><Button type="button" variant="outline" onClick={reset}>ล้างข้อมูล</Button><Button type="button" className="factory-itech-button-primary" disabled={saving || loading || Boolean(loadError) || historyLoading || Boolean(historyError)} onClick={() => void save()}>{saving ? "กำลังบันทึก..." : "บันทึก"}</Button></div>
+          </div>
+        </fieldset>
       )}
+      <DocumentNumberGeneratorDialog type="finished_goods_orders" date={date} open={numberOpen} onOpenChange={setNumberOpen} onApply={value => {
+        if (savingRef.current || !canApplyNumberDate(date, value.documentDate) || !hasUsableFinishedGoodsNumber(value, value.documentDate)) throw new Error("เลขที่จองไม่ตรงกับวันที่เอกสารหรือหมดอายุ");
+        setDate(value.documentDate); setReservation(value); setSaveError(""); setNumberOpen(false);
+      }} />
     </div>
   );
 }

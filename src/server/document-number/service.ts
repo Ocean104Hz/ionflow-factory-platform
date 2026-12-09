@@ -119,6 +119,9 @@ async function nextNumber(client: Database,type: DocumentNumberType,date: string
     : type === "packaging_report"
     ? await client.query<{number:string}>(`SELECT upper(btrim(document_no)) AS number FROM foliar_fertilizer.packaging_reports
         WHERE left(upper(btrim(document_no)),length($1))=$1`,[stem])
+    : type === "finished_goods_orders"
+    ? await client.query<{number:string}>(`SELECT upper(btrim(document_no)) AS number FROM foliar_fertilizer.finished_goods_orders
+        WHERE left(upper(btrim(document_no)),length($1))=$1`,[stem])
     : type === "packing_summary"
     ? await client.query<{number:string}>(`SELECT upper(btrim(document_no)) AS number FROM foliar_fertilizer.packing_summaries
         WHERE left(upper(btrim(document_no)),length($1))=$1`,[stem])
@@ -131,11 +134,24 @@ async function nextNumber(client: Database,type: DocumentNumberType,date: string
     : type === "raw_material_receiving"
     ? (await client.query<{document_no:string}>(`SELECT document_no FROM foliar_fertilizer.warehouse_receipts WHERE payload IS NULL AND expires_at>clock_timestamp()`)).rows.map(row=>row.document_no)
     : [];
-  const expired = reservations.filter(row=>row.status==='reserved' && !row.active && row.prefix===prefix && row.period_key===period && row.scope_key==='' && row.warehouse_code===(format.warehouseCode??'') && row.year_format===format.yearFormat && row.sequence_digits===format.sequenceDigits && row.document_no===formatDocumentNumber(prefix,date,row.sequence,format));
+  // Legacy allocations share the monthly sequence, even when the prefix changes.
+  // INB has a UNIQUE(period, sequence) constraint on its receipt table.
+  const legacySequences = type === "raw_material_receiving"
+    ? (await client.query<{sequence:number}>("SELECT sequence FROM foliar_fertilizer.warehouse_receipts WHERE period=$1", [date.slice(0,7)])).rows.map(row=>row.sequence)
+    : [];
+  const legacySequenceSet = new Set(legacySequences);
+  const inboundHighWater = legacySequences.reduce((max, sequence)=>Math.max(max,sequence),0);
+  const prdHighWater = type === "product_production_orders_v1"
+    ? (await client.query<{last_seq:number}>(`SELECT greatest(
+        coalesce((SELECT max(last_seq) FROM foliar_fertilizer.production_order_doc_no_counters WHERE prefix='PRD' AND yy=$1 AND mm=$2),0),
+        coalesce((SELECT max(seq) FROM foliar_fertilizer.production_order_doc_no_reservations WHERE prefix='PRD' AND yy=$1 AND mm=$2),0)
+      )::integer AS last_seq`,[date.slice(2,4),date.slice(5,7)])).rows[0]?.last_seq ?? 0
+    : 0;
+  const expired = reservations.filter(row=>row.status==='reserved' && !row.active && !legacySequenceSet.has(row.sequence) && row.sequence>prdHighWater && row.prefix===prefix && row.period_key===period && row.scope_key==='' && row.warehouse_code===(format.warehouseCode??'') && row.year_format===format.yearFormat && row.sequence_digits===format.sequenceDigits && row.document_no===formatDocumentNumber(prefix,date,row.sequence,format));
   const expiredIds = new Set(expired.map(row=>row.id));
   const occupied = [...existing.map(row=>row.number),...reservations.filter(row=>!expiredIds.has(row.id)).map(row=>row.document_no),...legacyReservations];
   const unavailable = reservations.map(row=>row.document_no);
-  return selectNextNumber(prefix,date,counter?.last_seq??0,occupied,expired.map(row=>row.sequence),unavailable,format);
+  return selectNextNumber(prefix,date,Math.max(counter?.last_seq??0,inboundHighWater,prdHighWater),occupied,expired.map(row=>row.sequence),unavailable,format);
 }
 export async function readNumberState(user: AuthenticatedFactoryUser,type: DocumentNumberType, dateInput?: string, prefixInput?: string, database: Database = getFactoryDatabasePool(), formatInput?: FormatInput): Promise<NumberState> {
   authorizeNumberType(user,type);
@@ -204,8 +220,8 @@ export async function saveNumberSettings(user: AuthenticatedFactoryUser,type: Do
 // Caller must hold lockType and execute inside the same transaction as the document write.
 type ConsumptionInput = { reservationId:unknown; documentNo:unknown; date:unknown; documentId:string; warehouseCode?:string };
 type ConsumptionQuery = (sql: string, values: string[]) => Promise<Record<string, unknown>[]>;
-export async function consumeNumber(client: Database,user: AuthenticatedFactoryUser,type: DocumentNumberType,input:ConsumptionInput) {
-  await consumeNumberRows((sql, values) => client.query(sql, values).then(result => result.rows),user,type,input);
+export async function consumeNumber(client: Database,user: AuthenticatedFactoryUser,type: DocumentNumberType,input:ConsumptionInput): Promise<number> {
+  return consumeNumberRows((sql, values) => client.query(sql, values).then(result => result.rows),user,type,input);
 }
 // Database repositories use row-array queries instead of pg QueryResult; keep
 // reservation consumption on their existing transaction and numbering lock.
@@ -269,10 +285,13 @@ async function consumeNumberRows(query: ConsumptionQuery,user: AuthenticatedFact
         ? await query("SELECT 1 FROM foliar_fertilizer.m_production_quality WHERE upper(btrim(document_number))=$1 LIMIT 1",[input.documentNo])
       : type === "packaging_report"
         ? await query("SELECT 1 FROM foliar_fertilizer.packaging_reports WHERE upper(btrim(document_no))=$1 LIMIT 1",[input.documentNo])
+      : type === "finished_goods_orders"
+        ? await query("SELECT 1 FROM foliar_fertilizer.finished_goods_orders WHERE upper(btrim(document_no))=$1 LIMIT 1",[input.documentNo])
       : type === "packing_summary"
         ? await query("SELECT 1 FROM foliar_fertilizer.packing_summaries WHERE upper(btrim(document_no))=$1 LIMIT 1",[input.documentNo])
         : await query("SELECT 1 FROM foliar_fertilizer.qc_documents WHERE kind=$1 AND upper(btrim(payload->>'doc_no'))=$2 LIMIT 1",[type,input.documentNo]);
   if(collision.length) throw new DocumentNumberError(409,"เลขเอกสารนี้ถูกใช้แล้ว");
   const updated=await query("UPDATE foliar_fertilizer.document_number_reservations SET status='used',used_at=clock_timestamp(),used_document_id=$2 WHERE id=$1 AND status='reserved' AND expires_at>clock_timestamp() RETURNING id",[input.reservationId,input.documentId]);
   if(!updated.length) throw new DocumentNumberError(409,"เลขเอกสารหมดอายุ กรุณาจองใหม่");
+  return reservation.sequence;
 }

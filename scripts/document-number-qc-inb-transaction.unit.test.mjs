@@ -16,7 +16,7 @@ const reservationId = "20000000-0000-4000-8000-000000000002";
 const date = "2026-11-25";
 const user = (module) => ({ id: ownerId, firebaseUid: "mock-session", email: "operator@example.invalid", displayName: "Test operator", roles: [], modules: [module] });
 
-function mockClient({ type, prefix, number, failAt } ) {
+function mockClient({ type, prefix, number, failAt, sequence = 1, yearFormat = "YY", sequenceDigits = 3 } ) {
   const calls = [];
   const events = [];
   const client = {
@@ -28,8 +28,8 @@ function mockClient({ type, prefix, number, failAt } ) {
       if (sql.startsWith("SELECT payload, version FROM foliar_fertilizer.qc_documents")) return { rows: [], rowCount: 0 };
       if (sql.includes("FROM foliar_fertilizer.document_number_reservations")) {
         const row = { id: reservationId, document_no: number, document_date: date, expires_at: new Date(Date.now() + 60_000),
-          sequence: 1, prefix, period_key: "202611", scope_key: "", warehouse_code: "", active: true,
-          year_format: "YY", sequence_digits: 3, status: "reserved", document_type: type, reserved_by: ownerId };
+          sequence, prefix, period_key: "202611", scope_key: "", warehouse_code: "", active: true,
+          year_format: yearFormat, sequence_digits: sequenceDigits, status: "reserved", document_type: type, reserved_by: ownerId };
         const matches = values[0] === reservationId && values[1] === type && values[2] === ownerId && values[3] === number && values[4] === date;
         return { rows: matches ? [row] : [], rowCount: matches ? 1 : 0 };
       }
@@ -94,5 +94,36 @@ test("INB saveReceipt consumes the actual reservation before INSERT and rolls ba
     const insertedAt = db.calls.findIndex(({ sql }) => sql.includes("INSERT INTO foliar_fertilizer.warehouse_receipts"));
     assert.ok(consumedAt >= 0 && insertedAt > consumedAt);
     assert.equal(db.events.at(-1), failAt ? "rollback" : "commit");
+  }
+});
+
+
+test("INB saves custom prefix, four-digit year and actual reserved sequence", async () => {
+  const type = "raw_material_receiving";
+  for (const options of [
+    { prefix: "RM-", yearFormat: "YYYY", sequenceDigits: 4, sequence: 1000 },
+    { prefix: "INB-", yearFormat: "YY", sequenceDigits: 3, sequence: 1000 },
+    { prefix: "RM-", yearFormat: "YY", sequenceDigits: 5, sequence: 1 },
+  ]) {
+    const number = formatDocumentNumber(options.prefix, date, options.sequence, options);
+    const receipt = { header: { location: "Factory", receiveDate: date, poDate: "", documentNo: number, poNo: "", supplierCode: "", supplierName: "Supplier", prNo: "", warehouseCode: "WH1", vendorBookNo: "", vendorDocumentNo: "", qcDocumentNumbers: [] },
+      items: [{ id: "item-1", source: "manual", quantity: "1", unit: "bag", description: "Material", orderNoticeDate: date, materialCode: "RM-1", unitPrice: "10" }],
+      note: "", signers: { issuerName: "", approverName: "", recorderName: "", inspectorName: "" } };
+    const db = mockClient({ type, number, ...options });
+    const saved = await saveReceipt(user(type), { document: receipt, reservationId }, db.connect);
+    const lock = db.calls.findIndex(({ sql }) => sql.includes("pg_advisory_xact_lock"));
+    const consumed = db.calls.findIndex(({ sql }) => sql.startsWith("UPDATE foliar_fertilizer.document_number_reservations"));
+    const inserted = db.calls.findIndex(({ sql }) => sql.includes("INSERT INTO foliar_fertilizer.warehouse_receipts"));
+    assert.ok(lock >= 0 && consumed > lock && inserted > consumed);
+    assert.equal(db.calls[inserted].values[2], options.sequence);
+    assert.equal(saved.header.documentNo, number);
+    assert.equal(db.events.at(-1), "commit");
+    const rejected = mockClient({ type, number, ...options });
+    await assert.rejects(saveReceipt(user(type), { document: receipt, reservationId: "00000000-0000-4000-8000-000000000003" }, rejected.connect));
+    assert.equal(rejected.events.at(-1), "rollback");
+    assert.ok(!rejected.calls.some(({ sql }) => sql.includes("INSERT INTO foliar_fertilizer.warehouse_receipts")));
+    const failed = mockClient({ type, number, ...options, failAt: "receipt" });
+    await assert.rejects(saveReceipt(user(type), { document: receipt, reservationId }, failed.connect), /INB receipt insert failed/);
+    assert.equal(failed.events.at(-1), "rollback");
   }
 });

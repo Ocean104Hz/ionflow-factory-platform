@@ -90,7 +90,7 @@ test("a reservation fills an empty document date but cannot replace an explicit 
 });
 
 test("PR and PO use distinct authorized module keys and purchasing table kinds",()=>{
-  assert.deepEqual(documentNumberTypes,["nc_reports","pr","purchase_orders","qc_raw_material","sample_submission_log","qc_product_weight_check","wip_receiving_issuing","material_issues","product_production_orders_v1","production_reports","sample_submissions","qc_organic_fertilizer","raw_material_receiving","production_receipts_v1","material_requisitions","fertilizer_powder_mixing","production_quality","packaging_report","packing_summary"]);
+  assert.deepEqual(documentNumberTypes,["nc_reports","pr","purchase_orders","qc_raw_material","sample_submission_log","qc_product_weight_check","wip_receiving_issuing","material_issues","product_production_orders_v1","production_reports","sample_submissions","qc_organic_fertilizer","raw_material_receiving","production_receipts_v1","material_requisitions","fertilizer_powder_mixing","production_quality","packaging_report","packing_summary","finished_goods_orders"]);
   assert.equal(purchasingNumberKind("pr"),"pr");assert.equal(purchasingNumberKind("purchase_orders"),"po");assert.equal(purchasingNumberKind("nc_reports"),null);
   assert.equal(selectNextNumber("PR-",date,2,["PR-2026120005"],[],[],{yearFormat:"YYYY",sequenceDigits:4}).documentNo,"PR-2026120006");
   assert.equal(selectNextNumber("PO-",date,0,[],[]).documentNo,"PO-2612001");

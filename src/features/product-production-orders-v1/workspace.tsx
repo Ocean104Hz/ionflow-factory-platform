@@ -412,13 +412,15 @@ export function ProductProductionOrdersV1Workspace() {
                   </Button>
                 </div>
               </div>
-              <MasterSelect
-                kind="sites"
-                label="สถานที่"
-                value={location}
-                onChange={setLocation}
-                optional={false}
-              />
+              <div className="min-w-0 self-start">
+                <MasterSelect
+                  kind="sites"
+                  label="สถานที่"
+                  value={location}
+                  onChange={setLocation}
+                  optional={false}
+                />
+              </div>
               <div className="min-w-0 space-y-2">
                 <Label>ผลิตปุ๋ย</Label>
                 <div className="flex gap-2">
