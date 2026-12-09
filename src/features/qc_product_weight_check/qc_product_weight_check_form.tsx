@@ -613,15 +613,13 @@ export function QcProductWeightCheckForm({
                           {/* Average */}
 
                           <TableCell className={cellClass}>
-                            <Input
-                              type="text"
-                              value={row.average}
-                              placeholder="คำนวณอัตโนมัติ"
+                            <output
                               aria-label={`ค่าเฉลี่ยรอบที่ ${rowIndex + 1}`}
-                              aria-invalid={Boolean(averageError)}
-                              readOnly
-                              className={`${inputClass} bg-muted/40 text-center tabular-nums`}
-                            />
+                              aria-describedby={averageError ? `qc-weight-error-rows.${rowIndex}.average` : undefined}
+                              className="flex h-9 items-center justify-center text-sm font-medium tabular-nums"
+                            >
+                              {row.average || "-"}
+                            </output>
 
                             {fieldError(`rows.${rowIndex}.average`)}
                           </TableCell>

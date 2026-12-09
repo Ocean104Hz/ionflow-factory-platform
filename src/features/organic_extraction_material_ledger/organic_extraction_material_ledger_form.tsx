@@ -185,8 +185,9 @@ export function OrganicExtractionMaterialLedgerForm({
               >
                 {labels.date} <span className="text-danger">*</span>
               </label>
-              <ThaiBuddhistDatePicker labelClassName="leading-none"
-                label={`${labels.date} *`}
+              <ThaiBuddhistDatePicker
+                label=""
+                triggerId="extraction-ledger-document-date"
                 value={sheet.document_date}
                 onChange={(document_date) =>
                   onChange({
@@ -196,15 +197,6 @@ export function OrganicExtractionMaterialLedgerForm({
                 }
                 error={errors.document_date}
               />
-              {errors.document_date && (
-                <p
-                  id="extraction-ledger-document-date-error"
-                  role="alert"
-                  className="text-xs text-danger"
-                >
-                  {errors.document_date}
-                </p>
-              )}
             </div>
             <div className="min-w-0 space-y-2">
               <p className="block text-sm font-medium leading-5">

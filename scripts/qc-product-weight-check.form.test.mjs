@@ -60,13 +60,14 @@ test("each round retains sixteen editable readings, time, automatic average and 
   assert.match(source.form, /value=\{\s*row\s*\.\s*measurements\[\s*group\s*\]\[\s*index\s*\]\s*\}/);
   assert.match(source.form, /updateReading\(\s*row\.id,\s*group,\s*index,\s*event\s*\.\s*currentTarget\s*\.\s*value/);
 
-  const averageInput = source.form.match(
-    /<Input\b[^>]*\bvalue=\{\s*row\.average\s*\}[^>]*\/>/,
+  const averageOutput = source.form.match(
+    /<output\b[\s\S]*?>\s*\{row\.average\s*\|\|\s*"-"\}\s*<\/output>/,
   )?.[0];
 
-  assert.ok(averageInput);
-  assert.match(averageInput, /\breadOnly\b/);
-  assert.doesNotMatch(averageInput, /\bonChange\s*=/);
+  assert.ok(averageOutput);
+  assert.match(averageOutput, /aria-label=/);
+  assert.doesNotMatch(averageOutput, /\b(?:onChange|contentEditable)\s*=/);
+  assert.doesNotMatch(source.form, /<Input\b[^>]*\bvalue=\{\s*row\.average\s*\}[^>]*\/>/);
 
   assert.match(source.form, /QC_WEIGHT_RESULT_OPTIONS\.map/);
   assert.match(source.form, /updateRow\(row\.id,\s*\{\s*result,/);
