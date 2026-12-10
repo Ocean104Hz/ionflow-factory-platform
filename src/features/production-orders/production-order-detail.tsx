@@ -1,14 +1,13 @@
 "use client";
 import { Alert, AlertDescription } from "@/src/components/ui/alert";
 import { useState } from "react";
-import { CalendarPlus, Check, Play, X } from "lucide-react";
+import { CalendarPlus, Check, Play, RefreshCw, X } from "lucide-react";
 import { useProductionOrders } from "./production-orders-provider";
 import { ProductionOrderEditor } from "./production-order-editor";
 import { ProductionOrderFormDialog as FormDialog, ProductionOrderConfirmDialog as ConfirmDialog } from "./production-order-form-dialog";
 import {
   BackButton,
   PageHeader,
-  RefreshButton,
   SectionCard,
   InfoGrid,
   InfoRow,
@@ -55,7 +54,7 @@ export function ProductionOrderDetail({ id }: { id: string }) {
     order.approval === "รอการอนุมัติจากโรงงาน";
   const cancellation = order.cancellation;
   return (
-    <>
+    <div className="factory-itech-theme min-w-0 space-y-5">
       <PageHeader
         title={order.number}
         description={`${order.source} · รับข้อมูล ${dateTime(order.received)}`}
@@ -65,7 +64,7 @@ export function ProductionOrderDetail({ id }: { id: string }) {
             <BackButton href="/production-orders" />
             {!fromHub && <Button disabled={busy} variant="outline" onClick={() => setEditing(true)}>แก้ไขเอกสาร Local</Button>}
             {!fromHub && <ConfirmDialog title="เก็บเอกสารถาวร" description="นำออกจากรายการ แต่คง identity และประวัติใน PostgreSQL" trigger={<Button variant="outline" disabled={busy || order.production !== "ยังไม่เริ่มผลิต"}>เก็บถาวร</Button>} onConfirm={() => remove(id)} />}
-            <RefreshButton onClick={refresh} />
+            <Button variant="outline" disabled={busy} onClick={refresh}><RefreshCw className="size-4" aria-hidden="true" /> โหลดข้อมูลล่าสุด</Button>
           </>
         }
       />
@@ -497,6 +496,6 @@ export function ProductionOrderDetail({ id }: { id: string }) {
           </div>
         </div>
       </SectionCard>
-    </>
+    </div>
   );
 }

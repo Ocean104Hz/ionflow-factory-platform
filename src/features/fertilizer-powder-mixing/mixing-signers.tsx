@@ -34,7 +34,7 @@ export function MixingSigners({
               <p className="text-sm font-medium text-muted-foreground">{label}</p>
               <MasterSelect kind="personnel" reference={row.masterRefs?.[key]} label="ชื่อ / รหัสผู้ใช้" value={row[key]} onChange={(value) => onChange({ [key]: value })} />
               {key === "inspector" && (
-                <MixingField label="วันที่ตรวจสอบคุณภาพ" type="date" value={row.inspector_date} onChange={(e) => onChange({ inspector_date: e.target.value })} error={errors.inspector_date} />
+                <MixingField onDateChange={(nanDateValue) => onChange({ inspector_date: nanDateValue })} label="วันที่ตรวจสอบคุณภาพ" type="date" value={row.inspector_date} onChange={(e) => onChange({ inspector_date: e.target.value })} error={errors.inspector_date} />
               )}
             </div>
           ))}

@@ -23,6 +23,8 @@ import {
 import { SampleSubmissionForm } from "./sample-submission-form";
 import { SampleSubmissionHistory } from "./sample-submission-history";
 import { SampleSubmissionDetail } from "./sample-submission-detail";
+import { DocumentNumberGeneratorDialog } from "@/src/components/factory/document-number-generator";
+import type { NumberReservation } from "@/src/lib/document-number/contract";
 
 export function SampleSubmissionWorkspace() {
   const { records, persist, remove, loading, loadError, busy } = useQcDocuments<SampleSubmission>("sample_submissions");
@@ -38,7 +40,10 @@ export function SampleSubmissionWorkspace() {
     [message, setMessage] = useState("");
   const [pending, setPending] = useState<SampleSubmission | null>(null),
     [view, setView] = useState<{ id: string; print: boolean } | null>(null);
+  const [numberOpen, setNumberOpen] = useState(false);
+  const [numberReservation, setNumberReservation] = useState<NumberReservation | null>(null);
   function open(r: SampleSubmission) {
+    setNumberReservation(null);
     setReport(structuredClone(r));
     setBaseline(JSON.stringify(r));
     setErrors({});
@@ -57,8 +62,10 @@ export function SampleSubmissionWorkspace() {
       return;
     }
     try {
-      const saved = await persist(report);
+      if (!report.id && (!numberReservation || numberReservation.documentNo !== report.doc_no || numberReservation.documentDate !== report.doc_date || Date.parse(numberReservation.expiresAt) <= Date.now())) throw new Error("กรุณาสร้างเลขเอกสารใหม่ให้ตรงกับวันที่และยังไม่หมดอายุ");
+      const saved = await persist(report, numberReservation?.id);
       setReport(saved);
+      setNumberReservation(null);
       setBaseline(JSON.stringify(saved));
       setMessage("บันทึกเอกสารแล้ว");
     } catch (e) {
@@ -85,11 +92,13 @@ export function SampleSubmissionWorkspace() {
             report={report}
             errors={errors}
             onChange={(r) => {
-              setReport(r);
+              if (!report.id && r.doc_date !== report.doc_date) { setNumberReservation(null); setReport({ ...r, doc_no: "" }); }
+              else setReport(r);
               setMessage("");
             }}
             onSave={save}
             onReset={() => request(newSubmission())}
+            onGenerate={() => setNumberOpen(true)}
           />
         </div>)}
         {tab === "history" && (<div className="mt-3 min-w-0">
@@ -145,6 +154,7 @@ export function SampleSubmissionWorkspace() {
         print={view?.print ?? false}
         onClose={() => setView(null)}
       />
+      <DocumentNumberGeneratorDialog type="sample_submissions" date={report.doc_date} open={numberOpen} onOpenChange={setNumberOpen} onApply={(reservation) => { setNumberReservation(reservation); setReport((current) => ({ ...current, doc_no: reservation.documentNo, doc_date: reservation.documentDate })); }} />
     </div>
   );
 }

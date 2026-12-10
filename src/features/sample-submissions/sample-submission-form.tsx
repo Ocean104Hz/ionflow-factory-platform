@@ -1,4 +1,5 @@
 "use client";
+import { ThaiDateInput } from "@/src/components/ui/thai-date-input";
 import { Plus, Trash2 } from "lucide-react";
 import { Input } from "@/src/components/ui/input";
 import { Textarea } from "@/src/components/ui/textarea";
@@ -29,12 +30,14 @@ export function SampleSubmissionForm({
   onChange,
   onSave,
   onReset,
+  onGenerate,
 }: {
   report: SampleSubmission;
   errors: SampleErrors;
   onChange: (r: SampleSubmission) => void;
   onSave: () => void;
   onReset: () => void;
+  onGenerate: () => void;
 }) {
   function error(key: string) {
     return (
@@ -78,7 +81,9 @@ export function SampleSubmissionForm({
               <Label htmlFor={`sample-${key}`}>
                 {label} <span className="text-danger">*</span>
               </Label>
-              <Input
+              {key === "doc_no" ? <div className="flex gap-2"><Input id={`sample-${key}`} value={report.doc_no} readOnly aria-required aria-invalid={!!errors[key]} aria-describedby={errors[key] ? `sample-error-${key}` : undefined} /><Button type="button" variant="outline" onClick={onGenerate} disabled={!!report.id}>สร้างเลข</Button></div> : ["doc_date"].includes(key) ? <ThaiDateInput id={`sample-${key}`} type="date" value={report[key]} aria-required aria-invalid={!!errors[key]} aria-describedby={
+                  errors[key] ? `sample-error-${key}` : undefined
+                } onValueChange={(nanDateValue) => onChange({ ...report, [key]: nanDateValue })} /> : <Input
                 id={`sample-${key}`}
                 type={key === "doc_date" ? "date" : "text"}
                 value={report[key]}
@@ -88,7 +93,7 @@ export function SampleSubmissionForm({
                   errors[key] ? `sample-error-${key}` : undefined
                 }
                 onChange={(e) => onChange({ ...report, [key]: e.target.value })}
-              />
+              />}
               {error(key)}
             </div>
           ))}
@@ -151,7 +156,16 @@ export function SampleSubmissionForm({
                         <span className="text-danger"> *</span>
                       )}
                     </Label>
-                    <Input
+                    {["sent_date", "sample_date"].includes(key) ? <ThaiDateInput id={id} value={row[key]} type="date" aria-required={key === "product_name" || key === "lot_no"} aria-invalid={!!errors[fieldKey]} aria-describedby={
+                        errors[fieldKey]
+                          ? `sample-error-${fieldKey}`
+                          : undefined
+                      } onValueChange={(nanDateValue) => onChange(
+                          updateSample(report, {
+                            ...row,
+                            [key]: nanDateValue,
+                          }),
+                        )} /> : <Input
                       id={id}
                       value={row[key]}
                       type={
@@ -174,7 +188,7 @@ export function SampleSubmissionForm({
                           }),
                         )
                       }
-                    />
+                    />}
                     {error(fieldKey)}
                   </div>
                 );

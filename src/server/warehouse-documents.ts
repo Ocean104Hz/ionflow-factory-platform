@@ -4,6 +4,7 @@ import { isDeepStrictEqual } from "node:util";
 import type { PoolClient } from "pg";
 import { getFactoryDatabasePool } from "./auth/access-repository.ts";
 import { requireFactoryModule, type AuthenticatedFactoryUser } from "./auth/auth-service.ts";
+import { consumeNumber, DocumentNumberError } from "./document-number/service.ts";
 import { inboundNumberPreview, isValidIsoDate, type InboundNumberPreview, type InboundReservation } from "../features/raw-material-receiving/document-number.ts";
 import { blankReceivingItem, blankReceivingSigners, calculateReceivingTotals, validateReceivingDraft, type ReceivingItem } from "../features/raw-material-receiving/receiving-domain.ts";
 import type { SavedReceivingDocument } from "../features/raw-material-receiving/receiving-mock-store.ts";
@@ -61,7 +62,7 @@ type ReceiptRow = { payload: SavedReceivingDocument | null; receive_date: string
 type ReceiptDraft = Pick<SavedReceivingDocument, "header" | "items" | "note" | "signers">;
 const headerTemplate = { location: "", receiveDate: "", poDate: "", documentNo: "", poNo: "", supplierCode: "",
   supplierName: "", prNo: "", warehouseCode: "", vendorBookNo: "", vendorDocumentNo: "" };
-function parseReceipt(value: unknown): ReceiptDraft {
+function parseReceipt(value: unknown, sharedNumber = false): ReceiptDraft {
   const data = object(value);
   const rawHeader = object(data.header);
   const header: ReceivingHeaderValues = { ...fields(headerTemplate, rawHeader), qcDocumentNumbers: list(rawHeader.qcDocumentNumbers, text) };
@@ -70,7 +71,7 @@ function parseReceipt(value: unknown): ReceiptDraft {
     if (item.source !== "manual") throw invalid("รายการรับเข้าต้องเป็นรายการที่กรอกเอง");
     return item as ReceivingItem;
   });
-  const validation = validateReceivingDraft(header, items);
+  const validation = validateReceivingDraft(header, items, sharedNumber ? "shared" : "legacy");
   if (!validation.valid) throw invalid(validation.general || Object.values(validation.header)[0] ||
     Object.values(Object.values(validation.items)[0] ?? {})[0] || "ตรวจสอบรายการรับเข้า");
   return { header, items, note: text(data.note), signers: fields(blankReceivingSigners(), data.signers) };
@@ -84,8 +85,14 @@ function receiveDate(value: unknown) {
 async function nextNumber(date: string, database: ReadDatabase): Promise<InboundNumberPreview> {
   const period = date.slice(0, 7);
   const { rows: [row] } = await database.query<{ sequence: number }>(`
-    SELECT coalesce(min(sequence) FILTER (WHERE payload IS NULL AND expires_at<=clock_timestamp()), coalesce(max(sequence),0)+1) AS sequence
-    FROM foliar_fertilizer.warehouse_receipts WHERE period=$1`, [period]);
+    SELECT coalesce(
+      min(w.sequence) FILTER (WHERE w.payload IS NULL AND w.expires_at<=clock_timestamp()
+        AND NOT EXISTS (SELECT 1 FROM foliar_fertilizer.document_number_reservations r
+          WHERE r.document_type='raw_material_receiving' AND (r.document_no=w.document_no OR
+            (r.period_key=replace($1,'-','') AND r.sequence=w.sequence)))),
+      greatest(coalesce(max(w.sequence),0),coalesce((SELECT max(r.sequence) FROM foliar_fertilizer.document_number_reservations r
+        WHERE r.document_type='raw_material_receiving' AND r.period_key=replace($1,'-','')),0))+1) AS sequence
+    FROM foliar_fertilizer.warehouse_receipts w WHERE w.period=$1`, [period]);
   const result = inboundNumberPreview(date, row.sequence);
   // INB includes a two-digit year. Skip any number already allocated to a different century.
   const collision = await database.query("SELECT 1 FROM foliar_fertilizer.warehouse_receipts WHERE document_no=$1 AND period<>$2", [result.documentNo, period]);
@@ -130,9 +137,28 @@ export async function reserveReceipt(user: AuthenticatedFactoryUser, date: unkno
 export async function saveReceipt(user: AuthenticatedFactoryUser, input: unknown, connect?: Connect) {
   requireFactoryModule(user, "raw_material_receiving");
   const command = object(input);
-  const draft = parseReceipt(command.document);
+  const draft = parseReceipt(
+    command.document,
+    typeof command.reservationId === "string" || command.version != null,
+  );
   const { documentNo, receiveDate: date } = draft.header;
+  const numberReservationId = typeof command.reservationId === "string" ? command.reservationId : "";
   return transaction(async client => {
+    if (numberReservationId) {
+      await client.query("SELECT pg_catalog.pg_advisory_xact_lock(20261127, pg_catalog.hashtext($1))", [date.slice(0, 7)]);
+      const documentId = randomUUID();
+      const sequence = await consumeNumber(client, user, "raw_material_receiving", {
+        reservationId: numberReservationId, documentNo, date, documentId,
+      });
+      const at = new Date().toISOString();
+      const totals = calculateReceivingTotals(draft.items);
+      const saved: SavedReceivingDocument = { ...draft, savedAt: at, amountTotal: totals.amountDisplay, quantityByUnit: totals.quantities };
+      await client.query(`INSERT INTO foliar_fertilizer.warehouse_receipts
+        (document_no,period,sequence,receive_date,token,reserved_by,reserved_at,expires_at,payload,updated_at,updated_by)
+        VALUES($1,$2,$3,$4,$5,$6,clock_timestamp(),clock_timestamp()+interval '24 hours',$7,$8,$6)`,
+      [documentNo, date.slice(0,7), sequence, date, numberReservationId, user.id, JSON.stringify(saved), at]);
+      return saved;
+    }
     const { rows: [stored] } = await client.query<ReceiptRow>(`
       SELECT payload, receive_date::text, token, expires_at, reserved_by::text
       FROM foliar_fertilizer.warehouse_receipts WHERE document_no=$1 FOR UPDATE`, [documentNo]);
@@ -183,6 +209,7 @@ export async function writeRequisition(user: AuthenticatedFactoryUser, input: un
   if ((command.action !== "save" && command.action !== "delete") || (id !== "" && !uuid(id)) || (!draft && !uuid(id)) ||
       (id && typeof command.version !== "string")) throw invalid("รหัสหรือรุ่นเอกสารไม่ถูกต้อง");
   return transaction(async client => {
+    await client.query("SELECT pg_catalog.pg_advisory_xact_lock(20261125, pg_catalog.hashtext($1))", ["material_requisitions"]);
     const no = draft ? documentNumber(draft.doc_no) : null;
     const found = await client.query<{ payload: Requisition }>(`
       SELECT payload FROM foliar_fertilizer.warehouse_requisitions
@@ -200,6 +227,13 @@ export async function writeRequisition(user: AuthenticatedFactoryUser, input: un
     const result = saveRequisition([...duplicates.rows.map(row => row.payload), ...(previous ? [previous] : [])], draft, randomUUID(), at);
     if (!result.row) throw invalid(Object.values(result.errors)[0] || "ตรวจสอบข้อมูลใบเบิก");
     const saved = result.row;
+    if (previous && saved.doc_no !== previous.doc_no) throw new WarehouseDocumentError(409, "ไม่สามารถเปลี่ยนเลขเอกสารเดิมได้");
+    if (!previous) {
+      if (typeof command.numberReservationId !== "string") throw new DocumentNumberError(409, "กรุณาจองเลขเอกสารก่อนบันทึก");
+      await consumeNumber(client, user, "material_requisitions", {
+        reservationId: command.numberReservationId, documentNo: saved.doc_no, date: saved.date, documentId: saved.id,
+      });
+    }
     await client.query(`INSERT INTO foliar_fertilizer.warehouse_requisitions (id,document_no,payload,updated_at,updated_by)
       VALUES ($1,$2,$3,$4,$5) ON CONFLICT (id) DO UPDATE SET document_no=EXCLUDED.document_no,payload=EXCLUDED.payload,
       updated_at=EXCLUDED.updated_at,updated_by=EXCLUDED.updated_by`, [saved.id, saved.doc_no, JSON.stringify(saved), at, user.id]);

@@ -280,15 +280,13 @@ test("actual rendered form covers all 16 legacy field keys plus factory with usa
       }),
     );
     const controls = [...html.matchAll(/<input\b[^>]*>/g)].map((m) => m[0]);
-    for (const key of [...header, ...signers])
-      assert.ok(
-        controls.some(
-          (c) =>
-            c.includes(`name="${key}"`) &&
-            !/\s(?:disabled|readOnly)(?:=|\s|>)/i.test(c),
-        ),
-        key,
-      );
+    for (const key of [...header, ...signers]) {
+      const control = controls.find((c) => c.includes(`name="${key}"`));
+      assert.ok(control, key);
+      if (key === "doc_no") assert.match(control, /\sreadOnly(?:=|\s|>)/i, key);
+      else assert.doesNotMatch(control, /\s(?:disabled|readOnly)(?:=|\s|>)/i, key);
+    }
+    assert.match(html, /สร้างเลข/);
     for (const key of material)
       assert.ok(
         controls.some((c) => c.includes(`-${key}"`)),

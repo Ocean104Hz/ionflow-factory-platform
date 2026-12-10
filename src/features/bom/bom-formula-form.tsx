@@ -7,6 +7,7 @@ import { Label } from "@/src/components/ui/label";
 import { Textarea } from "@/src/components/ui/textarea";
 import { Checkbox } from "@/src/components/ui/checkbox";
 import { SectionCard, SelectField } from "@/src/components/factory/patterns";
+import ThaiBuddhistDatePicker from "@/src/components/ui/thai-buddhist-date-picker";
 import {
   Table,
   TableBody,
@@ -125,7 +126,7 @@ export function BOMFormulaForm({
         )}
         {rows.length ? (
           <div className="overflow-x-auto rounded-lg border">
-            <Table className="min-w-[790px]">
+            <Table className="min-w-197.5">
               <TableHeader>
                 <TableRow>
                   <TableHead>รหัส / ชื่อวัสดุ</TableHead>
@@ -250,9 +251,9 @@ export function BOMFormulaForm({
             error instanceof BOMValidationError
               ? error.fields
               : {
-                  form:
-                    error instanceof Error ? error.message : "บันทึกไม่สำเร็จ",
-                },
+                form:
+                  error instanceof Error ? error.message : "บันทึกไม่สำเร็จ",
+              },
           );
         }
       }}
@@ -313,7 +314,17 @@ export function BOMFormulaForm({
             )}
           </div>
           {field("unit", "หน่วยผลิต", true)}
-          {field("effectiveDate", "วันที่เริ่มใช้", false, "date")}
+          <ThaiBuddhistDatePicker labelClassName="leading-none"
+            label="วันที่เริ่มใช้"
+            value={form.effectiveDate}
+            onChange={(effectiveDate) =>
+              setForm((current) => ({
+                ...current,
+                effectiveDate,
+              }))
+            }
+            error={errors.effectiveDate}
+          />
         </div>
         <div className="mt-4 grid gap-2">
           <Label htmlFor="formula-notes">หมายเหตุสูตร</Label>

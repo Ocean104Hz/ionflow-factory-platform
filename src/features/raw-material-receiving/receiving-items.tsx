@@ -4,6 +4,7 @@ import { Plus, Trash2 } from "lucide-react";
 import { Button } from "@/src/components/ui/button";
 import { Badge } from "@/src/components/ui/badge";
 import { Input } from "@/src/components/ui/input";
+import ThaiBuddhistDatePicker from "@/src/components/ui/thai-buddhist-date-picker";
 import { Label } from "@/src/components/ui/label";
 import { Textarea } from "@/src/components/ui/textarea";
 import {
@@ -13,7 +14,7 @@ import {
   Table, TableBody, TableCell, TableHead, TableHeader, TableRow,
 } from "@/src/components/ui/table";
 import { SectionCard } from "@/src/components/factory/patterns";
-import { formatThaiBuddhistDate } from "./document-number";
+import { formatThaiDate } from "@/src/lib/date/thai-date";
 import {
   RECEIVING_UNITS,
   calculateReceivingTotals,
@@ -129,17 +130,16 @@ export function ReceivingItemsSection({
                     {error("description") && <p className="mt-1 text-xs text-destructive" role="alert">{error("description")}</p>}
                   </TableCell>
                   <TableCell className="w-47 min-w-47 px-2 py-3">
-                    <Input
-                      type="date"
-                      lang="th-TH"
-                      className={tableInput}
-                      aria-label={`วันที่แจ้งสั่งซื้อ ${rowLabel}`}
-                      aria-invalid={Boolean(error("orderNoticeDate"))}
-                      value={item.orderNoticeDate}
-                      onChange={(event) => changeItem(item.id, { orderNoticeDate: event.target.value })}
-                    />
-                    <p className="mt-1 text-[11px] text-muted-foreground">{formatThaiBuddhistDate(item.orderNoticeDate)}</p>
-                    {error("orderNoticeDate") && <p className="mt-1 text-xs text-destructive" role="alert">{error("orderNoticeDate")}</p>}
+                    <div className="[&_label]:sr-only">
+                      <ThaiBuddhistDatePicker
+                        label={`วันที่แจ้งสั่งซื้อ ${rowLabel}`}
+                        value={item.orderNoticeDate}
+                        onChange={(value) => changeItem(item.id, { orderNoticeDate: value })}
+                        error={error("orderNoticeDate")}
+                      />
+                    </div>
+                    <p className="mt-1 text-[11px] text-muted-foreground">{formatThaiDate(item.orderNoticeDate)}</p>
+
                   </TableCell>
                   <TableCell className="w-37.5 min-w-37.5 px-2 py-3">
                     <Input

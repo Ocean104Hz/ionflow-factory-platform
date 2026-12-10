@@ -3,6 +3,7 @@ import { FactoryAuthError, requireFactoryModule, requireFactoryRole } from "@/sr
 import { assertCsrf, assertTrustedAuthRequest, authErrorResponse } from "@/src/server/auth/auth-http";
 import { readCurrentFactoryUser } from "@/src/server/auth/server-auth";
 import { BackendError } from "@/src/server/database/config";
+import { DocumentNumberError } from "@/src/server/document-number/service";
 import { PaperValidationError, PaperConflictError, validatePaperInput, validatePaperIdentity } from "@/src/features/raw-material-inspections/paper-domain";
 import { listPaperRecords, createPaperRecord, updatePaperRecord, archivePaperRecord } from "@/src/server/raw-material-inspections/paper-repository";
 
@@ -12,10 +13,11 @@ async function authorized() {
   if (!user) throw new FactoryAuthError("INVALID_CREDENTIALS",401);
   requireFactoryModule(user,"qc_raw_material");
   requireFactoryRole(user,"factory_admin");
-  return {id:user.id,displayName:user.displayName};
+  return user;
 }
 function errorResponse(error: unknown) {
   if (error instanceof FactoryAuthError) return authErrorResponse(error);
+  if (error instanceof DocumentNumberError) return reply({ok:false,message:error.message},error.status);
   if (error instanceof PaperValidationError) return reply({ok:false,message:error.message},400);
   if (error instanceof PaperConflictError) return reply({ok:false,message:error.message},409);
   if (typeof error==="object" && error!==null && "code" in error && error.code==="23505") return reply({ok:false,message:"เลขที่เอกสารซ้ำ กรุณาตรวจสอบ"},409);
@@ -53,7 +55,7 @@ export async function GET() {
   try { await authorized(); return reply({ok:true,data:await listPaperRecords()}); } catch(error) { return errorResponse(error); }
 }
 export async function POST(request: NextRequest) {
-  try { const actor=await authorized(); const input=validatePaperInput(await readBody(request)); return reply({ok:true,data:await createPaperRecord(input,actor)},201); } catch(error) { return errorResponse(error); }
+  try { const actor=await authorized(); const body=await readBody(request); const input=validatePaperInput(body); return reply({ok:true,data:await createPaperRecord(input,actor,body.numberReservationId)},201); } catch(error) { return errorResponse(error); }
 }
 export async function PUT(request: NextRequest) {
   try { const actor=await authorized(); const body=await readBody(request); const {id,version}=validatePaperIdentity(request.nextUrl.searchParams.get("id"),body.version); return reply({ok:true,data:await updatePaperRecord(id,version,validatePaperInput(body),actor)}); } catch(error) { return errorResponse(error); }

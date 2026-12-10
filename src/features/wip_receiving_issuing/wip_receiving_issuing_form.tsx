@@ -12,9 +12,11 @@ import {
   TableRow,
 } from "@/src/components/ui/table";
 import { SectionCard } from "@/src/components/factory/patterns";
+import { DocumentNumberGenerator } from "@/src/components/factory/document-number-generator";
+import { Label } from "@/src/components/ui/label";
+import type { NumberReservation } from "@/src/lib/document-number/contract";
 
 import {
-  WIP_FORM_CODE,
   WIP_MASTER_ITEMS,
   WIP_QUANTITY_FIELDS,
   calculateWipClosingBalance,
@@ -25,6 +27,7 @@ import {
   type WipReceivingIssuingSheet,
   type WipRowField,
 } from "./wip_receiving_issuing_domain";
+import ThaiBuddhistDatePicker from "@/src/components/ui/thai-buddhist-date-picker";
 
 type Props = {
   sheet: WipReceivingIssuingSheet;
@@ -32,6 +35,9 @@ type Props = {
   onChange: (sheet: WipReceivingIssuingSheet) => void;
   onSave: () => void;
   onReset: () => void;
+  numberReservation: NumberReservation | null;
+  onNumberApply: (reservation: NumberReservation) => void;
+  disabled?: boolean;
 };
 
 type QuantityFieldProps = {
@@ -47,7 +53,7 @@ const text = {
   title: "บันทึกการรับ-จ่าย WIP",
   subtitle: "",
   date: "วันที่เอกสาร",
-  code: "รหัสแบบฟอร์ม",
+  code: "เอกสารเลขที่",
   number: "ลำดับ",
   item: "รายการ",
   unit: "หน่วย",
@@ -68,7 +74,7 @@ const text = {
   fixed: "",
   uncertain: "",
   missing: "",
-  save: "บันทึกข้อมูล",
+  save: "บันทึก",
   saveEdit: "บันทึกการแก้ไข",
   reset: "ล้างข้อมูล",
   cancel: "ยกเลิกการแก้ไข / เริ่มใหม่",
@@ -86,12 +92,12 @@ const quantityColumns: readonly {
   field: WipQuantityField;
   label: string;
 }[] = [
-  { field: "opening_balance", label: text.opening },
-  { field: "received", label: text.received },
-  { field: "issued_for_production", label: text.production },
-  { field: "issued_as_product", label: text.product },
-  { field: "transferred_out", label: text.transfer },
-];
+    { field: "opening_balance", label: text.opening },
+    { field: "received", label: text.received },
+    { field: "issued_for_production", label: text.production },
+    { field: "issued_as_product", label: text.product },
+    { field: "transferred_out", label: text.transfer },
+  ];
 
 function formatBalance(balance: string): string {
   const [whole, fraction] = balance.split(".");
@@ -140,6 +146,9 @@ export function WipReceivingIssuingForm({
   onChange,
   onSave,
   onReset,
+  numberReservation,
+  onNumberApply,
+  disabled,
 }: Props) {
   function updateRow(itemId: WipItemId, field: WipRowField, value: string) {
     onChange({
@@ -167,43 +176,28 @@ export function WipReceivingIssuingForm({
         <div className="space-y-4">
           <div className="grid gap-4 sm:grid-cols-2">
             <div className="min-w-0 space-y-2">
-              <label
-                htmlFor="wip-document-date"
-                className="block text-sm font-medium leading-5"
-              >
-                {text.date} <span className="text-danger">*</span>
-              </label>
-              <Input
-                id="wip-document-date"
-                type="date"
+              <ThaiBuddhistDatePicker
+                label={`${text.date} *`}
+                labelClassName="leading-5"
                 value={sheet.document_date}
-                aria-invalid={Boolean(errors.document_date)}
-                aria-describedby={
-                  errors.document_date ? "wip-document-date-error" : undefined
-                }
-                onChange={(event) =>
+                onChange={(document_date) =>
                   onChange({
                     ...sheet,
-                    document_date: event.currentTarget.value,
+                    document_date,
                   })
                 }
-                className="h-9 w-full border-border bg-surface"
+                error={errors.document_date}
               />
-              {errors.document_date && (
-                <p
-                  id="wip-document-date-error"
-                  role="alert"
-                  className="text-xs text-danger"
-                >
-                  {errors.document_date}
-                </p>
-              )}
             </div>
             <div className="min-w-0 space-y-2">
-              <p className="text-sm font-medium leading-5">{text.code}</p>
-              <div className="flex h-9 items-center rounded-md border border-border bg-muted/30 px-3 text-sm font-medium">
-                {WIP_FORM_CODE}
+              <Label htmlFor="wip-doc-no" className="block leading-5">{text.code}{!sheet.id && <span className="text-danger"> *</span>}</Label>
+              <div className="flex min-w-0 items-center gap-2 [&>button]:h-9! [&>button]:rounded-md!">
+                <Input id="wip-doc-no" readOnly value={sheet.doc_no ?? ""} aria-invalid={Boolean(errors.doc_no)}
+                  placeholder={sheet.id ? "ไม่มีเลขเอกสาร (ข้อมูลเดิม)" : "กดสร้างเลขเอกสาร"}
+                  className="h-9 min-w-0 flex-1 rounded-md bg-muted/40 shadow-none" />
+                {!sheet.id && <DocumentNumberGenerator type="wip_receiving_issuing" date={sheet.document_date} disabled={disabled} onApply={onNumberApply} />}
               </div>
+              {!sheet.id && numberReservation && <p className="text-xs text-muted-foreground">หมดเวลาจอง {new Date(numberReservation.expiresAt).toLocaleTimeString("th-TH", { hour: "2-digit", minute: "2-digit", timeZone: "Asia/Bangkok" })} น.</p>}
             </div>
           </div>
 
@@ -415,9 +409,11 @@ export function WipReceivingIssuingForm({
       </SectionCard>
 
       <div className="flex flex-wrap items-center justify-end gap-3">
-        <Button type="button" variant="outline" onClick={onReset}>
-          {sheet.id ? text.cancel : text.reset}
-        </Button>
+        {sheet.id && (
+          <Button type="button" variant="outline" onClick={onReset}>
+            {text.cancel}
+          </Button>
+        )}
         <Button type="submit" className="factory-itech-button-primary">{sheet.id ? text.saveEdit : text.save}</Button>
       </div>
       <p className="text-center text-xs text-muted-foreground">{text.mock}</p>

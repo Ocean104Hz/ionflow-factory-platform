@@ -28,8 +28,9 @@ test("all existing document form fields are retained", () => {
 
   assert.ok(docNoInput);
   assert.match(docNoInput, /value=\{document\.doc_no\}/);
-  assert.match(docNoInput, /updateHeader\("doc_no", event\.currentTarget\.value\)/);
-  assert.doesNotMatch(docNoInput, /\breadOnly\b/);
+  assert.match(docNoInput, /\breadOnly\b/);
+  assert.doesNotMatch(docNoInput, /\bonChange\s*=/);
+  assert.match(source.form, /<DocumentNumberGenerator type="qc_product_weight_check"/);
   assert.equal(domain.blankQcWeightEntryDocument("row-1").doc_no, "");
   assert.match(source.form, /\[field\]: value/);
 });
@@ -59,13 +60,14 @@ test("each round retains sixteen editable readings, time, automatic average and 
   assert.match(source.form, /value=\{\s*row\s*\.\s*measurements\[\s*group\s*\]\[\s*index\s*\]\s*\}/);
   assert.match(source.form, /updateReading\(\s*row\.id,\s*group,\s*index,\s*event\s*\.\s*currentTarget\s*\.\s*value/);
 
-  const averageInput = source.form.match(
-    /<Input\b[^>]*\bvalue=\{\s*row\.average\s*\}[^>]*\/>/,
+  const averageOutput = source.form.match(
+    /<output\b[\s\S]*?>\s*\{row\.average\s*\|\|\s*"-"\}\s*<\/output>/,
   )?.[0];
 
-  assert.ok(averageInput);
-  assert.match(averageInput, /\breadOnly\b/);
-  assert.doesNotMatch(averageInput, /\bonChange\s*=/);
+  assert.ok(averageOutput);
+  assert.match(averageOutput, /aria-label=/);
+  assert.doesNotMatch(averageOutput, /\b(?:onChange|contentEditable)\s*=/);
+  assert.doesNotMatch(source.form, /<Input\b[^>]*\bvalue=\{\s*row\.average\s*\}[^>]*\/>/);
 
   assert.match(source.form, /QC_WEIGHT_RESULT_OPTIONS\.map/);
   assert.match(source.form, /updateRow\(row\.id,\s*\{\s*result,/);
@@ -111,7 +113,7 @@ test("opt-in theme, form-first tabs and live document actions are preserved", ()
 
   assert.match(source.workspace, /useQcDocuments<QcProductWeightCheckDocument>\("qc_product_weight_check"\)/);
   assert.match(source.workspace, /validateQcWeightDocument\(draft, records\)/);
-  assert.match(source.workspace, /await persist\(draft\)/);
+  assert.match(source.workspace, /await persist\(draft, draft.id \? undefined : numberReservation\?\.id\)/);
   assert.match(source.workspace, /await remove\(deletedId\)/);
 
   assert.match(source.form, /factory-itech-form-table/);

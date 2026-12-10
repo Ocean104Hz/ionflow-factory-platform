@@ -594,11 +594,14 @@ test("UI lifecycle starts empty, opens saved receipts explicitly and disables ge
   );
   assert.match(source, /disabled=\{generatingDocNo \|\| isEditing\}/);
   assert.ok(source.includes("เปิดใบรับเดิม"));
-  assert.match(source, /<TabsContent value="history"/);
+  assert.match(source, /useState\("history"\)/);
+  assert.match(source, /tab === "history"\s*&&\s*\(/);
+  assert.match(source, /<DocumentViewActions/);
+  assert.match(source, /onHistory=\{\(\) => setTab\("history"\)\}/);
   assert.match(source, /<ReceivingHistory onOpen=\{openSavedDocument\}/);
   assert.match(source, /setVersion\(opened.savedAt\)/);
   const history = read("receiving-history.tsx");
-  assert.match(history, /warehouseRequest<SavedReceivingDocument\[\]>\("receiving"/);
+  assert.match(history, /warehouseRequest<SavedReceivingDocument\[\]>\(\s*"receiving"/);
   assert.match(history, /<FactoryDataTable/);
   assert.match(history, /onConfirm=\{\(\) => onOpen\(row\)/);
   assert.ok(source.includes("ใช้เลขนี้"));

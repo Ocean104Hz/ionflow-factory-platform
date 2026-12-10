@@ -1,4 +1,5 @@
 "use client";
+import { ThaiDateInput } from "@/src/components/ui/thai-date-input";
 import { RowActionItem, RowActionMenu } from "@/src/components/factory/row-action-menu";
 import { useState } from "react";
 import { Beaker, Eye, Pencil, Printer, Trash2 } from "lucide-react";
@@ -143,21 +144,11 @@ export function BulkProductionWorkspace() {
               </div>
               <div className="grid gap-2">
                 <Label htmlFor="bulk-from">วันที่ตั้งแต่</Label>
-                <Input
-                  id="bulk-from"
-                  type="date"
-                  value={filters.from}
-                  onChange={(e) => filter({ from: e.target.value })}
-                />
+                <ThaiDateInput id="bulk-from" type="date" value={filters.from} onValueChange={(nanDateValue) => filter({ from: nanDateValue })} />
               </div>
               <div className="grid gap-2">
                 <Label htmlFor="bulk-to">ถึงวันที่</Label>
-                <Input
-                  id="bulk-to"
-                  type="date"
-                  value={filters.to}
-                  onChange={(e) => filter({ to: e.target.value })}
-                />
+                <ThaiDateInput id="bulk-to" type="date" value={filters.to} onValueChange={(nanDateValue) => filter({ to: nanDateValue })} />
               </div>
               <div className="flex items-end">
                 <Button

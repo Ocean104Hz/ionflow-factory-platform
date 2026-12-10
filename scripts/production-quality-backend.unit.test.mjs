@@ -23,19 +23,24 @@ const domainUrl=compile(root+'production-quality-domain.ts',{'./production-quali
 const contractUrl=compile(root+'production-quality-contract.ts',{'./production-quality-domain':domainUrl});
 const d=await import(domainUrl), c=await import(contractUrl);
 const dbUrl=url('export function getDevelopmentDatabase(){throw new Error("unexpected real database")}');
-const repoUrl=compile(server+'quality-repository.ts',{'../database/database':dbUrl,'../../features/production-quality/production-quality-domain':domainUrl,'../../features/production-quality/production-quality-contract':contractUrl});
-const r=await import(repoUrl);
 const authUrl=compile('src/server/auth/auth-service.ts');
+const numberingContractUrl=compile('src/lib/document-number/contract.ts');
+const accessUrl=url('export function getFactoryDatabasePool(){throw Error("unexpected database pool")}');
+const numberingUrl=compile('src/server/document-number/service.ts',{'../auth/access-repository.ts':accessUrl,'../auth/auth-service.ts':authUrl,'../../lib/document-number/contract.ts':numberingContractUrl});
+const repoUrl=compile(server+'quality-repository.ts',{'../database/database':dbUrl,'../document-number/service':numberingUrl,'../../features/production-quality/production-quality-domain':domainUrl,'../../features/production-quality/production-quality-contract':contractUrl});
+const r=await import(repoUrl);
 const sessionUrl=url('export async function readCurrentFactoryUser(){return null}');
 const serviceUrl=compile(server+'quality-service.ts',{'../auth/auth-service':authUrl,'../auth/server-auth':sessionUrl,'../../features/production-quality/production-quality-contract':contractUrl,'./quality-repository':repoUrl});
 const {createQualityService}=await import(serviceUrl);
 const id='2c11aa33-34f2-4c68-94a7-c7ab5831c7dd';
 const actor={id:'test-actor',displayName:'Test operator'};
+const user={...actor,firebaseUid:'test-session',email:'test@example.invalid',roles:['factory_admin'],modules:['production_quality']};
+const reservationId='2c11aa33-34f2-4c68-94a7-c7ab5831c7dd';
 const input=()=>c.parseQualityInput({...d.blankInspection(),readings:{percent_retained_5mm:{'09:00':{kind:'numeric',value:'-',note:'dash'}},water_solubility:{'09:00':{kind:'duration',value:'00:00',note:''}},operator_presence:{'09:00':{kind:'boolean',value:false,note:''}},dryer_temperature_group_a:{'09:00':{kind:'temperature',value:['20','','0',''],note:'partial'}},bulk_density:{'09:00':{kind:'numeric',value:'',note:'note only'}}}});
 const dbRow=(payload=input(),version='1')=>({...payload,id,version,createdAt:new Date('2026-11-25T01:00:00Z'),updatedAt:new Date('2026-11-25T01:00:00Z'),signers:payload.signers.map((s,i)=>({role_code:c.signerCodes[i],signer_name:s.name,signed_date:s.date||null})),readings:r.readingRows(payload)});
 function fakeDb({version='1',old=input(),saved=input(),failAudit=false}={}) {
   const calls=[];let selects=0,commits=0,rollbacks=0;
-  const q={async query(sql,values=[]){calls.push({sql,values});if(sql.includes('FOR UPDATE'))return [{version}];if(sql.startsWith('SELECT h.id'))return [dbRow(selects++===0?old:saved,selects===1?version:String(Number(version)+1))];if(sql.startsWith('UPDATE'))return [{id,version:String(Number(version)+1)}];if(failAudit&&sql.includes('INSERT INTO foliar_fertilizer.r_production_quality_history'))throw Error('audit failure');return [];}};
+  const q={async query(sql,values=[]){calls.push({sql,values});if(sql.includes('FROM foliar_fertilizer.document_number_reservations'))return [{id:reservationId,document_no:'PQ-2611001',document_date:'2026-11-25',prefix:'PQ-',sequence:1,expires_at:new Date(Date.now()+60_000),status:'reserved',year_format:'YY',sequence_digits:3,warehouse_code:'',document_type:'production_quality',reserved_by:user.id}];if(sql.startsWith('SELECT 1 FROM foliar_fertilizer.m_production_quality'))return [];if(sql.startsWith('UPDATE foliar_fertilizer.document_number_reservations'))return [{id:reservationId}];if(sql.includes('FOR UPDATE'))return [{version}];if(sql.startsWith('SELECT h.id'))return [dbRow(selects++===0?old:saved,selects===1?version:String(Number(version)+1))];if(sql.startsWith('UPDATE'))return [{id,version:String(Number(version)+1)}];if(failAudit&&sql.includes('INSERT INTO foliar_fertilizer.r_production_quality_history'))throw Error('audit failure');return [];}};
   return {calls,get commits(){return commits},get rollbacks(){return rollbacks},readOnly:async(work)=>work(q),write:async(work)=>{try{const v=await work(q);commits++;return v}catch(e){rollbacks++;throw e}}};
 }
 test('request allowlist ignores client audit metadata; validates status and field types',()=>{
@@ -52,12 +57,13 @@ test('typed reading round trip preserves dash, zero, false, partial temperature,
   assert.deepEqual(mapped.readings,p.readings);assert.deepEqual(mapped.signers,p.signers);assert.equal(mapped.version,'1');
   const rows=r.readingRows(p);assert.equal(rows.find(x=>x.metric_code==='percent_retained_5mm').numeric_value,0);assert.equal(rows.find(x=>x.metric_code==='operator_presence').boolean_value,false);assert.deepEqual(rows.find(x=>x.metric_code==='dryer_temperature_group_a').temperature_values,[20,null,0,null]);
 });
-test('create writes header, four child sets and audit in a single write transaction',async()=>{
-  const db=fakeDb(),rec=await r.createQualityRepository(db).create(input(),actor);assert.equal(rec.version,'1');assert.equal(db.commits,1);assert.equal(db.rollbacks,0);
+test('create writes header, four child sets and audit in a single write transaction after reservation consumption',async()=>{
+  const db=fakeDb(),rec=await r.createQualityRepository(db).create({...input(),inspectionDate:'2026-11-25',documentNumber:'PQ-2611001'},actor,user,reservationId);assert.equal(rec.version,'1');assert.equal(db.commits,1);assert.equal(db.rollbacks,0);
   const writes=db.calls.filter(x=>x.sql.startsWith('INSERT'));assert.equal(writes.length,6);assert.match(writes.at(-1).sql,/r_production_quality_history/);assert.equal(writes.at(-1).values[4],actor.id);assert.ok(writes.every(x=>x.values.length>0));
+  assert.ok(db.calls.findIndex(x=>x.sql.startsWith('UPDATE foliar_fertilizer.document_number_reservations'))<db.calls.findIndex(x=>x.sql.startsWith('INSERT INTO foliar_fertilizer.m_production_quality')));
 });
-test('audit failure propagates and transaction boundary rolls back',async()=>{
-  const db=fakeDb({failAudit:true});await assert.rejects(r.createQualityRepository(db).create(input(),actor),/audit failure/);assert.equal(db.commits,0);assert.equal(db.rollbacks,1);
+test('audit failure propagates and transaction boundary rolls back reservation and document',async()=>{
+  const db=fakeDb({failAudit:true});await assert.rejects(r.createQualityRepository(db).create({...input(),inspectionDate:'2026-11-25',documentNumber:'PQ-2611001'},actor,user,reservationId),/audit failure/);assert.equal(db.commits,0);assert.equal(db.rollbacks,1);
 });
 test('stale version stops before any mutation',async()=>{
   const db=fakeDb({version:'2'});await assert.rejects(r.createQualityRepository(db).update(id,'1',input(),actor),r.QualityConflictError);assert.equal(db.calls.length,1);assert.equal(db.commits,0);
@@ -68,6 +74,9 @@ test('saved profile cannot be switched; recorded cannot return to draft',async()
 });
 test('update replaces only child rows for one inspection and records the next version',async()=>{
   const p={...input(),notes:'edited'},db=fakeDb({saved:p});const rec=await r.createQualityRepository(db).update(id,'1',p,actor);assert.equal(rec.version,'2');assert.equal(rec.notes,'edited');assert.equal(db.calls.filter(x=>x.sql.startsWith('DELETE FROM')).length,4);assert.ok(db.calls.filter(x=>x.sql.startsWith('DELETE FROM')).every(x=>x.values[0]===id&&/WHERE inspection_id=\$1/.test(x.sql)));assert.equal(db.commits,1);
+});
+test('update rejects a changed issued document number before persistence',async()=>{
+  const db=fakeDb();await assert.rejects(r.createQualityRepository(db).update(id,'1',{...input(),documentNumber:'PQ-CHANGED'},actor),r.QualityConflictError);assert.equal(db.calls.some(x=>x.sql.startsWith('UPDATE foliar_fertilizer.m_production_quality')),false);assert.equal(db.rollbacks,1);
 });
 test('archive keeps children and writes append-only history',async()=>{
   const db=fakeDb();await r.createQualityRepository(db).archive(id,'1',actor);assert.equal(db.calls.filter(x=>x.sql.startsWith('DELETE')).length,0);assert.ok(db.calls.some(x=>x.sql.includes('SET archived_at=')));assert.equal(db.calls.at(-1).values[3],'archived');assert.equal(db.commits,1);

@@ -9,7 +9,7 @@ import type { PackagingReport } from "./packaging-domain";
 import { usePackagingData } from "./packaging-client";
 const Context = createContext<{
   records: PackagingReport[];
-  save: (r: PackagingReport) => Promise<PackagingReport>;
+  save: (r: PackagingReport, numberReservationId?: string) => Promise<PackagingReport>;
   remove: (r: PackagingReport) => Promise<void>;
   loading: boolean;
   error: string;
@@ -24,8 +24,8 @@ export function PackagingProvider({ children }: { children: ReactNode }) {
       value={{
         records: state.data?.records ?? [],
         loading: state.loading, error: state.error, busy: state.busy, retry: state.retry,
-        async save(document) {
-          const saved = await state.mutate<PackagingReport>({ action: "save", document });
+        async save(document, numberReservationId) {
+          const saved = await state.mutate<PackagingReport>({ action: "save", document, numberReservationId });
           state.setData((current) => ({ records: [saved, ...(current?.records ?? []).filter((r) => r.id !== saved.id)] }));
           return saved;
         },

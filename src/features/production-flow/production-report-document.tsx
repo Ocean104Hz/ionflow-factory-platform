@@ -14,6 +14,7 @@ import type {
   ProductionFormulaSheet,
   ProductionReport,
 } from "./production-flow-domain";
+import { formatThaiDate } from "@/src/lib/date/thai-date";
 
 const number = (value: number | null) =>
   value === null
@@ -32,7 +33,10 @@ export function ProductionReportDocument({
     <article data-production-report className="space-y-5 rounded-lg bg-background p-4 sm:p-6">
       <header className="space-y-2 border-b pb-4 text-center">
         <h2 className="text-xl font-semibold">รายงานการผลิต</h2>
-        <p>{report.documentNumber} · วันที่ {report.reportDate || "—"}</p>
+        <p>
+          {report.documentNumber} · วันที่{" "}
+          {formatThaiDate(report.reportDate) || report.reportDate || "—"}
+        </p>
         <p className="text-sm text-muted-foreground">
           ใบสั่งผลิต {sheet.orderNumber} · สูตร {line?.formulaVersion ?? "—"} · Lot {line?.lot ?? "—"}
         </p>
@@ -50,7 +54,7 @@ export function ProductionReportDocument({
         ].map(([label, value]) => (
           <div key={label}>
             <dt className="text-xs text-muted-foreground">{label}</dt>
-            <dd className="mt-1 break-words">{value}</dd>
+            <dd className="mt-1 wrap-break-word">{value}</dd>
           </div>
         ))}
       </dl>
@@ -64,7 +68,7 @@ export function ProductionReportDocument({
           </div>
         ))}
       </section>
-      <p className="whitespace-pre-wrap break-words">หมายเหตุ: {report.note || "—"}</p>
+      <p className="whitespace-pre-wrap wrap-break-word">หมายเหตุ: {report.note || "—"}</p>
       <p className="text-xs text-muted-foreground">
         รายงานนี้บันทึกผลผลิตจริง แต่ไม่รับสินค้าเข้าคลัง
       </p>

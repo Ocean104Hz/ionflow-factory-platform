@@ -1,5 +1,6 @@
 "use client";
 
+import { ThaiDateInput } from "@/src/components/ui/thai-date-input";
 import { RowActionItem, RowActionMenu } from "@/src/components/factory/row-action-menu";
 import { useState } from "react";
 import { useRouter } from "next/navigation";
@@ -249,23 +250,11 @@ export function AuditLog({ entries, loadError }: { entries: AuditEntry[]; loadEr
                 />
                 <div className="grid gap-2">
                   <Label htmlFor="audit-from">วันที่เริ่มต้น</Label>
-                  <Input
-                    id="audit-from"
-                    type="date"
-                    value={draft.from}
-                    max={draft.to || undefined}
-                    onChange={(event) => update("from", event.target.value)}
-                  />
+                  <ThaiDateInput id="audit-from" type="date" value={draft.from} max={draft.to || undefined} onValueChange={(nanDateValue) => update("from", nanDateValue)} />
                 </div>
                 <div className="grid gap-2">
                   <Label htmlFor="audit-to">วันที่สิ้นสุด</Label>
-                  <Input
-                    id="audit-to"
-                    type="date"
-                    value={draft.to}
-                    min={draft.from || undefined}
-                    onChange={(event) => update("to", event.target.value)}
-                  />
+                  <ThaiDateInput id="audit-to" type="date" value={draft.to} min={draft.from || undefined} onValueChange={(nanDateValue) => update("to", nanDateValue)} />
                 </div>
                 <p className="text-xs text-muted-foreground">
                   รวมวันเริ่มต้นและสิ้นสุด ตามเวลาไทย กดค้นหาเพื่อใช้ตัวกรอง

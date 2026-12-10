@@ -1,4 +1,5 @@
 "use client";
+import { ThaiDateInput } from "@/src/components/ui/thai-date-input";
 import { useId, useState, type ReactNode } from "react";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
@@ -43,6 +44,7 @@ export function FormDialog({
   submitLabel = "บันทึก",
   destructive = false,
   validate,
+  thaiDates = false,
 }: {
   title: string;
   description: string;
@@ -52,6 +54,7 @@ export function FormDialog({
   submitLabel?: string;
   destructive?: boolean;
   validate?: (values: Record<string, string>) => string | null;
+  thaiDates?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const [error, setError] = useState("");
@@ -120,7 +123,7 @@ export function FormDialog({
                   rows={3}
                 />
               ) : (
-                <Input
+                (thaiDates && (f.type === "date" || f.type === "datetime-local") ? <ThaiDateInput id={`${id}-${f.name}`} name={f.name} type={f.type} defaultValue={f.value} required={f.required} min={f.min} step={f.step} /> : <Input
                   id={`${id}-${f.name}`}
                   name={f.name}
                   type={f.type ?? "text"}
@@ -128,7 +131,7 @@ export function FormDialog({
                   required={f.required}
                   min={f.min}
                   step={f.step}
-                />
+                />)
               )}
             </div>
           ))}

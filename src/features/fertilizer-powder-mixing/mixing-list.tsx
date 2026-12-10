@@ -1,4 +1,5 @@
 "use client";
+import { ThaiDateInput } from "@/src/components/ui/thai-date-input";
 import { RowActionItem, RowActionMenu } from "@/src/components/factory/row-action-menu";
 import { useState } from "react";
 import {
@@ -386,11 +387,11 @@ export function MixingList() {
         </div>
         <div className="grid min-w-0 gap-2">
           <Label htmlFor="mix-from">จากวันที่</Label>
-          <Input id="mix-from" type="date" value={draft.from} onChange={(e) => setDraft({ ...draft, from: e.target.value })} />
+          <ThaiDateInput id="mix-from" type="date" value={draft.from} onValueChange={(nanDateValue) => setDraft({ ...draft, from: nanDateValue })} />
         </div>
         <div className="grid min-w-0 gap-2">
           <Label htmlFor="mix-to">ถึงวันที่</Label>
-          <Input id="mix-to" type="date" value={draft.to} onChange={(e) => setDraft({ ...draft, to: e.target.value })} />
+          <ThaiDateInput id="mix-to" type="date" value={draft.to} onValueChange={(nanDateValue) => setDraft({ ...draft, to: nanDateValue })} />
         </div>
         <SelectField label="กะที่ผลิต" value={draft.shift} onChange={(shift) => setDraft({ ...draft, shift })}
           options={[{ value: "all", label: "ทุกกะ" }, ...shifts.map((value) => ({ value, label: value }))]} />

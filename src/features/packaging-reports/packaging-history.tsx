@@ -1,4 +1,5 @@
 "use client";
+import { ThaiDateInput } from "@/src/components/ui/thai-date-input";
 import { RowActionItem, RowActionMenu } from "@/src/components/factory/row-action-menu";
 import { useState } from "react";
 import { Button } from "@/src/components/ui/button";
@@ -88,12 +89,7 @@ export function PackagingHistory({
           ).map(([key, label]) => (
             <div key={key} className="space-y-2">
               <Label htmlFor={`pack-${key}`}>{label}</Label>
-              <Input
-                id={`pack-${key}`}
-                type="date"
-                value={filters[key]}
-                onChange={(e) => patch({ [key]: e.target.value })}
-              />
+              <ThaiDateInput id={`pack-${key}`} type="date" value={filters[key]} onValueChange={(nanDateValue) => patch({ [key]: nanDateValue })} />
             </div>
           ))}
           <div className="flex items-end">

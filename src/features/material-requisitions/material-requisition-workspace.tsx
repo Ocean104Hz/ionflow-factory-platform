@@ -10,6 +10,7 @@ import { DocumentViewActions,
   Pagination,
 } from "@/src/components/factory/patterns";
 import { ConfirmDialog } from "@/src/components/factory/confirm-dialog";
+import { DocumentNumberGeneratorDialog } from "@/src/components/factory/document-number-generator";
 import { Button } from "@/src/components/ui/button";
 import { Input } from "@/src/components/ui/input";
 import { Label } from "@/src/components/ui/label";
@@ -24,6 +25,7 @@ import {
   AlertDialogAction,
 } from "@/src/components/ui/alert-dialog";
 import { warehouseRequest } from "@/src/features/inventory/warehouse-client";
+import type { NumberReservation } from "@/src/lib/document-number/contract";
 import {
   blankRequisition,
   validateRequisition,
@@ -71,6 +73,8 @@ export function MaterialRequisitionWorkspace() {
   const [filters, setFilters] = useState(emptyFilters);
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(5);
+  const [numberOpen, setNumberOpen] = useState(false);
+  const [numberReservation, setNumberReservation] = useState<NumberReservation | null>(null);
   const filtered = filterRequisitions(records, filters);
   const currentPage = Math.min(
     page,
@@ -81,6 +85,7 @@ export function MaterialRequisitionWorkspace() {
     setPage(1);
   };
   function open(next: Requisition) {
+    setNumberReservation(null);
     setRow(structuredClone(next));
     setBaseline(JSON.stringify(next));
     setErrors({});
@@ -94,6 +99,10 @@ export function MaterialRequisitionWorkspace() {
   async function save() {
     if (loading || loadError || working.current) return;
     const issues = validateRequisition(row, records);
+    if (!row.id && (!numberReservation || numberReservation.documentNo !== documentNumber(row.doc_no) ||
+      numberReservation.documentDate !== row.date || !(Date.parse(numberReservation.expiresAt) > Date.now()))) {
+      issues.doc_no = "กรุณาสร้างเลขเอกสารใหม่ให้ตรงกับวันที่ก่อนบันทึก";
+    }
     setErrors(issues);
     if (Object.keys(issues).length) {
       setMessage("ยังบันทึกไม่ได้ กรุณาตรวจสอบข้อมูลที่ระบุ");
@@ -102,7 +111,8 @@ export function MaterialRequisitionWorkspace() {
     working.current = true;
     setBusy(true);
     try {
-      const saved = await warehouseRequest<Requisition>("requisition", { action: "save", document: row, version: row.updatedAt });
+      const saved = await warehouseRequest<Requisition>("requisition", { action: "save", document: row, version: row.updatedAt,
+        ...(!row.id ? { numberReservationId: numberReservation?.id } : {}) });
       setRecords(previous => [saved, ...previous.filter(entry => entry.id !== saved.id)]);
       open(saved);
       setMessage("บันทึกใบเบิกแล้ว");
@@ -123,9 +133,9 @@ export function MaterialRequisitionWorkspace() {
     finally { working.current = false; setBusy(false); }
   }
   return (
-    <div className="min-w-0 space-y-5">
+    <div className="factory-itech-theme min-w-0 space-y-5">
       <PageHeader
-        title="เบิกวัสดุ/วัตถุดิบ"
+        title="เบิกวัตถุดิบ"
         description="จัดการเอกสารเบิกวัสดุ วัตถุดิบ และวัตถุดิบระหว่างการผลิต"
         actions={<DocumentViewActions showingForm={tab === "form"} createLabel="สร้างใบเบิกใหม่" disabled={busy || loading || !!loadError} onCreate={() => request(blankRequisition(row.profile))} onHistory={() => setTab("history")} />}
       />
@@ -143,10 +153,14 @@ export function MaterialRequisitionWorkspace() {
           <MaterialRequisitionForm
             row={row}
             errors={errors}
-            onChange={setRow}
+            onChange={(next) => {
+              if (!row.id && next.date !== row.date) setNumberReservation(null);
+              setRow(next);
+            }}
             onProfileChange={(profile) => request(blankRequisition(profile))}
             onSave={save}
             onReset={() => request(blankRequisition(row.profile))}
+            onGenerateNumber={() => { if (!row.id) setNumberOpen(true); }}
           />
         </div>)}
         {tab === "history" && (<div className="min-w-0 space-y-5">
@@ -351,6 +365,13 @@ export function MaterialRequisitionWorkspace() {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
+      <DocumentNumberGeneratorDialog type="material_requisitions" date={row.date} open={numberOpen} onOpenChange={setNumberOpen}
+        onApply={(reservation) => {
+          if (row.id) return;
+          setNumberReservation(reservation);
+          setRow(current => ({ ...current, date: reservation.documentDate, doc_no: reservation.documentNo }));
+          setNumberOpen(false);
+        }} />
     </div>
   );
 }

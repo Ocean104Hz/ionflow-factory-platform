@@ -1,3 +1,5 @@
+import type { NumberReservation, NumberState } from "@/src/lib/document-number/contract";
+
 /** Client contract for app/api/fertilizer-powder-mixing/route.ts (branch nan). */
 export type MixingMaterialInput = {
   id: string;
@@ -163,8 +165,22 @@ export const mixingApi = {
   catalog(signal?: AbortSignal): Promise<MixingCatalogItem[]> {
     return request(`${endpoint}?catalog=1`, isCatalogList, { signal });
   },
-  create(row: MixingInput): Promise<MixingApiRecord> {
-    return write(endpoint, "POST", toMixingInput(row), isRecord);
+  create(row: MixingInput, numberReservationId: string): Promise<MixingApiRecord> {
+    return write(endpoint, "POST", { ...toMixingInput(row), numberReservationId }, isRecord);
+  },
+  async reserveNumber(date: string): Promise<NumberReservation> {
+    const query = new URLSearchParams({ type: "fertilizer_powder_mixing", date });
+    const state = await request(`/api/document-number?${query}`, (value): value is NumberState =>
+      isObject(value) && isObject(value.settings) && typeof value.settings.prefix === "string" &&
+      isObject(value.preview) && typeof value.preview.documentNo === "string",
+    );
+    if (!state.preview) throw new MixingApiError("Report date is required", 400, "report_date");
+    return write(`/api/document-number?${query}`, "POST", {
+      action: "reserve", date, prefix: state.settings.prefix, expected: state.preview.documentNo,
+      yearFormat: state.settings.yearFormat, sequenceDigits: state.settings.sequenceDigits,
+      useWarehouseCode: state.settings.useWarehouseCode,
+    }, (value): value is NumberReservation => isObject(value) && validId(value.id) &&
+      typeof value.documentNo === "string" && typeof value.documentDate === "string" && typeof value.expiresAt === "string");
   },
   update(id: string, version: string, row: MixingInput): Promise<MixingApiRecord> {
     requireVersion(version);

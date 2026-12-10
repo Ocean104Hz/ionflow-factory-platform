@@ -1,21 +1,24 @@
 "use client";
 
-import { useId, useRef, useState } from "react";
-import { ChevronDown, Check, Search } from "lucide-react";
+import { useState } from "react";
+import { Search } from "lucide-react";
 import { MaterialIssueProductPickerModal } from "./material-issue-product-picker-modal";
 import { SectionCard } from "@/src/components/factory/patterns";
 import { Input } from "@/src/components/ui/input";
+import { Button } from "@/src/components/ui/button";
+import { DocumentNumberGeneratorDialog } from "@/src/components/factory/document-number-generator";
+import type { NumberReservation } from "@/src/lib/document-number/contract";
 import { Label } from "@/src/components/ui/label";
 import ThaiBuddhistDatePicker from "@/src/components/ui/thai-buddhist-date-picker";
+import { MasterSelect } from "@/src/features/master-data/master-select";
 
-import {
-    MATERIAL_ISSUE_LOCATIONS,
-    type MaterialIssueHeaderValues,
-} from "./material-issue-domain";
+import type { MaterialIssueHeaderValues } from "./material-issue-domain";
 
 type MaterialIssueHeaderProps = {
     documentNo?: string;
-    onDocumentNoChange: (value: string) => void;
+    editing: boolean;
+    saving: boolean;
+    onNumberApply: (reservation: NumberReservation) => void;
     values: MaterialIssueHeaderValues;
     onChange: (
         field: keyof MaterialIssueHeaderValues,
@@ -25,44 +28,15 @@ type MaterialIssueHeaderProps = {
 
 export function MaterialIssueHeader({
     documentNo = "",
-    onDocumentNoChange,
+    editing,
+    saving,
+    onNumberApply,
     values,
     onChange,
 }: MaterialIssueHeaderProps) {
-    const locationListId = useId();
-
-    const locationInputRef =
-        useRef<HTMLInputElement>(null);
-
-    const [locationOpen, setLocationOpen] =
-        useState(false);
-
-    const [locationSearch, setLocationSearch] =
-        useState("");
-
-    const [activeIndex, setActiveIndex] =
-        useState(-1);
     const [productPickerOpen, setProductPickerOpen] =
         useState(false);
-
-    const filteredLocations =
-        MATERIAL_ISSUE_LOCATIONS.filter(
-            (location) =>
-                location
-                    .toLowerCase()
-                    .includes(
-                        locationSearch.trim().toLowerCase(),
-                    ),
-        );
-
-    function handleSelectLocation(
-        location: string,
-    ): void {
-        onChange("location", location);
-        setLocationSearch("");
-        setLocationOpen(false);
-        setActiveIndex(-1);
-    }
+    const [numberDialogOpen, setNumberDialogOpen] = useState(false);
 
     return (
         <SectionCard
@@ -80,199 +54,32 @@ export function MaterialIssueHeader({
                         }
                     />
                 </div>
+
                 {/* สถานที่ */}
-                <div className="space-y-2">
-                    <Label htmlFor="issue-location">
-                        สถานที่
-                    </Label>
+                <MasterSelect
+                    kind="sites"
+                    label="สถานที่"
+                    value={values.location}
+                    onChange={(value) =>
+                        onChange("location", value)
+                    }
+                    optional={false}
+                />
 
-                    <div
-                        className="relative"
-                        onBlur={(event) => {
-                            if (
-                                !event.currentTarget.contains(
-                                    event.relatedTarget,
-                                )
-                            ) {
-                                setLocationOpen(false);
-                                setLocationSearch("");
-                                setActiveIndex(-1);
-                            }
-                        }}
-                    >
-                        <Input
-                            ref={locationInputRef}
-                            id="issue-location"
-                            type="text"
-                            autoComplete="off"
-                            role="combobox"
-                            aria-autocomplete="list"
-                            aria-expanded={locationOpen}
-                            aria-controls={
-                                locationOpen
-                                    ? locationListId
-                                    : undefined
-                            }
-                            aria-activedescendant={
-                                locationOpen &&
-                                    activeIndex >= 0 &&
-                                    filteredLocations[activeIndex]
-                                    ? `${locationListId}-${activeIndex}`
-                                    : undefined
-                            }
-                            value={values.location}
-                            placeholder="เลือกหรือพิมพ์สถานที่"
-                            className="pr-9 focus-visible:border-muted-foreground focus-visible:ring-0"
-                            onFocus={() => {
-                                setLocationSearch("");
-                                setLocationOpen(true);
-                                setActiveIndex(-1);
-                            }}
-                            onChange={(event) => {
-                                const value = event.target.value;
-
-                                onChange("location", value);
-                                setLocationSearch(value);
-                                setLocationOpen(true);
-                                setActiveIndex(-1);
-                            }}
-                            onKeyDown={(event) => {
-                                if (event.key === "Escape") {
-                                    setLocationOpen(false);
-                                    setActiveIndex(-1);
-                                    return;
-                                }
-
-                                if (event.key === "ArrowDown") {
-                                    event.preventDefault();
-                                    setLocationOpen(true);
-
-                                    setActiveIndex((previous) =>
-                                        Math.min(
-                                            previous + 1,
-                                            filteredLocations.length - 1,
-                                        ),
-                                    );
-                                    return;
-                                }
-
-                                if (event.key === "ArrowUp") {
-                                    event.preventDefault();
-
-                                    setActiveIndex((previous) =>
-                                        Math.max(previous - 1, 0),
-                                    );
-                                    return;
-                                }
-
-                                if (
-                                    event.key === "Enter" &&
-                                    locationOpen
-                                ) {
-                                    event.preventDefault();
-
-                                    const selected =
-                                        filteredLocations[activeIndex];
-
-                                    if (selected) {
-                                        handleSelectLocation(selected);
-                                    }
-                                }
-                            }}
-                        />
-
-                        <button
-                            type="button"
-                            tabIndex={-1}
-                            aria-label="เปิดรายการสถานที่"
-                            aria-expanded={locationOpen}
-                            className="absolute inset-y-0 right-0 flex w-9 items-center justify-center text-muted-foreground hover:text-foreground"
-                            onMouseDown={(event) =>
-                                event.preventDefault()
-                            }
-                            onClick={() => {
-                                if (locationOpen) {
-                                    setLocationOpen(false);
-                                    setActiveIndex(-1);
-                                } else {
-                                    setLocationSearch("");
-                                    setLocationOpen(true);
-                                    locationInputRef.current?.focus();
-                                }
-                            }}
-                        >
-                            <ChevronDown
-                                className={`size-4 transition-transform ${locationOpen ? "rotate-180" : ""
-                                    }`}
-                            />
-                        </button>
-
-                        {locationOpen && (
-                            <div
-                                id={locationListId}
-                                role="listbox"
-                                aria-label="รายการสถานที่"
-                                className="absolute left-0 right-0 top-full z-50 mt-1 max-h-48 overflow-y-auto rounded-md border border-border bg-popover p-1 text-popover-foreground shadow-md"
-                            >
-                                {filteredLocations.length > 0 ? (
-                                    filteredLocations.map(
-                                        (location, index) => (
-                                            <button
-                                                key={location}
-                                                id={`${locationListId}-${index}`}
-                                                type="button"
-                                                role="option"
-                                                tabIndex={-1}
-                                                aria-selected={
-                                                    values.location === location
-                                                }
-                                                className={`flex w-full items-center justify-between gap-2 rounded-sm px-3 py-2 text-left text-sm transition-colors hover:bg-accent ${activeIndex === index
-                                                    ? "bg-accent"
-                                                    : ""
-                                                    }`}
-                                                onMouseDown={(event) =>
-                                                    event.preventDefault()
-                                                }
-                                                onClick={() =>
-                                                    handleSelectLocation(location)
-                                                }
-                                            >
-                                                <span>{location}</span>
-
-                                                {values.location === location && (
-                                                    <Check className="size-4" />
-                                                )}
-                                            </button>
-                                        ),
-                                    )
-                                ) : (
-                                    <div className="px-3 py-2 text-sm text-muted-foreground">
-                                        ไม่พบสถานที่
-                                    </div>
-                                )}
-                            </div>
-                        )}
-                    </div>
-                </div>
                 {/* เลขที่เอกสาร */}
-                <div className="space-y-2">
-                    <Label htmlFor="issue-document-no">
-                        เลขที่เอกสาร
-                    </Label>
-
-                    <Input
-                        id="issue-document-no"
-                        type="text"
-                        inputMode="numeric"
-                        value={documentNo}
-                        placeholder="กรอกเลขที่เอกสาร"
-                        maxLength={100}
-                        onChange={(event) =>
-                            onDocumentNoChange(
-                                event.target.value.replace(/[^0-9]/g, ""),
-                            )
-                        }
-                    />
+                <div className="min-w-0 space-y-2">
+                    <Label htmlFor="issue-document-no">เลขที่เอกสาร</Label>
+                    <div className="flex min-w-0 items-center gap-2">
+                        <Input id="issue-document-no" value={documentNo} placeholder="กดสร้างเลขเอกสาร" readOnly className="h-9 min-w-0 flex-1" />
+                        {!editing && <DocumentNumberGeneratorDialog
+                            type="material_issues"
+                            date={values.issueDate}
+                            open={numberDialogOpen}
+                            onOpenChange={setNumberDialogOpen}
+                            onApply={onNumberApply}
+                            trigger={<Button type="button" variant="outline" disabled={saving} className="h-9 shrink-0 rounded-lg">สร้างเลข</Button>}
+                        />}
+                    </div>
                 </div>
 
                 {/* ชื่อผลิตภัณฑ์ */}
@@ -293,10 +100,11 @@ export function MaterialIssueHeader({
                         className="flex h-9 w-full min-w-0 items-center justify-between overflow-hidden rounded-md border border-input bg-transparent text-left text-sm shadow-xs transition-colors hover:bg-muted/50 focus-visible:border-muted-foreground focus-visible:outline-none"
                     >
                         <span
-                            className={`min-w-0 flex-1 truncate px-3 ${values.productName
-                                ? "text-foreground"
-                                : "text-muted-foreground"
-                                }`}
+                            className={`min-w-0 flex-1 truncate px-3 ${
+                                values.productName
+                                    ? "text-foreground"
+                                    : "text-muted-foreground"
+                            }`}
                         >
                             {values.productName ||
                                 "คลิกเพื่อค้นหาผลิตภัณฑ์"}
@@ -349,6 +157,7 @@ export function MaterialIssueHeader({
                         }
                     />
                 </div>
+
                 {/* ฝ่าย */}
                 <div className="space-y-2">
                     <Label htmlFor="issue-department">
@@ -367,7 +176,6 @@ export function MaterialIssueHeader({
                         }
                     />
                 </div>
-
             </div>
         </SectionCard>
     );

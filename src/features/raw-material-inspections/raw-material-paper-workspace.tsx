@@ -3,6 +3,8 @@ import { DocumentHistoryActions } from "@/src/components/factory/row-action-menu
 import { FactoryDataTable } from "@/src/components/factory/patterns";
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import { DocumentNumberGeneratorDialog } from "@/src/components/factory/document-number-generator";
+import { canApplyNumberDate, numberMatchesDraft, type NumberReservation } from "@/src/lib/document-number/contract";
 import { ClipboardList, FileText, Users, Clock, Lock, Info, Save, Printer, FileSpreadsheet } from "lucide-react";
 import { Input } from "@/src/components/ui/input";
 import { Button } from "@/src/components/ui/button";
@@ -175,6 +177,8 @@ export function RawMaterialPaperWorkspace({ children }: { children: ReactNode })
   const [initialDate, setInitialDate] = useState(() => todayInBangkok());
   const [date, setDate] = useState(initialDate);
   const [number, setNumber] = useState("");
+  const [reservation, setReservation] = useState<NumberReservation | null>(null);
+  const [numberDialogOpen, setNumberDialogOpen] = useState(false);
   const [rows, setRows] = useState(blankPaperRows);
   const [tab, setTab] = useState<"form" | "history">("history");
   const [historyKind, setHistoryKind] = useState<"paper" | "legacy">("paper");
@@ -205,17 +209,18 @@ export function RawMaterialPaperWorkspace({ children }: { children: ReactNode })
       .catch((e: unknown) => { if (!controller.signal.aborted) setLoadError(e instanceof Error ? e.message : "โหลดข้อมูลไม่สำเร็จ"); });
     return () => controller.abort();
   }, []);
-  function reset() { const today = todayInBangkok(); setInitialDate(today); setDate(today); setNumber(""); setRows(blankPaperRows()); setEditing(null); setViewOnly(false); setError(""); }
-  function open(record: PaperRecord, readOnly: boolean) { setDate(record.date); setNumber(record.number); setRows(rowsFromPaper(record)); setEditing(record); setViewOnly(readOnly); setError(""); setNotice(""); setTab("form"); }
+  function reset() { const today = todayInBangkok(); setInitialDate(today); setDate(today); setNumber(""); setReservation(null); setNumberDialogOpen(false); setRows(blankPaperRows()); setEditing(null); setViewOnly(false); setError(""); }
+  function open(record: PaperRecord, readOnly: boolean) { setDate(record.date); setNumber(record.number); setReservation(null); setNumberDialogOpen(false); setRows(rowsFromPaper(record)); setEditing(record); setViewOnly(readOnly); setError(""); setNotice(""); setTab("form"); }
   function requestOpen(record: PaperRecord, readOnly: boolean) { if (dirty) setPending({ kind: "open", record, readOnly }); else open(record, readOnly); }
   async function save() {
     if (lock.current || viewOnly || !loaded) return;
     setError(""); setNotice("");
+    if (!editing && !numberMatchesDraft(reservation, number, date, reservation?.warehouseCode ?? "")) { setError("กรุณาจองเลขเอกสารใหม่ให้ตรงกับวันที่ก่อนบันทึก"); return; }
     let input: PaperInput;
     try { input = buildPaperInput(date, number, rows); } catch (e) { setError(e instanceof Error ? e.message : "ข้อมูลไม่ถูกต้อง"); return; }
     lock.current = true; setBusy(true);
     try {
-      const saved = verifiedRecord(await readResponse<PaperRecord>(await writePaper(editing ? "PUT" : "POST", { ...input, version: editing?.version }, editing?.id)));
+      const saved = verifiedRecord(await readResponse<PaperRecord>(await writePaper(editing ? "PUT" : "POST", { ...input, version: editing?.version, ...(!editing ? { numberReservationId: reservation?.id } : {}) }, editing?.id)));
       if (editing && saved.id !== editing.id) throw new Error("ข้อมูลตอบกลับไม่ตรงกับเอกสาร กรุณาโหลดใหม่");
       setRecords(prev => [saved, ...prev.filter(r => r.id !== saved.id)]);
       reset(); setNotice(`บันทึกเอกสาร ${saved.number} สำเร็จ`); setHistoryKind("paper"); setTab("history");
@@ -290,11 +295,19 @@ export function RawMaterialPaperWorkspace({ children }: { children: ReactNode })
         {editing && <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-white p-3"><span>{viewOnly ? "รายละเอียดเอกสาร" : "กำลังแก้ไข"}: {editing.number}</span><div className="flex gap-2">{viewOnly && <Button type="button" variant="outline" onClick={() => setViewOnly(false)}>แก้ไข</Button>}<Button type="button" variant="outline" disabled={busy} onClick={() => dirty ? setPending({ kind: "new" }) : reset()}>สร้างรายงานใหม่</Button></div></div>}
         <Panel title="ส่วนหัวเอกสาร" icon={<FileText className="size-5" />}>
           <div className="grid gap-4 sm:grid-cols-2">
-            <ThaiBuddhistDatePicker label="วันที่ *" disabled={disabled} value={date} onChange={setDate} />
-            <label className="grid gap-1.5 text-sm text-[#475569]">
-              <span>เอกสารเลขที่ <span className="text-red-600">*</span></span>
-              <Input disabled={disabled} value={number} onChange={(event) => setNumber(event.target.value)} placeholder="ระบุเลขที่เอกสาร" maxLength={100} className="rounded-lg border-[#d1d5db] bg-white focus-visible:border-[#9ec23a] focus-visible:ring-[#9ec23a]/30" />
-            </label>
+            <ThaiBuddhistDatePicker labelClassName="leading-none" label="วันที่ *" disabled={disabled} value={date} onChange={value => { if (!editing && value !== date) { setReservation(null); setNumber(""); } setDate(value); }} />
+            <div className="grid gap-1.5 text-sm text-[#475569]">
+              <label htmlFor="qc-paper-number">เอกสารเลขที่ <span className="text-red-600">*</span></label>
+              <div className="flex min-w-0 gap-2">
+                <Input id="qc-paper-number" disabled={disabled} readOnly value={number} placeholder="-" maxLength={100} className="min-w-0 flex-1 rounded-lg border-[#d1d5db] bg-white focus-visible:border-[#9ec23a] focus-visible:ring-[#9ec23a]/30" />
+                {!editing && <DocumentNumberGeneratorDialog type="qc_raw_material" date={date} open={numberDialogOpen} onOpenChange={setNumberDialogOpen}
+                  trigger={<Button type="button" disabled={disabled || !loaded} className="h-10 shrink-0 rounded-lg bg-[#173b63]! px-3 font-semibold text-white! shadow-none hover:bg-[#173b63]/90"><FileText className="size-4" aria-hidden="true" />สร้างเลขที่เอกสาร</Button>}
+                  onApply={value => {
+                  if (!canApplyNumberDate(date, value.documentDate)) throw new Error("วันที่เอกสารไม่ตรงกับเลขที่จอง");
+                  setDate(value.documentDate); setNumber(value.documentNo); setReservation(value); setError("");
+                  }} />}
+              </div>
+            </div>
           </div>
         </Panel>
         <Panel title="รายการตรวจสอบ" icon={<ClipboardList className="size-5" />}>

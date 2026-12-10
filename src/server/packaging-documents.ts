@@ -2,6 +2,7 @@ import "server-only";
 import type { PoolClient } from "pg";
 import { getFactoryDatabasePool } from "./auth/access-repository.ts";
 import { requireFactoryModule, type AuthenticatedFactoryUser } from "./auth/auth-service.ts";
+import { consumeNumber } from "./document-number/service.ts";
 import { saveReport, validDate, validDecimal, type PackagingReport } from "../features/packaging-reports/packaging-domain.ts";
 import type { PackingReportOption, PackingSummary, PackingSummaryData } from "../features/packing-summary/packing-summary-domain.ts";
 
@@ -65,7 +66,7 @@ function parseSummary(input: unknown): PackingSummary {
   const raw = obj(input);
   const head = fields(raw, ["id", "documentNo", "location", "date", "updatedAt"]);
   const location = head.location.trim();
-  if (!location || !validDate(head.date) || !/^IT-\d{1,24}$/.test(head.documentNo)) {
+  if (!location || !validDate(head.date) || !head.documentNo.trim()) {
     bad("กรุณาระบุสถานที่ วันที่ และเลขที่เอกสาร IT ตามด้วยตัวเลข");
   }
   const items = rows(raw.items, (row) => fields(row, ["id", "productName", "sizeKg", "quantity", "unit", "remark"]));
@@ -114,7 +115,8 @@ function versioned<T extends { id: string; updatedAt: string }>(input: { id: str
   return old;
 }
 
-async function savePackagingReport(client: PoolClient, actor: string, command: Record<string, unknown>) {
+async function savePackagingReport(client: PoolClient, user: AuthenticatedFactoryUser, command: Record<string, unknown>) {
+  const actor = user.id;
   if (command.action === "delete") {
     const { id, updatedAt } = fields(command, ["id", "updatedAt"]);
     if (!uuid(id)) bad();
@@ -144,6 +146,11 @@ async function savePackagingReport(client: PoolClient, actor: string, command: R
   let saved: PackagingReport;
   try { saved = saveReport(records, input, crypto.randomUUID(), updatedAt).record; }
   catch (error) { bad(error instanceof Error ? error.message : "บันทึกรายงานไม่สำเร็จ"); }
+  if (old && saved.documentNumber !== old.documentNumber) conflict("Document numbers cannot be changed after issuance.");
+  if (!old) await consumeNumber(client,user,"packaging_report",{
+    reservationId: command.numberReservationId, documentNo: saved.documentNumber,
+    date: saved.documentDate, documentId: saved.id,
+  });
   await client.query(
     `INSERT INTO foliar_fertilizer.packaging_reports (id,profile_id,document_no,payload,actor_id)
      VALUES ($1,$2,$3,$4,$5) ON CONFLICT (id) DO UPDATE
@@ -153,7 +160,8 @@ async function savePackagingReport(client: PoolClient, actor: string, command: R
   return saved;
 }
 
-async function savePackingSummary(client: PoolClient, actor: string, input: PackingSummary) {
+async function savePackingSummary(client: PoolClient, user: AuthenticatedFactoryUser, command: Record<string, unknown>, input: PackingSummary) {
+  const actor = user.id;
   if (input.id && !uuid(input.id)) bad();
   const { rows } = await client.query<{ payload: PackingSummary }>(
     "SELECT payload FROM foliar_fertilizer.packing_summaries WHERE id=$1 OR document_no=$2",
@@ -173,6 +181,11 @@ async function savePackingSummary(client: PoolClient, actor: string, input: Pack
   }
   const updatedAt = new Date(Math.max(Date.now(), old ? Date.parse(old.updatedAt) + 1 : 0)).toISOString();
   const saved = { ...input, id: old?.id ?? crypto.randomUUID(), createdAt: old?.createdAt ?? updatedAt, updatedAt };
+  if (old && saved.documentNo !== old.documentNo) conflict("Document numbers cannot be changed after issuance.");
+  if (!old) await consumeNumber(client,user,"packing_summary",{
+    reservationId: command.numberReservationId, documentNo: saved.documentNo,
+    date: saved.date, documentId: saved.id,
+  });
   await client.query(
     `INSERT INTO foliar_fertilizer.packing_summaries (id,document_no,payload,actor_id)
      VALUES ($1,$2,$3,$4) ON CONFLICT (id) DO UPDATE
@@ -200,8 +213,8 @@ export async function writePackaging(
     await client.query("BEGIN");
     await client.query("SELECT pg_catalog.pg_advisory_xact_lock(20261127, 1)");
     const result = kind === "packaging_report"
-      ? await savePackagingReport(client, user.id, command)
-      : await savePackingSummary(client, user.id, parseSummary(command.document));
+      ? await savePackagingReport(client, user, command)
+      : await savePackingSummary(client, user, command, parseSummary(command.document));
     await client.query("COMMIT");
     return result;
   } catch (error) {

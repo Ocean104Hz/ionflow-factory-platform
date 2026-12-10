@@ -22,7 +22,6 @@ import {
 } from "./mixing-api";
 import {
   MixingValidationError,
-  nextDocumentNumber,
   validateReport,
   type MixingReport,
 } from "./mixing-domain";
@@ -34,7 +33,7 @@ type Context = {
   busy: boolean;
   error: string;
   reload: () => void;
-  save: (row: MixingReport) => Promise<void>;
+  save: (row: MixingReport, numberReservationId?: string) => Promise<void>;
   copy: (id: string) => Promise<void>;
   remove: (id: string, version: string) => Promise<void>;
   importRows: (rows: MixingReport[]) => void;
@@ -175,14 +174,15 @@ export function MixingProvider({ children }: { children: ReactNode }) {
     if (Object.keys(errors).length) throw new MixingValidationError(errors);
   }
 
-  async function save(row: MixingReport): Promise<void> {
+  async function save(row: MixingReport, numberReservationId?: string): Promise<void> {
     await mutate(async () => {
       validate(row);
       if (row.id) {
         // Use the version from the draft, not a newer version from the list.
         upsert(await mixingApi.update(row.id, requireVersion(row), row));
       } else {
-        upsert(await mixingApi.create(row));
+        if (!numberReservationId) throw new Error("à¸à¸£à¸¸à¸“à¸²à¸ˆà¸­à¸‡à¹€à¸¥à¸‚à¹€à¸­à¸à¸ªà¸²à¸£à¸à¹ˆà¸­à¸™à¸šà¸±à¸™à¸—à¸¶à¸");
+        upsert(await mixingApi.create(row, numberReservationId));
       }
     });
   }
@@ -191,11 +191,12 @@ export function MixingProvider({ children }: { children: ReactNode }) {
     await mutate(async () => {
       const source = current.current.find((row) => row.id === id);
       if (!source) throw new Error("ไม่พบรายงานต้นฉบับ");
+      const reservation = await mixingApi.reserveNumber(source.report_date);
       const draft: MixingReport = {
         ...structuredClone(source),
         id: "",
         version: undefined,
-        doc_no: nextDocumentNumber(current.current, `${source.doc_no}-COPY`),
+        doc_no: reservation.documentNo,
         inspector: "",
         inspector_date: "",
         production: "",
@@ -206,7 +207,7 @@ export function MixingProvider({ children }: { children: ReactNode }) {
         })),
       };
       validate(draft);
-      upsert(await mixingApi.create(draft));
+      upsert(await mixingApi.create(draft, reservation.id));
     });
   }
 

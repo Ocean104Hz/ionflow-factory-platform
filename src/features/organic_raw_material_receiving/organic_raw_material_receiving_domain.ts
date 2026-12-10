@@ -1,3 +1,5 @@
+import { formatThaiDate } from "../../lib/date/thai-date.ts";
+
 /**
  * Domain for the organic-unit raw-material receiving / inspection sheet.
  * The source paper has ten numbered entry slots, not a fixed material catalog.
@@ -117,12 +119,9 @@ export function isValidOrganicMaterialDate(value: string): boolean {
 
 /** Use explicit Buddhist Era conversion for a stable SSR/client result. */
 export function formatOrganicMaterialDate(value: string): string {
-  if (!isValidOrganicMaterialDate(value)) {
-    return "";
-  }
-
-  const [year, month, day] = value.split("-");
-  return `${day}/${month}/${Number(year) + 543}`;
+  return isValidOrganicMaterialDate(value)
+    ? formatThaiDate(value)
+    : "";
 }
 
 export function organicMaterialSavedDateKey(value: string): string {

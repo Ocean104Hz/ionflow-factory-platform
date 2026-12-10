@@ -35,7 +35,7 @@ test("tabs use form-first behavior and preserve the separate create and save act
   assert.match(source.workspace, /onCancel=\{requestNewDocument\}/);
   assert.match(source.workspace, /onClick=\{handleSave\}/);
   assert.match(source.workspace, /open=\{pendingAction !== null\}/);
-  assert.match(source.workspace, /onDocumentNoChange=\{/);
+  assert.match(source.workspace, /onNumberApply=\{handleNumberApply\}/);
   assert.match(source.workspace, /onChange=\{handleItemChange\}/);
   assert.match(source.workspace, /onAdd=\{handleAddItem\}/);
   assert.match(source.workspace, /onRemove=\{handleRemoveItem\}/);

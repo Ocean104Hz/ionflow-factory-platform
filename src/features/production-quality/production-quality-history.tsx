@@ -1,4 +1,5 @@
 "use client";
+import { ThaiDateInput } from "@/src/components/ui/thai-date-input";
 import { RowActionItem, RowActionMenu } from "@/src/components/factory/row-action-menu";
 import { useState } from "react";
 import { Button } from "@/src/components/ui/button";
@@ -105,21 +106,11 @@ export function QualityHistory({
           />
           <div className="space-y-2">
             <Label htmlFor="quality-from">วันที่เริ่มต้น</Label>
-            <Input
-              id="quality-from"
-              type="date"
-              value={filters.from}
-              onChange={(e) => patch({ from: e.target.value })}
-            />
+            <ThaiDateInput id="quality-from" type="date" value={filters.from} onValueChange={(nanDateValue) => patch({ from: nanDateValue })} />
           </div>
           <div className="space-y-2">
             <Label htmlFor="quality-to">วันที่สิ้นสุด</Label>
-            <Input
-              id="quality-to"
-              type="date"
-              value={filters.to}
-              onChange={(e) => patch({ to: e.target.value })}
-            />
+            <ThaiDateInput id="quality-to" type="date" value={filters.to} onValueChange={(nanDateValue) => patch({ to: nanDateValue })} />
           </div>
           <SelectField
             label="สูตร"

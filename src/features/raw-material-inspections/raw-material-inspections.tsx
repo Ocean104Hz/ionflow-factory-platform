@@ -608,7 +608,7 @@ export function RawMaterialInspections() {
               ]}
             />
             {(["from", "to"] as const).map((key) => (
-              <ThaiBuddhistDatePicker
+              <ThaiBuddhistDatePicker labelClassName="leading-none"
                 key={key}
                 label={key === "from" ? "วันที่เริ่มต้น" : "วันที่สิ้นสุด"}
                 value={draftFilters[key]}
@@ -827,7 +827,7 @@ function InspectionForm({
     required = false,
   ) =>
     type === "date" ? (
-      <ThaiBuddhistDatePicker
+      <ThaiBuddhistDatePicker labelClassName="leading-none"
         key={key}
         label={`${label}${required ? " *" : ""}`}
         value={String(form[key] ?? "")}

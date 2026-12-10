@@ -3,6 +3,7 @@ import { assertCsrf, assertTrustedAuthRequest, authErrorResponse } from "@/src/s
 import { FactoryAuthError } from "@/src/server/auth/auth-service.ts";
 import { readCurrentFactoryUser } from "@/src/server/auth/server-auth.ts";
 import { productionModules, ProductionError, readProduction, saveProduction, type ProductionArea } from "@/src/server/production-v1.ts";
+import { DocumentNumberError } from "@/src/server/document-number/service.ts";
 
 const headers = { "Cache-Control": "no-store" };
 async function input(request: NextRequest) {
@@ -15,8 +16,9 @@ async function input(request: NextRequest) {
 function failure(error: unknown) {
   if (error instanceof FactoryAuthError && error.status < 500) return authErrorResponse(error);
   const known = error instanceof ProductionError;
-  return NextResponse.json({ ok: false, message: known ? error.message : "เปิดหรือบันทึกข้อมูลการผลิตไม่สำเร็จ" },
-    { status: known ? error.status : 503, headers });
+  const numberError = error instanceof DocumentNumberError;
+  return NextResponse.json({ ok: false, message: known || numberError ? error.message : "เปิดหรือบันทึกข้อมูลการผลิตไม่สำเร็จ" },
+    { status: known || numberError ? error.status : 503, headers });
 }
 export async function GET(request: NextRequest) {
   try {

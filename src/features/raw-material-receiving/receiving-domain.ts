@@ -138,6 +138,7 @@ export function calculateReceivingTotals(items: readonly ReceivingItem[]): Recei
 export function validateReceivingDraft(
   header: ReceivingHeaderValues,
   items: readonly ReceivingItem[],
+  numberMode: "legacy" | "shared" = "legacy",
 ): ReceivingValidation {
   const headerErrors: ReceivingValidation["header"] = {};
   const itemErrors: ReceivingValidation["items"] = {};
@@ -146,13 +147,19 @@ export function validateReceivingDraft(
   if (!isValidIsoDate(header.receiveDate)) headerErrors.receiveDate = "กรุณาระบุวันที่รับเข้าที่ถูกต้อง";
   if (!header.supplierName.trim()) headerErrors.supplierName = "กรุณากรอกชื่อผู้จำหน่าย";
   if (!header.warehouseCode.trim()) headerErrors.warehouseCode = "กรุณาระบุรหัสคลัง";
-  if (!/^INB-\d{7,}$/.test(header.documentNo)) {
-    headerErrors.documentNo = "กรุณากดสร้างเลข INB ก่อนบันทึก";
-  } else if (
-    isValidIsoDate(header.receiveDate) &&
-    header.documentNo.slice(4, 8) !== `${header.receiveDate.slice(2, 4)}${header.receiveDate.slice(5, 7)}`
-  ) {
-    headerErrors.documentNo = "เลข INB ไม่ตรงกับเดือนของวันที่รับเข้า";
+  if (numberMode === "shared") {
+    if (!/^[A-Z0-9/_-]{4,65}$/.test(header.documentNo)) {
+      headerErrors.documentNo = "กรุณากดสร้างเลขเอกสารก่อนบันทึก";
+    }
+  } else {
+    if (!/^INB-\d{7,}$/.test(header.documentNo)) {
+      headerErrors.documentNo = "กรุณากดสร้างเลข INB ก่อนบันทึก";
+    } else if (
+      isValidIsoDate(header.receiveDate) &&
+      header.documentNo.slice(4, 8) !== `${header.receiveDate.slice(2, 4)}${header.receiveDate.slice(5, 7)}`
+    ) {
+      headerErrors.documentNo = "เลข INB ไม่ตรงกับเดือนของวันที่รับเข้า";
+    }
   }
   for (const item of items) {
     const row: Partial<Record<ReceivingItemField, string>> = {};

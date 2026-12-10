@@ -1,3 +1,5 @@
+import { formatThaiDate } from "../../lib/date/thai-date.ts";
+
 /**
  * ข้อมูลและกฎพื้นฐานสำหรับบันทึกการรับ-จ่าย WIP รายวัน
  * หนึ่งวันมีหนึ่งเอกสาร และหนึ่งเอกสารมี WIP 11 รายการคงที่
@@ -51,6 +53,8 @@ export interface WipReceivingIssuingRow
 /** รูปแบบวันที่และเวลาใช้ string เหมือน Domain ของ Lab */
 export interface WipReceivingIssuingSheet {
   id: string;
+  // Missing on legacy documents created before number generation.
+  doc_no?: string;
   document_date: string;
   prepared_by: string;
   checked_by: string;
@@ -96,6 +100,7 @@ export function getUnconfirmedWipItems(): WipItemId[] {
 export function blankWipSheet(): WipReceivingIssuingSheet {
   return {
     id: "",
+    doc_no: "",
     document_date: "",
     prepared_by: "",
     checked_by: "",
@@ -129,16 +134,9 @@ export function isValidWipDate(value: string): boolean {
 }
 
 export function formatWipDate(value: string): string {
-  if (!isValidWipDate(value)) {
-    return "";
-  }
-
-  return new Intl.DateTimeFormat("th-TH", {
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    timeZone: "Asia/Bangkok",
-  }).format(new Date(`${value}T00:00:00Z`));
+  return isValidWipDate(value)
+    ? formatThaiDate(value)
+    : "";
 }
 
 export function wipSavedDateKey(value: string): string {
@@ -402,6 +400,7 @@ export function filterWipSheets(
 
     const searchableValues = [
       sheet.id,
+      sheet.doc_no ?? "",
       sheet.document_date,
       sheet.prepared_by,
       sheet.checked_by,

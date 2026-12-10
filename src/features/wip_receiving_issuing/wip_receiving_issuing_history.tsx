@@ -17,6 +17,7 @@ import {
   SectionCard,
   SelectField,
 } from "@/src/components/factory/patterns";
+import { ThaiDateInput } from "@/src/components/ui/thai-date-input";
 
 import {
   emptyWipFilters,
@@ -127,11 +128,12 @@ export function WipReceivingIssuingHistory({
                 placeholder="รหัสเอกสาร / ชื่อ WIP / ผู้จัดทำ / หมายเหตุ"
               />
             </div>
-
-            {/* From Date: filter document_date, not created_at */}
+            {/* From Date */}
             <div className="grid min-w-0 content-start gap-2">
-              <Label htmlFor="wip-history-from">จากวันที่เอกสาร</Label>
-              <Input
+              <Label htmlFor="wip-history-from">
+                จากวันที่เอกสาร
+              </Label>
+              <ThaiDateInput
                 id="wip-history-from"
                 type="date"
                 value={draftFilters.from}
@@ -139,10 +141,10 @@ export function WipReceivingIssuingHistory({
                 aria-describedby={
                   filterError ? "wip-history-filter-error" : undefined
                 }
-                onChange={(event) =>
+                onValueChange={(value) =>
                   setDraftFilters((current) => ({
                     ...current,
-                    from: event.currentTarget.value,
+                    from: value,
                   }))
                 }
               />
@@ -150,8 +152,10 @@ export function WipReceivingIssuingHistory({
 
             {/* To Date */}
             <div className="grid min-w-0 content-start gap-2">
-              <Label htmlFor="wip-history-to">ถึงวันที่เอกสาร</Label>
-              <Input
+              <Label htmlFor="wip-history-to">
+                ถึงวันที่เอกสาร
+              </Label>
+              <ThaiDateInput
                 id="wip-history-to"
                 type="date"
                 value={draftFilters.to}
@@ -159,10 +163,10 @@ export function WipReceivingIssuingHistory({
                 aria-describedby={
                   filterError ? "wip-history-filter-error" : undefined
                 }
-                onChange={(event) =>
+                onValueChange={(value) =>
                   setDraftFilters((current) => ({
                     ...current,
-                    to: event.currentTarget.value,
+                    to: value,
                   }))
                 }
               />
@@ -244,9 +248,9 @@ export function WipReceivingIssuingHistory({
                 </Button>
                 <p
                   className="mt-1 truncate text-xs text-muted-foreground"
-                  title={sheet.id}
+                  title={sheet.doc_no || sheet.id}
                 >
-                  ID: {sheet.id}
+                  {sheet.doc_no || `ID: ${sheet.id}`}
                 </p>
               </div>
             ),

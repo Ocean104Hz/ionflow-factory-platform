@@ -1,6 +1,8 @@
 "use client";
 import { useEffect, useState } from "react";
 import { Button } from "@/src/components/ui/button";
+import { DocumentNumberGeneratorDialog } from "@/src/components/factory/document-number-generator";
+import type { NumberReservation } from "@/src/lib/document-number/contract";
 import {
   Tabs,
   TabsList,
@@ -55,9 +57,12 @@ export function ProductionQualityWorkspace() {
     [baseline, setBaseline] = useState(() => JSON.stringify(blankInspection()));
   const [pending, setPending] = useState<Inspection | null>(null),
     [viewId, setViewId] = useState<string | null>(null);
+  const [numberOpen, setNumberOpen] = useState(false);
+  const [numberReservation, setNumberReservation] = useState<NumberReservation | null>(null);
   const viewed = records.find((r) => r.id === viewId);
   const dirty = JSON.stringify(row) !== baseline;
   function openForm(next: Inspection) {
+    setNumberReservation(null);
     setRow(structuredClone(next));
     setBaseline(JSON.stringify(next));
     setTab("form");
@@ -93,7 +98,9 @@ export function ProductionQualityWorkspace() {
           ) : (
             <QualityForm
               row={row}
-              onChange={(next) => { if (!busy) setRow(next); }}
+              numberReservation={numberReservation}
+              onGenerateNumber={() => { if (!row.id) setNumberOpen(true); }}
+              onChange={(next) => { if (!busy) { if (!row.id && next.inspectionDate !== row.inspectionDate) setNumberReservation(null); setRow(next); } }}
               onSaved={(saved) => {
                 setRow(saved);
                 setBaseline(JSON.stringify(saved));
@@ -231,6 +238,13 @@ export function ProductionQualityWorkspace() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+      <DocumentNumberGeneratorDialog type="production_quality" date={row.inspectionDate} open={numberOpen} onOpenChange={setNumberOpen}
+        onApply={(reservation) => {
+          if (row.id) return;
+          setRow(current => ({ ...current, inspectionDate: reservation.documentDate, documentNumber: reservation.documentNo }));
+          setNumberReservation(reservation);
+          setNumberOpen(false);
+        }} />
     </div>
   );
 }

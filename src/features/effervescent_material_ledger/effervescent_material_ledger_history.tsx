@@ -1,5 +1,8 @@
 "use client";
 
+import { ThaiDateInput } from "@/src/components/ui/thai-date-input";
+import { formatThaiDate } from "@/src/lib/date/thai-date";
+
 import { RowActionItem, RowActionMenu } from "@/src/components/factory/row-action-menu";
 import { useState } from "react";
 import { Eye, Pencil, Printer, Search, Trash2 } from "lucide-react";
@@ -33,13 +36,6 @@ type Props = {
   onDelete: (sheet: EffervescentMaterialLedgerSheet) => void;
 };
 
-const dateFormatter = new Intl.DateTimeFormat("th-TH", {
-  year: "numeric",
-  month: "2-digit",
-  day: "2-digit",
-  timeZone: "UTC",
-});
-
 const dateTimeFormatter = new Intl.DateTimeFormat("th-TH", {
   year: "numeric",
   month: "2-digit",
@@ -68,7 +64,7 @@ function formatRecordDate(value: string): string {
     return "-";
   }
 
-  return dateFormatter.format(new Date(`${value}T00:00:00.000Z`));
+  return formatThaiDate(value) || "-";
 }
 
 function formatUpdatedAt(value: string): string {
@@ -219,40 +215,22 @@ export function EffervescentMaterialLedgerHistory({
 
             <div className="grid min-w-0 content-start gap-2">
               <Label htmlFor="effervescent-history-from">จากวันที่บันทึก</Label>
-              <Input
-                id="effervescent-history-from"
-                type="date"
-                value={draftFilters.from}
-                aria-invalid={Boolean(filterError)}
-                aria-describedby={
+              <ThaiDateInput id="effervescent-history-from" type="date" value={draftFilters.from} aria-invalid={Boolean(filterError)} aria-describedby={
                   filterError ? "effervescent-history-filter-error" : undefined
-                }
-                onChange={(event) =>
-                  setDraftFilters((current) => ({
+                } onValueChange={(nanDateValue) => setDraftFilters((current) => ({
                     ...current,
-                    from: event.currentTarget.value,
-                  }))
-                }
-              />
+                    from: nanDateValue,
+                  }))} />
             </div>
 
             <div className="grid min-w-0 content-start gap-2">
               <Label htmlFor="effervescent-history-to">ถึงวันที่บันทึก</Label>
-              <Input
-                id="effervescent-history-to"
-                type="date"
-                value={draftFilters.to}
-                aria-invalid={Boolean(filterError)}
-                aria-describedby={
+              <ThaiDateInput id="effervescent-history-to" type="date" value={draftFilters.to} aria-invalid={Boolean(filterError)} aria-describedby={
                   filterError ? "effervescent-history-filter-error" : undefined
-                }
-                onChange={(event) =>
-                  setDraftFilters((current) => ({
+                } onValueChange={(nanDateValue) => setDraftFilters((current) => ({
                     ...current,
-                    to: event.currentTarget.value,
-                  }))
-                }
-              />
+                    to: nanDateValue,
+                  }))} />
             </div>
 
             <div className="flex flex-wrap items-end gap-2 xl:flex-nowrap xl:justify-end">

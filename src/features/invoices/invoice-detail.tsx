@@ -64,7 +64,7 @@ export function InvoiceDetail({ id }: { id: string }) {
                 setNotice("ตัวอย่าง Export Excel · ไม่มีการสร้างไฟล์")
               }
             />
-            <FormDialog
+            <FormDialog thaiDates
               title="ยกเลิกใบแจ้งหนี้"
               description="ระบุเหตุผล · ไม่ส่งข้อมูลไปยังระบบจริง"
               destructive

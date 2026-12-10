@@ -1,5 +1,6 @@
 "use client";
 
+import { ThaiDateInput } from "@/src/components/ui/thai-date-input";
 import { RowActionItem, RowActionMenu } from "@/src/components/factory/row-action-menu";
 import { useState } from "react";
 import { Eye, Pencil, Printer, Search, Trash2 } from "lucide-react";
@@ -161,45 +162,27 @@ export function OrganicExtractionMaterialLedgerHistory({
               <Label htmlFor="organic-extraction-ledger-history-from">
                 {labels.fromDate}
               </Label>
-              <Input
-                id="organic-extraction-ledger-history-from"
-                type="date"
-                value={draftFilters.from}
-                aria-invalid={Boolean(filterError)}
-                aria-describedby={
+              <ThaiDateInput id="organic-extraction-ledger-history-from" type="date" value={draftFilters.from} aria-invalid={Boolean(filterError)} aria-describedby={
                   filterError
                     ? "organic-extraction-ledger-history-filter-error"
                     : undefined
-                }
-                onChange={(event) =>
-                  setDraftFilters((current) => ({
+                } onValueChange={(nanDateValue) => setDraftFilters((current) => ({
                     ...current,
-                    from: event.currentTarget.value,
-                  }))
-                }
-              />
+                    from: nanDateValue,
+                  }))} />
             </div>
             <div className="grid min-w-0 content-start gap-2">
               <Label htmlFor="organic-extraction-ledger-history-to">
                 {labels.toDate}
               </Label>
-              <Input
-                id="organic-extraction-ledger-history-to"
-                type="date"
-                value={draftFilters.to}
-                aria-invalid={Boolean(filterError)}
-                aria-describedby={
+              <ThaiDateInput id="organic-extraction-ledger-history-to" type="date" value={draftFilters.to} aria-invalid={Boolean(filterError)} aria-describedby={
                   filterError
                     ? "organic-extraction-ledger-history-filter-error"
                     : undefined
-                }
-                onChange={(event) =>
-                  setDraftFilters((current) => ({
+                } onValueChange={(nanDateValue) => setDraftFilters((current) => ({
                     ...current,
-                    to: event.currentTarget.value,
-                  }))
-                }
-              />
+                    to: nanDateValue,
+                  }))} />
             </div>
             <div className="flex flex-wrap items-end gap-2 xl:flex-nowrap xl:justify-end">
               <Button type="submit" className="factory-itech-button-primary">
