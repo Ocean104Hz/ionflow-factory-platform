@@ -9,100 +9,188 @@ import { Input } from "@/src/components/ui/input";
 import { Label } from "@/src/components/ui/label";
 
 import {
-  STOCK_RM_MONTHS,
+  STOCK_RM_LEGACY_REPORT_YEAR_BE,
+  STOCK_RM_MONTH_SHEETS,
+  isStockRmPeriod,
+  isStockRmYear,
+  stockRmImportPeriodsForYear,
+  stockRmPeriodKey,
   type StockRmFilters as StockRmFilterValues,
-  type StockRmMonth,
   type StockRmPeriod,
 } from "./stock_rm_ff_domain";
 
-type Props = {
+export type StockRmFiltersProps = {
   value: StockRmFilterValues;
   onChange: (next: StockRmFilterValues) => void;
   onReset: () => void;
+  // The workspace owns loading, refreshing and validating the persisted periods.
+  // Undefined preserves the original options until the workspace connects.
+  // An empty array means the database has no saved RM FF periods.
+  reportPeriods?: readonly StockRmPeriod[];
+  disabled?: boolean;
 };
-
-const MONTH_LABELS = [
-  "มกราคม",
-  "กุมภาพันธ์",
-  "มีนาคม",
-  "เมษายน",
-  "พฤษภาคม",
-  "มิถุนายน",
-  "กรกฎาคม",
-  "สิงหาคม",
-  "กันยายน",
-  "ตุลาคม",
-  "พฤศจิกายน",
-  "ธันวาคม",
-] as const;
 
 const VIEW_OPTIONS = [
   { value: "MONTH", label: "รายเดือน" },
   { value: "YEAR", label: "รายปี" },
 ];
 
-const YEAR_OPTIONS = [
-  { value: "2568", label: "2568" },
-  { value: "2569", label: "2569" },
-];
-
-const MONTH_OPTIONS = STOCK_RM_MONTHS.map((month) => ({
+const MONTH_OPTIONS = STOCK_RM_MONTH_SHEETS.map(({ month, label }) => ({
   value: String(month),
-  label: MONTH_LABELS[month - 1],
+  label,
 }));
 
+const INITIAL_PERIODS = stockRmImportPeriodsForYear(
+  STOCK_RM_LEGACY_REPORT_YEAR_BE,
+);
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function yearsForView(
+  periods: readonly StockRmPeriod[],
+  view?: StockRmPeriod["view"],
+): number[] {
+  return [
+    ...new Set(
+      periods
+        .filter((period) => view === undefined || period.view === view)
+        .map((period) => period.year_be),
+    ),
+  ].sort((left, right) => right - left);
+}
+
+function matchesYears(value: unknown, expected: readonly number[]): boolean {
+  if (!Array.isArray(value)) return false;
+  const years: unknown[] = value;
+  return (
+    years.length === expected.length &&
+    years.every(isStockRmYear) &&
+    new Set(years).size === years.length &&
+    expected.every((year) => years.includes(year))
+  );
+}
+
+/** Validate the existing GET ?action=list_years response before using it. */
+export function readStockRmReportPeriods(payload: unknown): StockRmPeriod[] {
+  const message = "ข้อมูลปีและงวดรายงาน Stock RM FF จาก API ไม่ถูกต้อง";
+  if (!isRecord(payload) || payload.ok !== true || !Array.isArray(payload.periods)) {
+    throw new Error(message);
+  }
+
+  const source: unknown[] = payload.periods;
+  const periods: StockRmPeriod[] = [];
+  const keys = new Set<string>();
+  for (const candidate of source) {
+    if (!isRecord(candidate) || !isStockRmPeriod(candidate)) {
+      throw new Error(message);
+    }
+    const fields = candidate.view === "YEAR"
+      ? ["view", "year_be"]
+      : ["view", "year_be", "month"];
+    if (
+      Object.keys(candidate).length !== fields.length ||
+      !fields.every((field) => Object.hasOwn(candidate, field))
+    ) {
+      throw new Error(message);
+    }
+    const key = stockRmPeriodKey(candidate);
+    if (keys.has(key)) throw new Error(message);
+    keys.add(key);
+    periods.push({ ...candidate });
+  }
+
+  if (
+    !matchesYears(payload.years, yearsForView(periods)) ||
+    !matchesYears(payload.annual_years, yearsForView(periods, "YEAR")) ||
+    !matchesYears(payload.monthly_years, yearsForView(periods, "MONTH"))
+  ) {
+    throw new Error(message);
+  }
+
+  return periods.sort(
+    (left, right) =>
+      right.year_be - left.year_be ||
+      (left.view === "YEAR" ? 0 : left.month) -
+        (right.view === "YEAR" ? 0 : right.month),
+  );
+}
+
 /**
- * Controlled filters for the Stock RM FF Excel-based UI mock.
- * The parent workspace owns the selected period, search, and unsaved-change guard.
+ * Controlled filters for persisted RM FF snapshots.
+ * All period changes go through the workspace's unsaved-draft guard.
+ * A selectable month is not evidence that it has rows in the database.
  */
-export function StockRmFilters({ value, onChange, onReset }: Props) {
+export function StockRmFilters({
+  value,
+  onChange,
+  onReset,
+  reportPeriods,
+  disabled = false,
+}: StockRmFiltersProps) {
   const searchId = useId();
   const { period } = value;
+  const periods = (reportPeriods ?? INITIAL_PERIODS).filter(isStockRmPeriod);
+  const selectedYear = period.year_be;
+  const years = [...new Set([selectedYear, ...yearsForView(periods, period.view)])]
+    .sort((left, right) => right - left);
+  const yearOptions = years.map((year) => ({
+    value: String(year),
+    label: String(year),
+  }));
+  const yearDisabled = disabled || yearOptions.length <= 1;
 
   function changePeriod(nextPeriod: StockRmPeriod) {
+    if (
+      disabled ||
+      !isStockRmPeriod(nextPeriod) ||
+      stockRmPeriodKey(nextPeriod) === stockRmPeriodKey(period)
+    ) {
+      return;
+    }
     onChange({ ...value, period: nextPeriod });
   }
 
   function changeView(nextView: string) {
-    if (nextView === period.view) {
+    if (
+      disabled ||
+      nextView === period.view ||
+      (nextView !== "YEAR" && nextView !== "MONTH")
+    ) {
       return;
     }
-
-    if (nextView === "YEAR") {
-      changePeriod({ view: "YEAR", year_be: period.year_be });
-      return;
-    }
-
-    if (nextView === "MONTH") {
-      // Excel only has monthly worksheets for B.E. 2569.
-      changePeriod({ view: "MONTH", year_be: 2569, month: 1 });
-    }
+    const availableYears = yearsForView(periods, nextView);
+    // Retain the current year when the target view has that year. Otherwise
+    // use its newest known year; an empty view remains accessible for entry.
+    const year = availableYears.includes(selectedYear)
+      ? selectedYear
+      : (availableYears[0] ?? selectedYear);
+    changePeriod(
+      nextView === "YEAR"
+        ? { view: "YEAR", year_be: year }
+        : { view: "MONTH", year_be: year, month: 1 },
+    );
   }
 
   function changeYear(nextYear: string) {
-    if (period.view !== "YEAR") {
-      return;
-    }
-
-    if (nextYear === "2568" || nextYear === "2569") {
-      changePeriod({
-        view: "YEAR",
-        year_be: nextYear === "2568" ? 2568 : 2569,
-      });
-    }
+    if (yearDisabled) return;
+    const year = years.find((candidate) => String(candidate) === nextYear);
+    if (year === undefined || year === selectedYear) return;
+    changePeriod(
+      period.view === "YEAR"
+        ? { view: "YEAR", year_be: year }
+        : { view: "MONTH", year_be: year, month: 1 },
+    );
   }
 
   function changeMonth(nextMonth: string) {
-    if (period.view !== "MONTH") {
-      return;
-    }
-
-    const month: StockRmMonth | undefined = STOCK_RM_MONTHS.find(
-      (candidate) => String(candidate) === nextMonth,
-    );
-
+    if (disabled || period.view !== "MONTH") return;
+    const month = STOCK_RM_MONTH_SHEETS.find(
+      (candidate) => String(candidate.month) === nextMonth,
+    )?.month;
     if (month !== undefined) {
-      changePeriod({ view: "MONTH", year_be: 2569, month });
+      changePeriod({ view: "MONTH", year_be: selectedYear, month });
     }
   }
 
@@ -117,11 +205,19 @@ export function StockRmFilters({ value, onChange, onReset }: Props) {
             ตัวกรอง Stock RM FF
           </h2>
           <p className="text-xs text-muted-foreground">
-            เลือกช่วงเวลาและค้นหารหัสวัตถุดิบจากข้อมูล Excel จำลอง
+            เลือกช่วงเวลาและค้นหารหัสวัตถุดิบจากฐานข้อมูล
           </p>
         </div>
 
-        <Button type="button" size="sm" variant="outline" onClick={onReset}>
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          disabled={disabled}
+          onClick={() => {
+            if (!disabled) onReset();
+          }}
+        >
           <RotateCcw className="size-4" aria-hidden="true" />
           ล้างตัวกรอง
         </Button>
@@ -135,9 +231,12 @@ export function StockRmFilters({ value, onChange, onReset }: Props) {
             type="search"
             autoComplete="off"
             value={value.search}
-            onChange={(event) =>
-              onChange({ ...value, search: event.currentTarget.value })
-            }
+            disabled={disabled}
+            onChange={(event) => {
+              if (!disabled) {
+                onChange({ ...value, search: event.currentTarget.value });
+              }
+            }}
             placeholder="Code New เช่น 1104"
           />
         </div>
@@ -146,6 +245,7 @@ export function StockRmFilters({ value, onChange, onReset }: Props) {
           value={period.view}
           onChange={changeView}
           options={VIEW_OPTIONS}
+          disabled={disabled}
         />
 
         {period.view === "MONTH" ? (
@@ -154,6 +254,7 @@ export function StockRmFilters({ value, onChange, onReset }: Props) {
             value={String(period.month)}
             onChange={changeMonth}
             options={MONTH_OPTIONS}
+            disabled={disabled}
           />
         ) : (
           <SelectField
@@ -167,20 +268,20 @@ export function StockRmFilters({ value, onChange, onReset }: Props) {
 
         <SelectField
           label="ปี (พ.ศ.)"
-          value={String(period.year_be)}
+          value={String(selectedYear)}
           onChange={changeYear}
-          options={
-            period.view === "YEAR"
-              ? YEAR_OPTIONS
-              : [{ value: "2569", label: "2569" }]
-          }
-          disabled={period.view === "MONTH"}
+          options={yearOptions}
+          disabled={yearDisabled}
         />
       </div>
 
       <p className="border-t pt-3 text-xs leading-relaxed text-muted-foreground">
-        ปี 2568 มีเฉพาะข้อมูลรายปี ส่วนข้อมูลรายเดือนมีเฉพาะปี 2569
-        และเมื่อเปลี่ยนจากรายปีเป็นรายเดือน ระบบจะเริ่มที่เดือนมกราคม 2569
+        {reportPeriods === undefined
+          ? "แสดงตัวเลือกปีเริ่มต้นของระบบ"
+          : "ตัวเลือกปีอ้างอิงงวดที่มีข้อมูลตามมุมมองที่เลือก โดยคงปีที่กำลังเปิดอยู่ไว้"}
+        {" · "}
+        รายเดือนเลือกได้ครบทั้ง 12 เดือน แม้บางเดือนยังไม่มีข้อมูล
+        เมื่อเปลี่ยนปีในมุมมองรายเดือน ระบบจะเริ่มที่เดือนมกราคม
       </p>
     </section>
   );

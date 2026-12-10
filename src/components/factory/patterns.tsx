@@ -2,7 +2,14 @@
 
 import { ThaiDateInput } from "@/src/components/ui/thai-date-input";
 import Link from "next/link";
-import { useEffect, useId, useRef, useState, type PointerEvent, type ReactNode } from "react";
+import {
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type PointerEvent,
+  type ReactNode,
+} from "react";
 import { clampColumnWidth, fillColumnWidths } from "./history-table-widths";
 import {
   ArrowLeft,
@@ -152,14 +159,24 @@ export function DocumentViewActions({
 }) {
   if (showingForm) {
     return (
-      <Button type="button" variant="outline" disabled={disabled} onClick={onHistory}>
+      <Button
+        type="button"
+        variant="outline"
+        disabled={disabled}
+        onClick={onHistory}
+      >
         <ArrowLeft aria-hidden="true" />
         กลับประวัติ
       </Button>
     );
   }
   const createButton = (
-    <Button type="button" variant="outline" disabled={disabled} onClick={confirmCreate ? undefined : onCreate}>
+    <Button
+      type="button"
+      variant="outline"
+      disabled={disabled}
+      onClick={confirmCreate ? undefined : onCreate}
+    >
       <Plus aria-hidden="true" />
       {createLabel}
     </Button>
@@ -172,7 +189,9 @@ export function DocumentViewActions({
       trigger={createButton}
       onConfirm={onCreate}
     />
-  ) : createButton;
+  ) : (
+    createButton
+  );
 }
 export function RefreshButton({ onClick }: { onClick?: () => void }) {
   const [message, setMessage] = useState("");
@@ -273,7 +292,9 @@ export function InfoRow({
   return (
     <div className="min-w-0 space-y-1.5">
       <dt className="text-xs text-muted-foreground">{label}</dt>
-      <dd className="wrap-break-word font-medium leading-relaxed">{children}</dd>
+      <dd className="wrap-break-word font-medium leading-relaxed">
+        {children}
+      </dd>
     </div>
   );
 }
@@ -340,6 +361,19 @@ export interface Column<T> {
   key: string;
   label: string;
   header?: ReactNode;
+  groupLabel?: string;
+  hideable?: boolean;
+  headerClassName?: string;
+  fitInputValue?: boolean;
+  cellProps?: (
+    row: T,
+    visibleColumns: readonly Column<T>[],
+  ) => {
+    colSpan?: number;
+    rowHeader?: boolean;
+    className?: string;
+    title?: string;
+  };
   render: (row: T, index: number) => ReactNode;
   numeric?: boolean;
   width?: number;
@@ -353,6 +387,7 @@ export function FactoryDataTable<T>({
   rows,
   rowKey,
   rowState,
+  rowClassName,
   pagination,
   state = "normal",
   retry,
@@ -364,6 +399,7 @@ export function FactoryDataTable<T>({
   rows: T[];
   rowKey: (row: T) => string;
   rowState?: (row: T) => "selected" | undefined;
+  rowClassName?: (row: T) => string;
   pagination?: ReactNode;
   state?: "normal" | "loading" | "error";
   retry?: () => void;
@@ -375,7 +411,12 @@ export function FactoryDataTable<T>({
   const [widths, setWidths] = useState<Record<string, number>>({});
   const [viewportWidth, setViewportWidth] = useState(0);
   const [resizing, setResizing] = useState<string | null>(null);
-  const drag = useRef<{ key: string; pointerId: number; startX: number; startWidth: number } | null>(null);
+  const drag = useRef<{
+    key: string;
+    pointerId: number;
+    startX: number;
+    startWidth: number;
+  } | null>(null);
   const viewport = useRef<HTMLDivElement>(null);
   const table = useRef<HTMLTableElement>(null);
   const isHistory = variant === "history";
@@ -389,18 +430,50 @@ export function FactoryDataTable<T>({
     return () => observer.disconnect();
   }, [isHistory]);
 
-  const visible = isHistory ? columns.filter(({ key }) => !hidden.includes(key)) : columns;
+  const visible = isHistory
+    ? columns.filter(
+        ({ key, hideable }) => hideable === false || !hidden.includes(key),
+      )
+    : columns;
   const visibleColumns = visible.length ? visible : columns;
+  const hasGroups = visibleColumns.some((column) => Boolean(column.groupLabel));
+  const headerBlocks: { label?: string; columns: Column<T>[] }[] = [];
+  for (const column of visibleColumns) {
+    const previous = headerBlocks[headerBlocks.length - 1];
+    if (column.groupLabel && previous?.label === column.groupLabel) {
+      previous.columns.push(column);
+    } else {
+      headerBlocks.push({ label: column.groupLabel, columns: [column] });
+    }
+  }
+  const columnLabel = (column: Column<T>) =>
+    column.groupLabel ? `${column.groupLabel} · ${column.label}` : column.label;
+  const isGroupStart = (column: Column<T>, index: number) =>
+    Boolean(
+      column.groupLabel &&
+      visibleColumns[index - 1]?.groupLabel !== column.groupLabel,
+    );
   const defaultWidth = Math.ceil(minWidth / Math.max(1, columns.length));
   const fittedWidths = isHistory
-    ? fillColumnWidths(visibleColumns.map((column) => ({
-      ...column,
-      width: column.width ?? defaultWidth,
-    })), widths, viewportWidth)
+    ? fillColumnWidths(
+        visibleColumns.map((column) => ({
+          ...column,
+          width: column.width ?? defaultWidth,
+        })),
+        widths,
+        viewportWidth,
+      )
     : {};
-  const tableWidth = visibleColumns.reduce((total, column) => total + (fittedWidths[column.key] ?? 0), 0);
+  const tableWidth = visibleColumns.reduce(
+    (total, column) => total + (fittedWidths[column.key] ?? 0),
+    0,
+  );
   const resize = (column: Column<T>, requested: number) => {
-    setWidths({ ...widths, ...fittedWidths, [column.key]: clampColumnWidth(column, requested) });
+    setWidths({
+      ...widths,
+      ...fittedWidths,
+      [column.key]: clampColumnWidth(column, requested),
+    });
   };
   const stopResize = (event: PointerEvent<HTMLElement>) => {
     if (drag.current?.pointerId !== event.pointerId) return;
@@ -414,26 +487,50 @@ export function FactoryDataTable<T>({
     if (!table.current) return;
     const probe = document.createElement("div");
     Object.assign(probe.style, {
-      position: "fixed", left: "-100000px", top: "0", visibility: "hidden", width: "max-content",
+      position: "fixed",
+      left: "-100000px",
+      top: "0",
+      visibility: "hidden",
+      width: "max-content",
     });
     probe.setAttribute("aria-hidden", "true");
     document.body.append(probe);
     let width = 0;
     try {
-      for (const cell of table.current.querySelectorAll<HTMLElement>("[data-column-key]")) {
+      for (const cell of table.current.querySelectorAll<HTMLElement>(
+        "[data-column-key]",
+      )) {
         if (cell.dataset.columnKey !== column.key) continue;
-        const content = cell.querySelector<HTMLElement>("[data-history-content]");
+        const content = cell.querySelector<HTMLElement>(
+          "[data-history-content]",
+        );
         if (!content) continue;
         const clone = content.cloneNode(true) as HTMLElement;
-        const computed = window.getComputedStyle(content);
+        const input = column.fitInputValue
+          ? content.querySelector("input")
+          : null;
+        const computed = window.getComputedStyle(input ?? content);
+        if (input) clone.textContent = input.value || input.placeholder || " ";
         Object.assign(clone.style, {
-          width: "max-content", maxWidth: "none", whiteSpace: "nowrap",
-          overflow: "visible", font: computed.font, letterSpacing: computed.letterSpacing,
+          width: "max-content",
+          maxWidth: "none",
+          whiteSpace: "nowrap",
+          overflow: "visible",
+          font: computed.font,
+          letterSpacing: computed.letterSpacing,
         });
         probe.replaceChildren(clone);
         const cellStyle = window.getComputedStyle(cell);
-        const padding = parseFloat(cellStyle.paddingLeft) + parseFloat(cellStyle.paddingRight);
-        width = Math.max(width, clone.getBoundingClientRect().width + padding);
+        const padding =
+          parseFloat(cellStyle.paddingLeft) +
+          parseFloat(cellStyle.paddingRight);
+        const inputPadding = input
+          ? parseFloat(computed.paddingLeft) + parseFloat(computed.paddingRight)
+          : 0;
+        width = Math.max(
+          width,
+          clone.getBoundingClientRect().width + padding + inputPadding,
+        );
       }
     } finally {
       probe.remove();
@@ -441,16 +538,167 @@ export function FactoryDataTable<T>({
     resize(column, Math.ceil(width + 16));
   };
 
+  const renderColumnHead = (c: Column<T>, rowSpan?: number) => (
+    <TableHead
+      key={c.key}
+      scope="col"
+      rowSpan={rowSpan}
+      data-column-key={c.key}
+      className={cn(
+        "h-10 px-4 text-xs font-medium whitespace-nowrap",
+        isHistory && "relative pr-6",
+        c.numeric && "text-right",
+        isGroupStart(c, visibleColumns.indexOf(c)) && "border-l",
+        c.headerClassName,
+      )}
+    >
+      {isHistory ? (
+        <span
+          data-history-content
+          className="block truncate"
+          title={c.header ? undefined : c.label}
+        >
+          {c.header ?? c.label}
+        </span>
+      ) : (
+        (c.header ?? c.label)
+      )}
+      {isHistory && (
+        <span
+          role="separator"
+          tabIndex={state === "loading" ? -1 : 0}
+          aria-orientation="vertical"
+          aria-valuemin={clampColumnWidth(c, 0)}
+          aria-valuemax={clampColumnWidth(c, Infinity)}
+          aria-valuenow={fittedWidths[c.key]}
+          aria-disabled={state === "loading"}
+          aria-label={`ปรับความกว้างคอลัมน์ ${columnLabel(c)}`}
+          title="ลากหรือใช้ลูกศรซ้าย/ขวา · ดับเบิลคลิกหรือ Enter เพื่อปรับพอดี · Home เพื่อคืนค่า"
+          className="factory-column-resize"
+          data-resizing={resizing === c.key}
+          onDoubleClick={() => {
+            if (state !== "loading") autoFit(c);
+          }}
+          onPointerDown={(event) => {
+            if (state === "loading" || event.button !== 0) return;
+            event.preventDefault();
+            event.stopPropagation();
+            drag.current = {
+              key: c.key,
+              pointerId: event.pointerId,
+              startX: event.clientX,
+              startWidth: fittedWidths[c.key],
+            };
+            event.currentTarget.setPointerCapture(event.pointerId);
+            setResizing(c.key);
+          }}
+          onPointerMove={(event) => {
+            const current = drag.current;
+            if (
+              state === "loading" ||
+              current?.key !== c.key ||
+              current.pointerId !== event.pointerId
+            )
+              return;
+            resize(c, current.startWidth + event.clientX - current.startX);
+          }}
+          onPointerUp={stopResize}
+          onPointerCancel={stopResize}
+          onLostPointerCapture={stopResize}
+          onKeyDown={(event) => {
+            if (
+              state === "loading" ||
+              !["ArrowLeft", "ArrowRight", "Home", "Enter"].includes(event.key)
+            )
+              return;
+            event.preventDefault();
+            event.stopPropagation();
+            if (event.key === "Enter") autoFit(c);
+            else
+              resize(
+                c,
+                event.key === "Home"
+                  ? (c.width ?? defaultWidth)
+                  : fittedWidths[c.key] +
+                      (event.key === "ArrowLeft" ? -16 : 16),
+              );
+          }}
+        />
+      )}
+    </TableHead>
+  );
+
+  const renderBodyCells = (row: T, index: number) => {
+    let coveredUntil = 0;
+    return visibleColumns.flatMap((column, columnIndex) => {
+      if (columnIndex < coveredUntil) return [];
+      const options = column.cellProps?.(row, visibleColumns);
+      const requested = options?.colSpan ?? 1;
+      const span = Number.isSafeInteger(requested)
+        ? Math.max(1, Math.min(requested, visibleColumns.length - columnIndex))
+        : 1;
+      coveredUntil = columnIndex + span;
+      const props = {
+        colSpan: span > 1 ? span : undefined,
+        "data-column-key": isHistory && span === 1 ? column.key : undefined,
+        className: cn(
+          "px-4 py-2.5 align-middle",
+          column.numeric && "text-right tabular-nums",
+          isGroupStart(column, columnIndex) && "border-l",
+          options?.className,
+        ),
+        title: options?.title,
+      };
+      const content = isHistory ? (
+        <div
+          data-history-content
+          className={
+            column.textOverflow === "wrap"
+              ? "overflow-hidden whitespace-normal wrap-anywhere"
+              : "truncate"
+          }
+        >
+          {column.render(row, index)}
+        </div>
+      ) : (
+        column.render(row, index)
+      );
+      return options?.rowHeader
+        ? [
+            <TableHead key={column.key} scope="row" {...props}>
+              {content}
+            </TableHead>,
+          ]
+        : [
+            <TableCell key={column.key} {...props}>
+              {content}
+            </TableCell>,
+          ];
+    });
+  };
+
   return (
-    <div className="factory-table min-w-0 overflow-hidden rounded-xl border bg-surface" data-variant={variant}>
+    <div
+      className="factory-table min-w-0 overflow-hidden rounded-xl border bg-surface"
+      data-variant={variant}
+    >
       {isHistory && (
         <div className="flex flex-wrap gap-2 border-b px-4 py-3">
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
-              <Button variant="outline" size="sm"><Columns3 aria-hidden="true" />คอลัมน์</Button>
+              <Button variant="outline" size="sm">
+                <Columns3 aria-hidden="true" />
+                คอลัมน์
+              </Button>
             </DropdownMenuTrigger>
-            <DropdownMenuContent align="start" className="max-h-[min(24rem,60dvh)] overflow-y-auto">
-              <DropdownMenuItem disabled={!hidden.length} onSelect={() => setHidden([])}>
+            <DropdownMenuContent
+              align="start"
+              className="max-h-[min(24rem,60dvh)] overflow-y-auto"
+            >
+              <DropdownMenuItem
+                disabled={!hidden.length}
+                onSelect={() => setHidden([])}
+              >
                 แสดงทุกคอลัมน์
               </DropdownMenuItem>
               <DropdownMenuSeparator />
@@ -460,18 +708,36 @@ export function FactoryDataTable<T>({
                   <DropdownMenuCheckboxItem
                     key={column.key}
                     checked={checked}
-                    disabled={Boolean(column.header) || column.key === "actions" || column.label === "จัดการ" || (checked && visibleColumns.length === 1)}
+                    disabled={
+                      column.hideable === false ||
+                      Boolean(column.header) ||
+                      column.key === "actions" ||
+                      column.label === "จัดการ" ||
+                      (checked && visibleColumns.length === 1)
+                    }
                     onSelect={(event) => event.preventDefault()}
-                    onCheckedChange={(next) => setHidden((keys) => next ? keys.filter((key) => key !== column.key) : [...keys, column.key])}
+                    onCheckedChange={(next) =>
+                      setHidden((keys) =>
+                        next
+                          ? keys.filter((key) => key !== column.key)
+                          : [...keys, column.key],
+                      )
+                    }
                   >
-                    {column.label}
+                    {columnLabel(column)}
                   </DropdownMenuCheckboxItem>
                 );
               })}
             </DropdownMenuContent>
           </DropdownMenu>
-          <Button variant="outline" size="sm" disabled={!Object.keys(widths).length} onClick={() => setWidths({})}>
-            <RotateCcw aria-hidden="true" />รีเซ็ตความกว้าง
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={!Object.keys(widths).length}
+            onClick={() => setWidths({})}
+          >
+            <RotateCcw aria-hidden="true" />
+            รีเซ็ตความกว้าง
           </Button>
         </div>
       )}
@@ -482,103 +748,79 @@ export function FactoryDataTable<T>({
           tabIndex: 0,
           role: "region",
           "aria-label": "ตารางข้อมูล เลื่อนแนวนอนเพื่อดูทุกคอลัมน์",
-          className: "focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring",
+          className:
+            "focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring",
         }}
-        style={isHistory
-          ? { width: tableWidth, minWidth: "100%", tableLayout: "fixed", borderCollapse: "separate", borderSpacing: 0 }
-          : { minWidth }}
+        style={
+          isHistory
+            ? {
+                width: tableWidth,
+                minWidth: "100%",
+                tableLayout: "fixed",
+                borderCollapse: "separate",
+                borderSpacing: 0,
+              }
+            : { minWidth }
+        }
       >
-        {isHistory && (
-          <colgroup>
-            {visibleColumns.map((column) => <col key={column.key} style={{ width: fittedWidths[column.key] }} />)}
-          </colgroup>
-        )}
+        {isHistory &&
+          (hasGroups ? (
+            headerBlocks.map((block) => (
+              <colgroup key={block.columns[0].key}>
+                {block.columns.map((column) => (
+                  <col
+                    key={column.key}
+                    style={{ width: fittedWidths[column.key] }}
+                  />
+                ))}
+              </colgroup>
+            ))
+          ) : (
+            <colgroup>
+              {visibleColumns.map((column) => (
+                <col
+                  key={column.key}
+                  style={{ width: fittedWidths[column.key] }}
+                />
+              ))}
+            </colgroup>
+          ))}
         <TableHeader variant={variant} className="bg-surface-muted">
           <TableRow>
-            {visibleColumns.map((c) => (
-              <TableHead
-                key={c.key}
-                scope="col"
-                data-column-key={c.key}
-                className={cn(
-                  "h-10 px-4 text-xs font-medium whitespace-nowrap",
-                  isHistory && "relative pr-6",
-                  c.numeric && "text-right",
-                )}
-              >
-                {isHistory
-                  ? <span data-history-content className="block truncate" title={c.header ? undefined : c.label}>{c.header ?? c.label}</span>
-                  : c.header ?? c.label}
-                {isHistory && (
-                  <span
-                    role="separator"
-                    tabIndex={state === "loading" ? -1 : 0}
-                    aria-orientation="vertical"
-                    aria-valuemin={clampColumnWidth(c, 0)}
-                    aria-valuemax={clampColumnWidth(c, Infinity)}
-                    aria-valuenow={fittedWidths[c.key]}
-                    aria-disabled={state === "loading"}
-                    aria-label={`ปรับความกว้างคอลัมน์ ${c.label}`}
-                    title="ลากหรือใช้ลูกศรซ้าย/ขวา · ดับเบิลคลิกหรือ Enter เพื่อปรับพอดี · Home เพื่อคืนค่า"
-                    className="factory-column-resize"
-                    data-resizing={resizing === c.key}
-                    onDoubleClick={() => { if (state !== "loading") autoFit(c); }}
-                    onPointerDown={(event) => {
-                      if (state === "loading" || event.button !== 0) return;
-                      event.preventDefault();
-                      event.stopPropagation();
-                      drag.current = {
-                        key: c.key, pointerId: event.pointerId, startX: event.clientX, startWidth: fittedWidths[c.key],
-                      };
-                      event.currentTarget.setPointerCapture(event.pointerId);
-                      setResizing(c.key);
-                    }}
-                    onPointerMove={(event) => {
-                      const current = drag.current;
-                      if (state === "loading" || current?.key !== c.key || current.pointerId !== event.pointerId) return;
-                      resize(c, current.startWidth + event.clientX - current.startX);
-                    }}
-                    onPointerUp={stopResize}
-                    onPointerCancel={stopResize}
-                    onLostPointerCapture={stopResize}
-                    onKeyDown={(event) => {
-                      if (state === "loading" || !["ArrowLeft", "ArrowRight", "Home", "Enter"].includes(event.key)) return;
-                      event.preventDefault();
-                      event.stopPropagation();
-                      if (event.key === "Enter") autoFit(c);
-                      else resize(c, event.key === "Home" ? c.width ?? defaultWidth : fittedWidths[c.key] + (event.key === "ArrowLeft" ? -16 : 16));
-                    }}
-                  />
-                )}
-              </TableHead>
-            ))}
+            {hasGroups
+              ? headerBlocks.map((block) =>
+                  block.label ? (
+                    <TableHead
+                      key={`group-${block.columns[0].key}`}
+                      scope="colgroup"
+                      colSpan={block.columns.length}
+                      className="border-l text-center font-semibold"
+                    >
+                      {block.label}
+                    </TableHead>
+                  ) : (
+                    renderColumnHead(block.columns[0], 2)
+                  ),
+                )
+              : visibleColumns.map((column) => renderColumnHead(column))}
           </TableRow>
+          {hasGroups && (
+            <TableRow>
+              {visibleColumns
+                .filter((column) => column.groupLabel)
+                .map((column) => renderColumnHead(column))}
+            </TableRow>
+          )}
         </TableHeader>
         <TableBody>
           {state === "normal" && rows.length > 0 ? (
             rows.map((row, index) => (
-              <TableRow key={rowKey(row)} data-state={rowState?.(row)} className="hover:bg-surface-muted">
-                {visibleColumns.map((c) => (
-                  <TableCell
-                    key={c.key}
-                    data-column-key={isHistory ? c.key : undefined}
-                    className={cn(
-                      "px-4 py-2.5 align-middle",
-                      c.numeric && "text-right tabular-nums",
-                    )}
-                  >
-                    {isHistory ? (
-                      <div
-                        data-history-content
-                        className={c.textOverflow === "wrap"
-                          ? "overflow-hidden whitespace-normal wrap-anywhere"
-                          : "truncate"}
-                      >
-                        {c.render(row, index)}
-                      </div>
-                    ) : c.render(row, index)}
-                  </TableCell>
-                ))}
+              <TableRow
+                key={rowKey(row)}
+                data-state={rowState?.(row)}
+                className={cn("hover:bg-surface-muted", rowClassName?.(row))}
+              >
+                {renderBodyCells(row, index)}
               </TableRow>
             ))
           ) : (
@@ -600,6 +842,7 @@ export function FactoryDataTable<T>({
     </div>
   );
 }
+
 export function Pagination({
   page,
   pageSize,
@@ -620,13 +863,66 @@ export function Pagination({
     const current = Math.min(Math.max(page, 1), pages);
     return (
       <div className="factory-history-pagination flex flex-wrap items-center justify-between gap-3 border-t px-4 py-3 text-xs text-muted-foreground">
-        <p role="status">{summary ?? (total === 0 ? "0 รายการ" : `${(current - 1) * pageSize + 1}–${Math.min(current * pageSize, total)} / ${total} รายการ`)}</p>
-        <nav aria-label="แบ่งหน้าตาราง" className="flex flex-wrap items-center gap-2">
-          <Button type="button" variant="outline" size="icon-sm" className="rounded-lg" aria-label="หน้าแรก" disabled={current <= 1} onClick={() => onChange(1)}><ChevronsLeft aria-hidden="true" /></Button>
-          <Button type="button" variant="outline" size="icon-sm" className="rounded-lg" aria-label="หน้าก่อนหน้า" disabled={current <= 1} onClick={() => onChange(current - 1)}><ChevronLeft aria-hidden="true" /></Button>
-          <span className="rounded-lg bg-itech-primary/5 px-3 py-2 font-semibold tabular-nums text-itech-primary dark:text-foreground" aria-live="polite">{current} / {pages}</span>
-          <Button type="button" variant="outline" size="icon-sm" className="rounded-lg" aria-label="หน้าถัดไป" disabled={current >= pages} onClick={() => onChange(current + 1)}><ChevronRight aria-hidden="true" /></Button>
-          <Button type="button" variant="outline" size="icon-sm" className="rounded-lg" aria-label="หน้าสุดท้าย" disabled={current >= pages} onClick={() => onChange(pages)}><ChevronsRight aria-hidden="true" /></Button>
+        <p role="status">
+          {summary ??
+            (total === 0
+              ? "0 รายการ"
+              : `${(current - 1) * pageSize + 1}–${Math.min(current * pageSize, total)} / ${total} รายการ`)}
+        </p>
+        <nav
+          aria-label="แบ่งหน้าตาราง"
+          className="flex flex-wrap items-center gap-2"
+        >
+          <Button
+            type="button"
+            variant="outline"
+            size="icon-sm"
+            className="rounded-lg"
+            aria-label="หน้าแรก"
+            disabled={current <= 1}
+            onClick={() => onChange(1)}
+          >
+            <ChevronsLeft aria-hidden="true" />
+          </Button>
+          <Button
+            type="button"
+            variant="outline"
+            size="icon-sm"
+            className="rounded-lg"
+            aria-label="หน้าก่อนหน้า"
+            disabled={current <= 1}
+            onClick={() => onChange(current - 1)}
+          >
+            <ChevronLeft aria-hidden="true" />
+          </Button>
+          <span
+            className="rounded-lg bg-itech-primary/5 px-3 py-2 font-semibold tabular-nums text-itech-primary dark:text-foreground"
+            aria-live="polite"
+          >
+            {current} / {pages}
+          </span>
+          <Button
+            type="button"
+            variant="outline"
+            size="icon-sm"
+            className="rounded-lg"
+            aria-label="หน้าถัดไป"
+            disabled={current >= pages}
+            onClick={() => onChange(current + 1)}
+          >
+            <ChevronRight aria-hidden="true" />
+          </Button>
+          <Button
+            type="button"
+            variant="outline"
+            size="icon-sm"
+            className="rounded-lg"
+            aria-label="หน้าสุดท้าย"
+            disabled={current >= pages}
+            onClick={() => onChange(pages)}
+          >
+            <ChevronsRight aria-hidden="true" />
+          </Button>
         </nav>
       </div>
     );
@@ -707,39 +1003,110 @@ export function HistoryFilterBar({
   function clear() {
     setDraft({ search: "", from: "", to: "" });
     if (onClear) onClear();
-    else { onSearchChange(""); onFromChange(""); onToChange(""); }
+    else {
+      onSearchChange("");
+      onFromChange("");
+      onToChange("");
+    }
   }
   return (
     <div className="min-w-0 space-y-4">
-      <SectionCard title={title ?? "ประวัติเอกสาร"} subtitle={filteredCount !== undefined && totalCount !== undefined ? `พบ ${filteredCount} จาก ${totalCount} เอกสาร` : undefined}>
-        <form className="space-y-3" onSubmit={(event) => { event.preventDefault(); apply(); }}>
+      <SectionCard
+        title={title ?? "ประวัติเอกสาร"}
+        subtitle={
+          filteredCount !== undefined && totalCount !== undefined
+            ? `พบ ${filteredCount} จาก ${totalCount} เอกสาร`
+            : undefined
+        }
+      >
+        <form
+          className="space-y-3"
+          onSubmit={(event) => {
+            event.preventDefault();
+            apply();
+          }}
+        >
           <div className="grid items-end gap-4 sm:grid-cols-2 xl:grid-cols-[1.35fr_1fr_1fr_auto]">
             <div className="min-w-0 space-y-2">
               <Label htmlFor={`${id}-search`}>ค้นหา</Label>
-              <Input id={`${id}-search`} value={draft.search} placeholder={searchPlaceholder} onChange={(event) => setDraft((current) => ({ ...current, search: event.currentTarget.value }))} />
+              <Input
+                id={`${id}-search`}
+                value={draft.search}
+                placeholder={searchPlaceholder}
+                onChange={(event) =>
+                  setDraft((current) => ({
+                    ...current,
+                    search: event.currentTarget.value,
+                  }))
+                }
+              />
             </div>
             <div className="factory-itech-date-filter min-w-0">
-              <ThaiBuddhistDatePicker label="จากวันที่เอกสาร" value={draft.from} onChange={(value) => setDraft((current) => ({ ...current, from: value }))} />
+              <ThaiBuddhistDatePicker
+                label="จากวันที่เอกสาร"
+                value={draft.from}
+                onChange={(value) =>
+                  setDraft((current) => ({ ...current, from: value }))
+                }
+              />
             </div>
             <div className="factory-itech-date-filter min-w-0">
-              <ThaiBuddhistDatePicker label="ถึงวันที่เอกสาร" value={draft.to} onChange={(value) => setDraft((current) => ({ ...current, to: value }))} error={invalid ? "วันที่สิ้นสุดต้องไม่น้อยกว่าวันที่เริ่มต้น" : undefined} />
+              <ThaiBuddhistDatePicker
+                label="ถึงวันที่เอกสาร"
+                value={draft.to}
+                onChange={(value) =>
+                  setDraft((current) => ({ ...current, to: value }))
+                }
+                error={
+                  invalid
+                    ? "วันที่สิ้นสุดต้องไม่น้อยกว่าวันที่เริ่มต้น"
+                    : undefined
+                }
+              />
             </div>
             <div className="flex flex-wrap items-end gap-2">
-              <Button type="submit" disabled={invalid}>ค้นหา</Button>
-              <Button type="button" variant="outline" onClick={clear}>ล้างตัวกรอง</Button>
+              <Button type="submit" disabled={invalid}>
+                ค้นหา
+              </Button>
+              <Button type="button" variant="outline" onClick={clear}>
+                ล้างตัวกรอง
+              </Button>
             </div>
           </div>
-          {invalid && <p role="alert" className="text-sm text-danger">กรุณาตรวจสอบช่วงวันที่</p>}
-          {!invalid && dateError && <p role="alert" className="text-sm text-danger">{dateError}</p>}
+          {invalid && (
+            <p role="alert" className="text-sm text-danger">
+              กรุณาตรวจสอบช่วงวันที่
+            </p>
+          )}
+          {!invalid && dateError && (
+            <p role="alert" className="text-sm text-danger">
+              {dateError}
+            </p>
+          )}
         </form>
       </SectionCard>
       <div className="flex flex-wrap items-end justify-between gap-3">
-        <p role="status" className="text-sm text-muted-foreground">ทั้งหมด <strong className="text-foreground">{filteredCount ?? 0}</strong> เอกสาร</p>
+        <p role="status" className="text-sm text-muted-foreground">
+          ทั้งหมด{" "}
+          <strong className="text-foreground">{filteredCount ?? 0}</strong>{" "}
+          เอกสาร
+        </p>
         <div className="min-w-36 space-y-2">
           <Label htmlFor={`${id}-size`}>แสดงต่อหน้า</Label>
-          <Select value={String(pageSize)} onValueChange={(value) => onPageSizeChange(Number(value))}>
-            <SelectTrigger id={`${id}-size`} className="w-full bg-surface"><SelectValue /></SelectTrigger>
-            <SelectContent>{pageSizeOptions.map((size) => <SelectItem key={size} value={String(size)}>{size} รายการ</SelectItem>)}</SelectContent>
+          <Select
+            value={String(pageSize)}
+            onValueChange={(value) => onPageSizeChange(Number(value))}
+          >
+            <SelectTrigger id={`${id}-size`} className="w-full bg-surface">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {pageSizeOptions.map((size) => (
+                <SelectItem key={size} value={String(size)}>
+                  {size} รายการ
+                </SelectItem>
+              ))}
+            </SelectContent>
           </Select>
         </div>
       </div>
@@ -783,7 +1150,11 @@ export function SelectField({
     <div className="grid min-w-0 gap-2">
       <Label htmlFor={id}>{label}</Label>
       <Select value={value} onValueChange={onChange}>
-        <SelectTrigger id={id} className="w-full bg-surface" disabled={disabled}>
+        <SelectTrigger
+          id={id}
+          className="w-full bg-surface"
+          disabled={disabled}
+        >
           <SelectValue />
         </SelectTrigger>
         <SelectContent>
@@ -949,10 +1320,7 @@ export function FilterBar({
         >
           ล้างตัวกรอง
         </Button>
-        <Button
-          type="submit"
-          className="factory-itech-button-primary"
-        >
+        <Button type="submit" className="factory-itech-button-primary">
           <Search />
           ค้นหา
         </Button>

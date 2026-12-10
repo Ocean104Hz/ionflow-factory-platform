@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
   CheckCircle2,
+  FileSpreadsheet,
   Plus,
   RotateCcw,
   Save,
@@ -25,6 +26,12 @@ import {
 import { Badge } from "@/src/components/ui/badge";
 import { Button } from "@/src/components/ui/button";
 import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardTitle,
+} from "@/src/components/ui/card";
+import {
   Dialog,
   DialogContent,
   DialogDescription,
@@ -35,9 +42,11 @@ import {
   addStockRmRow,
   DEFAULT_STOCK_RM_FILTERS,
   blankStockRmSheet,
+  isStockRmPeriod,
   isValidStockRmNumber,
   STOCK_RM_SUMMARY_FIELDS,
   STOCK_RM_MOVEMENT_FIELDS,
+  stockRmAggregateSheet,
   stockRmSourceSheetName,
   stockRmPeriodKey,
   updateStockRmDaily,
@@ -55,14 +64,23 @@ import {
 } from "./stock_rm_ff_domain";
 import { StockRmFfCreateForm } from "./stock_rm_ff_create_form";
 import { StockRmDailyDetail } from "./stock_rm_ff_daily_detail";
-import { StockRmFilters } from "./stock_rm_ff_filters";
+import {
+  readStockRmReportPeriods,
+  StockRmFilters,
+} from "./stock_rm_ff_filters";
 import { StockRmSummary } from "./stock_rm_ff_summary";
 import { StockRmTable, type StockRmTableProps } from "./stock_rm_ff_table";
+import {
+  StockRmFfImportDialog,
+  type StockRmFfImportResult,
+} from "./import/stock_rm_ff_import_dialog";
 
 /**
  * Stock RM FF: persisted monthly and annual snapshots.
  * React State contains an editable draft, never the authoritative saved data.
- * Only the Save action writes to the API. No Excel formulas are recalculated.
+ * Only Save or explicit Excel import confirmation writes to the API.
+ * Display aggregates are derived from the full draft, not persisted.
+ * No source Excel formulas are recalculated.
  */
 
 const RM_API = "/api/stock/rm-ff";
@@ -71,10 +89,18 @@ const MAX_CHANGED_ROWS = 2000;
 const MAX_BODY_BYTES = 4 * 1024 * 1024;
 const LOAD_FAILED = "ไม่สามารถโหลดข้อมูลสต็อกวัตถุดิบจากฐานข้อมูลได้";
 const INVALID_RESPONSE = "รูปแบบข้อมูลจาก API ไม่ถูกต้อง";
+const REPORT_PERIODS_FAILED =
+  "ไม่สามารถโหลดรายการปีและงวดรายงาน Stock RM FF ได้";
 const UNCERTAIN_SAVE =
   "ไม่สามารถยืนยันผลการบันทึกได้ กรุณาตรวจสอบข้อมูลล่าสุดก่อนบันทึกซ้ำ";
 
 type StockRmSnapshot = { sheet: StockRmSheet; revision: string };
+
+type ReportPeriodsResult = {
+  version: number;
+  periods: StockRmPeriod[];
+  error: string;
+};
 
 type PendingRmDeleteSave = {
   snapshot: StockRmSnapshot;
@@ -284,6 +310,17 @@ async function loadRmSheet(
   return readApiSnapshot(payload, period);
 }
 
+async function loadRmReportPeriods(
+  signal: AbortSignal,
+): Promise<StockRmPeriod[]> {
+  const payload = await requestRmJson(
+    `${RM_API}?action=list_years`,
+    { signal },
+    false,
+  );
+  return readStockRmReportPeriods(payload);
+}
+
 // Compare source values, not property ordering. Code New is the row identity
 // only within this period, exactly as in the existing domain and API.
 function rowSignature(row: StockRmRow): string {
@@ -458,6 +495,17 @@ export function StockRmWorkspace() {
   const [isSaving, setIsSaving] = useState(false);
   const loadLock = useRef(true);
   const saveLock = useRef(false);
+  // The import dialog owns the multipart request. Guard background handlers
+  // synchronously, including callbacks captured before the dialog opened.
+  const importLock = useRef(false);
+  const invalidatedSnapshot = useRef(false);
+  const [importOpen, setImportOpen] = useState(false);
+  const [reportVersion, setReportVersion] = useState(0);
+  const [reportResult, setReportResult] = useState<ReportPeriodsResult | null>(
+    null,
+  );
+  const reportStatus =
+    reportResult?.version === reportVersion ? reportResult : null;
   const [createOpen, setCreateOpen] = useState(false);
   const [selectedDailyCode, setSelectedDailyCode] = useState<string | null>(
     null,
@@ -484,6 +532,8 @@ export function StockRmWorkspace() {
     () => filterStockRmRows(draft.rows, filters),
     [draft.rows, filters],
   );
+  // Search changes only the visible material rows, never full-period totals.
+  const aggregates = useMemo(() => stockRmAggregateSheet(draft), [draft]);
   const selectedDailyRow =
     selectedDailyCode !== null && draft.period.view === "MONTH"
       ? draft.rows.find((row) => row.item.code_new === selectedDailyCode)
@@ -494,11 +544,13 @@ export function StockRmWorkspace() {
       : draft.rows.find((row) => row.item.code_new === deleteCode);
   const pendingDeletedRows = useMemo(() => {
     const codes = new Set(draft.rows.map((row) => row.item.code_new));
-    return savedSheet?.rows.filter((row) => !codes.has(row.item.code_new)) ?? [];
+    return (
+      savedSheet?.rows.filter((row) => !codes.has(row.item.code_new)) ?? []
+    );
   }, [draft.rows, savedSheet]);
   const pendingDeleteCount = pendingDeletedRows.length;
   const errorCount = Object.keys(errors).length;
-  const busy = loadState.loading || isSaving;
+  const busy = loadState.loading || isSaving || importOpen;
   const readOnly =
     busy || Boolean(loadState.error) || refreshRequired || !savedSnapshot;
   const editorDialogOpen =
@@ -506,7 +558,9 @@ export function StockRmWorkspace() {
     Boolean(selectedDailyRow) ||
     Boolean(deleteRow) ||
     pendingFilters !== null;
-  const dialogOpen = editorDialogOpen || pendingDeleteSave !== null;
+  const dialogOpen =
+    editorDialogOpen || pendingDeleteSave !== null || importOpen;
+  const canOpenImport = !readOnly && !dialogOpen && !hasUnsavedChanges;
   const reloadPending =
     pendingFilters !== null &&
     stockRmPeriodKey(pendingFilters.period) ===
@@ -518,12 +572,33 @@ export function StockRmWorkspace() {
 
   useEffect(() => {
     const controller = new AbortController();
+    void loadRmReportPeriods(controller.signal)
+      .then((periods) => {
+        if (controller.signal.aborted) return;
+        setReportResult({ version: reportVersion, periods, error: "" });
+      })
+      .catch((error: unknown) => {
+        if (controller.signal.aborted) return;
+        // Keep last known options on discovery failure. Never turn failure
+        // into a successful empty response or invent years from import data.
+        setReportResult((previous) => ({
+          version: reportVersion,
+          periods: previous?.periods ?? [],
+          error: error instanceof Error ? error.message : REPORT_PERIODS_FAILED,
+        }));
+      });
+    return () => controller.abort();
+  }, [reportVersion]);
+
+  useEffect(() => {
+    const controller = new AbortController();
     void loadRmSheet(loadPeriod, controller.signal)
       .then((snapshot) => {
         if (controller.signal.aborted) return;
         setSavedSnapshot(snapshot);
         setDraft(structuredClone(snapshot.sheet));
         setLoadState({ loading: false, error: "" });
+        invalidatedSnapshot.current = false;
         setRefreshRequired(false);
       })
       .catch((error: unknown) => {
@@ -540,23 +615,34 @@ export function StockRmWorkspace() {
   }, [loadPeriod]);
 
   useEffect(() => {
-    if (!hasUnsavedChanges && !isSaving) return;
+    if (!hasUnsavedChanges && !isSaving && !importOpen) return;
     function warnBeforeUnload(event: BeforeUnloadEvent) {
       event.preventDefault();
       event.returnValue = "";
     }
     window.addEventListener("beforeunload", warnBeforeUnload);
     return () => window.removeEventListener("beforeunload", warnBeforeUnload);
-  }, [hasUnsavedChanges, isSaving]);
+  }, [hasUnsavedChanges, isSaving, importOpen]);
 
-  function openPeriod(nextFilters: StockRmFilterValues) {
-    if (loadLock.current || saveLock.current) return;
+  function openPeriod(
+    nextFilters: StockRmFilterValues,
+    refreshPeriods = false,
+  ) {
+    if (
+      loadLock.current ||
+      saveLock.current ||
+      importLock.current ||
+      !isStockRmPeriod(nextFilters.period)
+    )
+      return;
+    const refreshCatalog =
+      refreshPeriods || refreshRequired || invalidatedSnapshot.current;
     loadLock.current = true;
     setFilters(copyFilters(nextFilters));
     setDraft(blankStockRmSheet(nextFilters.period));
     setSavedSnapshot(null);
     setLoadState({ loading: true, error: "" });
-    setRefreshRequired(false);
+    // Retain an uncertain-write notice until a fresh snapshot is actually read.
     setCreateOpen(false);
     setSelectedDailyCode(null);
     setDeleteCode(null);
@@ -565,19 +651,78 @@ export function StockRmWorkspace() {
     setErrors({});
     setNotice(null);
     setLoadPeriod({ ...nextFilters.period });
+    if (refreshCatalog) setReportVersion((version) => version + 1);
+  }
+
+  function handleOpenImport() {
+    if (
+      !canOpenImport ||
+      loadLock.current ||
+      saveLock.current ||
+      importLock.current ||
+      invalidatedSnapshot.current
+    )
+      return;
+    importLock.current = true;
+    setImportOpen(true);
+  }
+
+  function closeImport() {
+    importLock.current = false;
+    setImportOpen(false);
+  }
+
+  function handleImported(result: StockRmFfImportResult) {
+    if (!importLock.current || invalidatedSnapshot.current) return;
+    // Confirmed data is authoritative only after GET. Preserve the current
+    // view, year, month and search even if the workbook is for another year.
+    closeImport();
+    openPeriod(filters, true);
+    setNotice({
+      tone: "success",
+      title: "นำเข้า Excel สำเร็จ",
+      text: `นำเข้าไฟล์ปี พ.ศ. ${result.report_year_be} สำเร็จ ${result.imported.toLocaleString("th-TH")} รายการ จาก ${result.sheets.length.toLocaleString("th-TH")} ชีต · ระบบจะโหลดข้อมูลและรายการปีใหม่โดยคงตัวกรองเดิม (${periodLabel(filters.period)})`,
+    });
+  }
+
+  function handleImportReloadRequired(message: string) {
+    if (!importLock.current) return;
+    // A missing/invalid response can occur after COMMIT. Drop the saved
+    // revision immediately. Closing the dialog alone must not unlock writes.
+    invalidatedSnapshot.current = true;
+    setSavedSnapshot(null);
+    setRefreshRequired(true);
+    setNotice({
+      tone: "error",
+      title: "ต้องตรวจสอบผลการนำเข้า",
+      text: `${message} กรุณาปิดหน้าต่างนำเข้าและกดโหลดข้อมูลใหม่ก่อนดำเนินการต่อ`,
+    });
   }
 
   function reloadSheet() {
-    if (loadLock.current || saveLock.current || dialogOpen) return;
+    if (
+      loadLock.current ||
+      saveLock.current ||
+      importLock.current ||
+      dialogOpen
+    )
+      return;
     if (hasUnsavedChanges) {
       setPendingFilters(copyFilters(filters));
       return;
     }
-    openPeriod(filters);
+    openPeriod(filters, true);
   }
 
   function handleFiltersChange(nextFilters: StockRmFilterValues) {
-    if (loadLock.current || saveLock.current || dialogOpen) return;
+    if (
+      loadLock.current ||
+      saveLock.current ||
+      importLock.current ||
+      dialogOpen ||
+      !isStockRmPeriod(nextFilters.period)
+    )
+      return;
     const currentKey = stockRmPeriodKey(filters.period);
     const nextKey = stockRmPeriodKey(nextFilters.period);
     if (currentKey === nextKey) {
@@ -596,6 +741,8 @@ export function StockRmWorkspace() {
       readOnly ||
       loadLock.current ||
       saveLock.current ||
+      importLock.current ||
+      invalidatedSnapshot.current ||
       dialogOpen ||
       draft.period.view !== "MONTH"
     )
@@ -608,6 +755,8 @@ export function StockRmWorkspace() {
       readOnly ||
       loadLock.current ||
       saveLock.current ||
+      importLock.current ||
+      invalidatedSnapshot.current ||
       !createOpen ||
       draft.period.view !== "MONTH"
     )
@@ -646,14 +795,30 @@ export function StockRmWorkspace() {
     field: StockRmSummaryField,
     value: string,
   ) {
-    if (readOnly || loadLock.current || saveLock.current || dialogOpen) return;
+    if (
+      readOnly ||
+      loadLock.current ||
+      saveLock.current ||
+      importLock.current ||
+      invalidatedSnapshot.current ||
+      dialogOpen
+    )
+      return;
     setDraft((current) => updateStockRmSummary(current, codeNew, field, value));
     setErrors({});
     setNotice(null);
   }
 
   function handleRemarkChange(codeNew: string, value: string) {
-    if (readOnly || loadLock.current || saveLock.current || dialogOpen) return;
+    if (
+      readOnly ||
+      loadLock.current ||
+      saveLock.current ||
+      importLock.current ||
+      invalidatedSnapshot.current ||
+      dialogOpen
+    )
+      return;
     setDraft((current) => updateStockRmRemark(current, codeNew, value));
     setErrors({});
     setNotice(null);
@@ -669,6 +834,8 @@ export function StockRmWorkspace() {
       readOnly ||
       loadLock.current ||
       saveLock.current ||
+      importLock.current ||
+      invalidatedSnapshot.current ||
       selectedDailyCode !== codeNew ||
       draft.period.view !== "MONTH"
     )
@@ -685,6 +852,8 @@ export function StockRmWorkspace() {
       busy ||
       loadLock.current ||
       saveLock.current ||
+      importLock.current ||
+      invalidatedSnapshot.current ||
       dialogOpen ||
       draft.period.view !== "MONTH" ||
       !savedSnapshot
@@ -696,14 +865,30 @@ export function StockRmWorkspace() {
   }
 
   function openDeleteMaterial(row: StockRmRow) {
-    if (readOnly || loadLock.current || saveLock.current || dialogOpen) return;
+    if (
+      readOnly ||
+      loadLock.current ||
+      saveLock.current ||
+      importLock.current ||
+      invalidatedSnapshot.current ||
+      dialogOpen
+    )
+      return;
     if (draft.rows.some((entry) => entry.item.code_new === row.item.code_new)) {
       setDeleteCode(row.item.code_new);
     }
   }
 
   function confirmDeleteMaterial() {
-    if (!deleteRow || readOnly || loadLock.current || saveLock.current) return;
+    if (
+      !deleteRow ||
+      readOnly ||
+      loadLock.current ||
+      saveLock.current ||
+      importLock.current ||
+      invalidatedSnapshot.current
+    )
+      return;
     const code = deleteRow.item.code_new;
     const wasSaved = savedSheet?.rows.some((row) => row.item.code_new === code);
     setDraft((current) => ({
@@ -723,7 +908,14 @@ export function StockRmWorkspace() {
   }
 
   function handleDiscard() {
-    if (loadLock.current || saveLock.current || dialogOpen || !savedSheet)
+    if (
+      loadLock.current ||
+      saveLock.current ||
+      importLock.current ||
+      dialogOpen ||
+      invalidatedSnapshot.current ||
+      !savedSheet
+    )
       return;
     setDraft(structuredClone(savedSheet));
     setSelectedDailyCode(null);
@@ -741,6 +933,8 @@ export function StockRmWorkspace() {
       readOnly ||
       loadLock.current ||
       saveLock.current ||
+      importLock.current ||
+      invalidatedSnapshot.current ||
       !savedSnapshot ||
       !hasUnsavedChanges ||
       editorDialogOpen
@@ -789,6 +983,8 @@ export function StockRmWorkspace() {
       setSavedSnapshot(snapshot);
       setDraft(structuredClone(snapshot.sheet));
       setErrors({});
+      // A manual save can create or remove the last row of a period too.
+      setReportVersion((version) => version + 1);
       setNotice({
         tone: "success",
         text:
@@ -812,14 +1008,21 @@ export function StockRmWorkspace() {
   }
 
   function confirmPeriodChange() {
-    if (!pendingFilters || loadLock.current || saveLock.current) return;
-    openPeriod(pendingFilters);
+    if (
+      !pendingFilters ||
+      loadLock.current ||
+      saveLock.current ||
+      importLock.current
+    )
+      return;
+    openPeriod(pendingFilters, reloadPending);
   }
 
   // Keep table actions grouped. The existing table still accepts its original
   // props; the next table file will consume onDelete for the row trash button.
   const tableProps = {
     rows: visibleRows,
+    aggregates,
     disabled: readOnly || dialogOpen,
     onChange: handleSummaryChange,
     onRemarkChange: handleRemarkChange,
@@ -831,40 +1034,88 @@ export function StockRmWorkspace() {
     <div className="min-w-0 space-y-5">
       <PageHeader
         title="Stock RM FF"
-        description="สต็อกวัตถุดิบตามรูปแบบไฟล์ Stock RM FF 2569.xlsx"
-        actions={<><Badge variant="outline">ฐานข้อมูลจริง</Badge> {draft && (<Button
-            type="button"
-            variant="outline"
-            onClick={openCreateForm}
-            disabled={readOnly || dialogOpen || draft.period.view !== "MONTH"}
-            title={
-              draft.period.view === "YEAR"
-                ? "กรุณาเลือกงวดรายเดือนก่อนเพิ่มวัตถุดิบ"
-                : "เพิ่มรายการวัตถุดิบ"
-            }
-          >
-            <Plus className="size-4" aria-hidden="true" />
-            เพิ่มวัตถุดิบ
-          </Button>)}</>}
+        description="สต็อกวัตถุดิบ FF รายเดือนและรายปีตามรูปแบบ Excel"
+        actions={
+          <>
+            <Badge variant="outline">ฐานข้อมูลจริง</Badge>
+            <Button
+              type="button"
+              variant="outline"
+              onClick={handleOpenImport}
+              disabled={!canOpenImport}
+              title={
+                hasUnsavedChanges
+                  ? "กรุณาบันทึกหรือยกเลิกการแก้ไขก่อนนำเข้า Excel"
+                  : "นำเข้า Excel รายเดือนและรายปี"
+              }
+            >
+              <FileSpreadsheet className="size-4" aria-hidden="true" />
+              นำเข้า Excel
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              onClick={openCreateForm}
+              disabled={readOnly || dialogOpen || draft.period.view !== "MONTH"}
+              title={
+                draft.period.view === "YEAR"
+                  ? "กรุณาเลือกงวดรายเดือนก่อนเพิ่มวัตถุดิบ"
+                  : "เพิ่มรายการวัตถุดิบ"
+              }
+            >
+              <Plus className="size-4" aria-hidden="true" />
+              เพิ่มวัตถุดิบ
+            </Button>
+          </>
+        }
       />
 
-      <fieldset disabled={busy || dialogOpen} className="min-w-0">
+      {hasUnsavedChanges && (
+        <Alert role="status">
+          <AlertTriangle className="size-4" aria-hidden="true" />
+          <AlertDescription>
+            กรุณาบันทึกหรือยกเลิกการแก้ไขก่อนนำเข้า Excel
+            เพื่อไม่ให้ฉบับร่างสูญหาย
+          </AlertDescription>
+        </Alert>
+      )}
+
+      <fieldset
+        disabled={busy || dialogOpen || reportStatus === null}
+        className="min-w-0"
+      >
         <StockRmFilters
           value={filters}
           onChange={handleFiltersChange}
           onReset={() =>
             handleFiltersChange(copyFilters(DEFAULT_STOCK_RM_FILTERS))
           }
+          reportPeriods={reportResult?.periods ?? []}
+          disabled={busy || dialogOpen || reportStatus === null}
         />
       </fieldset>
 
+      {reportStatus === null && (
+        <Alert role="status">
+          <AlertDescription>กำลังโหลดรายการปีและงวดรายงาน...</AlertDescription>
+        </Alert>
+      )}
+      {reportStatus?.error && (
+        <Alert variant="destructive">
+          <AlertTriangle className="size-4" aria-hidden="true" />
+          <AlertTitle>โหลดรายการปีรายงานไม่สำเร็จ</AlertTitle>
+          <AlertDescription>
+            {reportStatus.error} · ตัวเลือกปีอาจไม่ครบ กรุณากดโหลดข้อมูลใหม่
+          </AlertDescription>
+        </Alert>
+      )}
+
       {loadState.loading && (
-        <p
-          role="status"
-          className="rounded-lg border bg-card p-3 text-sm text-muted-foreground"
-        >
-          กำลังโหลดข้อมูลสต็อกวัตถุดิบจากฐานข้อมูล...
-        </p>
+        <Alert role="status">
+          <AlertDescription>
+            กำลังโหลดข้อมูลสต็อกวัตถุดิบจากฐานข้อมูล...
+          </AlertDescription>
+        </Alert>
       )}
       {loadState.error && (
         <Alert variant="destructive">
@@ -886,65 +1137,69 @@ export function StockRmWorkspace() {
         </Alert>
       )}
 
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border bg-card px-4 py-3">
-        <div className="min-w-0 space-y-1">
-          <p className="text-sm font-semibold text-foreground">
-            {periodLabel(draft.period)}
-          </p>
-          <p className="text-xs text-muted-foreground">
-            {draft.source_sheet_name} · แสดง{" "}
-            {visibleRows.length.toLocaleString("th-TH")} จาก{" "}
-            {draft.rows.length.toLocaleString("th-TH")} รายการ
-          </p>
-          <p className="text-xs text-muted-foreground">
-            {loadState.loading
-              ? "กำลังโหลดข้อมูล"
-              : loadState.error
-                ? "ยังไม่ได้รับข้อมูลจากฐานข้อมูล"
-                : hasUnsavedChanges
-                  ? "มีการแก้ไขที่ยังไม่ได้บันทึก"
-                  : "ข้อมูลตรงกับฉบับล่าสุดที่โหลดจากฐานข้อมูล"}
-          </p>
-          {pendingDeleteCount > 0 && (
-            <p className="text-xs font-medium text-danger">
-              รอลบถาวร {pendingDeleteCount.toLocaleString("th-TH")} รายการ ·
-              ต้องกดบันทึกข้อมูล
-            </p>
-          )}
-        </div>
+      <Card className="min-w-0 gap-0 py-0">
+        <CardContent className="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
+          <div className="min-w-0 space-y-1">
+            <CardTitle className="text-sm leading-5 text-foreground">
+              {periodLabel(draft.period)}
+            </CardTitle>
+            <CardDescription className="text-xs">
+              {draft.source_sheet_name} · แสดง{" "}
+              {visibleRows.length.toLocaleString("th-TH")} จาก{" "}
+              {draft.rows.length.toLocaleString("th-TH")} รายการ
+            </CardDescription>
+            <CardDescription className="text-xs">
+              {loadState.loading
+                ? "กำลังโหลดข้อมูล"
+                : loadState.error
+                  ? "ยังไม่ได้รับข้อมูลจากฐานข้อมูล"
+                  : refreshRequired || !savedSnapshot
+                    ? "ต้องโหลดข้อมูลล่าสุดก่อนดำเนินการ"
+                    : hasUnsavedChanges
+                      ? "มีการแก้ไขที่ยังไม่ได้บันทึก"
+                      : "ข้อมูลตรงกับฉบับล่าสุดที่โหลดจากฐานข้อมูล"}
+            </CardDescription>
+            {pendingDeleteCount > 0 && (
+              <p className="text-xs font-medium text-danger">
+                รอลบถาวร {pendingDeleteCount.toLocaleString("th-TH")} รายการ ·
+                ต้องกดบันทึกข้อมูล
+              </p>
+            )}
+          </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          <Button
-            type="button"
-            variant="outline"
-            disabled={busy || dialogOpen}
-            onClick={reloadSheet}
-          >
-            <RotateCcw className="size-4" aria-hidden="true" />
-            โหลดข้อมูลใหม่
-          </Button>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              disabled={busy || dialogOpen}
+              onClick={reloadSheet}
+            >
+              <RotateCcw className="size-4" aria-hidden="true" />
+              โหลดข้อมูลใหม่
+            </Button>
 
-          <Button
-            type="button"
-            variant="outline"
-            onClick={handleDiscard}
-            disabled={busy || dialogOpen || !hasUnsavedChanges}
-          >
-            <RotateCcw className="size-4" aria-hidden="true" />
-            ยกเลิกการแก้ไข
-          </Button>
-          <Button
-            type="button"
-            onClick={() => {
-              void handleSave();
-            }}
-            disabled={readOnly || dialogOpen || !hasUnsavedChanges}
-          >
-            <Save className="size-4" aria-hidden="true" />
-            {isSaving ? "กำลังบันทึก..." : "บันทึกข้อมูล"}
-          </Button>
-        </div>
-      </div>
+            <Button
+              type="button"
+              variant="outline"
+              onClick={handleDiscard}
+              disabled={busy || dialogOpen || !hasUnsavedChanges}
+            >
+              <RotateCcw className="size-4" aria-hidden="true" />
+              ยกเลิกการแก้ไข
+            </Button>
+            <Button
+              type="button"
+              onClick={() => {
+                void handleSave();
+              }}
+              disabled={readOnly || dialogOpen || !hasUnsavedChanges}
+            >
+              <Save className="size-4" aria-hidden="true" />
+              {isSaving ? "กำลังบันทึก..." : "บันทึกข้อมูล"}
+            </Button>
+          </div>
+        </CardContent>
+      </Card>
 
       {notice && (
         <Alert variant={notice.tone === "error" ? "destructive" : "default"}>
@@ -1038,11 +1293,22 @@ export function StockRmWorkspace() {
         </DialogContent>
       </Dialog>
 
+      <StockRmFfImportDialog
+        open={importOpen}
+        onOpenChange={(open) => {
+          if (!open) closeImport();
+          else handleOpenImport();
+        }}
+        onImported={handleImported}
+        onReloadRequired={handleImportReloadRequired}
+      />
+
       <p className="text-xs leading-relaxed text-muted-foreground">
         ข้อมูลจากฐานข้อมูล · เพิ่ม แก้ไข และลบในฉบับร่างก่อนกดบันทึก ·
         รายเดือนและรายปีแยกจากกัน · น้ำหนัก ราคาเฉลี่ย มูลค่า และยอดรายวัน
-        ไม่ถูกคำนวณตามกันอัตโนมัติ · ไม่ได้นำเข้าข้อมูล Excel หรือ Mock
-        โดยอัตโนมัติ
+        ไม่ถูกคำนวณตามกันอัตโนมัติ ·
+        ST, GT, IQ และ AI-CO รวมจากข้อมูลฉบับร่างทั้งงวด
+        และใช้แสดงผลเท่านั้น · นำเข้า Excel เมื่อกดยืนยันเท่านั้น
       </p>
 
       <AlertDialog
@@ -1055,31 +1321,40 @@ export function StockRmWorkspace() {
           <AlertDialogHeader>
             <AlertDialogTitle>ยืนยันบันทึกและลบวัตถุดิบถาวร</AlertDialogTitle>
             <AlertDialogDescription>
-              ระบบจะลบทะเบียนวัตถุดิบ ยอดสรุป และรายละเอียดการเคลื่อนไหวของรายการด้านล่างออกจากฐานข้อมูลในงวดที่เลือก พร้อมบันทึกการเพิ่มและแก้ไขทั้งหมด การลบที่บันทึกสำเร็จแล้วไม่สามารถเรียกคืนจากหน้านี้ได้
+              ระบบจะลบทะเบียนวัตถุดิบ ยอดสรุป
+              และรายละเอียดการเคลื่อนไหวของรายการด้านล่างออกจากฐานข้อมูลในงวดที่เลือก
+              พร้อมบันทึกการเพิ่มและแก้ไขทั้งหมด
+              การลบที่บันทึกสำเร็จแล้วไม่สามารถเรียกคืนจากหน้านี้ได้
             </AlertDialogDescription>
           </AlertDialogHeader>
-          <div className="space-y-2 rounded-lg border bg-muted/25 p-3 text-sm">
-            <p className="font-medium">
-              {periodLabel(draft.period)} ({(pendingDeleteSave?.rows.length ?? 0).toLocaleString("th-TH")} รายการ)
-            </p>
-            <ul className="max-h-48 space-y-2 overflow-y-auto">
-              {pendingDeleteSave?.rows.map((row) => (
-                <li
-                  key={row.item.code_new}
-                  className="wrap-break-word border-b pb-2 last:border-b-0 last:pb-0"
-                >
-                  <span className="font-medium">{row.item.code_new}</span>
-                  {row.item.name && (
-                    <span className="ml-2 text-xs text-muted-foreground">
-                      {row.item.name}
-                    </span>
-                  )}
-                </li>
-              ))}
-            </ul>
-          </div>
+          <Card className="gap-0 bg-muted/25 py-0 shadow-none">
+            <CardContent className="space-y-2 p-3 text-sm">
+              <CardTitle className="text-sm leading-5 font-medium">
+                {periodLabel(draft.period)} (
+                {(pendingDeleteSave?.rows.length ?? 0).toLocaleString("th-TH")}{" "}
+                รายการ)
+              </CardTitle>
+              <ul className="max-h-48 space-y-2 overflow-y-auto">
+                {pendingDeleteSave?.rows.map((row) => (
+                  <li
+                    key={row.item.code_new}
+                    className="wrap-break-word border-b pb-2 last:border-b-0 last:pb-0"
+                  >
+                    <span className="font-medium">{row.item.code_new}</span>
+                    {row.item.name && (
+                      <span className="ml-2 text-xs text-muted-foreground">
+                        {row.item.name}
+                      </span>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            </CardContent>
+          </Card>
           <AlertDialogFooter>
-            <AlertDialogCancel disabled={isSaving}>กลับไปยังฉบับร่าง</AlertDialogCancel>
+            <AlertDialogCancel disabled={isSaving}>
+              กลับไปยังฉบับร่าง
+            </AlertDialogCancel>
             <AlertDialogAction
               variant="destructive"
               disabled={
@@ -1139,20 +1414,25 @@ export function StockRmWorkspace() {
             <AlertDialogTitle>นำวัตถุดิบออกจากฉบับร่าง</AlertDialogTitle>
             <AlertDialogDescription>
               ต้องการนำวัตถุดิบออกจากฉบับร่างของ {periodLabel(draft.period)}{" "}
-              หรือไม่? หากเคยบันทึกไว้แล้ว ระบบจะลบถาวรเมื่อยืนยันบันทึกจากหน้าหลักเท่านั้น
+              หรือไม่? หากเคยบันทึกไว้แล้ว
+              ระบบจะลบถาวรเมื่อยืนยันบันทึกจากหน้าหลักเท่านั้น
               สามารถยกเลิกการแก้ไขเพื่อคืนข้อมูลได้ก่อนบันทึก
             </AlertDialogDescription>
           </AlertDialogHeader>
           {deleteRow && (
-            <div className="space-y-1 rounded-lg border bg-muted/30 p-3 text-sm">
-              <p className="font-semibold">รหัส {deleteRow.item.code_new}</p>
-              {deleteRow.item.name && (
-                <p className="text-muted-foreground">{deleteRow.item.name}</p>
-              )}
-              <p className="text-xs text-muted-foreground">
-                ลำดับ {deleteRow.item.no} · {periodLabel(draft.period)}
-              </p>
-            </div>
+            <Card className="gap-0 bg-muted/30 py-0 shadow-none">
+              <CardContent className="space-y-1 p-3 text-sm">
+                <CardTitle className="text-sm leading-5">
+                  รหัส {deleteRow.item.code_new}
+                </CardTitle>
+                {deleteRow.item.name && (
+                  <CardDescription>{deleteRow.item.name}</CardDescription>
+                )}
+                <CardDescription className="text-xs">
+                  ลำดับ {deleteRow.item.no} · {periodLabel(draft.period)}
+                </CardDescription>
+              </CardContent>
+            </Card>
           )}
           <AlertDialogFooter>
             <AlertDialogCancel>ยกเลิก</AlertDialogCancel>

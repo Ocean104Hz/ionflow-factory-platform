@@ -10,6 +10,7 @@ import {
   TableBody,
   TableCaption,
   TableCell,
+  TableFooter,
   TableHead,
   TableHeader,
   TableRow,
@@ -24,7 +25,8 @@ import {
 /**
  * Stock WIP FF: controlled snapshot table.
  * This is a controlled table. The Workspace owns drafts and decides when to save.
- * Neither this component nor its inputs recalculate stock balances.
+ * ST sums existing summary fields for display only.
+ * Neither this component nor its inputs recalculate individual stock balances.
  */
 
 type QuantityColumn = {
@@ -122,9 +124,42 @@ function StockWipQuantityInput({
   );
 }
 
+/** Exact decimal addition, without changing any draft value. */
+function sumStockWipColumn(
+  rows: readonly StockWipRow[],
+  field: StockWipSummaryField,
+): string | null {
+  const parts: { whole: string; fraction: string }[] = [];
+  let scale = 0;
+
+  for (const row of rows) {
+    const rawValue = row.summary[field];
+    if (rawValue === null || !isValidStockWipQuantity(rawValue)) return null;
+    const value = rawValue.trim();
+    // Excel SUM skips blank cells. The original cell stays blank.
+    if (value === "") continue;
+    const [whole, fraction = ""] = value.split(".");
+    parts.push({ whole, fraction });
+    scale = Math.max(scale, fraction.length);
+  }
+
+  let sum = BigInt(0);
+  for (const { whole, fraction } of parts) {
+    sum += BigInt(whole + fraction.padEnd(scale, "0"));
+  }
+
+  const digits = sum.toString().padStart(scale + 1, "0");
+  const whole = scale === 0 ? digits : digits.slice(0, -scale);
+  const fraction = scale === 0 ? "" : digits.slice(-scale).replace(/0+$/, "");
+  const formatted = whole.replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+  return fraction ? `${formatted}.${fraction}` : formatted;
+}
+
 export interface StockWipTableProps {
   /** Rows from the selected year or month after filtering in the Workspace. */
   rows: readonly StockWipRow[];
+  /** Complete draft for the selected period, before applying search filters. */
+  totalRows: readonly StockWipRow[];
   /** False for January and February 2569, following the Excel layout. */
   supportsBioTransfer: boolean;
   /** Changes the draft only. The Save button belongs to the Workspace. */
@@ -135,6 +170,8 @@ export interface StockWipTableProps {
   ) => void;
   /** Optional detail action, intended for monthly worksheets only. */
   onViewDaily?: (row: StockWipRow) => void;
+  /** Read-only monthly movements from an annual snapshot. */
+  onViewMonthly?: (row: StockWipRow) => void;
   /** Request removal from the draft; only the Workspace saves to the database. */
   onDelete?: (row: StockWipRow) => void;
   disabled?: boolean;
@@ -142,9 +179,11 @@ export interface StockWipTableProps {
 
 export function StockWipTable({
   rows,
+  totalRows,
   supportsBioTransfer,
   onChange,
   onViewDaily,
+  onViewMonthly,
   onDelete,
   disabled = false,
 }: StockWipTableProps) {
@@ -160,8 +199,10 @@ export function StockWipTable({
     CLOSING_COLUMN,
   ];
 
+  const onViewDetail = onViewMonthly ?? onViewDaily;
+  const detailLabel = onViewMonthly ? "รายเดือน" : "รายวัน";
   const totalColumns =
-    4 + quantityColumns.length + (onViewDaily ? 1 : 0) + (onDelete ? 1 : 0);
+    4 + quantityColumns.length + (onViewDetail ? 1 : 0) + (onDelete ? 1 : 0);
   const widthClass = supportsBioTransfer
     ? "min-w-[1700px]"
     : "min-w-[1580px]";
@@ -236,9 +277,9 @@ export function StockWipTable({
               >
                 ยอดคงเหลือ
               </TableHead>
-              {onViewDaily && (
+              {onViewDetail && (
                 <TableHead rowSpan={2} scope="col" className="w-28 text-center">
-                  รายวัน
+                  {detailLabel}
                 </TableHead>
               )}
               {onDelete && (
@@ -324,17 +365,17 @@ export function StockWipTable({
                       />
                     </TableCell>
                   ))}
-                  {onViewDaily && (
+                  {onViewDetail && (
                     <TableCell className="text-center">
                       <Button
                         type="button"
                         size="sm"
                         variant="outline"
-                        onClick={() => onViewDaily(row)}
-                        aria-label={`ดูข้อมูลรายวันของ ${row.item.name}`}
+                        onClick={() => onViewDetail(row)}
+                        aria-label={`ดูข้อมูล${detailLabel}ของ ${row.item.name}`}
                       >
                         <CalendarDays className="size-4" aria-hidden="true" />
-                        ดูรายวัน
+                        ดู{detailLabel}
                       </Button>
                     </TableCell>
                   )}
@@ -350,6 +391,49 @@ export function StockWipTable({
               ))
             )}
           </TableBody>
+
+          {totalRows.length > 0 && (
+            <TableFooter className="bg-white text-black ">
+              <TableRow className="hover:bg-transparent">
+                <TableHead
+                  scope="row"
+                  colSpan={4}
+                  className="text-center font-semibold text-inherit"
+                >
+                  ST
+                
+                </TableHead>
+                {quantityColumns.map((column) => {
+                  const total = sumStockWipColumn(totalRows, column.field);
+                  return (
+                    <TableCell
+                      key={column.field}
+                      className={`text-right font-semibold tabular-nums ${
+                        column.field === "closing_balance" ||
+                        column.field === "used_for_production" ||
+                        column.field === "transfer_kan_1"
+                          ? "border-l"
+                          : ""
+                      }`}
+                    >
+                      {total === null ? (
+                        <span
+                          className="text-xs text-destructive"
+                          title="มีข้อมูลตัวเลขไม่ถูกต้องในคอลัมน์นี้"
+                        >
+                          ตรวจสอบข้อมูล
+                        </span>
+                      ) : (
+                        total
+                      )}
+                    </TableCell>
+                  );
+                })}
+                {onViewDetail && <TableCell />}
+                {onDelete && <TableCell />}
+              </TableRow>
+            </TableFooter>
+          )}
 
           <TableCaption className="px-3 pb-3 text-left text-xs leading-relaxed">
             ข้อมูลตามงวดที่เลือก · ไม่คำนวณยอดคงเหลืออัตโนมัติ ·

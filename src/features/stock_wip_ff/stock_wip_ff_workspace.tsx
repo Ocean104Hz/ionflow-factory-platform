@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
   CheckCircle2,
+  FileSpreadsheet,
   Plus,
   RefreshCw,
   RotateCcw,
@@ -53,14 +54,19 @@ import {
   type StockWipSummaryField,
   type StockWipValidationErrors,
 } from "./stock_wip_ff_domain";
+import {
+  StockWipFfImportDialog,
+  type StockWipFfImportResult,
+} from "./import/stock_wip_ff_import_dialog";
 import { StockWipFfCreateForm } from "./stock_wip_ff_create_form";
 import { StockWipDailyDetail } from "./stock_wip_ff_daily_detail";
+import { StockWipMonthlyDetail } from "./stock_wip_ff_monthly_detail";
 import { StockWipFilters } from "./stock_wip_ff_filters";
 import { StockWipSummary } from "./stock_wip_ff_summary";
 import { StockWipTable } from "./stock_wip_ff_table";
 
 /**
- * The Workspace owns the editable draft. Only Save writes to the database.
+ * The Workspace owns the editable draft. Save and confirmed imports write to the database.
  * Daily, monthly and annual values are independent snapshots.
  */
 
@@ -202,7 +208,16 @@ function isStockWipRow(
         isRecord(entry) &&
         typeof entry.date === "string" &&
         hasQuantityFields(entry.values, STOCK_WIP_MOVEMENT_FIELDS, supportsBio),
-    )
+    ) &&
+    (value.year_months === undefined ||
+      (Array.isArray(value.year_months) &&
+        value.year_months.length <= 12 &&
+        value.year_months.every(
+          (entry: unknown) =>
+            isRecord(entry) &&
+            typeof entry.month === "number" &&
+            hasQuantityFields(entry.values, STOCK_WIP_MOVEMENT_FIELDS, true),
+        )))
   );
 }
 
@@ -282,6 +297,12 @@ function rowSignature(row: StockWipRow): string {
       .sort((left, right) => left.date.localeCompare(right.date))
       .map((entry) => [
         entry.date,
+        STOCK_WIP_MOVEMENT_FIELDS.map((field) => entry.values[field]),
+      ]),
+    [...(row.year_months ?? [])]
+      .sort((left, right) => left.month - right.month)
+      .map((entry) => [
+        entry.month,
         STOCK_WIP_MOVEMENT_FIELDS.map((field) => entry.values[field]),
       ]),
   ]);
@@ -428,7 +449,11 @@ export function StockWipWorkspace() {
   const [isSaving, setIsSaving] = useState(false);
   const [reloadRequired, setReloadRequired] = useState(false);
   const [createOpen, setCreateOpen] = useState(false);
+  const [importOpen, setImportOpen] = useState(false);
   const [selectedDailyCode, setSelectedDailyCode] = useState<string | null>(
+    null,
+  );
+  const [selectedMonthlyCode, setSelectedMonthlyCode] = useState<string | null>(
     null,
   );
   const [deleteCode, setDeleteCode] = useState<string | null>(null);
@@ -449,7 +474,8 @@ export function StockWipWorkspace() {
   );
   const isLoading = loadTarget !== null;
   const isBusy = isLoading || isSaving;
-  const canEdit = Boolean(snapshot) && !isBusy && !reloadRequired;
+  const canEdit =
+    Boolean(snapshot) && !isBusy && !reloadRequired && !importOpen;
   const visibleRows = useMemo(
     () => filterStockWipRows(draft.rows, filters),
     [draft.rows, filters],
@@ -457,6 +483,10 @@ export function StockWipWorkspace() {
   const selectedDailyRow =
     selectedDailyCode && draft.period.view === "MONTH"
       ? draft.rows.find((row) => row.item.code_new === selectedDailyCode)
+      : undefined;
+  const selectedMonthlyRow =
+    selectedMonthlyCode && draft.period.view === "YEAR"
+      ? draft.rows.find((row) => row.item.code_new === selectedMonthlyCode)
       : undefined;
   const deleteRow =
     deleteCode === null
@@ -470,8 +500,10 @@ export function StockWipWorkspace() {
   }, [draft.rows, savedSheet]);
   const pendingDeleteCount = pendingDeletedRows.length;
   const editorDialogOpen =
+    importOpen ||
     createOpen ||
     Boolean(selectedDailyRow) ||
+    Boolean(selectedMonthlyRow) ||
     Boolean(deleteRow) ||
     pendingFilters !== null;
   const dialogOpen = editorDialogOpen || pendingDeleteSave !== null;
@@ -514,20 +546,21 @@ export function StockWipWorkspace() {
   }, [loadTarget]);
 
   useEffect(() => {
-    if (!hasUnsavedChanges && !isSaving) return;
+    if (!hasUnsavedChanges && !isSaving && !importOpen) return;
     function warnBeforeUnload(event: BeforeUnloadEvent) {
       event.preventDefault();
       event.returnValue = "";
     }
     window.addEventListener("beforeunload", warnBeforeUnload);
     return () => window.removeEventListener("beforeunload", warnBeforeUnload);
-  }, [hasUnsavedChanges, isSaving]);
+  }, [hasUnsavedChanges, isSaving, importOpen]);
 
   function openPeriod(nextFilters: StockWipFilterValues) {
-    if (isBusy || saveLock.current) return;
+    if (isBusy || saveLock.current || importOpen) return;
     // Keep the current draft until the requested period loads successfully.
     setCreateOpen(false);
     setSelectedDailyCode(null);
+    setSelectedMonthlyCode(null);
     setDeleteCode(null);
     setPendingDeleteSave(null);
     setNotice(null);
@@ -551,6 +584,7 @@ export function StockWipWorkspace() {
     if (currentKey === nextKey) {
       setFilters(copyFilters(nextFilters));
       setSelectedDailyCode(null);
+      setSelectedMonthlyCode(null);
       return;
     }
 
@@ -560,6 +594,38 @@ export function StockWipWorkspace() {
     }
 
     openPeriod(nextFilters);
+  }
+
+  function openImportDialog() {
+    if (!canEdit || saveLock.current || dialogOpen || hasUnsavedChanges) return;
+    setImportOpen(true);
+    setNotice(null);
+  }
+
+  function invalidateImportedSnapshot() {
+    // Never use a preview or its revision as the next editable snapshot.
+    setSnapshot(null);
+    setReloadRequired(true);
+    setErrors({});
+    setLoadTarget(copyFilters(filters));
+  }
+
+  function handleImported(result: StockWipFfImportResult) {
+    invalidateImportedSnapshot();
+    setNotice({
+      tone: "success",
+      title: "นำเข้า Excel สำเร็จ",
+      text: `นำเข้า ${result.totals.sheet_count.toLocaleString("th-TH")} ชีต · เพิ่ม ${result.totals.inserted.toLocaleString("th-TH")} รายการ · อัปเดต ${result.totals.updated.toLocaleString("th-TH")} รายการ · เหมือนเดิม ${result.totals.unchanged.toLocaleString("th-TH")} รายการ`,
+    });
+  }
+
+  function handleImportReloadRequired(message: string) {
+    invalidateImportedSnapshot();
+    setNotice({
+      tone: "error",
+      title: "กรุณาตรวจสอบผลการนำเข้า",
+      text: message,
+    });
   }
 
   function openCreateForm() {
@@ -687,6 +753,7 @@ export function StockWipWorkspace() {
 
     setDraft(structuredClone(savedSheet));
     setSelectedDailyCode(null);
+    setSelectedMonthlyCode(null);
     setCreateOpen(false);
     setDeleteCode(null);
     setPendingDeleteSave(null);
@@ -787,6 +854,20 @@ export function StockWipWorkspace() {
         actions={
           <>
             <Badge variant="outline">DATABASE</Badge>{" "}
+            <Button
+              type="button"
+              variant="outline"
+              onClick={openImportDialog}
+              disabled={!canEdit || dialogOpen || hasUnsavedChanges}
+              title={
+                hasUnsavedChanges
+                  ? "กรุณาบันทึกหรือยกเลิกฉบับร่างก่อนนำเข้า Excel"
+                  : "นำเข้า Excel สต็อก WIP FF"
+              }
+            >
+              <FileSpreadsheet className="size-4" aria-hidden="true" />
+              นำเข้า Excel
+            </Button>
             {draft && (
               <Button
                 type="button"
@@ -843,10 +924,10 @@ export function StockWipWorkspace() {
               ? `กำลังโหลด ${periodLabel(loadTarget.period)} ...`
               : isSaving
                 ? "กำลังบันทึกข้อมูล..."
-                : !snapshot
-                  ? "ยังไม่ได้โหลดข้อมูลจากฐานข้อมูล"
-                  : reloadRequired
-                    ? "กรุณาโหลดข้อมูลล่าสุดก่อนแก้ไขหรือบันทึกอีกครั้ง"
+                : reloadRequired
+                  ? "กรุณาโหลดข้อมูลล่าสุดก่อนแก้ไขหรือบันทึกอีกครั้ง"
+                  : !snapshot
+                    ? "ยังไม่ได้โหลดข้อมูลจากฐานข้อมูล"
                     : hasUnsavedChanges
                       ? "มีการแก้ไขที่ยังไม่ได้บันทึก"
                       : "ข้อมูลตรงกับฉบับที่โหลดหรือบันทึกไว้ล่าสุด"}
@@ -931,6 +1012,7 @@ export function StockWipWorkspace() {
           <StockWipSummary rows={visibleRows} />
           <StockWipTable
             rows={visibleRows}
+            totalRows={draft.rows}
             supportsBioTransfer={draft.supports_bio_transfer}
             onChange={handleSummaryChange}
             onViewDaily={
@@ -942,11 +1024,27 @@ export function StockWipWorkspace() {
                   }
                 : undefined
             }
+            onViewMonthly={
+              draft.period.view === "YEAR"
+                ? (row) => {
+                    if (!isBusy && !saveLock.current && !dialogOpen) {
+                      setSelectedMonthlyCode(row.item.code_new);
+                    }
+                  }
+                : undefined
+            }
             onDelete={openDeleteWip}
             disabled={!canEdit || dialogOpen}
           />
         </>
       )}
+
+      <StockWipFfImportDialog
+        open={importOpen}
+        onOpenChange={setImportOpen}
+        onImported={handleImported}
+        onReloadRequired={handleImportReloadRequired}
+      />
 
       {draft.period.view === "MONTH" && (
         <StockWipFfCreateForm
@@ -993,6 +1091,21 @@ export function StockWipWorkspace() {
             </>
           )}
         </DialogContent>
+      </Dialog>
+
+      <Dialog
+        open={Boolean(selectedMonthlyRow)}
+        onOpenChange={(open) => {
+          if (!open) setSelectedMonthlyCode(null);
+        }}
+      >
+        {selectedMonthlyRow && draft.period.view === "YEAR" && (
+          <StockWipMonthlyDetail
+            period={draft.period}
+            sourceSheetName={draft.source_sheet_name}
+            row={selectedMonthlyRow}
+          />
+        )}
       </Dialog>
 
       <AlertDialog
