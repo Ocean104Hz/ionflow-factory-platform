@@ -46,6 +46,7 @@ import {
   isValidStockRmNumber,
   STOCK_RM_SUMMARY_FIELDS,
   STOCK_RM_MOVEMENT_FIELDS,
+  stockRmAggregateSheet,
   stockRmSourceSheetName,
   stockRmPeriodKey,
   updateStockRmDaily,
@@ -78,7 +79,8 @@ import {
  * Stock RM FF: persisted monthly and annual snapshots.
  * React State contains an editable draft, never the authoritative saved data.
  * Only Save or explicit Excel import confirmation writes to the API.
- * No Excel formulas are recalculated.
+ * Display aggregates are derived from the full draft, not persisted.
+ * No source Excel formulas are recalculated.
  */
 
 const RM_API = "/api/stock/rm-ff";
@@ -530,6 +532,8 @@ export function StockRmWorkspace() {
     () => filterStockRmRows(draft.rows, filters),
     [draft.rows, filters],
   );
+  // Search changes only the visible material rows, never full-period totals.
+  const aggregates = useMemo(() => stockRmAggregateSheet(draft), [draft]);
   const selectedDailyRow =
     selectedDailyCode !== null && draft.period.view === "MONTH"
       ? draft.rows.find((row) => row.item.code_new === selectedDailyCode)
@@ -1018,6 +1022,7 @@ export function StockRmWorkspace() {
   // props; the next table file will consume onDelete for the row trash button.
   const tableProps = {
     rows: visibleRows,
+    aggregates,
     disabled: readOnly || dialogOpen,
     onChange: handleSummaryChange,
     onRemarkChange: handleRemarkChange,
@@ -1301,7 +1306,9 @@ export function StockRmWorkspace() {
       <p className="text-xs leading-relaxed text-muted-foreground">
         ข้อมูลจากฐานข้อมูล · เพิ่ม แก้ไข และลบในฉบับร่างก่อนกดบันทึก ·
         รายเดือนและรายปีแยกจากกัน · น้ำหนัก ราคาเฉลี่ย มูลค่า และยอดรายวัน
-        ไม่ถูกคำนวณตามกันอัตโนมัติ · นำเข้า Excel เมื่อกดยืนยันเท่านั้น
+        ไม่ถูกคำนวณตามกันอัตโนมัติ ·
+        ST, GT, IQ และ AI-CO รวมจากข้อมูลฉบับร่างทั้งงวด
+        และใช้แสดงผลเท่านั้น · นำเข้า Excel เมื่อกดยืนยันเท่านั้น
       </p>
 
       <AlertDialog

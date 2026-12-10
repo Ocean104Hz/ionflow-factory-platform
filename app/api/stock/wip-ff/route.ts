@@ -21,6 +21,7 @@ import {
   blankStockWipSummary,
   isStockWipDateInMonth,
   isValidStockWipQuantity,
+  stockWipPeriodKey,
   stockWipSourceSheetName,
   stockWipSupportsBioTransfer,
   validateStockWipSheet,
@@ -29,21 +30,33 @@ import {
   type StockWipPeriod,
   type StockWipRow,
   type StockWipSheet,
+  type StockWipYearMonthEntry,
 } from "@/src/features/stock_wip_ff/stock_wip_ff_domain";
 import {
   withStockWriteTransaction,
   type StockWriteQueries,
 } from "../_lib/stock-write-database.ts";
 
+import {
+  parseStockWipFfReportWorkbookExcel,
+  StockWipFfExcelError,
+  type StockWipFfExcelIssue,
+  type StockWipFfExcelSheet,
+} from "../_lib/stock-wip-ff-import-parser.ts";
+
 const moduleKey = "stock_wip_ff";
 const headers = { "Cache-Control": "no-store" };
 const maxBodyBytes = 4 * 1024 * 1024;
 const maxChangedRows = 2000;
+const maxImportRequestBytes = 4 * 1024 * 1024;
+const maxPreviewRowsPerSheet = 50;
 
 // GET: { ok, sheet, revision } for one MONTH or YEAR snapshot.
 // POST: { action: "save_sheet", period, expected_revision, changes, deleted_refs?, confirm_hard_delete? }.
 // A ref is the exact Code New in that period, never a cross-period master lookup.
-// Only MONTH allows new rows. YEAR preserves existing annual snapshots independently.
+// Manual creation is MONTH-only. Excel import can create both YEAR and MONTH.
+// POST multipart: action=import_preview, file; or action=import_confirm, file, preview_token.
+// Import updates matching identity within a period and never deletes omitted rows.
 // Nonempty deleted_refs require confirm_hard_delete: true. Omitted rows are not deleted.
 // Numeric text is kept as entered. No inventory or price formulas are applied.
 
@@ -224,7 +237,7 @@ function readRow(
   reject: Reject = invalid,
 ): StockWipRow {
   const row = record(value, reject);
-  onlyFields(row, ["item", "summary", "daily"], reject);
+  onlyFields(row, ["item", "summary", "daily", "year_months"], reject);
   const item = record(row.item, reject);
   onlyFields(item, ["no", "code_new", "code_old", "name"], reject);
   const no = item.no;
@@ -266,10 +279,38 @@ function readRow(
   }
   daily.sort((left, right) => left.date.localeCompare(right.date));
 
+  let yearMonths: StockWipYearMonthEntry[] | undefined;
+  if (Object.hasOwn(row, "year_months")) {
+    const entries = row.year_months;
+    if (
+      !Array.isArray(entries) ||
+      entries.length > 12 ||
+      (period.view === "MONTH" && entries.length !== 0)
+    ) {
+      return reject();
+    }
+    yearMonths = [];
+    const months = new Set<number>();
+    for (const raw of entries as unknown[]) {
+      const entry = record(raw, reject);
+      onlyFields(entry, ["month", "values"], reject);
+      const month = STOCK_WIP_MONTHS.find((value) => value === entry.month);
+      if (month === undefined || months.has(month)) return reject();
+      months.add(month);
+      // Annual sheets have BIO for all twelve months, unlike Jan/Feb MONTH.
+      yearMonths.push({
+        month,
+        values: readMovement(entry.values, period, reject),
+      });
+    }
+    yearMonths.sort((left, right) => left.month - right.month);
+  }
+
   return {
     item: { no, code_new: codeNew, code_old: codeOld, name },
     summary,
     daily,
+    ...(yearMonths === undefined ? {} : { year_months: yearMonths }),
   };
 }
 
@@ -361,6 +402,9 @@ function readStoredRow(
       },
       summary: sourceData.summary,
       daily: sourceData.daily,
+      ...(Object.hasOwn(sourceData, "year_months")
+        ? { year_months: sourceData.year_months }
+        : {}),
     },
     period,
     invalidStored,
@@ -472,6 +516,7 @@ function sourceDataFor(row: StockWipRow) {
     item_name: row.item.name,
     summary: row.summary,
     daily: row.daily,
+    ...(row.year_months === undefined ? {} : { year_months: row.year_months }),
   };
 }
 
@@ -642,10 +687,24 @@ async function authorize() {
   const user = await readCurrentFactoryUser();
   if (!user) throw new FactoryAuthError("INVALID_CREDENTIALS", 401);
   requireFactoryModule(user, moduleKey);
+  return user;
 }
 
 function errorResponse(error: unknown, writing: boolean) {
   if (error instanceof FactoryAuthError) return authErrorResponse(error);
+  if (error instanceof StockWipFfExcelError) {
+    return NextResponse.json(
+      {
+        ok: false,
+        code: error.code,
+        message: error.message,
+        sheet_name: error.sheet_name,
+        source_row: error.source_row,
+        cell: error.cell,
+      },
+      { status: error.code === "FILE_TOO_LARGE" ? 413 : 400, headers },
+    );
+  }
   if (error instanceof WipDeleteConflict) {
     return NextResponse.json(
       {
@@ -690,6 +749,405 @@ function errorResponse(error: unknown, writing: boolean) {
   );
 }
 
+/* ---------------- Excel import: preview and confirm ---------------- */
+
+// Bound the actual multipart stream, as well as the Content-Length header.
+async function readImportForm(request: NextRequest): Promise<FormData> {
+  const contentType = request.headers.get("content-type");
+  if (!contentType || !request.body) return invalid();
+
+  const reader = request.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      size += value.byteLength;
+      if (size > maxImportRequestBytes) {
+        throw new StockWipFfExcelError(
+          "FILE_TOO_LARGE",
+          "ขนาดคำขอนำเข้า Excel ต้องไม่เกิน 4 MiB",
+        );
+      }
+      chunks.push(value);
+    }
+  } catch (error) {
+    await reader.cancel().catch(() => undefined);
+    throw error;
+  } finally {
+    reader.releaseLock();
+  }
+
+  const bytes = new Uint8Array(size);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  try {
+    return await new Request(request.url, {
+      method: "POST",
+      headers: { "Content-Type": contentType },
+      body: bytes.buffer,
+    }).formData();
+  } catch {
+    return invalid();
+  }
+}
+
+async function readImportRequest(request: NextRequest) {
+  const form = await readImportForm(request);
+  const action = form.get("action");
+  if (action !== "import_preview" && action !== "import_confirm") {
+    return invalid();
+  }
+  const allowed = ["action", "file"];
+  if (action === "import_confirm") allowed.push("preview_token");
+  for (const key of form.keys()) {
+    if (!allowed.includes(key) || form.getAll(key).length !== 1) {
+      return invalid();
+    }
+  }
+  const file = form.get("file");
+  if (
+    file === null ||
+    typeof file === "string" ||
+    !file.name.toLowerCase().endsWith(".xlsx") ||
+    file.name.includes("\0") ||
+    file.name.length > 255 ||
+    file.size === 0 ||
+    file.size >= maxImportRequestBytes
+  ) {
+    throw new StockWipFfExcelError(
+      "INVALID_FILE",
+      "กรุณาเลือกไฟล์ .xlsx ที่มีข้อมูลและขนาดน้อยกว่า 4 MiB",
+    );
+  }
+  const previewToken = form.get("preview_token");
+  if (
+    action === "import_confirm" &&
+    (typeof previewToken !== "string" || !/^[a-f0-9]{64}$/.test(previewToken))
+  ) {
+    return invalid();
+  }
+  return { action, file, previewToken };
+}
+
+type ImportConflict = Omit<StockWipFfExcelIssue, "severity"> & {
+  severity: "error";
+};
+
+type ImportRowPlan = {
+  row: StockWipRow;
+  sourceRow: number;
+} & (
+  | { action: "insert" }
+  | { action: "update" | "unchanged" | "conflict"; entry: StoredRow }
+);
+
+type ImportPeriodPlan = {
+  sheet: StockWipFfExcelSheet;
+  revision: string;
+  rows: ImportRowPlan[];
+  preserved: number;
+  issues: ImportConflict[];
+};
+
+/** Plan an upsert within this period only. Never delete or rewrite identity. */
+function planImportPeriod(
+  sheet: StockWipFfExcelSheet,
+  existing: StoredRow[],
+): ImportPeriodPlan {
+  const current = periodResponse(sheet.period, existing);
+  const byCode = new Map(
+    existing.map((entry) => [entry.row.item.code_new.trim(), entry]),
+  );
+  const rows: ImportRowPlan[] = [];
+  const issues: ImportConflict[] = [];
+  const importedCodes = new Set<string>();
+  for (const [index, source] of sheet.rows.entries()) {
+    // Validate the parser output again at the API's strict data boundary.
+    const row = readRow(source, sheet.period);
+    if (row.year_months === undefined) return invalid();
+    if (sheet.period.view === "YEAR" && row.year_months.length !== 12) {
+      return invalid();
+    }
+    const sourceRow = sheet.source_rows[index];
+    if (!Number.isSafeInteger(sourceRow) || sourceRow < 1) return invalid();
+    const code = row.item.code_new.trim();
+    if (importedCodes.has(code)) return invalid();
+    importedCodes.add(code);
+    const entry = byCode.get(code);
+    if (!entry) {
+      rows.push({ row, sourceRow, action: "insert" });
+      continue;
+    }
+    if (JSON.stringify(entry.row.item) !== JSON.stringify(row.item)) {
+      issues.push({
+        severity: "error",
+        code: "IMPORT_ITEM_CONFLICT",
+        sheet_name: sheet.excel_sheet_name,
+        source_row: sourceRow,
+        cell: `B${sourceRow}`,
+        message: `รหัส ${code} มีลำดับ รหัสเดิม หรือชื่อสินค้าไม่ตรงกับทะเบียนของงวดนี้ ระบบจะไม่แก้ไขทะเบียนเดิมโดยอัตโนมัติ กรุณาตรวจสอบข้อมูลก่อนนำเข้า`,
+      });
+      rows.push({ row, sourceRow, action: "conflict", entry });
+      continue;
+    }
+    // Treat an absent legacy collection as empty only when comparing monthly
+    // rows. An annual import always writes its twelve actual month groups.
+    const comparable = {
+      ...entry.row,
+      year_months: entry.row.year_months ?? [],
+    };
+    rows.push({
+      row,
+      sourceRow,
+      entry,
+      action:
+        JSON.stringify(comparable) === JSON.stringify(row)
+          ? "unchanged"
+          : "update",
+    });
+  }
+  return {
+    sheet,
+    revision: current.revision,
+    rows,
+    preserved: existing.filter(
+      (entry) => !importedCodes.has(entry.row.item.code_new.trim()),
+    ).length,
+    issues,
+  };
+}
+
+function importCounts(plan: ImportPeriodPlan) {
+  return {
+    row_count: plan.rows.length,
+    inserted: plan.rows.filter((entry) => entry.action === "insert").length,
+    updated: plan.rows.filter((entry) => entry.action === "update").length,
+    unchanged: plan.rows.filter((entry) => entry.action === "unchanged").length,
+    conflicts: plan.issues.length,
+    preserved: plan.preserved,
+    daily_count: plan.rows.reduce(
+      (sum, entry) => sum + entry.row.daily.length,
+      0,
+    ),
+    year_month_count: plan.rows.reduce(
+      (sum, entry) => sum + (entry.row.year_months?.length ?? 0),
+      0,
+    ),
+  };
+}
+
+function importTotals(plans: ImportPeriodPlan[]) {
+  const counts = plans.map(importCounts);
+  return {
+    sheet_count: plans.length,
+    row_count: counts.reduce((sum, count) => sum + count.row_count, 0),
+    inserted: counts.reduce((sum, count) => sum + count.inserted, 0),
+    updated: counts.reduce((sum, count) => sum + count.updated, 0),
+    unchanged: counts.reduce((sum, count) => sum + count.unchanged, 0),
+    conflicts: counts.reduce((sum, count) => sum + count.conflicts, 0),
+    preserved: counts.reduce((sum, count) => sum + count.preserved, 0),
+    daily_count: counts.reduce((sum, count) => sum + count.daily_count, 0),
+    year_month_count: counts.reduce(
+      (sum, count) => sum + count.year_month_count,
+      0,
+    ),
+  };
+}
+
+function importPreviewSheet(plan: ImportPeriodPlan) {
+  const { sheet } = plan;
+  const rows = plan.rows.slice(0, maxPreviewRowsPerSheet).map((entry) => ({
+    source_row: entry.sourceRow,
+    action: entry.action,
+    ...entry.row,
+  }));
+  return {
+    period: sheet.period,
+    source_sheet_name: sheet.source_sheet_name,
+    excel_sheet_name: sheet.excel_sheet_name,
+    report_caption: sheet.report_caption,
+    period_caption: sheet.period_caption,
+    supports_bio_transfer: sheet.supports_bio_transfer,
+    skipped_group_rows: sheet.skipped_group_rows,
+    skipped_total_rows: sheet.skipped_total_rows,
+    skipped_outside_month_zero_cells: sheet.skipped_outside_month_zero_cells,
+    skipped_unmapped_cells: sheet.skipped_unmapped_cells,
+    ...importCounts(plan),
+    preview_row_count: rows.length,
+    rows,
+  };
+}
+
+async function lockWipPeriod(db: StockWriteQueries, period: StockWipPeriod) {
+  // Identical lock key to save_sheet, preventing concurrent manual saves.
+  await db.query(
+    "SELECT pg_advisory_xact_lock(hashtext($1::text), $2::integer)",
+    [
+      groupCode(period),
+      period.year_be * 100 + (period.view === "MONTH" ? period.month : 0),
+    ],
+  );
+}
+
+async function readImportPlans(
+  db: StockWriteQueries,
+  sheets: StockWipFfExcelSheet[],
+  lock: boolean,
+): Promise<ImportPeriodPlan[]> {
+  // Stable lock order across overlapping workbook imports. The parser
+  // returns unique periods; all locks are acquired before inspecting data.
+  if (lock) {
+    const ordered = [...sheets].sort((left, right) =>
+      stockWipPeriodKey(left.period).localeCompare(
+        stockWipPeriodKey(right.period),
+      ),
+    );
+    for (const sheet of ordered) await lockWipPeriod(db, sheet.period);
+  }
+  const plans: ImportPeriodPlan[] = [];
+  for (const sheet of sheets) {
+    const existing = await readPeriod(db, sheet.period, lock);
+    plans.push(planImportPeriod(sheet, existing));
+  }
+  return plans;
+}
+
+async function importWorkbook(request: NextRequest, userId: string) {
+  const input = await readImportRequest(request);
+  const bytes = await input.file.arrayBuffer();
+  const workbook = await parseStockWipFfReportWorkbookExcel(bytes);
+  const fileHash = createHash("sha256")
+    .update(new Uint8Array(bytes))
+    .digest("hex");
+
+  // The token is a state fingerprint, not authorization. Confirm re-parses
+  // the file and checks all period revisions under the same write locks.
+  const previewToken = (plans: ImportPeriodPlan[]) =>
+    createHash("sha256")
+      .update(
+        JSON.stringify([
+          "stock-wip-ff-upsert-v1",
+          userId,
+          input.file.name,
+          fileHash,
+          workbook.report_year_be,
+          plans.map((plan) => [
+            stockWipPeriodKey(plan.sheet.period),
+            plan.revision,
+          ]),
+        ]),
+      )
+      .digest("hex");
+
+  if (input.action === "import_preview") {
+    const plans = await withStockWriteTransaction(async (db) => {
+      await db.query(
+        "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY",
+      );
+      return readImportPlans(db, workbook.sheets, false);
+    });
+    const totals = importTotals(plans);
+    const canConfirm = totals.conflicts === 0;
+    return NextResponse.json(
+      {
+        ok: true,
+        preview: {
+          file_name: input.file.name,
+          report_year_be: workbook.report_year_be,
+          import_mode: "upsert_preserve_existing",
+          totals,
+          sheets: plans.map(importPreviewSheet),
+          issues: [...workbook.issues, ...plans.flatMap((plan) => plan.issues)],
+          can_confirm: canConfirm,
+          preview_token: canConfirm ? previewToken(plans) : null,
+        },
+      },
+      { headers },
+    );
+  }
+
+  const result = await withStockWriteTransaction(async (db) => {
+    await db.query("SET TRANSACTION ISOLATION LEVEL READ COMMITTED");
+    const plans = await readImportPlans(db, workbook.sheets, true);
+    if (previewToken(plans) !== input.previewToken) {
+      return { kind: "stale" } as const;
+    }
+    const totals = importTotals(plans);
+    if (totals.conflicts > 0) {
+      return {
+        kind: "conflict",
+        issues: plans.flatMap((plan) => plan.issues),
+      } as const;
+    }
+
+    // All sheets have been validated and locked before any data is written.
+    // Only Excel import can insert annual rows. Each period keeps its own
+    // item master and SNAPSHOT, even if another period has the same code.
+    for (const plan of plans) {
+      for (const entry of plan.rows) {
+        if (entry.action === "insert") {
+          await insertWip(db, plan.sheet.period, entry.row);
+        } else if (entry.action === "update") {
+          await updateWip(db, entry.entry, entry.row);
+        }
+      }
+    }
+    const periods = [];
+    for (const plan of plans) {
+      const counts = importCounts(plan);
+      const saved = periodResponse(
+        plan.sheet.period,
+        await readPeriod(db, plan.sheet.period, false),
+      );
+      periods.push({
+        period: plan.sheet.period,
+        source_sheet_name: plan.sheet.source_sheet_name,
+        revision: saved.revision,
+        ...counts,
+      });
+    }
+    return { kind: "imported", totals, periods } as const;
+  });
+
+  if (result.kind === "stale") {
+    return NextResponse.json(
+      {
+        ok: false,
+        code: "STOCK_WIP_FF_IMPORT_CHANGED",
+        message:
+          "ไฟล์หรือข้อมูลสต็อกเปลี่ยนไปจากที่แสดงตัวอย่าง กรุณาตรวจสอบและ Preview ใหม่",
+      },
+      { status: 409, headers },
+    );
+  }
+  if (result.kind === "conflict") {
+    return NextResponse.json(
+      {
+        ok: false,
+        code: "STOCK_WIP_FF_IMPORT_CONFLICT",
+        message: "ข้อมูลทะเบียนเดิมไม่ตรงกับ Excel ยังไม่มีการนำเข้าข้อมูล",
+        issues: result.issues,
+      },
+      { status: 409, headers },
+    );
+  }
+  return NextResponse.json(
+    {
+      ok: true,
+      report_year_be: workbook.report_year_be,
+      totals: result.totals,
+      periods: result.periods,
+      issues: workbook.issues,
+    },
+    { headers },
+  );
+}
+
 /* ---------------- GET: read a monthly or annual snapshot ---------------- */
 
 export async function GET(request: NextRequest) {
@@ -712,9 +1170,19 @@ export async function GET(request: NextRequest) {
 
 export async function POST(request: NextRequest) {
   try {
-    assertTrustedAuthRequest(request, maxBodyBytes);
+    const importing =
+      request.headers
+        .get("content-type")
+        ?.split(";")[0]
+        .trim()
+        .toLowerCase() === "multipart/form-data";
+    assertTrustedAuthRequest(
+      request,
+      importing ? maxImportRequestBytes : maxBodyBytes,
+    );
     assertCsrf(request);
-    await authorize();
+    const user = await authorize();
+    if (importing) return await importWorkbook(request, String(user.id));
     const { period, changes, deletedRefs, expectedRevision } = parseSave(
       await readBody(request),
     );
@@ -723,13 +1191,7 @@ export async function POST(request: NextRequest) {
       // The next SELECT must see the latest committed rows even when this
       // request waits behind another writer's advisory lock.
       await db.query("SET TRANSACTION ISOLATION LEVEL READ COMMITTED");
-      await db.query(
-        "SELECT pg_advisory_xact_lock(hashtext($1::text), $2::integer)",
-        [
-          groupCode(period),
-          period.year_be * 100 + (period.view === "MONTH" ? period.month : 0),
-        ],
-      );
+      await lockWipPeriod(db, period);
       const records = await readPeriod(db, period, true);
       const current = periodResponse(period, records);
       if (current.revision !== expectedRevision)
@@ -770,8 +1232,15 @@ export async function POST(request: NextRequest) {
         }
         if (JSON.stringify(existing.row.item) !== JSON.stringify(row.item))
           return invalid();
-        if (JSON.stringify(existing.row) !== JSON.stringify(row))
-          updates.push({ entry: existing, row });
+        // Older clients may omit the new field. Keep previously imported
+        // annual details instead of discarding them during a summary edit.
+        const nextRow: StockWipRow =
+          row.year_months === undefined &&
+          existing.row.year_months !== undefined
+            ? { ...row, year_months: existing.row.year_months }
+            : row;
+        if (JSON.stringify(existing.row) !== JSON.stringify(nextRow))
+          updates.push({ entry: existing, row: nextRow });
       }
 
       for (const entry of updates) await updateWip(db, entry.entry, entry.row);

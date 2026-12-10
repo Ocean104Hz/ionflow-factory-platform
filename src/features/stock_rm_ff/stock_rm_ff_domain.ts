@@ -754,3 +754,250 @@ export function saveStockRmSheet(
     ? sheets.map((sheet) => (sheet.id === saved.id ? saved : sheet))
     : [...sheets, saved];
 }
+
+/* ---------------- Read-only report aggregates ---------------- */
+
+/** Business rules approved for Stock RM FF report totals (option B). */
+export const STOCK_RM_IQ_EXCLUDED_CODES = [
+  "1101",
+  "1904",
+  "1905",
+  "2211",
+] as const;
+
+export const STOCK_RM_AI_CO_CODES = ["1101", "2211"] as const;
+
+export type StockRmAggregateKind = "ST" | "GT" | "IQ" | "AI-CO";
+
+/**
+ * Display-only row: deliberately has no item, ordinal, or remark.
+ * It must never be appended to StockRmSheet.rows or sent to the save API.
+ * A null group_key on an ST row means the code has no leading ASCII digit.
+ * A blank aggregate cell means at least one source value is invalid.
+ */
+export interface StockRmAggregateRow {
+  readonly kind: StockRmAggregateKind;
+  readonly group_key: string | null;
+  readonly row_count: number;
+  readonly summary: Readonly<StockRmSummaryValues>;
+  readonly daily: readonly StockRmDailyEntry[];
+  readonly year_months: readonly StockRmYearMonthEntry[];
+}
+
+export interface StockRmAggregates {
+  readonly subtotals: readonly StockRmAggregateRow[];
+  readonly grand_total: StockRmAggregateRow;
+  readonly iq: StockRmAggregateRow;
+  readonly ai_co: StockRmAggregateRow;
+}
+
+/** Return the first digit only; never guess a category for other codes. */
+export function stockRmGroupKey(codeNew: string): string | null {
+  return /^[0-9]/.exec(codeNew.trim())?.[0] ?? null;
+}
+
+export function isStockRmIqCode(codeNew: string): boolean {
+  const code = codeNew.trim();
+  return !STOCK_RM_IQ_EXCLUDED_CODES.some((excluded) => excluded === code);
+}
+
+export function isStockRmAiCoCode(codeNew: string): boolean {
+  const code = codeNew.trim();
+  return STOCK_RM_AI_CO_CODES.some((included) => included === code);
+}
+
+/**
+ * SUM decimal strings without floating-point rounding (e.g. 0.1 + 0.2).
+ * Empty source cells are ignored, as with Excel SUM. All-empty inputs sum to
+ * zero. Invalid editable values make the aggregate unavailable instead of
+ * silently producing a partial total. When summing ST values for GT, a blank
+ * ST is also unavailable and must propagate to GT.
+ */
+function sumStockRmCells(
+  values: readonly string[],
+  fromAggregates: boolean,
+): string {
+  const zero = BigInt(0);
+  const ten = BigInt(10);
+  let total = zero;
+  let scale = 0;
+
+  for (const value of values) {
+    const text = value.trim();
+    if (text === "") {
+      if (fromAggregates) return "";
+      continue;
+    }
+    if (!isValidStockRmNumber(text)) return "";
+
+    const [whole, fraction = ""] = text.split(".");
+    const coefficient = BigInt(`${whole}${fraction}`);
+    const nextScale = fraction.length;
+
+    if (nextScale > scale) {
+      total *= ten ** BigInt(nextScale - scale);
+      scale = nextScale;
+    }
+    total += coefficient * ten ** BigInt(scale - nextScale);
+  }
+
+  if (total === zero) return "0";
+  if (scale === 0) return total.toString();
+
+  const negative = total < zero;
+  const digits = (negative ? -total : total)
+    .toString()
+    .padStart(scale + 1, "0");
+  const whole = digits.slice(0, -scale);
+  const fraction = digits.slice(-scale).replace(/0+$/, "");
+  const sign = negative ? "-" : "";
+  return fraction ? `${sign}${whole}.${fraction}` : `${sign}${whole}`;
+}
+
+function sumStockRmFields<Field extends string>(
+  fields: readonly Field[],
+  values: readonly (Readonly<Record<Field, string>> | undefined)[],
+  fromAggregates: boolean,
+): Record<Field, string> {
+  return Object.fromEntries(
+    fields.map((field) => [
+      field,
+      sumStockRmCells(
+        values.map((entry) => entry?.[field] ?? ""),
+        fromAggregates,
+      ),
+    ]),
+  ) as Record<Field, string>;
+}
+
+type StockRmAggregateSource = {
+  readonly summary: Readonly<StockRmSummaryValues>;
+  readonly daily: readonly StockRmDailyEntry[];
+  readonly year_months: readonly StockRmYearMonthEntry[];
+};
+
+type StockRmAggregateValues = Pick<
+  StockRmAggregateRow,
+  "summary" | "daily" | "year_months"
+>;
+
+/** Sum each stored column independently; never derive another source field. */
+function aggregateStockRmValues(
+  period: StockRmPeriod,
+  sources: readonly StockRmAggregateSource[],
+  fromAggregates = false,
+): StockRmAggregateValues {
+  const summary = sumStockRmFields(
+    STOCK_RM_SUMMARY_FIELDS,
+    sources.map((source) => source.summary),
+    fromAggregates,
+  );
+
+  if (period.view === "MONTH") {
+    const byDate = sources.map(
+      (source) =>
+        new Map(source.daily.map((entry) => [entry.date, entry.values])),
+    );
+    const daily = stockRmDaysInMonth(period).flatMap((day) => {
+      const date = stockRmDateForDay(period, day);
+      if (date === null) return [];
+      return [
+        {
+          date,
+          values: sumStockRmFields(
+            STOCK_RM_MOVEMENT_FIELDS,
+            byDate.map((entries) => entries.get(date)),
+            fromAggregates,
+          ),
+        },
+      ];
+    });
+    return { summary, daily, year_months: [] };
+  }
+
+  const byMonth = sources.map(
+    (source) =>
+      new Map(source.year_months.map((entry) => [entry.month, entry.values])),
+  );
+  const year_months = STOCK_RM_MONTHS.map((month) => ({
+    month,
+    values: sumStockRmFields(
+      STOCK_RM_MOVEMENT_FIELDS,
+      byMonth.map((entries) => entries.get(month)),
+      fromAggregates,
+    ),
+  }));
+  return { summary, daily: [], year_months };
+}
+
+function createStockRmAggregateRow(
+  period: StockRmPeriod,
+  kind: StockRmAggregateKind,
+  groupKey: string | null,
+  rows: readonly StockRmRow[],
+): StockRmAggregateRow {
+  return {
+    kind,
+    group_key: groupKey,
+    row_count: rows.length,
+    ...aggregateStockRmValues(period, rows),
+  };
+}
+
+/**
+ * Calculate display totals from the complete draft for exactly one period.
+ * Pass the full sheet, not a search-filtered row list. The source rows are
+ * not sorted, mutated, recalculated, or persisted by this helper.
+ */
+export function stockRmAggregateSheet(sheet: StockRmSheet): StockRmAggregates {
+  if (!isStockRmPeriod(sheet.period)) {
+    throw new Error("The Stock RM period is invalid.");
+  }
+
+  const groups = new Map<string | null, StockRmRow[]>();
+  const iqRows: StockRmRow[] = [];
+  const aiCoRows: StockRmRow[] = [];
+
+  for (const row of sheet.rows) {
+    const code = row.item.code_new;
+    const groupKey = stockRmGroupKey(code);
+    const group = groups.get(groupKey);
+    if (group) group.push(row);
+    else groups.set(groupKey, [row]);
+
+    if (isStockRmIqCode(code)) iqRows.push(row);
+    if (isStockRmAiCoCode(code)) aiCoRows.push(row);
+  }
+
+  // Numeric groups appear in ascending order. Unclassified codes are kept
+  // in a separate ST bucket so that no saved material is omitted from GT.
+  const groupKeys = [...groups.keys()].sort((left, right) => {
+    if (left === right) return 0;
+    if (left === null) return 1;
+    if (right === null) return -1;
+    return Number(left) - Number(right);
+  });
+
+  const subtotals = groupKeys.map((groupKey) =>
+    createStockRmAggregateRow(
+      sheet.period,
+      "ST",
+      groupKey,
+      groups.get(groupKey) ?? [],
+    ),
+  );
+
+  const grand_total: StockRmAggregateRow = {
+    kind: "GT",
+    group_key: null,
+    row_count: subtotals.reduce((count, row) => count + row.row_count, 0),
+    ...aggregateStockRmValues(sheet.period, subtotals, true),
+  };
+
+  return {
+    subtotals,
+    grand_total,
+    iq: createStockRmAggregateRow(sheet.period, "IQ", null, iqRows),
+    ai_co: createStockRmAggregateRow(sheet.period, "AI-CO", null, aiCoRows),
+  };
+}
