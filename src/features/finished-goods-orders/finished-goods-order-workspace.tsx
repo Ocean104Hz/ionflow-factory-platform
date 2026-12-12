@@ -4,8 +4,11 @@ import { useEffect, useId, useRef, useState } from "react";
 import { DocumentNumberGeneratorDialog } from "@/src/components/factory/document-number-generator";
 import { canApplyNumberDate, type NumberReservation } from "@/src/lib/document-number/contract";
 import type { FinishedGoodsOrder, FinishedGoodsOrderDraft } from "./finished-goods-order-domain";
-import { filterFinishedGoodsOrders, hasUsableFinishedGoodsNumber, loadFinishedGoodsOrders, saveFinishedGoodsOrder, sortFinishedGoodsOrders } from "./finished-goods-order-client";
-import { Plus, Search, Trash2 } from "lucide-react";
+import { deleteFinishedGoodsOrder, filterFinishedGoodsOrders, hasUsableFinishedGoodsNumber, loadFinishedGoodsOrders, saveFinishedGoodsOrder, sortFinishedGoodsOrders, updateFinishedGoodsOrder } from "./finished-goods-order-client";
+import { Eye, Pencil, Plus, Printer, Search, Trash2 } from "lucide-react";
+import { RowActionItem, RowActionMenu } from "@/src/components/factory/row-action-menu";
+import { ConfirmDialog } from "@/src/components/factory/confirm-dialog";
+import { FinishedGoodsOrderViewDialog, printFinishedGoodsOrder } from "./finished-goods-order-document";
 import { FinishedGoodsMaterialPickerModal, type FinishedGoodsMaterial } from "./finished-goods-material-picker-modal";
 import { DocumentViewActions, FactoryDataTable, HistoryFilterBar, PageHeader, Pagination, SectionCard } from "@/src/components/factory/patterns";
 import { readFactoryCsrfToken, useSettingsPostgres } from "@/src/components/factory/use-settings-postgres";
@@ -59,7 +62,11 @@ export function FinishedGoodsOrderWorkspace() {
   const [saveError, setSaveError] = useState("");
   const [notice, setNotice] = useState("");
   const [pickerOpen, setPickerOpen] = useState(false);
+  const [viewing, setViewing] = useState<FinishedGoodsOrder | null>(null);
+  // Set while an existing document is being edited. Its number and date stay as first issued.
+  const [editing, setEditing] = useState<{ id: string; documentNumber: string } | null>(null);
   const [stock, setStock] = useState(false);
+  const [order, setOrder] = useState(false);
   const [other, setOther] = useState(false);
   const [otherReason, setOtherReason] = useState("");
   const [items, setItems] = useState<Item[]>(blankRows);
@@ -69,14 +76,14 @@ export function FinishedGoodsOrderWorkspace() {
   const { state, loading, loadError, retry } = useSettingsPostgres();
   const sites = state.rows.filter(row => row.kind === "sites" && row.active);
   const units = state.rows.filter(row => row.kind === "units" && row.active);
-  const dirty = Boolean(location || date || reservation || stock || other || otherReason || items.length !== 7 || items.some(item => fields.some(field => item[field.key] !== "")) || responsible.name || responsible.date || approver.name || approver.date);
-  function clearForm() { setLocation(""); setDate(""); setReservation(null); setNumberOpen(false); setSaveError(""); setStock(false); setOther(false); setOtherReason(""); setItems(blankRows()); setNextId(8); setResponsible(blankSigner()); setApprover(blankSigner()); }
+  const dirty = Boolean(location || date || reservation || editing || stock || order || other || otherReason || items.length !== 7 || items.some(item => fields.some(field => item[field.key] !== "")) || responsible.name || responsible.date || approver.name || approver.date);
+  function clearForm() { setEditing(null); setLocation(""); setDate(""); setReservation(null); setNumberOpen(false); setSaveError(""); setStock(false); setOrder(false); setOther(false); setOtherReason(""); setItems(blankRows()); setNextId(8); setResponsible(blankSigner()); setApprover(blankSigner()); }
   function reset() { if (savingRef.current) return; if (!dirty || window.confirm("ต้องการล้างข้อมูลที่กรอกไว้ทั้งหมดหรือไม่?")) clearForm(); }
   function back() { if (savingRef.current) return; if (dirty && !window.confirm("ข้อมูลที่กรอกยังไม่ได้บันทึก ต้องการกลับประวัติหรือไม่?")) return; clearForm(); setTab("history"); }
   function updateItem(id: number, field: ItemField, value: string) { setItems(previous => previous.map(item => item.id === id ? { ...item, [field]: value } : item)); }
   function addItem() { if (items.length >= 100) return; setItems(previous => [...previous, blankItem(nextId)]); setNextId(previous => previous + 1); }
   function addMaterials(materials: FinishedGoodsMaterial[]) {
-    const unitFor = (text: string) => { const key = text.trim().toLowerCase(); return key ? units.find(unit => unit.name.trim().toLowerCase() === key || unit.id.toLowerCase() === key)?.id ?? "" : ""; };
+    const unitFor = (text: string) => { const norm = (value: string) => value.normalize("NFC").replace(/[\s.]+/g, "").toLowerCase(); const key = norm(text); return key ? units.find(unit => norm(unit.name) === key || norm(unit.id) === key)?.id ?? "" : ""; };
     const queue = [...materials];
     let id = nextId;
     const next = items.map(item => {
@@ -90,6 +97,27 @@ export function FinishedGoodsOrderWorkspace() {
     }
     setItems(next); setNextId(id); setPickerOpen(false);
     if (queue.length > 0) setSaveError("เพิ่มรายการได้สูงสุด 100 แถว รายการที่เกินไม่ถูกเพิ่ม");
+  }
+  function startEdit(record: FinishedGoodsOrder) {
+    if (savingRef.current) return;
+    clearForm(); setNotice("");
+    setEditing({ id: record.id, documentNumber: record.documentNumber });
+    setLocation(record.location); setDate(record.date);
+    setStock(record.stock); setOrder(record.order === true); setOther(record.other); setOtherReason(record.otherReason);
+    setItems(record.items.map(item => ({ ...item }))); setNextId(Math.max(0, ...record.items.map(item => item.id)) + 1);
+    setResponsible({ ...record.responsible }); setApprover({ ...record.approver });
+    setTab("form");
+  }
+  async function removeRecord(record: FinishedGoodsOrder) {
+    if (savingRef.current) return;
+    savingRef.current = true; setSaving(true); setNotice("");
+    try {
+      await deleteFinishedGoodsOrder(record.id, await readFactoryCsrfToken());
+      setRecords(previous => previous.filter(row => row.id !== record.id));
+      setNotice(`ลบ ${record.documentNumber} เรียบร้อยแล้ว${record.stockPostings?.length ? " และคืนยอดสต็อกสินค้า BIO แล้ว" : ""}`);
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : "ลบเอกสารไม่สำเร็จ");
+    } finally { savingRef.current = false; setSaving(false); }
   }
   function updateFilter(key: keyof typeof filters, value: string) { setFilters(current => ({ ...current, [key]: value })); setPage(1); }
   const filtered = filterFinishedGoodsOrders(records, filters);
@@ -108,17 +136,19 @@ export function FinishedGoodsOrderWorkspace() {
   async function save() {
     if (savingRef.current || loading || loadError || historyLoading || historyError) return;
     setNotice("");
-    if (!reservation || !hasUsableFinishedGoodsNumber(reservation, date)) {
+    if (!editing && (!reservation || !hasUsableFinishedGoodsNumber(reservation, date))) {
       setReservation(null); setSaveError("กรุณาสร้างเลขเอกสารใหม่ให้ตรงกับวันที่สั่งผลิต"); return;
     }
     if (!location) { setSaveError("กรุณาเลือกสถานที่ผลิต"); return; }
-    const document: FinishedGoodsOrderDraft = { location, date, documentNumber: reservation.documentNo, stock, other, otherReason, items, responsible, approver };
+    const documentNumber = editing?.documentNumber ?? reservation?.documentNo ?? "";
+    const document: FinishedGoodsOrderDraft = { location, date, documentNumber, stock, order, other, otherReason, items, responsible, approver };
     savingRef.current = true; setSaving(true); setSaveError("");
     try {
-      const saved = await saveFinishedGoodsOrder(document, reservation.id, await readFactoryCsrfToken());
+      const csrf = await readFactoryCsrfToken();
+      const saved = editing ? await updateFinishedGoodsOrder(editing.id, document, csrf) : await saveFinishedGoodsOrder(document, reservation!.id, csrf);
       setRecords(previous => sortFinishedGoodsOrders([saved, ...previous.filter(row => row.id !== saved.id)]));
       clearForm(); setFilters({ search: "", from: "", to: "" }); setPage(1); setTab("history");
-      setNotice(`บันทึก ${saved.documentNumber} เรียบร้อยแล้ว`);
+      setNotice(`${editing ? "แก้ไข" : "บันทึก"} ${saved.documentNumber} เรียบร้อยแล้ว`);
     } catch (error) {
       setSaveError(error instanceof Error ? error.message : "บันทึกเอกสารไม่สำเร็จ");
     } finally { savingRef.current = false; setSaving(false); }
@@ -132,7 +162,15 @@ export function FinishedGoodsOrderWorkspace() {
           {historyError && <div role="alert" className="flex flex-wrap items-center gap-2 text-sm text-danger">{historyError}<Button type="button" variant="outline" onClick={retryHistory}>ลองใหม่</Button></div>}
           <HistoryFilterBar title={`ประวัติ${title}`} filteredCount={filtered.length} totalCount={records.length} search={filters.search} from={filters.from} to={filters.to} pageSize={pageSize} searchPlaceholder="ค้นหา (เลขที่เอกสาร/สถานที่/รายการสินค้า)" onSearchChange={value => updateFilter("search", value)} onFromChange={value => updateFilter("from", value)} onToChange={value => updateFilter("to", value)} onPageSizeChange={value => { setPageSize(value); setPage(1); }} onClear={() => { setFilters({ search: "", from: "", to: "" }); setPage(1); }} />
           <FactoryDataTable<FinishedGoodsOrder> variant="history" rows={filtered.slice((activePage - 1) * pageSize, activePage * pageSize)} rowKey={row => row.id} minWidth={720} emptyMessage={historyLoading ? "กำลังโหลดประวัติเอกสาร..." : historyError ? "โหลดประวัติไม่สำเร็จ" : "ไม่พบเอกสาร"} pagination={<Pagination variant="history" page={activePage} pageSize={pageSize} total={filtered.length} onChange={setPage} />} columns={[
-            { key: "number", label: "เลขที่เอกสาร", render: row => row.documentNumber }, { key: "date", label: "วันที่", render: row => formatThaiDate(row.date) || "-" }, { key: "location", label: "สถานที่", render: row => row.locationName }, { key: "reason", label: "เหตุผล", render: row => row.reason }, { key: "action", label: "จัดการ", render: () => "-" },
+            { key: "number", label: "เลขที่เอกสาร", render: row => row.documentNumber }, { key: "date", label: "วันที่", render: row => formatThaiDate(row.date) || "-" }, { key: "location", label: "สถานที่", render: row => row.locationName }, { key: "reason", label: "เหตุผล", render: row => row.reason }, { key: "action", label: "จัดการ", render: row => (
+              <RowActionMenu appearance="itech" containsDialog label={`จัดการ ${row.documentNumber}`}>
+                <RowActionItem disabled={saving} title="ดูรายละเอียด" aria-label="ดูรายละเอียด" onClick={() => setViewing(row)}><Eye className="size-4" />ดูรายละเอียด</RowActionItem>
+                <RowActionItem disabled={saving} title="แก้ไข" aria-label="แก้ไข" onClick={() => startEdit(row)}><Pencil className="size-4" />แก้ไข</RowActionItem>
+                <RowActionItem disabled={saving} title="พิมพ์เอกสาร" aria-label="พิมพ์เอกสาร" onClick={() => printFinishedGoodsOrder(row)}><Printer className="size-4" />พิมพ์เอกสาร</RowActionItem>
+                <ConfirmDialog live title={`ลบ ${row.documentNumber}?`} description={row.stockPostings?.length ? "ลบเอกสารนี้อย่างถาวร และคืนยอดที่เคยเพิ่มหรือตัดในสต็อกสินค้า BIO กลับเป็นเหมือนก่อนบันทึก" : "ลบเอกสารนี้อย่างถาวร"} onConfirm={() => void removeRecord(row)}
+                  trigger={<RowActionItem disabled={saving} title="ลบเอกสาร" aria-label="ลบเอกสาร" className="w-full justify-start text-danger"><Trash2 className="size-4" />ลบเอกสาร</RowActionItem>} />
+              </RowActionMenu>
+            ) },
           ]} />
         </div>
       ) : (
@@ -141,21 +179,23 @@ export function FinishedGoodsOrderWorkspace() {
             {loadError && <div role="alert" className="mb-3 flex flex-wrap items-center gap-2 text-sm text-danger">โหลดข้อมูลหลักไม่สำเร็จ: {loadError}<Button type="button" variant="outline" onClick={retry}>ลองใหม่</Button></div>}
             <div className="grid items-end gap-4 md:grid-cols-3">
               <div className="min-w-0 space-y-2"><Label htmlFor="fg-location">สถานที่</Label><Select value={location} disabled={loading || Boolean(loadError)} onValueChange={value => setLocation(value === "__clear_site__" ? "" : value)}><SelectTrigger id="fg-location" className="w-full min-w-0 bg-surface"><SelectValue placeholder={loading ? "กำลังโหลด..." : "เลือกสถานที่ผลิต"} /></SelectTrigger><SelectContent><SelectItem value="__clear_site__">เลือกสถานที่ผลิต</SelectItem>{sites.map(site => <SelectItem key={site.id} value={site.id}>{site.name}</SelectItem>)}</SelectContent></Select></div>
-              <ThaiBuddhistDatePicker labelClassName="leading-none" label="วันที่สั่งผลิต" value={date} onChange={changeDate} />
+              <ThaiBuddhistDatePicker labelClassName="leading-none" label="วันที่สั่งผลิต" value={date} onChange={changeDate} disabled={Boolean(editing)} />
               <div className="min-w-0 space-y-2">
                 <Label htmlFor="fg-number">เอกสารเลขที่</Label>
                 <div className="flex flex-col gap-2 sm:flex-row">
-                  <Input id="fg-number" readOnly value={reservation?.documentNo ?? ""} placeholder="กรุณาสร้างเลขเอกสาร" className="min-w-0 flex-1 bg-muted/40" />
-                  <Button type="button" variant="outline" className="factory-itech-button-outline shrink-0" disabled={saving} onClick={() => { if (reservation) { setReservation(null); setSaveError(""); } else setNumberOpen(true); }}>{reservation ? "ล้างเลข" : "สร้างเลข"}</Button>
+                  <Input id="fg-number" readOnly value={reservation?.documentNo ?? editing?.documentNumber ?? ""} placeholder="กรุณาสร้างเลขเอกสาร" className="min-w-0 flex-1 bg-muted/40" />
+                  {!editing && <Button type="button" variant="outline" className="factory-itech-button-outline shrink-0" disabled={saving} onClick={() => { if (reservation) { setReservation(null); setSaveError(""); } else setNumberOpen(true); }}>{reservation ? "ล้างเลข" : "สร้างเลข"}</Button>}
                 </div>
               </div>
             </div>
             <div role="group" aria-label="เหตุผล" className="mt-4 flex flex-wrap items-center gap-x-4 gap-y-3 border-t pt-4">
               <span className="shrink-0 text-sm font-medium">เหตุผล:</span>
-              <div className="flex shrink-0 items-center gap-2"><Checkbox id="fg-stock" checked={stock} onCheckedChange={value => setStock(value === true)} /><Label htmlFor="fg-stock">เพื่อสต็อก</Label></div>
+              <div className="flex shrink-0 items-center gap-2"><Checkbox id="fg-stock" checked={stock} onCheckedChange={value => { setStock(value === true); if (value === true) setOrder(false); }} /><Label htmlFor="fg-stock">เพื่อสต็อก</Label></div>
+              <div className="flex shrink-0 items-center gap-2"><Checkbox id="fg-order" checked={order} onCheckedChange={value => { setOrder(value === true); if (value === true) setStock(false); }} /><Label htmlFor="fg-order">มีออเดอร์</Label></div>
               <div className="flex shrink-0 items-center gap-2"><Checkbox id="fg-other" checked={other} onCheckedChange={value => { setOther(value === true); if (value !== true) setOtherReason(""); }} /><Label htmlFor="fg-other">อื่น ๆ คือ</Label></div>
               <Input aria-label="ระบุเหตุผลเพิ่มเติม" className="min-w-40 flex-1" placeholder="ระบุเหตุผลเพิ่มเติม" disabled={!other} value={otherReason} onChange={e => setOtherReason(e.currentTarget.value)} />
             </div>
+            {(stock || order) && <p className="mt-2 text-xs text-muted-foreground">{stock ? "เมื่อบันทึก จะเพิ่มจำนวนเข้าสต็อกสินค้า BIO (รับเข้า)" : "เมื่อบันทึก จะตัดจำนวนออกจากสต็อกสินค้า BIO (จ่ายลูกค้า)"}</p>}
           </SectionCard>
           <SectionCard title="รายการสินค้าสำเร็จรูป">
             <div className="space-y-3">
@@ -180,10 +220,11 @@ export function FinishedGoodsOrderWorkspace() {
               {historyLoading && <p role="status" className="text-xs text-muted-foreground">กำลังโหลดประวัติเอกสาร...</p>}
               <p className="text-xs text-muted-foreground">การลงชื่อในแบบฟอร์มยังไม่ใช่การอนุมัติจริง</p>
             </div>
-            <div className="flex gap-2"><Button type="button" variant="outline" onClick={reset}>ล้างข้อมูล</Button><Button type="button" className="factory-itech-button-primary" disabled={saving || loading || Boolean(loadError) || historyLoading || Boolean(historyError)} onClick={() => void save()}>{saving ? "กำลังบันทึก..." : "บันทึก"}</Button></div>
+            <div className="flex gap-2"><Button type="button" variant="outline" onClick={reset}>ล้างข้อมูล</Button><Button type="button" className="factory-itech-button-primary" disabled={saving || loading || Boolean(loadError) || historyLoading || Boolean(historyError)} onClick={() => void save()}>{saving ? "กำลังบันทึก..." : editing ? "บันทึกการแก้ไข" : "บันทึก"}</Button></div>
           </div>
         </fieldset>
       )}
+      <FinishedGoodsOrderViewDialog order={viewing} onClose={() => setViewing(null)} />
       <FinishedGoodsMaterialPickerModal open={pickerOpen && tab === "form"} onOpenChange={setPickerOpen} onConfirm={addMaterials} />
       <DocumentNumberGeneratorDialog type="finished_goods_orders" date={date} open={numberOpen} onOpenChange={setNumberOpen} onApply={value => {
         if (savingRef.current || !canApplyNumberDate(date, value.documentDate) || !hasUsableFinishedGoodsNumber(value, value.documentDate)) throw new Error("เลขที่จองไม่ตรงกับวันที่เอกสารหรือหมดอายุ");

@@ -3,7 +3,7 @@ import { assertCsrf, assertTrustedAuthRequest, authErrorResponse } from "@/src/s
 import { FactoryAuthError } from "@/src/server/auth/auth-service.ts";
 import { DocumentNumberError } from "@/src/server/document-number/service.ts";
 import { readCurrentFactoryUser } from "@/src/server/auth/server-auth.ts";
-import { createFinishedGoodsOrder, readFinishedGoodsOrders, FinishedGoodsOrderError } from "@/src/server/finished-goods-orders.ts";
+import { createFinishedGoodsOrder, deleteFinishedGoodsOrder, readFinishedGoodsOrders, updateFinishedGoodsOrder, FinishedGoodsOrderError } from "@/src/server/finished-goods-orders.ts";
 const headers = { "Cache-Control": "no-store" };
 const maxBody = 512_000;
 async function access() {
@@ -30,6 +30,8 @@ export async function POST(request:NextRequest) {
     if (Buffer.byteLength(raw)>maxBody) throw new FinishedGoodsOrderError(413,"เอกสารมีขนาดเกินกำหนด");
     let body:unknown;
     try { body=JSON.parse(raw); } catch { throw new FinishedGoodsOrderError(400,"ข้อมูลเอกสารไม่ถูกต้อง"); }
-    return NextResponse.json({ok:true,data:await createFinishedGoodsOrder(user,body)},{headers});
+    const action = typeof body === "object" && body !== null ? (body as {action?: unknown}).action : undefined;
+    const data = action === "update" ? await updateFinishedGoodsOrder(user,body) : action === "delete" ? await deleteFinishedGoodsOrder(user,body) : await createFinishedGoodsOrder(user,body);
+    return NextResponse.json({ok:true,data},{headers});
   } catch(error) { return failure(error); }
 }

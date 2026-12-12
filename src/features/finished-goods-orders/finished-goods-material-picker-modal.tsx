@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { RefreshCw, Search } from "lucide-react";
+import { RefreshCw, Search, } from "lucide-react";
 import { Button } from "@/src/components/ui/button";
 import { Checkbox } from "@/src/components/ui/checkbox";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/src/components/ui/dialog";
@@ -10,14 +10,16 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 
 export type FinishedGoodsMaterial = {
   id: string;
-  source: "customer" | "ff";
+  source: "bio";
+  period: string; // YYYY-MM of the snapshot the row comes from
   code: string;
   name: string;
   unit: string;
   remaining: string;
 };
 
-const sourceLabel: Record<FinishedGoodsMaterial["source"], string> = { customer: "วัสดุลูกค้า", ff: "วัสดุคงเหลือ FF" };
+// "2026-11" -> "11/2569" (Buddhist year), the same style as the BIO stock screen.
+function periodLabel(period: string): string { const match = /^(\d{4})-(\d{2})$/.exec(period); return match ? `${match[2]}/${Number(match[1]) + 543}` : period || "-"; }
 const maxVisible = 200;
 
 async function loadMaterials(signal?: AbortSignal): Promise<FinishedGoodsMaterial[]> {
@@ -39,17 +41,21 @@ export function FinishedGoodsMaterialPickerModal({ open, onOpenChange, onConfirm
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [reload, setReload] = useState(0);
 
+  const [prevOpen, setPrevOpen] = useState(open);
+  if (open !== prevOpen) {
+    setPrevOpen(open);
+    if (open) { setLoading(true); setError(""); }
+    else { setSelected(new Set()); setSearch(""); }
+  }
+
   useEffect(() => {
     if (!open) return;
     const controller = new AbortController();
-    setLoading(true); setError("");
     loadMaterials(controller.signal).then(setMaterials).catch((reason: unknown) => {
       if (!controller.signal.aborted) setError(reason instanceof Error ? reason.message : "โหลดรายการวัสดุไม่สำเร็จ");
     }).finally(() => { if (!controller.signal.aborted) setLoading(false); });
     return () => controller.abort();
   }, [open, reload]);
-
-  useEffect(() => { if (!open) { setSelected(new Set()); setSearch(""); } }, [open]);
 
   const filtered = useMemo(() => {
     const keyword = search.trim().toLowerCase();
@@ -64,18 +70,19 @@ export function FinishedGoodsMaterialPickerModal({ open, onOpenChange, onConfirm
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="factory-itech-theme flex max-h-[90dvh] flex-col gap-0 p-0 sm:max-w-4xl">
+      <DialogContent className="factory-itech-theme flex max-h-[90dvh] flex-col gap-0 p-0 sm:max-w-6xl">
         <DialogHeader className="border-b px-5 py-4">
-          <DialogTitle>เลือกจากสต็อกวัสดุ</DialogTitle>
-          <DialogDescription>เลือกรายการจากสต็อกเพื่อเพิ่มเข้ารายการสินค้า (วัสดุลูกค้าและวัสดุคงเหลือ FF)</DialogDescription>
+          <DialogTitle>เลือกจากสต็อกสินค้า BIO</DialogTitle>
+          <DialogDescription>เลือกรายการจากสต็อกเพื่อเพิ่มเข้ารายการสินค้า (สินค้า BIO)</DialogDescription>
         </DialogHeader>
         <div className="space-y-2 border-b px-5 py-4">
           <div className="flex gap-2">
             <div className="relative min-w-0 flex-1">
               <Search aria-hidden className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
-              <Input type="search" autoComplete="off" aria-label="ค้นหาวัสดุ" className="pl-9" placeholder="ค้นหารหัส / ชื่อวัสดุ / หน่วยนับ" value={search} onChange={event => setSearch(event.currentTarget.value)} />
+              <Input type="text" inputMode="search" autoComplete="off" aria-label="ค้นหาวัสดุ" className="pl-9" placeholder="ค้นหารหัส / ชื่อวัสดุ / หน่วยนับ" value={search} onChange={event => setSearch(event.currentTarget.value)} />
             </div>
-            <Button type="button" variant="outline" disabled={loading} onClick={() => setReload(value => value + 1)}><RefreshCw className={loading ? "animate-spin" : undefined} />รีเฟรช</Button>
+            <Button type="button" variant="outline" disabled={!search && selected.size === 0} onClick={() => { setSearch(""); setSelected(new Set()); }}>ล้าง</Button>
+            <Button type="button" variant="outline" disabled={loading} onClick={() => { setLoading(true); setError(""); setReload(value => value + 1); }}><RefreshCw className={loading ? "animate-spin" : undefined} />รีเฟรช</Button>
           </div>
           <p className="text-xs text-muted-foreground">{loading ? "กำลังโหลด..." : `พบ ${filtered.length.toLocaleString("th-TH")} รายการ${filtered.length > maxVisible ? ` (แสดง ${maxVisible} รายการแรก กรุณาค้นหาเพื่อกรอง)` : ""}`}</p>
           {error && <p role="alert" className="text-sm text-danger">{error}</p>}
@@ -87,17 +94,17 @@ export function FinishedGoodsMaterialPickerModal({ open, onOpenChange, onConfirm
                 <TableHead scope="col" className="w-14 text-center">เลือก</TableHead>
                 <TableHead scope="col" className="w-40">รหัสวัสดุ</TableHead>
                 <TableHead scope="col">ชื่อวัสดุ</TableHead>
-                <TableHead scope="col" className="w-28">แหล่งข้อมูล</TableHead>
+                <TableHead scope="col" className="w-28">งวด</TableHead>
                 <TableHead scope="col" className="w-20">หน่วย</TableHead>
                 <TableHead scope="col" className="w-24 text-right">คงเหลือ</TableHead>
               </TableRow></TableHeader>
               <TableBody>
                 {visible.length === 0 ? <TableRow><TableCell colSpan={6} className="h-24 text-center text-muted-foreground">{loading ? "กำลังโหลดรายการวัสดุ..." : "ไม่พบรายการวัสดุ"}</TableCell></TableRow> : visible.map(item => (
-                  <TableRow key={item.id} data-state={selected.has(item.id) ? "selected" : undefined}>
-                    <TableCell className="text-center"><Checkbox aria-label={`เลือก ${item.name || item.code}`} checked={selected.has(item.id)} onCheckedChange={value => toggle(item.id, value === true)} /></TableCell>
-                    <TableCell className="whitespace-normal break-words font-medium">{item.code || "-"}</TableCell>
-                    <TableCell className="whitespace-normal break-words">{item.name || "-"}</TableCell>
-                    <TableCell className="text-xs text-muted-foreground">{sourceLabel[item.source]}</TableCell>
+                  <TableRow key={item.id} className="cursor-pointer" data-state={selected.has(item.id) ? "selected" : undefined} onClick={() => toggle(item.id, !selected.has(item.id))}>
+                    <TableCell className="text-center"><Checkbox aria-label={`เลือก ${item.name || item.code}`} checked={selected.has(item.id)} onClick={event => event.stopPropagation()} onCheckedChange={value => toggle(item.id, value === true)} /></TableCell>
+                    <TableCell className="whitespace-normal wrap-break-word font-medium">{item.code || "-"}</TableCell>
+                    <TableCell className="whitespace-normal wrap-break-word">{item.name || "-"}</TableCell>
+                    <TableCell className="text-xs text-muted-foreground">{periodLabel(item.period)}</TableCell>
                     <TableCell>{item.unit || "-"}</TableCell>
                     <TableCell className="text-right tabular-nums">{item.remaining || "-"}</TableCell>
                   </TableRow>
@@ -109,7 +116,6 @@ export function FinishedGoodsMaterialPickerModal({ open, onOpenChange, onConfirm
         <DialogFooter className="items-center border-t px-5 py-4 sm:justify-between">
           <span className="text-sm text-muted-foreground">เลือกแล้ว <strong className="text-foreground">{selected.size.toLocaleString("th-TH")}</strong> รายการ</span>
           <div className="flex gap-2">
-            <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>ปิด</Button>
             <Button type="button" className="factory-itech-button-primary" disabled={selected.size === 0} onClick={() => onConfirm(materials.filter(item => selected.has(item.id)))}>เพิ่มรายการที่เลือก</Button>
           </div>
         </DialogFooter>
