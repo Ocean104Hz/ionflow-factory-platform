@@ -167,7 +167,11 @@ test("sidebar has canonical items in the approved business groups", () => {
     assert.ok(!titles.includes(removed), removed);
 });
 
-test("production report variants collapse into one implemented production page", () => {
+test("production report remains registered but hidden from sidebar items and groups", () => {
+  const shell = read("src/components/factory/app-shell.tsx");
+  assert.ok(shell.includes('sidebarNavigation = navigation.filter((item) => item.href !== "/production-reports")'));
+  assert.match(shell, /\{sidebarNavigation\s*\.filter/);
+  assert.match(shell, /visible = sidebarNavigation\.some/);
   const { items } = catalog();
   const reports = items.filter((item) => item.title === "รายงานการผลิต");
   assert.equal(reports.length, 1);

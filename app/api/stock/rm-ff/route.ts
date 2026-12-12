@@ -595,6 +595,7 @@ async function deleteMaterial(
   period: StockRmPeriod,
   entry: StoredRow,
 ): Promise<void> {
+  if (hasOrganicPostings(entry)) throw new MaterialDeleteConflict();
   // readPeriod(..., true) has locked the document, line and item master.
   // A master belongs to one period only. Never follow a code across periods,
   // delete a shared document/master, or cascade into referenced records.
@@ -904,6 +905,10 @@ async function hasReplacementReferences(db: StockWriteQueries, records: readonly
 
 // Inspect the whole confirmed document scope, not only rows visible through
 // the existing active-RM/COMPANY joins. Never cancel foreign or hidden rows.
+function hasOrganicPostings(entry: StoredRow) {
+  return Object.keys(entry.sourceData.organic_postings ?? {}).length > 0;
+}
+
 async function readReplacementState(db: StockWriteQueries, sheet: StockRmFfExcelSheet, lock: boolean): Promise<ReplacementState> {
   const period = sheet.period;
   const scope = [groupCode(period), periodDate(period)];
@@ -936,7 +941,7 @@ async function readReplacementState(db: StockWriteQueries, sheet: StockRmFfExcel
     documents.some((row) => !documentIds.has(databaseId(row.id)) || row.customer_id !== null || row.reference_document_id !== null) ||
     lines.some((row) => lineById.get(databaseId(row.id))?.documentId !== databaseId(row.document_id) ||
       row.line_no !== 1 || row.owner_customer_id !== null || row.source_line_id !== null);
-  if (!blocked) blocked = await hasReplacementReferences(db, records);
+  if (!blocked) blocked = records.some(hasOrganicPostings) || await hasReplacementReferences(db, records);
   const fingerprint = sha256(JSON.stringify([
     periodResponse(period, records).revision,
     documents, lines, records.map(({ sourceData }) => sourceData), blocked,

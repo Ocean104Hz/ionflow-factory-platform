@@ -55,6 +55,7 @@ type CurrentUser = Readonly<{
   modules: readonly string[];
 }>;
 
+const sidebarNavigation = navigation.filter((item) => item.href !== "/production-reports");
 const SIDEBAR_STORAGE_KEY = "ionflow.sidebar.open";
 const SIDEBAR_CHANGE_EVENT = "ionflow.sidebar.change";
 
@@ -228,7 +229,7 @@ function AppSidebar({
   function menu(group: string) {
     return (
       <SidebarMenu>
-        {navigation
+        {sidebarNavigation
           .filter(
             (item) =>
               item.group === group &&
@@ -315,7 +316,7 @@ function AppSidebar({
       <SidebarContent className="factory-itech-scroll group-data-[collapsible=icon]:overflow-y-auto">
         <nav aria-label="เมนูโรงงาน">
           {navigationGroups.filter((group) => group.key !== "MAINTENANCE").map((group) => {
-            const visible = navigation.some(
+            const visible = sidebarNavigation.some(
               (item) => item.group === group.key && item.href &&
                 currentUser.modules.includes(navigationModuleKey(item.href)),
             );

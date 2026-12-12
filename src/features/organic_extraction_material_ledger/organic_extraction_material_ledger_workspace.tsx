@@ -21,6 +21,7 @@ import {
   blankOrganicExtractionMaterialLedgerSheet,
   validateOrganicExtractionMaterialLedgerSheet,
   type OrganicExtractionMaterialLedgerErrors,
+  type ExtractionMaterial,
   type OrganicExtractionMaterialLedgerSheet,
 } from "./organic_extraction_material_ledger_domain";
 import { OrganicExtractionMaterialLedgerForm } from "./organic_extraction_material_ledger_form";
@@ -35,14 +36,14 @@ type ActiveView = {
   print: boolean;
 };
 
-export function OrganicExtractionMaterialLedgerWorkspace() {
+export function OrganicExtractionMaterialLedgerWorkspace({ materials }: { materials: ExtractionMaterial[] }) {
   const documents = useOrganicDocuments<OrganicExtractionMaterialLedgerSheet>("organic_extraction_material_ledger");
   const { records, busy, loading, loadError } = documents;
   const [draft, setDraft] = useState<OrganicExtractionMaterialLedgerSheet>(
-    blankOrganicExtractionMaterialLedgerSheet,
+    () => blankOrganicExtractionMaterialLedgerSheet(materials),
   );
   const [baseline, setBaseline] = useState(
-    () => JSON.stringify(blankOrganicExtractionMaterialLedgerSheet()),
+    () => JSON.stringify(blankOrganicExtractionMaterialLedgerSheet(materials)),
   );
   const [tab, setTab] = useState<TabKey>("history");
   const [errors, setErrors] = useState<OrganicExtractionMaterialLedgerErrors>({});
@@ -69,6 +70,9 @@ export function OrganicExtractionMaterialLedgerWorkspace() {
 
   function openSheet(sheet: OrganicExtractionMaterialLedgerSheet) {
     const next = structuredClone(sheet);
+    for (const row of next.rows) {
+      row.material_name = materials.find(item => item.code === row.material_code)?.name ?? row.material_name;
+    }
     setDraft(next);
     setBaseline(JSON.stringify(next));
     setErrors({});
@@ -86,7 +90,7 @@ export function OrganicExtractionMaterialLedgerWorkspace() {
   }
 
   function handleNew() {
-    requestOpenSheet(blankOrganicExtractionMaterialLedgerSheet());
+    requestOpenSheet(blankOrganicExtractionMaterialLedgerSheet(materials));
   }
 
   async function handleSave() {
@@ -219,6 +223,7 @@ export function OrganicExtractionMaterialLedgerWorkspace() {
 
           <fieldset disabled={busy || loading || Boolean(loadError)} className="min-w-0">
             <OrganicExtractionMaterialLedgerForm
+              materials={materials}
               sheet={draft}
               errors={errors}
               onChange={(nextSheet: OrganicExtractionMaterialLedgerSheet) => {

@@ -8,7 +8,7 @@ import {
 } from "@/src/components/ui/table";
 
 import {
-  ORGANIC_EXTRACTION_MATERIAL_CODES,
+  ORGANIC_EXTRACTION_MATERIAL_ROW_COUNT,
   ORGANIC_EXTRACTION_MATERIAL_LEDGER_CODE,
   ORGANIC_EXTRACTION_MATERIAL_LEDGER_TITLE,
   calculateOrganicExtractionMaterialClosingBalance,
@@ -73,6 +73,15 @@ function formatQuantity(value: string): string {
 }
 
 export function OrganicExtractionMaterialLedgerPaper({ sheet }: Props) {
+  const size = ORGANIC_EXTRACTION_MATERIAL_ROW_COUNT;
+  return <>{Array.from({ length: Math.ceil(sheet.rows.length / size) }, (_, index) => (
+    <div key={index} className="mb-4 last:mb-0 print:mb-0 print:break-after-page print:last:break-after-auto">
+      <PaperPage sheet={{ ...sheet, rows: sheet.rows.slice(index * size, (index + 1) * size) }} />
+    </div>
+  ))}</>;
+}
+
+function PaperPage({ sheet }: Props) {
   const documentDate = formatOrganicExtractionMaterialDate(sheet.document_date);
 
   return (
@@ -161,9 +170,9 @@ export function OrganicExtractionMaterialLedgerPaper({ sheet }: Props) {
           </TableRow>
         </TableHeader>
         <TableBody>
-          {ORGANIC_EXTRACTION_MATERIAL_CODES.map((code, index) => {
-            const rowNumber = index + 1;
-            const row = sheet.rows.find((item) => item.row_number === rowNumber);
+          {sheet.rows.map(row => {
+            const rowNumber = row.row_number;
+            const code = row.material_code;
             const closingBalance = row
               ? calculateOrganicExtractionMaterialClosingBalance(row)
               : null;

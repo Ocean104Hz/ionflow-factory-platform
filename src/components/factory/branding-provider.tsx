@@ -1,4 +1,5 @@
 "use client";
+import { useSelectedLayoutSegment } from "next/navigation";
 
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
 import { defaultBranding, themeVariables, type FactoryBranding } from "@/src/lib/branding";
@@ -13,6 +14,12 @@ const BrandingContext = createContext<{
 } | null>(null);
 
 export function BrandingProvider({ children }: { children: ReactNode }) {
+  const segment = useSelectedLayoutSegment();
+  if (segment === "(factory-preview)") return children;
+  return <LegacyBranding>{children}</LegacyBranding>;
+}
+
+function LegacyBranding({ children }: { children: ReactNode }) {
   const [snapshot, setSnapshot] = useState<Snapshot>({ branding: defaultBranding, version: null });
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");

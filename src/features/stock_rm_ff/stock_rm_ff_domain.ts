@@ -813,7 +813,7 @@ export function isStockRmAiCoCode(codeNew: string): boolean {
  * silently producing a partial total. When summing ST values for GT, a blank
  * ST is also unavailable and must propagate to GT.
  */
-function sumStockRmCells(
+export function sumStockRmCells(
   values: readonly string[],
   fromAggregates: boolean,
 ): string {

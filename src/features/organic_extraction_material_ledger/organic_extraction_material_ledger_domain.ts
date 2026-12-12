@@ -7,7 +7,7 @@ import { formatThaiDate } from "../../lib/date/thai-date.ts";
  * It is never loaded from, or automatically copied from, a prior document.
  *
  * Source: factory paper form FR-P2-06/Rev.03 (23 numbered RM rows).
- * Material names stay editable and empty until the factory confirms them.
+ * The original rows are followed by optional rows from the active RM catalog.
  * No one-document-per-day restriction or unapproved required-quantity rules.
  */
 
@@ -94,26 +94,25 @@ export const emptyOrganicExtractionMaterialLedgerFilters:
     to: "",
   };
 
-/** New sheets deliberately start with EMPTY opening balances. */
-export function blankOrganicExtractionMaterialLedgerSheet():
+export type ExtractionMaterial = { code: string; name: string };
+
+export function extractionRow(material: ExtractionMaterial, number: number): OrganicExtractionMaterialLedgerRow {
+  return {
+    row_number: number, material_code: material.code, material_name: material.name,
+    unit: "Kg", opening_balance: "", received: "", issued_for_production: "",
+    issued_adjustment: "", issued_waste: "", remark: "",
+  };
+}
+
+export function blankOrganicExtractionMaterialLedgerSheet(materials: readonly ExtractionMaterial[] = []):
   OrganicExtractionMaterialLedgerSheet {
   return {
     id: "",
     document_date: "",
     prepared_by: "",
     inspected_by: "",
-    rows: ORGANIC_EXTRACTION_MATERIAL_CODES.map((materialCode, index) => ({
-      row_number: index + 1,
-      material_code: materialCode,
-      material_name: "",
-      unit: "Kg",
-      opening_balance: "",
-      received: "",
-      issued_for_production: "",
-      issued_adjustment: "",
-      issued_waste: "",
-      remark: "",
-    })),
+    rows: ORGANIC_EXTRACTION_MATERIAL_CODES.map((code, index) =>
+      extractionRow(materials.find(item => item.code === code) ?? { code, name: "" }, index + 1)),
     created_at: "",
     updated_at: "",
   };
@@ -275,21 +274,24 @@ export function validateOrganicExtractionMaterialLedgerSheet(
     errors.document_date = "กรุณาระบุวันที่เอกสารให้ถูกต้อง";
   }
 
-  if (sheet.rows.length !== ORGANIC_EXTRACTION_MATERIAL_ROW_COUNT) {
-    errors.rows = "เอกสารต้องมี 23 แถวตามแบบฟอร์มต้นฉบับ";
+  if (sheet.rows.length < ORGANIC_EXTRACTION_MATERIAL_ROW_COUNT) {
+    errors.rows = "กรุณาตรวจสอบรายการวัตถุดิบ 23 แถวแรก";
   }
 
-  ORGANIC_EXTRACTION_MATERIAL_CODES.forEach((materialCode, index) => {
-    const row = sheet.rows[index];
+  const seen = new Set<string>();
+  sheet.rows.forEach((row, index) => {
     if (
       !row ||
       row.row_number !== index + 1 ||
-      row.material_code !== materialCode
+      !row.material_code.trim() ||
+      (index < ORGANIC_EXTRACTION_MATERIAL_ROW_COUNT && row.material_code !== ORGANIC_EXTRACTION_MATERIAL_CODES[index])
     ) {
       errors[`rows.${index}.material_code`] = "ลำดับรายการไม่ตรงกับแบบฟอร์มต้นฉบับ";
       return;
     }
 
+    if (seen.has(row.material_code)) errors[`rows.${index}.material_code`] = "รหัสวัตถุดิบซ้ำ";
+    seen.add(row.material_code);
     ORGANIC_EXTRACTION_MATERIAL_QUANTITY_FIELDS.forEach((field) => {
       if (!isValidOrganicExtractionMaterialQuantity(row[field])) {
         errors[`rows.${index}.${field}`] = "กรุณากรอกจำนวนที่ไม่ติดลบให้ถูกต้อง";

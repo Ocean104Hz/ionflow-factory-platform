@@ -10,12 +10,14 @@ import { blankOrganicExtractionMaterialLedgerSheet, saveOrganicExtractionMateria
 import { EFFERVESCENT_MATERIAL_QUANTITY_FIELDS, type EffervescentMaterialLedgerSheet } from "../features/effervescent_material_ledger/effervescent_material_ledger_domain.ts";
 import { createBlankEffervescentMaterialLedgerSheet } from "../features/effervescent_material_ledger/effervescent_material_ledger_domain.ts";
 import { validDay } from "../features/purchase-orders/po-domain.ts";
+import { postOrganicRm, RmPostingError, type RmLedger } from "./organic-rm.ts";
+import type { ExtractionMaterial, OrganicExtractionMaterialLedgerSheet } from "../features/organic_extraction_material_ledger/organic_extraction_material_ledger_domain.ts";
 
 export class OrganicDocumentError extends Error {
   constructor(readonly status: number, message: string) { super(message); }
 }
 
-type SheetIdentity = { id: string; created_at: string; updated_at: string; doc_no?: string };
+type SheetIdentity = { id: string; created_at: string; updated_at: string; doc_no?: string; rmPosted?: boolean };
 type SaveSheet<T> = (records: T[], draft: T, id: string, savedAt: string) => { saved: T };
 
 function object(input: unknown): Record<string, unknown> {
@@ -44,9 +46,10 @@ function defineSheet<T extends SheetIdentity>(
   blank: () => T,
   validate: (draft: T) => Record<string, string>,
   save: SaveSheet<T>,
+  template: (input: unknown) => T = blank,
 ) {
   return {
-    parse(input: unknown): T { return parseFields(blank(), input) as T; },
+    parse(input: unknown): T { return parseFields(template(input), input) as T; },
     save(records: SheetIdentity[], draft: SheetIdentity, id: string, savedAt: string): T {
       const errors = Object.values(validate(draft as T));
       if (errors.length) throw new OrganicDocumentError(400, errors[0]);
@@ -59,6 +62,19 @@ function defineSheet<T extends SheetIdentity>(
 }
 
 const blankEffervescent = () => createBlankEffervescentMaterialLedgerSheet("template");
+type StoredEffervescent = EffervescentMaterialLedgerSheet & {
+  archivedWipRow?: EffervescentMaterialLedgerSheet["rows"][number];
+};
+
+// Keep the retired row in storage when a historical document is edited.
+function currentEffervescent(sheet: StoredEffervescent) {
+  if (sheet.rows[0]?.code !== "WIP-PDAM-01") return sheet;
+  return {
+    ...sheet,
+    archivedWipRow: sheet.rows[0],
+    rows: sheet.rows.slice(1).map((row, index) => ({ ...row, no: index + 1 })),
+  };
+}
 function validateEffervescent(draft: EffervescentMaterialLedgerSheet): Record<string, string> {
   if (!validDay(draft.record_date)) return { date: "กรุณาระบุวันที่บันทึกให้ถูกต้อง" };
   const { rows } = blankEffervescent();
@@ -78,11 +94,29 @@ function validateEffervescent(draft: EffervescentMaterialLedgerSheet): Record<st
   return {};
 }
 
+function extractionTemplate(input: unknown) {
+  const sheet = blankOrganicExtractionMaterialLedgerSheet();
+  const rows = object(input).rows;
+  if (Array.isArray(rows) && rows.length > sheet.rows.length) {
+    sheet.rows = rows.map(() => sheet.rows[0]);
+  }
+  return sheet;
+}
+
+export async function extractionMaterials(user: AuthenticatedFactoryUser, db: Pick<PoolClient, "query"> = getFactoryDatabasePool()) {
+  requireFactoryModule(user, "organic_extraction_material_ledger");
+  const result = await db.query<ExtractionMaterial>(
+    `SELECT code, name FROM foliar_fertilizer.m_stock_raw_material_codes
+     WHERE is_active AND code LIKE 'RM-%' ORDER BY code`,
+  );
+  return result.rows;
+}
+
 export const organicSheets = {
   wip_receiving_issuing: defineSheet(blankWipSheet, validateWipSheet, saveWipSheet),
   organic_raw_material_receiving: defineSheet(blankOrganicRawMaterialSheet, validateOrganicRawMaterialSheet, saveOrganicRawMaterialSheet),
   organic_extraction_temperature: defineSheet(blankOrganicExtractionSheet, validateOrganicExtractionSheet, saveOrganicExtractionSheet),
-  organic_extraction_material_ledger: defineSheet(blankOrganicExtractionMaterialLedgerSheet, validateOrganicExtractionMaterialLedgerSheet, saveOrganicExtractionMaterialLedgerSheet),
+  organic_extraction_material_ledger: defineSheet(blankOrganicExtractionMaterialLedgerSheet, validateOrganicExtractionMaterialLedgerSheet, saveOrganicExtractionMaterialLedgerSheet, extractionTemplate),
   effervescent_material_ledger: defineSheet(blankEffervescent, validateEffervescent, (records, draft, id, savedAt) => ({
     saved: {
       ...draft,
@@ -104,7 +138,8 @@ export async function readOrganicDocuments(user: AuthenticatedFactoryUser, kind:
      WHERE kind=$1 AND deleted_at IS NULL ORDER BY document_date DESC, updated_at DESC, id`,
     [kind],
   );
-  return result.rows.map((row) => row.payload);
+  return result.rows.map((row) => kind === "effervescent_material_ledger"
+    ? currentEffervescent(row.payload) : row.payload);
 }
 
 export async function writeOrganicDocument(
@@ -121,6 +156,10 @@ export async function writeOrganicDocument(
     ? { ...rawDocument, doc_no: "" } : command.document) : null;
   const id = draft?.id ?? command.id;
   const version = draft?.updated_at ?? command.updated_at;
+  const ledger = kind === "effervescent_material_ledger" || kind === "organic_extraction_material_ledger";
+  const requestId = ledger && !id ? command.requestId : undefined;
+  if (requestId !== undefined && (typeof requestId !== "string" || !validId(requestId)))
+    throw new OrganicDocumentError(400, "รหัสคำขอบันทึกไม่ถูกต้อง");
   if ((command.action !== "save" && command.action !== "delete") ||
       typeof id !== "string" || ((command.action === "delete" || id) && !validId(id)) ||
       typeof version !== "string") {
@@ -141,7 +180,10 @@ export async function writeOrganicDocument(
     const records = result.rows.map((row) => row.payload);
     const previous = records.find((row) => row.id === id);
     if (id && (!previous || previous.updated_at !== version)) throw stale();
+    // Legacy documents never posted to RM. Only reverse server-marked records.
+    const posted = ledger && previous?.rmPosted ? previous as RmLedger : undefined;
     if (!draft) {
+      if (posted) await postOrganicRm(client, kind, id, posted);
       await client.query(
         "UPDATE foliar_fertilizer.organic_documents SET deleted_at=clock_timestamp(), actor_id=$2 WHERE id=$1",
         [id, user.id],
@@ -150,7 +192,20 @@ export async function writeOrganicDocument(
       return null;
     }
     const savedAt = new Date(Math.max(Date.now(), previous ? Date.parse(previous.updated_at) + 1 : 0)).toISOString();
-    const saved = definition.save(records, draft, crypto.randomUUID(), savedAt);
+    const saved = definition.save(records, draft, requestId ?? crypto.randomUUID(), savedAt);
+    if (kind === "organic_extraction_material_ledger") {
+      const names = new Map((await extractionMaterials(user, client)).map(item => [item.code, item.name]));
+      for (const row of (saved as OrganicExtractionMaterialLedgerSheet).rows) {
+        const name = names.get(row.material_code);
+        if (!name) throw new OrganicDocumentError(409, `ไม่พบรหัส ${row.material_code} ที่เปิดใช้งานในทะเบียนวัตถุดิบ`);
+        row.material_name = name;
+      }
+    }
+    if (kind === "effervescent_material_ledger" && previous) {
+      const { archivedWipRow } = currentEffervescent(previous as StoredEffervescent);
+      if (archivedWipRow) Object.assign(saved, { archivedWipRow });
+    }
+    if (ledger) Object.assign(saved, { rmPosted: true });
     if (kind === "wip_receiving_issuing") {
       const documentNo = "doc_no" in saved ? saved.doc_no : undefined;
       if (previous) {
@@ -168,17 +223,21 @@ export async function writeOrganicDocument(
         }
       }
     }
-    await client.query(
+    const written = await client.query(
       `INSERT INTO foliar_fertilizer.organic_documents (id,kind,document_date,payload,actor_id,updated_at)
        VALUES ($1,$2,$3,$4,$5,$6)
        ON CONFLICT (id) DO UPDATE SET document_date=EXCLUDED.document_date, payload=EXCLUDED.payload,
-         actor_id=EXCLUDED.actor_id, updated_at=EXCLUDED.updated_at`,
-      [saved.id, kind, documentDate, JSON.stringify(saved), user.id, savedAt],
+         actor_id=EXCLUDED.actor_id, updated_at=EXCLUDED.updated_at
+       WHERE $7::boolean AND organic_documents.kind=EXCLUDED.kind AND organic_documents.deleted_at IS NULL`,
+      [saved.id, kind, documentDate, JSON.stringify(saved), user.id, savedAt, Boolean(previous)],
     );
+    if (!written.rowCount) throw stale();
+    if (ledger) await postOrganicRm(client, kind, saved.id, posted, saved as RmLedger);
     await client.query("COMMIT");
     return saved;
   } catch (error) {
     try { await client.query("ROLLBACK"); } catch { broken = true; }
+    if (error instanceof RmPostingError) throw new OrganicDocumentError(409, error.message);
     throw error;
   } finally {
     client.release(broken);

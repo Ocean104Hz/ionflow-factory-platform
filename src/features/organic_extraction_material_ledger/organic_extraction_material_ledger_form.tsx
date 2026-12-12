@@ -1,6 +1,9 @@
 "use client";
 
 import { Button } from "@/src/components/ui/button";
+import { useRef, useState } from "react";
+import { Plus, Trash2 } from "lucide-react";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/src/components/ui/dialog";
 import { Input } from "@/src/components/ui/input";
 import { Textarea } from "@/src/components/ui/textarea";
 import {
@@ -17,7 +20,8 @@ import ThaiBuddhistDatePicker from "@/src/components/ui/thai-buddhist-date-picke
 import {
   ORGANIC_EXTRACTION_MATERIAL_LEDGER_TITLE,
   ORGANIC_EXTRACTION_MATERIAL_LEDGER_CODE,
-  ORGANIC_EXTRACTION_MATERIAL_CODES,
+  extractionRow,
+  type ExtractionMaterial,
   ORGANIC_EXTRACTION_MATERIAL_ROW_COUNT,
   calculateOrganicExtractionMaterialClosingBalance,
   hasOrganicExtractionMaterialQuantityEntry,
@@ -28,6 +32,7 @@ import {
 } from "./organic_extraction_material_ledger_domain";
 
 type Props = {
+  materials: ExtractionMaterial[];
   sheet: OrganicExtractionMaterialLedgerSheet;
   errors: OrganicExtractionMaterialLedgerErrors;
   onChange: (sheet: OrganicExtractionMaterialLedgerSheet) => void;
@@ -37,7 +42,7 @@ type Props = {
 
 type RowEditableField = Exclude<
   keyof OrganicExtractionMaterialLedgerRow,
-  "row_number" | "material_code"
+  "row_number" | "material_code" | "material_name"
 >;
 
 type QuantityInputProps = {
@@ -71,12 +76,11 @@ const labels = {
   cancel: "ยกเลิกการแก้ไข / เริ่มใหม่",
   mock: "ข้อมูลจะบันทึกเมื่อกดบันทึกเอกสาร",
   note: "ยอดยกมาต้องกรอกเองในทุกเอกสาร ระบบไม่ดึงข้อมูลจากวันก่อนหน้า",
-  materialNote: "สามารถแก้ไขชื่อวัตถุดิบและหน่วยได้ ส่วนรหัสวัตถุดิบยึดตามเอกสารต้นฉบับ",
+  materialNote: "ชื่อวัตถุดิบดึงจากทะเบียนตามรหัส",
   qtyNote: "เว้นช่องจำนวนที่ยังไม่มีรายการได้ ยอดคงเหลือจะคำนวณเมื่อมีการกรอกจำนวน",
   invalid: "กรุณาตรวจสอบจำนวนที่กรอก",
   rowMissing: "ไม่พบข้อมูลรายการวัตถุดิบลำดับที่",
   remarkPlaceholder: "ระบุหมายเหตุ",
-  materialPlaceholder: "ระบุชื่อวัตถุดิบ",
   preparedPlaceholder: "ระบุชื่อผู้จัดทำ",
   inspectedPlaceholder: "ระบุชื่อผู้ตรวจสอบ",
   horizontal: "เลื่อนตารางในแนวนอนเพื่อดูคอลัมน์ทั้งหมดเมื่อหน้าจอแคบ",
@@ -147,12 +151,38 @@ function QuantityInput({
 }
 
 export function OrganicExtractionMaterialLedgerForm({
+  materials,
   sheet,
   errors,
   onChange,
   onSave,
   onReset,
 }: Props) {
+  const [choosing, setChoosing] = useState(false);
+  const [search, setSearch] = useState("");
+  const focusRow = useRef<number | null>(null);
+  const used = new Set(sheet.rows.map(row => row.material_code));
+  const query = search.trim().toLowerCase();
+  const options = materials.filter(item => !used.has(item.code) &&
+    `${item.code} ${item.name}`.toLowerCase().includes(query));
+
+  function addRow(item: ExtractionMaterial) {
+    const number = sheet.rows.length + 1;
+    onChange({ ...sheet, rows: [...sheet.rows, extractionRow(item, number)] });
+    focusRow.current = number;
+    setChoosing(false);
+  }
+
+  function removeRow(index: number) {
+    onChange({ ...sheet, rows: sheet.rows.filter((_, i) => i !== index)
+      .map((row, i) => ({ ...row, row_number: i + 1 })) });
+  }
+
+  const addButton = (
+    <Button type="button" variant="outline" size="sm" onClick={() => { setSearch(""); setChoosing(true); }}>
+      <Plus aria-hidden /> เพิ่มแถว
+    </Button>
+  );
   function updateRow(
     rowNumber: number,
     field: RowEditableField,
@@ -215,10 +245,41 @@ export function OrganicExtractionMaterialLedgerForm({
         <div className="min-w-0 space-y-3">
           <div className="flex flex-wrap items-start justify-between gap-2 text-xs text-muted-foreground">
             <p>
-              {ORGANIC_EXTRACTION_MATERIAL_ROW_COUNT} {labels.rowNum} / {labels.materialNote}
+              {sheet.rows.length} รายการ · {labels.materialNote}
             </p>
             <p>{labels.horizontal}</p>
+            {addButton}
           </div>
+          <Dialog open={choosing} onOpenChange={setChoosing}>
+            <DialogContent onCloseAutoFocus={(event) => {
+              if (focusRow.current === null) return;
+              event.preventDefault();
+              document.getElementById(`extraction-ledger-${focusRow.current}-opening_balance`)?.focus();
+              focusRow.current = null;
+            }}>
+              <DialogHeader>
+                <DialogTitle>เลือกรหัสวัตถุดิบ</DialogTitle>
+                <DialogDescription>แสดงเฉพาะรายการที่ยังไม่มีในเอกสารนี้</DialogDescription>
+              </DialogHeader>
+              <Input aria-label="ค้นหารหัสหรือชื่อวัตถุดิบ" placeholder="ค้นหารหัสหรือชื่อวัตถุดิบ"
+                value={search} onChange={event => setSearch(event.target.value)}
+                onKeyDown={event => {
+                  if (event.key === "Enter") {
+                    event.preventDefault();
+                    if (options.length === 1) addRow(options[0]);
+                  }
+                }} />
+              <div className="max-h-[50vh] overflow-y-auto divide-y">
+                {options.map(item => (
+                  <Button key={item.code} type="button" variant="ghost" onClick={() => addRow(item)}
+                    className="h-auto w-full justify-start whitespace-normal py-3 text-left">
+                    <span className="min-w-24 font-semibold">{item.code}</span>{item.name}
+                  </Button>
+                ))}
+                {!options.length && <p role="status" className="py-4 text-center text-muted-foreground">ไม่พบวัตถุดิบที่เพิ่มได้</p>}
+              </div>
+            </DialogContent>
+          </Dialog>
           {errors.rows && (
             <p role="alert" className="text-sm text-danger">
               {errors.rows}
@@ -274,9 +335,9 @@ export function OrganicExtractionMaterialLedgerForm({
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {ORGANIC_EXTRACTION_MATERIAL_CODES.map((materialCode, index) => {
+                {sheet.rows.map((row, index) => {
                   const rowNumber = index + 1;
-                  const row = sheet.rows[index];
+                  const materialCode = row.material_code;
 
                   if (!row || row.row_number !== rowNumber) {
                     return (
@@ -312,18 +373,13 @@ export function OrganicExtractionMaterialLedgerForm({
                         )}
                       </TableCell>
                       <TableCell className={cellClass}>
-                        <Input
-                          id={`extraction-ledger-material-${rowNumber}-name`}
-                          type="text"
-                          autoComplete="off"
-                          aria-label={`${labels.rowNum} ${rowNumber}: ${labels.materialName}`}
-                          value={row.material_name}
-                          onChange={(event) =>
-                            updateRow(rowNumber, "material_name", event.currentTarget.value)
-                          }
-                          placeholder={labels.materialPlaceholder}
-                          className={textClass}
-                        />
+                        <div className="flex items-center justify-between gap-1">
+                          {row.material_name || <span className="text-danger">ไม่พบชื่อในทะเบียน</span>}
+                          {index >= ORGANIC_EXTRACTION_MATERIAL_ROW_COUNT && (
+                            <Button type="button" size="icon" variant="ghost" aria-label={`ลบแถว ${materialCode}`}
+                              onClick={() => removeRow(index)}><Trash2 aria-hidden /></Button>
+                          )}
+                        </div>
                       </TableCell>
                       <TableCell className={cellClass}>
                         <Input
@@ -383,6 +439,7 @@ export function OrganicExtractionMaterialLedgerForm({
               </TableBody>
             </Table>
           </div>
+          {addButton}
           <p className="text-xs text-muted-foreground">{labels.qtyNote}</p>
           <p className="text-xs text-muted-foreground">{labels.negNote}</p>
         </div>
