@@ -3,6 +3,7 @@ import {
   isSoSheet, rowIdentity, soGroup, stockGroup, validPeriod,
   type PreviewRow, type PreviewWorkbook, type SourceCell,
 } from "./stock_products_bio_domain.ts";
+import { recalcStockRow } from "./stock_products_bio_totals.ts";
 
 export type Candidate = { key: string; issue: string | null };
 export type ImportPreview = {
@@ -79,7 +80,8 @@ export function parseStoredRows(value: unknown, period: string): PreviewRow[] {
       entry.document_type === "SO" && entry.source_group_code === soGroup(period, row.source_sheet_name) && entry.document_date === null;
     if (!matches || row.source_sheet_name !== entry.source_sheet_name || seen.has(rowIdentity(row))) throw new Error("BIO_READ_RESPONSE_INVALID");
     seen.add(rowIdentity(row));
-    return row;
+    // Manually entered rows have no Excel formulas, so คงเหลือ is always derived from the entered amounts.
+    return row.kind === "stock" && row.origin === "manual" ? recalcStockRow(row) : row;
   });
 }
 export function rowCells(row: PreviewRow): SourceCell[] {

@@ -83,3 +83,53 @@ export function formatStockTotal(value: string | null): string {
   const [whole, fraction] = value.split(".");
   return `${whole.replace(/\B(?=(\d{3})+(?!\d))/g, ",")}${fraction ? `.${fraction}` : ""}`;
 }
+// Exact decimal add for stock postings. Returns null when the cell is not a plain number.
+export function addToStockCell(cell: SourceCell, delta: string): string | null {
+  const base = decimal(cell); const change = decimal({ text: delta });
+  return base === null || change === null ? null : text(add(base, change));
+}
+
+// Automatic stock arithmetic, so users never calculate by hand:
+//   daily columns -> summary received/issued (only when that field has daily entries)
+//   คงเหลือ = (ยอด + รับเข้า + รับคืน) - (จ่ายลูกค้า + ส่งเสริมการขาย + ออฟฟิศตัวอย่าง + อื่น ๆ)
+//   ชำรุด is recorded on its own and is not part of คงเหลือ.
+//   ผลต่าง  = ตรวจนับ - คงเหลือ (blank until ตรวจนับ is entered)
+const DAILY_TO_SUMMARY = ["received_in", "received_return", "issued_customer", "issued_promotion", "issued_office_sample", "issued_other", "damaged"] as const;
+const PLUS: readonly StockSummaryField[] = ["balance_quantity", "received_in", "received_return"];
+const MINUS: readonly StockSummaryField[] = ["issued_customer", "issued_promotion", "issued_office_sample", "issued_other"];
+function negate(value: Decimal): Decimal { return { coefficient: -value.coefficient, scale: value.scale }; }
+function keep(previous: SourceCell, next: string | null): SourceCell {
+  if (next === null) return previous;
+  const current = decimal(previous);
+  return current !== null && text(current) === next && previous.formula === undefined ? previous : { text: next };
+}
+// A typed "-" means empty (as in the Excel sheet), but it stays invalid in the strict totals above.
+function amount(cell: SourceCell): Decimal | null { return decimal(cell.text.trim() === "-" ? { text: "" } : cell); }
+// When `previous` is given (an edit), a changed daily cell moves its summary field by the same difference,
+// so amounts typed straight into the summary are never lost. Without it only คงเหลือ/ผลต่าง are derived.
+export function recalcStockRow(row: StockRow, previous?: StockRow): StockRow {
+  const summary = { ...row.summary };
+  if (previous && previous.kind === "stock") {
+    for (const key of DAILY_TO_SUMMARY) {
+      let change: Decimal | null = zero;
+      for (const entry of row.daily) {
+        const before = previous.daily.find(old => old.day === entry.day)?.values[key];
+        if (before === undefined || before.text === entry.values[key].text) continue;
+        const now = amount(entry.values[key]); const was = amount(before);
+        change = change && now && was ? add(change, add(now, negate(was))) : null;
+      }
+      if (change === null || change.coefficient === BigInt(0)) continue;
+      const base = amount(summary[key]);
+      if (base) summary[key] = { text: text(add(base, change)) };
+    }
+  }
+  let remaining: Decimal | null = zero;
+  for (const key of PLUS) { const value = amount(summary[key]); remaining = remaining && value && add(remaining, value); }
+  for (const key of MINUS) { const value = amount(summary[key]); remaining = remaining && value && add(remaining, negate(value)); }
+  if (remaining) {
+    summary.remaining_quantity = keep(summary.remaining_quantity, text(remaining));
+    if (summary.physical_count.text.trim() === "") summary.count_difference = keep(summary.count_difference, "");
+    else { const counted = amount(summary.physical_count); if (counted) summary.count_difference = keep(summary.count_difference, text(add(counted, negate(remaining)))); }
+  }
+  return { ...row, summary };
+}

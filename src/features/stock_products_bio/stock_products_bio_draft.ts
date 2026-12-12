@@ -12,7 +12,12 @@ export function newDraftRow(sheet: string, rows: readonly PreviewRow[]): Preview
   const sourceRow = Math.max(MANUAL_ROW_START - 1, ...rows.filter(r => r.source_sheet_name === sheet).map(r => r.source_row)) + 1;
   if (!Number.isSafeInteger(sourceRow)) throw new Error("BIO_MANUAL_ROW_LIMIT");
   const blank = (): SourceCell => ({ text: "" });
-  if (sheet === STOCK_SHEET) return { ...mapStockRow(sourceRow, blank), origin: "manual" };
+  if (sheet === STOCK_SHEET) {
+    // ลำดับ runs automatically: next number after the highest numeric ลำดับ in the sheet.
+    const lastNo = rows.reduce((max, r) => r.kind === "stock" && /^\d+$/.test(r.item.no.text.trim()) ? Math.max(max, Number(r.item.no.text.trim())) : max, 0);
+    const row = mapStockRow(sourceRow, blank);
+    return { ...row, item: { ...row.item, no: { text: String(lastNo + 1) } }, origin: "manual" };
+  }
   if (isSoSheet(sheet)) return { ...mapSoRow(sheet, sourceRow, blank), origin: "manual" };
   throw new Error("BIO_INVALID_DRAFT");
 }

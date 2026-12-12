@@ -62,7 +62,7 @@ test("date presentation targets only SO date cells; untouched source values and 
   const preview = source("src/features/stock_products_bio/stock_products_bio_preview.tsx");
   const editor = source("src/features/stock_products_bio/stock_products_bio_editor.tsx");
   assert.match(preview, /date=\{row.kind === "so" && index === 0\}/);
-  assert.match(preview, /cell.error \?\? \(date \? formatThaiSourceDate\(cell.text\) : cell.text\)/);
+  assert.match(preview, /cell.error \?\? \(date \? formatThaiSourceDate\(cell.text\) : shown\)/);
   assert.match(editor, /date=\{key === "date_raw"\}/);
   assert.match(editor, /useState\(\(\) => date \? formatThaiSourceDate\(cell.text\) : ""\)/);
   assert.match(editor, /onChange=\{event => \{ const value = event.currentTarget.value; if \(date\) setDateText\(value\); onChange\(editCell\(cell, value\)\); \}\}/);

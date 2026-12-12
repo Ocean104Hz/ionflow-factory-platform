@@ -33,6 +33,18 @@ export function isSoSheet(name: string): name is SoSheet { return SO_SHEETS.some
 export function validPeriod(period: string): boolean { return /^\d{4}-(0[1-9]|1[0-2])$/.test(period) && Number(period.slice(0,4)) >= 1900; }
 export function stockGroup(period: string): string { if (!validPeriod(period)) throw new Error("INVALID_PERIOD"); return `${MODULE_KEY}:stock:${period}`; }
 export function soGroup(period: string, sheet: SoSheet): string { if (!validPeriod(period) || !isSoSheet(sheet)) throw new Error("INVALID_SCOPE"); return `${MODULE_KEY}:so:${period}:${sheet}`; }
+// Real calendar for a period: 28/29/30/31 days (leap years included). The source sheet always has 31 day columns.
+export function daysInPeriod(period: string): number { if (!validPeriod(period)) throw new Error("INVALID_PERIOD"); return new Date(Date.UTC(Number(period.slice(0, 4)), Number(period.slice(5, 7)), 0)).getUTCDate(); }
+const WEEKDAYS = ["อา.", "จ.", "อ.", "พ.", "พฤ.", "ศ.", "ส."] as const;
+export function dayLabel(period: string, day: number): string {
+  const year = Number(period.slice(0, 4)), month = Number(period.slice(5, 7));
+  return `${String(day).padStart(2, "0")}/${period.slice(5, 7)}/${year + 543} (${WEEKDAYS[new Date(Date.UTC(year, month - 1, day)).getUTCDay()]})`;
+}
+// Days to show: every real day of the month, plus any impossible day (e.g. 31 in June) that already holds data, so nothing is hidden.
+export function visibleDays<T extends { day: number; values: Record<string, { text: string; formula?: string; error?: string }> }>(period: string, daily: readonly T[]): T[] {
+  const last = daysInPeriod(period);
+  return daily.filter(entry => entry.day <= last || Object.values(entry.values).some(cell => cell.text.trim() !== "" || cell.error !== undefined));
+}
 export function reportGroups(period: string): string[] { return [stockGroup(period), ...SO_SHEETS.map(s => soGroup(period, s))]; }
 export function dailyColumn(day: number, offset: number): number { if (!Number.isInteger(day) || day < 1 || day > 31 || !Number.isInteger(offset) || offset < 0 || offset > 6) throw new Error("INVALID_DAY_COLUMN"); return 20 + (day - 1) * 7 + offset; }
 function fields<K extends string>(keys: readonly K[], read: (i: number) => SourceCell): Record<K, SourceCell> { return Object.fromEntries(keys.map((k,i) => [k,read(i)])) as Record<K, SourceCell>; }

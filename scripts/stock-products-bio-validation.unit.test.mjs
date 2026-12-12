@@ -30,7 +30,7 @@ test("missing name/unit and nonnumeric nonblank sequence remain rejected; number
 });
 test("manual items still require numeric sequence even when unit and name are present", () => {
   const row = newDraftRow(STOCK_SHEET, []);
-  row.item.name.text = "Manual"; row.item.unit.text = "pack";
+  row.item.name.text = "Manual"; row.item.unit.text = "pack"; row.item.no = { text: "" };
   assert.equal(validDraftRow(row), false);
   assert.throws(() => putDraftRow([], row), /BIO_INVALID_DRAFT_ROW/);
   row.item.no.text = "1";
@@ -71,4 +71,9 @@ test("stored unnumbered row can be updated; forged imported row remains blocked"
   calls.length=0;
   await assert.rejects(saveBioDraft(db,{period,revision,changes:{upsert:[stock(280)],remove:[]}},actor,read),/BIO_INVALID_DRAFT/);
   assert.equal(calls.length,3);
+});
+
+test("new manual stock rows get the next sequence number automatically", () => {
+  assert.equal(newDraftRow(STOCK_SHEET, []).item.no.text, "1");
+  assert.equal(newDraftRow(STOCK_SHEET, [stock(7, "57", "Product", "pcs")]).item.no.text, "58");
 });
