@@ -59,10 +59,10 @@ function readPayload(payload: unknown): Record<string, unknown> {
 function readDocumentNo(value: unknown): string {
     if (
         typeof value !== "string" ||
-        !/^[0-9]{1,100}$/.test(value)
+        value.trim().length === 0 || value.length > 100
     ) {
         throw new MaterialIssueValidationError(
-            "เลขที่เอกสารต้องเป็นตัวเลขเท่านั้น และไม่เกิน 100 หลัก",
+            "เลขที่เอกสารไม่ถูกต้อง หรือเกิน 100 ตัวอักษร",
         );
     }
 
@@ -83,7 +83,7 @@ export async function saveMaterialIssue(payload: unknown): Promise<MaterialIssue
     const body = readPayload(payload);
     const documentNo = readDocumentNo(body.documentNo);
     const input = validateScopedInput(body);
-    return createMaterialIssue(input, documentNo, { id: user.id, displayName: user.displayName });
+    return createMaterialIssue(input, documentNo, { id: user.id, displayName: user.displayName }, user, body.reservationId);
 }
 
 // READ ALL

@@ -1,5 +1,6 @@
 "use client";
 
+import { ThaiDateInput } from "@/src/components/ui/thai-date-input";
 import Link from "next/link";
 import {
   useEffect,
@@ -1172,11 +1173,13 @@ export function FilterBar({
   onApply,
   production = false,
   product = false,
+  thaiDates = false,
 }: {
   statuses: string[];
   onApply: (filters: Filters) => void;
   production?: boolean;
   product?: boolean;
+  thaiDates?: boolean;
 }) {
   const id = useId();
   const [draft, setDraft] = useState<Filters>(defaultFilters);
@@ -1272,7 +1275,9 @@ export function FilterBar({
                     <Label htmlFor={`${id}-${key}`}>
                       {key === "from" ? "วันที่เริ่มต้น" : "วันที่สิ้นสุด"}
                     </Label>
-                    <Input
+                    {thaiDates ? <ThaiDateInput id={`${id}-${key}`} type="date" form={`${id}-filters`} aria-invalid={!!filterError} aria-describedby={
+                        filterError ? `${id}-filter-error` : undefined
+                      } value={draft[key]} min={key === "to" ? draft.from : undefined} onValueChange={(nanDateValue) => field(key, nanDateValue)} /> : <Input
                       id={`${id}-${key}`}
                       type="date"
                       form={`${id}-filters`}
@@ -1283,7 +1288,7 @@ export function FilterBar({
                       value={draft[key]}
                       min={key === "to" ? draft.from : undefined}
                       onChange={(e) => field(key, e.target.value)}
-                    />
+                    />}
                   </div>
                 ))}
               </>

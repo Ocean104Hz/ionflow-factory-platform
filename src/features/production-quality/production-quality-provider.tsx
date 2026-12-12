@@ -8,7 +8,7 @@ const QualityContext = createContext<{
   busy: boolean;
   loadError: string;
   refresh: () => Promise<void>;
-  save: (row: Inspection) => Promise<Inspection>;
+  save: (row: Inspection, numberReservationId?: string) => Promise<Inspection>;
   remove: (row: Inspection) => Promise<void>;
 } | null>(null);
 export function ProductionQualityProvider({children}:{children:ReactNode}) {
@@ -30,8 +30,8 @@ export function ProductionQualityProvider({children}:{children:ReactNode}) {
     try { return await job(); } finally { locked.current=false; setBusy(false); }
   }
   return <QualityContext.Provider value={{records,loaded,busy,loadError,refresh,
-    save: (row)=>run(async()=>{
-      const saved=await qualityApi.save(row);
+    save: (row,numberReservationId)=>run(async()=>{
+      const saved=await qualityApi.save(row,numberReservationId);
       setRecords((old)=>old.some((r)=>r.id===saved.id) ? old.map((r)=>r.id===saved.id?saved:r) : [...old,saved]);
       return structuredClone(saved);
     }),

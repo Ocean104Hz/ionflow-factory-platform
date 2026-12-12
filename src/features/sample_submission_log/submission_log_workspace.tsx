@@ -1,6 +1,7 @@
 
 "use client";
 
+import { canApplyNumberDate, type NumberReservation } from "@/src/lib/document-number/contract";
 import { useRef, useState, useSyncExternalStore } from "react";
 import { Button } from "@/src/components/ui/button";
 import { PageHeader, DocumentViewActions } from "@/src/components/factory/patterns";
@@ -57,6 +58,7 @@ function SubmissionLogWorkspaceContent() {
   } = useQcDocuments<SubmissionLog>("sample_submission_log");
 
   const [row, setRow] = useState(newLogDraft);
+  const [numberReservation, setNumberReservation] = useState<NumberReservation | null>(null);
   const [baseline, setBaseline] = useState(
     () => JSON.stringify(row),
   );
@@ -74,6 +76,7 @@ function SubmissionLogWorkspaceContent() {
   const summary = useRef<HTMLDivElement>(null);
 
   function open(r: SubmissionLog) {
+    setNumberReservation(null);
     setRow(structuredClone(r));
     setBaseline(JSON.stringify(r));
     setErrors({});
@@ -110,6 +113,9 @@ function SubmissionLogWorkspaceContent() {
 
   async function save() {
     const issues = validateLog(row, records);
+    if (!row.id && (!numberReservation || numberReservation.documentNo !== row.doc_no || numberReservation.documentDate !== row.doc_date || Date.parse(numberReservation.expiresAt) <= Date.now())) {
+      issues.doc_no = "กรุณาจองเลขเอกสารก่อนบันทึก";
+    }
     setErrors(issues);
 
     if (Object.keys(issues).length) {
@@ -119,7 +125,8 @@ function SubmissionLogWorkspaceContent() {
     }
 
     try {
-      await persist(row);
+      await persist(row, row.id ? undefined : numberReservation?.id);
+      setNumberReservation(null);
 
       const next = newLogDraft();
 
@@ -235,7 +242,16 @@ function SubmissionLogWorkspaceContent() {
                 row={row}
                 errors={errors}
                 disabled={busy}
+                onNumberApply={(reservation) => {
+                  if (row.id || !canApplyNumberDate(row.doc_date ?? "", reservation.documentDate)) return;
+                  setNumberReservation(reservation);
+                  setRow(current => ({ ...current, doc_no: reservation.documentNo, doc_date: reservation.documentDate }));
+                }}
                 onChange={(r) => {
+                  if (!row.id && r.doc_date !== row.doc_date) {
+                    setNumberReservation(null);
+                    r = { ...r, doc_no: "" };
+                  }
                   setRow(r);
                   setMessage("");
                 }}

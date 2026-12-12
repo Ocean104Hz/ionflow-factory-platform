@@ -1,7 +1,8 @@
-
 "use client";
 
 import { useMemo, useState } from "react";
+import { DocumentNumberGeneratorDialog } from "@/src/components/factory/document-number-generator";
+import type { NumberReservation } from "@/src/lib/document-number/contract";
 import { Plus, Trash2, Upload, PackageSearch, Link2 } from "lucide-react";
 import {
   DocumentViewActions,
@@ -18,9 +19,11 @@ import { Checkbox } from "@/src/components/ui/checkbox";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/src/components/ui/dialog";
 
 import { PackagingLoadStatus, usePackagingData } from "../packaging-reports/packaging-client";
-import { thaiDate } from "../packaging-reports/packaging-domain";
+import ThaiBuddhistDatePicker from "@/src/components/ui/thai-buddhist-date-picker";
+import { formatThaiDate } from "@/src/lib/date/thai-date";
 import type { PackingItem, PackingSummary, PackingSummaryData } from "./packing-summary-domain";
 import { DocumentHistoryActions } from "@/src/components/factory/row-action-menu";
+import { MasterSelect } from "@/src/features/master-data/master-select";
 
 function emptyItem(id = crypto.randomUUID()): PackingItem {
   return {
@@ -45,7 +48,9 @@ const signerFields = [
 export function PackingSummaryWorkspace() {
   const [location, setLocation] = useState("");
   const [date, setDate] = useState("");
-  const [documentNo, setDocumentNo] = useState("IT-");
+  const [documentNo, setDocumentNo] = useState("");
+  const [numberOpen, setNumberOpen] = useState(false);
+  const [numberReservation, setNumberReservation] = useState<NumberReservation | null>(null);
   const [items, setItems] = useState<PackingItem[]>([emptyItem("initial-item")]);
   const [signers, setSigners] = useState(blankSigners);
   const [reportIds, setReportIds] = useState<string[]>([]);
@@ -73,10 +78,11 @@ export function PackingSummaryWorkspace() {
   const activePage = Math.min(page, Math.max(1, Math.ceil(filtered.length / pageSize)));
 
   function open(record: PackingSummary | null) {
+    setNumberReservation(null);
     setEditing(record);
     setLocation(record?.location ?? "");
     setDate(record?.date ?? "");
-    setDocumentNo(record?.documentNo ?? "IT-");
+    setDocumentNo(record?.documentNo ?? "");
     setItems(record?.items ?? [emptyItem()]);
     setSigners(record?.signers ?? blankSigners);
     setReportIds(record?.reportIds ?? []);
@@ -87,12 +93,18 @@ export function PackingSummaryWorkspace() {
 
   async function save() {
     if (busy || loading || error) return;
+    if (!editing && (!numberReservation || numberReservation.documentNo !== documentNo ||
+      numberReservation.documentDate !== date || !(Date.parse(numberReservation.expiresAt) > Date.now()))) {
+      setSaveError("Generate a new document number matching the date.");
+      return;
+    }
     setNotice("");
     setSaveError("");
     try {
       const saved = await source.mutate<PackingSummary>({
         action: "save",
         document: { id: editing?.id ?? "", updatedAt: editing?.updatedAt ?? "", location, date, documentNo, items, signers, reportIds },
+        ...(!editing ? { numberReservationId: numberReservation?.id } : {}),
       });
       open(saved);
       setNotice(`บันทึก ${saved.documentNo} เรียบร้อยแล้ว`);
@@ -164,46 +176,43 @@ export function PackingSummaryWorkspace() {
                   </Button>
                 }
               >
-                <div className="grid gap-4 md:grid-cols-3">
-                  <div className="space-y-2">
-                    <Label htmlFor="pack-location">สถานที่</Label>
-                    <Input
-                      id="pack-location"
-                      value={location}
-                      onChange={(e) =>
-                        setLocation(e.target.value)
-                      }
-                      placeholder="เลือกหรือกรอกสถานที่"
-                    />
-                  </div>
+                <div className="grid items-end gap-4 md:grid-cols-3">
+                  <MasterSelect
+                    kind="sites"
+                    label="สถานที่"
+                    value={location}
+                    onChange={setLocation}
+                    optional={false}
+                  />
 
-                  <div className="space-y-2">
-                    <Label htmlFor="pack-date">วันที่</Label>
-                    <Input
-                      id="pack-date"
-                      type="date"
-                      value={date}
-                      onChange={(e) =>
-                        setDate(e.target.value)
-                      }
-                    />
-                  </div>
+                  <ThaiBuddhistDatePicker labelClassName="leading-none"
+                    label="วันที่"
+                    value={date}
+                    onChange={(next) => { if (!editing && next !== date) setNumberReservation(null); setDate(next); }}
+                  />
 
-                  <div className="space-y-2">
+                  <div className="min-w-0 space-y-2">
                     <Label htmlFor="pack-number">
-                      เลขที่เอกสาร IT
+                      เลขที่เอกสาร
                     </Label>
-                    <Input
-                      id="pack-number"
-                      value={documentNo}
-                      onChange={(e) => {
-                        const digits = e.target.value
-                          .replace(/^IT-/i, "")
-                          .replace(/\D/g, "");
-                        setDocumentNo(`IT-${digits}`);
-                      }}
-                      placeholder="IT-456"
-                    />
+                    <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+                      <Input
+                        id="pack-number"
+                        value={documentNo}
+                        readOnly
+                        placeholder="กรุณาสร้างเลขเอกสาร"
+                        className="min-w-0 flex-1 bg-muted/40"
+                      />
+                      <Button
+                        type="button"
+                        variant="outline"
+                        className="shrink-0 factory-itech-button-outline"
+                        disabled={Boolean(editing)}
+                        onClick={() => setNumberOpen(true)}
+                      >
+                        สร้างเลข
+                      </Button>
+                    </div>
                   </div>
 
                   <div className="space-y-2 md:col-span-3">
@@ -504,7 +513,7 @@ export function PackingSummaryWorkspace() {
                   {
                     key: "date",
                     label: "วันที่",
-                    render: (record) => thaiDate(record.date),
+                    render: (record) => formatThaiDate(record.date) || "—",
                   },
                   {
                     key: "location",
@@ -576,7 +585,9 @@ export function PackingSummaryWorkspace() {
         <DialogContent className="max-h-[85dvh] overflow-auto sm:max-w-4xl">
           <DialogHeader>
             <DialogTitle>ใบแจ้งสั่งแพ็ค {view?.documentNo}</DialogTitle>
-            <DialogDescription>{view?.location} · {view ? thaiDate(view.date) : ""}</DialogDescription>
+            <DialogDescription>
+              {view?.location} · {view ? formatThaiDate(view.date) || "—" : ""}
+            </DialogDescription>
           </DialogHeader>
           {view && <>
             <p className="text-sm">รายงานอ้างอิง {view.reportIds.map(nameFor).join(", ") || "—"}</p>
@@ -597,6 +608,14 @@ export function PackingSummaryWorkspace() {
           </>}
         </DialogContent>
       </Dialog>
+      <DocumentNumberGeneratorDialog type="packing_summary" date={date} open={numberOpen} onOpenChange={setNumberOpen}
+        onApply={(reservation) => {
+          if (editing) return;
+          setDate(reservation.documentDate);
+          setDocumentNo(reservation.documentNo);
+          setNumberReservation(reservation);
+          setNumberOpen(false);
+        }} />
     </div>
   );
 }

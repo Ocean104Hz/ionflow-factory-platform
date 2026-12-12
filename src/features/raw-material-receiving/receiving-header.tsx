@@ -1,5 +1,7 @@
 "use client";
 
+// import { formatThaiDate } from "@/src/lib/date/thai-date";
+
 import { useRef, useState, type ComponentProps } from "react";
 import {
   FileSpreadsheet,
@@ -11,25 +13,15 @@ import {
 } from "lucide-react";
 import { Button } from "@/src/components/ui/button";
 import { Input } from "@/src/components/ui/input";
+import ThaiBuddhistDatePicker from "@/src/components/ui/thai-buddhist-date-picker";
+import { MasterSelect } from "@/src/features/master-data/master-select";
 import { ReceivingHistory } from "./receiving-history";
 import { Label } from "@/src/components/ui/label";
 import { DocumentViewActions, PageHeader, SectionCard } from "@/src/components/factory/patterns";
 import { ConfirmDialog } from "@/src/components/factory/confirm-dialog";
-import {
-  Dialog,
-  DialogContent,
-  DialogHeader,
-  DialogTitle,
-  DialogDescription,
-  DialogFooter,
-  DialogClose,
-} from "@/src/components/ui/dialog";
-import {
-  formatThaiBuddhistDate,
-  type InboundNumberPreview,
-  type InboundReservation,
-  todayInBangkok,
-} from "./document-number";
+import { DocumentNumberGeneratorDialog } from "@/src/components/factory/document-number-generator";
+import type { NumberReservation } from "@/src/lib/document-number/contract";
+import { todayInBangkok } from "./document-number";
 import {
   blankReceivingItem,
   blankReceivingSigners,
@@ -98,7 +90,7 @@ function TextField({
 }: TextFieldProps) {
   return (
     <div className="grid min-w-0 content-start gap-1.5">
-      <Label htmlFor={id} className="text-xs font-medium">
+      <Label htmlFor={id}>
         {label}
       </Label>
       <Input
@@ -140,11 +132,9 @@ export function ReceivingHeaderWorkspace() {
   const [editingDocumentNo, setEditingDocumentNo] = useState<string | null>(
     null,
   );
-  const [preview, setPreview] = useState<InboundNumberPreview | null>(null);
-  const [reservation, setReservation] = useState<InboundReservation | null>(
-    null,
-  );
-  const [generatingDocNo, setGeneratingDocNo] = useState(false);
+  const [numberOpen, setNumberOpen] = useState(false);
+  const [reservation, setReservation] = useState<NumberReservation | null>(null);
+  const generatingDocNo = numberOpen;
   const [tab, setTab] = useState("history");
   const [version, setVersion] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -156,13 +146,18 @@ export function ReceivingHeaderWorkspace() {
     setValidation(null);
   }
 
+  function generateNumber() {
+    if (isEditing || generatingDocNo) return;
+    setNumberOpen(true);
+  }
+
   function change<K extends keyof ReceivingHeaderValues>(
     field: K,
     value: ReceivingHeaderValues[K],
   ) {
     if (field === "receiveDate" && isEditing) return;
     if (field === "receiveDate" && value !== form.receiveDate) {
-      setPreview(null);
+
       setReservation(null);
       setForm((previous) => ({
         ...previous,
@@ -184,56 +179,6 @@ export function ReceivingHeaderWorkspace() {
     clearSaveFeedback();
   }
 
-  async function generateNumber() {
-    if (isEditing || generatingDocNo) return;
-    setGeneratingDocNo(true);
-    try {
-      setPreview(await warehouseRequest<InboundNumberPreview>("receiving", undefined, form.receiveDate));
-      clearSaveFeedback();
-      setError("");
-    } catch (cause) {
-      setNotice("");
-      setError(
-        cause instanceof Error
-          ? cause.message
-          : "ไม่สามารถสร้างเลขเอกสารได้",
-      );
-    } finally {
-      setGeneratingDocNo(false);
-    }
-  }
-
-  async function confirmNumber() {
-    if (!preview || isEditing || generatingDocNo) return;
-    setGeneratingDocNo(true);
-    try {
-      const result = await warehouseRequest<
-        { ok: true; reservation: InboundReservation } | { ok: false; preview: InboundNumberPreview; message: string }
-      >("receiving", { action: "reserve", date: form.receiveDate, expected: preview.documentNo });
-      if (!result.ok) {
-        setPreview(result.preview);
-        setError(result.message);
-        return;
-      }
-      const old = form.documentNo;
-      setReservation(result.reservation);
-      setForm((previous) => ({
-        ...previous,
-        documentNo: result.reservation.documentNo,
-      }));
-      setPreview(null);
-      setError("");
-      clearSaveFeedback();
-      setNotice(
-        `ยืนยันเลข ${result.reservation.documentNo} แล้ว หมดอายุ ${new Date(result.reservation.expiresAt).toLocaleString("th-TH", { timeZone: "Asia/Bangkok" })}${old ? ` · เลขเดิม ${old} ยังจองอยู่จนหมดอายุ` : ""}`,
-      );
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "จองเลขไม่สำเร็จ");
-    } finally {
-      setGeneratingDocNo(false);
-    }
-  }
-
   function openSavedDocument(saved: SavedReceivingDocument) {
     const opened = structuredClone(saved);
     setForm(opened.header);
@@ -249,7 +194,7 @@ export function ReceivingHeaderWorkspace() {
     setEditingDocumentNo(opened.header.documentNo);
     setVersion(opened.savedAt);
     setReservation(null);
-    setPreview(null);
+
     setTab("form");
     clearSaveFeedback();
     setError("");
@@ -268,7 +213,7 @@ export function ReceivingHeaderWorkspace() {
     setEditingDocumentNo(null);
     setVersion(null);
     setReservation(null);
-    setPreview(null);
+
     clearSaveFeedback();
     setNotice(
       "เริ่มเอกสารใหม่แล้ว เอกสารที่บันทึกไว้ยังอยู่ เลขจองที่ยังไม่ใช้คงอยู่จนหมดอายุและอาจนำกลับมาใช้หลังหมดอายุ",
@@ -291,7 +236,7 @@ export function ReceivingHeaderWorkspace() {
 
   async function saveDocument() {
     if (saving) return;
-    const nextValidation = validateReceivingDraft(form, items);
+    const nextValidation = validateReceivingDraft(form, items, "shared");
     setValidation(nextValidation.valid ? null : nextValidation);
     setSaveNotice("");
     if (!nextValidation.valid) {
@@ -300,10 +245,19 @@ export function ReceivingHeaderWorkspace() {
       );
       return;
     }
+    if (!isEditing && (
+      !reservation || reservation.documentNo !== form.documentNo ||
+      reservation.documentDate !== form.receiveDate ||
+      !(Date.parse(reservation.expiresAt) > Date.now())
+    )) {
+      setReservation(null);
+      setSaveError("กรุณาสร้างเลขเอกสารใหม่ เนื่องจากเลขที่จองไม่ตรงกับเอกสารหรือหมดอายุแล้ว");
+      return;
+    }
     setSaving(true);
     try {
       const saved = await warehouseRequest<SavedReceivingDocument>("receiving", {
-        action: "save", document: { header: form, items, note, signers }, version, token: reservation?.token,
+        action: "save", document: { header: form, items, note, signers }, version, token: reservation?.id, reservationId: reservation?.id,
       });
       setVersion(saved.savedAt);
       setEditingDocumentNo(saved.header.documentNo);
@@ -319,10 +273,10 @@ export function ReceivingHeaderWorkspace() {
     }
   }
 
-  const thaiDate = formatThaiBuddhistDate(form.receiveDate);
+  // const thaiDate = formatThaiDate(form.receiveDate);
 
   return (
-    <div className="min-w-0 space-y-5">
+    <div className="factory-itech-theme min-w-0 space-y-5">
       <PageHeader
         title="รับวัตถุดิบและวัสดุ"
         description="บันทึกและเปิดใบรับวัตถุดิบและวัสดุ"
@@ -392,50 +346,48 @@ export function ReceivingHeaderWorkspace() {
           </div>
         }
       >
-        <div className="grid min-w-0 gap-x-4 gap-y-5 md:grid-cols-2 xl:grid-cols-3">
-          <div className="min-w-0">
-            <TextField
-              id="inbound-location"
+        <div className="grid min-w-0 items-start gap-x-4 gap-y-5 md:grid-cols-2 xl:grid-cols-3">
+          <div className="min-w-0 space-y-2 [&_label]:leading-5">
+            <MasterSelect
+              kind="sites"
               label="สถานที่"
-              placeholder="เลือก/พิมพ์คลัง/สถานที่จัดเก็บ"
-              list="inbound-location-options"
               value={form.location}
-              onValueChange={(value) => change("location", value)}
-              error={validation?.header.location}
+              onChange={(value) => change("location", value)}
+              optional={false}
             />
-            <datalist id="inbound-location-options">
-              <option value="โรงงานกาญ 1" />
-              <option value="โรงงานกาญ 3" />
-            </datalist>
+            {validation?.header.location && (
+              <p role="alert" className="text-xs text-destructive">
+                {validation.header.location}
+              </p>
+            )}
           </div>
 
-          <TextField
-            id="inbound-receive-date"
-            label="วันที่รับเข้า"
-            type="date"
-            lang="th-TH"
-            value={form.receiveDate}
-            disabled={isEditing}
-            onValueChange={(value) => change("receiveDate", value)}
-            error={validation?.header.receiveDate}
-            hint={
-              isEditing
+          <div className="grid min-w-0 content-start gap-2 [&_label]:leading-5">
+            <ThaiBuddhistDatePicker
+              label="วันที่รับเข้า"
+              value={form.receiveDate}
+              disabled={isEditing || saving || generatingDocNo}
+              onChange={(value) => change("receiveDate", value)}
+              error={validation?.header.receiveDate}
+            />
+            {/* <p className="text-xs leading-relaxed text-muted-foreground">
+              {isEditing
                 ? "เอกสารเดิมใช้วันที่รับเข้าเดิม หากต้องการวันที่ใหม่ให้สร้างใบรับใหม่"
                 : thaiDate
                   ? `วันที่แบบ พ.ศ.: ${thaiDate}`
-                  : "เลือกวันที่รับเข้าก่อนสร้างเลขเอกสาร"
-            }
-          />
+                  : "เลือกวันที่รับเข้าก่อนสร้างเลขเอกสาร"}
+            </p> */}
+          </div>
 
-          <TextField
-            id="inbound-po-date"
-            label="วันที่ PO"
-            type="date"
-            lang="th-TH"
-            value={form.poDate}
-            error={validation?.header.poDate}
-            onValueChange={(value) => change("poDate", value)}
-          />
+          <div className="min-w-0 [&_label]:leading-5">
+            <ThaiBuddhistDatePicker
+              label="วันที่ PO"
+              value={form.poDate}
+              disabled={saving || generatingDocNo}
+              onChange={(value) => change("poDate", value)}
+              error={validation?.header.poDate}
+            />
+          </div>
 
           <div className="grid min-w-0 content-start gap-1.5">
             <Label
@@ -458,7 +410,7 @@ export function ReceivingHeaderWorkspace() {
                 type="button"
                 variant="outline"
                 onClick={generateNumber}
-                disabled={generatingDocNo || isEditing}
+                disabled={isEditing}
                 className="shrink-0"
               >
                 <Plus className="size-4" />
@@ -469,8 +421,7 @@ export function ReceivingHeaderWorkspace() {
               id="inbound-number-hint"
               className="text-xs leading-relaxed text-muted-foreground"
             >
-              เลขเอกสารจำลองสำหรับทดสอบ ยังไม่ใช่การจองเลขกลางระหว่างผู้ใช้งาน ·
-              เลขจะจองไว้ 24 ชั่วโมงเมื่อกดยืนยัน
+              เลขเอกสารกลาง · เลขจะจองไว้ 24 ชั่วโมงเมื่อกดยืนยัน
             </p>
             {validation?.header.documentNo ? (
               <p role="alert" className="text-xs text-destructive">
@@ -663,64 +614,9 @@ export function ReceivingHeaderWorkspace() {
           <ReceivingHistory onOpen={openSavedDocument} />
         </div>)}
       </div>
-      <Dialog
-        open={!!preview}
-        onOpenChange={(open) => {
-          if (!open && !generatingDocNo) {
-            setPreview(null);
-            setError("");
-          }
-        }}
-      >
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>ยืนยันเลข INB</DialogTitle>
-            <DialogDescription>
-              กดใช้เลขนี้เพื่อจองหมายเลขเอกสารกลางเป็นเวลา 24 ชั่วโมง
-            </DialogDescription>
-          </DialogHeader>
-          {preview && (
-            <div className="space-y-3">
-              <p
-                className="break-all text-xl font-semibold"
-                data-inbound-preview
-              >
-                {preview.documentNo}
-              </p>
-              <p>
-                ปี ค.ศ. {preview.year} · เดือน{" "}
-                {String(preview.month).padStart(2, "0")} · ลำดับ{" "}
-                {preview.sequence}
-              </p>
-              {form.documentNo && (
-                <p className="text-sm text-muted-foreground">
-                  เมื่อยืนยันเปลี่ยนเลข เลขเดิม {form.documentNo}{" "}
-                  ยังถูกจองจนหมดอายุ ไม่ได้ยกเลิกโดยอัตโนมัติ
-                </p>
-              )}
-            </div>
-          )}
-          {error && (
-            <p role="alert" className="text-sm text-destructive">
-              {error}
-            </p>
-          )}
-          <DialogFooter>
-            <DialogClose asChild>
-              <Button type="button" variant="outline">
-                ยกเลิก
-              </Button>
-            </DialogClose>
-            <Button
-              type="button"
-              onClick={confirmNumber}
-              disabled={generatingDocNo}
-            >
-              ใช้เลขนี้
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+
+      <DocumentNumberGeneratorDialog type="raw_material_receiving" date={form.receiveDate} open={numberOpen} onOpenChange={setNumberOpen}
+        onApply={(value) => { setReservation(value); setForm((current) => ({ ...current, documentNo: value.documentNo })); setNumberOpen(false); }} />
     </div>
   );
 }

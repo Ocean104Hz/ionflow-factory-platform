@@ -1,3 +1,4 @@
+import { DocumentNumberError } from "@/src/server/document-number/service";
 import { NextResponse, type NextRequest } from "next/server";
 import { FactoryAuthError } from "@/src/server/auth/auth-service";
 import { assertCsrf, assertTrustedAuthRequest, authErrorResponse } from "@/src/server/auth/auth-http";
@@ -14,6 +15,7 @@ function failure(message: string, status: number): NextResponse {
 }
 
 function handleError(error: unknown): NextResponse {
+  if (error instanceof DocumentNumberError) return failure(error.message, error.status);
   if (error instanceof FactoryAuthError) return authErrorResponse(error);
   if (error instanceof MaterialIssueValidationError) return failure(error.message, 400);
   if (error instanceof MaterialIssueConflictError) return failure(error.message, 409);

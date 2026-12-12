@@ -4,7 +4,8 @@ import { RowActionItem, RowActionMenu } from "@/src/components/factory/row-actio
 import { useState } from "react";
 import Link from "next/link";
 import { Eye, Pencil, Plus } from "lucide-react";
-import { DocumentViewActions,
+import {
+  DocumentViewActions,
   FactoryDataTable,
   PageHeader,
   SectionCard,
@@ -18,6 +19,10 @@ import { Textarea } from "@/src/components/ui/textarea";
 import { productionRequest, useProductionV1Data } from "./production-v1-client";
 import { ProductionReportDialog } from "./production-report-document";
 import { newProductionReport, type ProductionFlowErrors, type ProductionFormulaSheet, type ProductionReport } from "./production-flow-domain";
+import ThaiBuddhistDatePicker from "@/src/components/ui/thai-buddhist-date-picker";
+import { formatThaiDate } from "@/src/lib/date/thai-date";
+import { DocumentNumberGeneratorDialog } from "@/src/components/factory/document-number-generator";
+import type { NumberReservation } from "@/src/lib/document-number/contract";
 
 export function ProductionReportsWorkspace() {
   const { data, loading, error, refresh } = useProductionV1Data<{
@@ -30,6 +35,8 @@ export function ProductionReportsWorkspace() {
   const [message, setMessage] = useState("");
   const [tab, setTab] = useState("history");
   const [view, setView] = useState<ProductionReport | null>(null);
+  const [numberOpen, setNumberOpen] = useState(false);
+  const [reservation, setReservation] = useState<NumberReservation | null>(null);
   const sourceOptions = flow.formulaSheets.flatMap((sheet) =>
     sheet.lines
       .filter(
@@ -62,14 +69,14 @@ export function ProductionReportsWorkspace() {
           setReport((current) =>
             current
               ? {
-                  ...current,
-                  [key]:
-                    type === "number"
-                      ? event.target.value === ""
-                        ? null
-                        : Number(event.target.value)
-                      : event.target.value,
-                }
+                ...current,
+                [key]:
+                  type === "number"
+                    ? event.target.value === ""
+                      ? null
+                      : Number(event.target.value)
+                    : event.target.value,
+              }
               : current,
           )
         }
@@ -88,6 +95,7 @@ export function ProductionReportsWorkspace() {
     try {
       const source = flow.formulaSheets.find((row) => row.orderId === orderId);
       if (!source) throw new Error("ไม่พบใบสั่งผลิต V1 ต้นทาง");
+      setReservation(null);
       setReport({ ...newProductionReport(source, orderLineId, ""), reportDate: source.orderDate });
       setErrors({});
       setMessage("");
@@ -97,10 +105,16 @@ export function ProductionReportsWorkspace() {
   }
   async function save(status: ProductionReport["status"]) {
     if (!report || saving) return;
+    if (!report.id && (!reservation || reservation.documentNo !== report.documentNumber || reservation.documentDate !== report.reportDate || Date.parse(reservation.expiresAt) <= Date.now())) {
+      setReservation(null);
+      setReport((current) => current ? { ...current, documentNumber: "" } : current);
+      setMessage("เลขรายงานหมดอายุหรือไม่ตรงกับวันที่ กรุณาสร้างเลขใหม่");
+      return;
+    }
     setSaving(true);
     try {
       const result = await productionRequest<{ saved?: ProductionReport; errors: ProductionFlowErrors }>("report", {
-        action: "save", row: { ...report, status },
+        action: "save", row: { ...report, status, reservationId: reservation?.id },
       });
       setErrors(result.errors);
       if (!result.saved) {
@@ -108,6 +122,7 @@ export function ProductionReportsWorkspace() {
         return;
       }
       setReport(result.saved);
+      setReservation(null);
       setMessage(status === "RECORDED" ? "บันทึกรายงานการผลิตแล้ว" : "บันทึกแบบร่างแล้ว");
       refresh();
     } catch (issue) {
@@ -127,7 +142,7 @@ export function ProductionReportsWorkspace() {
             createLabel="สร้างรายงาน"
             disabled={saving || loading || !!error}
             confirmCreate={!!report && JSON.stringify(flow.reports.find(({ id }) => id === report.id)) !== JSON.stringify(report)}
-            onCreate={() => { setReport(null); setErrors({}); setMessage(""); setTab("form"); }}
+            onCreate={() => { setReservation(null); setReport(null); setErrors({}); setMessage(""); setTab("form"); }}
             onHistory={() => setTab("history")}
           />
         }
@@ -177,8 +192,20 @@ export function ProductionReportsWorkspace() {
                 subtitle={`ใบสั่ง ${sheet?.orderNumber ?? "—"} · สูตร ${line.formulaVersion} · Lot ${line.lot} · แผน ${line.plannedQuantity.toLocaleString("th-TH")} ${line.plannedUnit}`}
               >
                 <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
-                  {field("documentNumber", "เลขที่รายงาน *")}
-                  {field("reportDate", "วันที่รายงาน *", "date")}
+                  <div className="grid gap-2"><Label htmlFor="production-report-documentNumber">เลขที่รายงาน *</Label><div className="flex gap-2"><Input id="production-report-documentNumber" value={report.documentNumber} readOnly placeholder="กรุณาสร้างเลข RP" /><Button type="button" variant="outline" disabled={saving || Boolean(report.id)} onClick={() => setNumberOpen(true)}>{reservation ? "สร้างเลขใหม่" : "สร้างเลข"}</Button></div></div>
+                  <ThaiBuddhistDatePicker labelClassName="leading-none"
+                    label="วันที่รายงาน *"
+                    value={report.reportDate}
+                    onChange={(reportDate) => setReport((current) => {
+                      if (!current) return current;
+                      if (!current.id && reportDate !== current.reportDate) {
+                        setReservation(null);
+                        return { ...current, reportDate, documentNumber: "" };
+                      }
+                      return { ...current, reportDate };
+                    })}
+                    error={errors.reportDate}
+                  />
                   <SelectField
                     label="กะการผลิต *"
                     value={report.shift || "NONE"}
@@ -228,20 +255,20 @@ export function ProductionReportsWorkspace() {
                             setReport((current) =>
                               current
                                 ? {
-                                    ...current,
-                                    materials: current.materials.map(
-                                      (row, materialIndex) =>
-                                        materialIndex === index
-                                          ? {
-                                              ...row,
-                                              actualQuantity:
-                                                event.target.value === ""
-                                                  ? null
-                                                  : Number(event.target.value),
-                                            }
-                                          : row,
-                                    ),
-                                  }
+                                  ...current,
+                                  materials: current.materials.map(
+                                    (row, materialIndex) =>
+                                      materialIndex === index
+                                        ? {
+                                          ...row,
+                                          actualQuantity:
+                                            event.target.value === ""
+                                              ? null
+                                              : Number(event.target.value),
+                                        }
+                                        : row,
+                                  ),
+                                }
                                 : current,
                             )
                           }
@@ -280,7 +307,12 @@ export function ProductionReportsWorkspace() {
               minWidth={850}
               columns={[
                 { key: "number", label: "เลขที่", render: (row) => row.documentNumber },
-                { key: "date", label: "วันที่", render: (row) => row.reportDate || "—" },
+                {
+                  key: "date",
+                  label: "วันที่",
+                  render: (row) =>
+                    formatThaiDate(row.reportDate) || row.reportDate || "—",
+                },
                 {
                   key: "product",
                   label: "สินค้า",
@@ -300,7 +332,7 @@ export function ProductionReportsWorkspace() {
                     <RowActionMenu>
                       <RowActionItem aria-label={`ดู ${row.documentNumber}`} onClick={() => setView(row)}><Eye /> ดูรายละเอียด</RowActionItem>
                       {!(row.status === "RECORDED" && data?.lockedOrderIds.includes(row.orderId)) && (
-                        <RowActionItem aria-label={`แก้ไข ${row.documentNumber}`} onClick={() => { setReport(structuredClone(row)); setErrors({}); setTab("form"); }}><Pencil /> แก้ไข</RowActionItem>
+                        <RowActionItem aria-label={`แก้ไข ${row.documentNumber}`} onClick={() => { setReservation(null); setReport(structuredClone(row)); setErrors({}); setTab("form"); }}><Pencil /> แก้ไข</RowActionItem>
                       )}
                     </RowActionMenu>
                   ),
@@ -315,6 +347,8 @@ export function ProductionReportsWorkspace() {
         sheet={flow.formulaSheets.find((row) => row.id === view?.formulaSheetId) ?? null}
         onClose={() => setView(null)}
       />
+      <DocumentNumberGeneratorDialog type="production_reports" date={report?.reportDate ?? ""} open={numberOpen} onOpenChange={setNumberOpen}
+        onApply={(value) => { setReservation(value); setReport((current) => current ? { ...current, documentNumber: value.documentNo } : current); }} />
     </div>
   );
 }

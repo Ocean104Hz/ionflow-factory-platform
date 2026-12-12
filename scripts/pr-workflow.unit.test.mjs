@@ -50,7 +50,12 @@ test("PR surface hierarchy and shared motion preserve reduced-motion preferences
   ])
     assert.ok(css.includes(token), token);
   const list = read("src/features/purchase-requisitions/pr-list.tsx");
-  assert.ok(list.includes("factory-toolbar"));
+  const filterCard = list.indexOf('<Card className="gap-0 overflow-hidden rounded-2xl border bg-surface py-0 shadow-sm">');
+  const actionCard = list.indexOf('<Card className="gap-0 rounded-2xl border py-0 shadow-sm">');
+  const table = list.indexOf("<FactoryDataTable");
+  assert.ok(filterCard >= 0 && actionCard > filterCard && table > actionCard);
+  assert.ok(list.includes("factory-purchasing-tabs"));
+  assert.match(css, /\.factory-purchasing-tabs \[data-slot="tabs-trigger"\]\[data-state="active"\]\s*\{/);
   assert.match(list, /selectedRows.length > 0/);
 });
 test("PR drafts allow incomplete fields but reject invalid numbers, dates, master pairs and overflow", () => {
@@ -267,21 +272,31 @@ test("PR presentation uses shared tables, purchasing API, linked audit and label
     "<Checkbox",
   ])
     assert.ok(list.includes(token), token);
+  const items = read("src/features/purchase-requisitions/pr-items-editor.tsx");
   for (const token of [
-    "htmlFor={`${item.id}-quantity`}",
-    "htmlFor={`${item.id}-price`}",
-    "validatePR(form, submit)",
-    "materials",
-    'kind="warehouses"',
-  ])
+    'id={`${item.id}-quantity`}',
+    'id={`${item.id}-price`}',
+    'aria-label={`จำนวน รายการ ${n} *`}',
+    'aria-label={`ราคา/หน่วย รายการ ${n}`}',
+    'kind="materials"',
+  ]) assert.ok(items.includes(token), token);
+  for (const token of ["validatePR(form, submit)", 'kind="warehouses"', "<PRItemsEditor"])
     assert.ok(editor.includes(token), token);
   assert.ok(
     components.includes("ไม่สร้างหรือดาวน์โหลดไฟล์ Excel"),
   );
-  assert.match(
-    read("src/features/audit-log/audit-log.tsx"),
-    /const entries = \[\.\.\.audit, \.\.\.auditEntries\]/,
-  );
+  const auditPage = read("app/(factory)/audit_log/page.tsx");
+  const auditView = read("src/features/audit-log/audit-log.tsx");
+  const auditServer = read("src/server/qc-documents.ts");
+  const auditReader = auditServer.slice(auditServer.indexOf("export async function readFactoryAudit"));
+  assert.match(auditPage, /requireAuthenticatedFactoryModule\("audit_log"\)/);
+  assert.match(auditPage, /readFactoryAudit\(user\)/);
+  assert.match(auditPage, /<AuditLog entries=\{entries \?\? \[\]\} loadError=/);
+  assert.match(auditReader, /requireFactoryModule\(user, "audit_log"\)/);
+  assert.match(auditReader, /FROM foliar_fertilizer\.qc_audit\s+UNION ALL\s+SELECT id, occurred_at, payload FROM foliar_fertilizer\.purchasing_history/);
+  assert.match(auditReader, /ORDER BY occurred_at DESC, id DESC LIMIT 1000/);
+  assert.match(auditReader, /return result\.rows\.map\(row => row\.payload\)/);
+  assert.match(auditView, /filterAuditEntries\(entries, filters\)/);
   const provider = read("src/features/purchase-requisitions/pr-provider.tsx");
   assert.match(provider, /fetch\("\/api\/purchasing"/);
   assert.match(provider, /"x-csrf-token"/);

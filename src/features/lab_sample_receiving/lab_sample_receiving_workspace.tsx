@@ -160,7 +160,7 @@ export function LabSampleReceivingWorkspace() {
       setMessage(
         error instanceof Error
           ? error.message
-          : "ไม่สามารถบันทึกข้อมูลได้",
+          : "ไม่สามารถบันทึกได้",
       );
     }
   }

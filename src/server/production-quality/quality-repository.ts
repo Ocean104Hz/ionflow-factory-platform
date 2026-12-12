@@ -1,5 +1,7 @@
 import "server-only";
 import { randomUUID } from "node:crypto";
+import type { AuthenticatedFactoryUser } from "../auth/auth-service";
+import { consumeWriteNumber } from "../document-number/service";
 import {
   getDevelopmentDatabase, type DevelopmentDatabase, type DatabaseRow,
   type ReadOnlyQueries, type WriteQueries, type SqlValue,
@@ -139,8 +141,9 @@ export function createQualityRepository(db: DevelopmentDatabase) {
   return {
     list: () => db.readOnly(async (q) => (await q.query(`${SELECT} WHERE h.archived_at IS NULL ORDER BY h.inspection_date DESC NULLS LAST,h.id`)).map(mapQualityRecord)),
     get: (id: string) => db.readOnly((q) => readOne(q,id)),
-    create: (input: QualityInput,actor: QualityActor) => db.write(async (q) => {
+    create: (input: QualityInput,actor: QualityActor,user: AuthenticatedFactoryUser,reservationId: unknown) => db.write(async (q) => {
       const id = randomUUID();
+      await consumeWriteNumber(q,user,"production_quality",{reservationId,documentNo:input.documentNumber,date:input.inspectionDate,documentId:id});
       await q.query(`INSERT INTO ${H}(id,document_number,profile_id,inspection_date,production_site,production_line,record_status,disposition,machine_start,work_start,work_stop,notes,created_by,updated_by)
         VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$13)`,[id,...header(input,actor)]);
       await details(q,id,input);
@@ -150,6 +153,7 @@ export function createQualityRepository(db: DevelopmentDatabase) {
     }),
     update: (id: string,version: string,input: QualityInput,actor: QualityActor) => db.write(async (q) => {
       const old = await lock(q,id,version);
+      if (old.documentNumber !== input.documentNumber) throw new QualityConflictError("à¹„à¸¡à¹ˆà¸ªà¸²à¸¡à¸²à¸£à¸–à¹€à¸›à¸¥à¸µà¹ˆà¸¢à¸™à¹€à¸¥à¸‚à¹€à¸­à¸à¸ªà¸²à¸£à¸—à¸µà¹ˆà¸­à¸­à¸à¹à¸¥à¹‰à¸§");
       if (old.profileId !== input.profileId) throw new QualityConflictError("ไม่สามารถเปลี่ยนโรงงานของเอกสารที่บันทึกแล้ว");
       if (old.recordStatus === "RECORDED" && input.recordStatus === "DRAFT") throw new QualityConflictError("เอกสารบันทึกผลแล้ว ไม่สามารถย้อนเป็นแบบร่าง");
       const updated = await q.query(`UPDATE ${H} SET document_number=$2,profile_id=$3,inspection_date=$4,production_site=$5,production_line=$6,record_status=$7,disposition=$8,machine_start=$9,work_start=$10,work_stop=$11,notes=$12,updated_by=$13,updated_at=GREATEST(clock_timestamp(),updated_at),version=version+1 WHERE id=$1 AND version=$14 AND archived_at IS NULL RETURNING id`,[id,...header(input,actor),version]);

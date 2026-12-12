@@ -1,8 +1,8 @@
 "use client";
+import { ThaiDateInput } from "@/src/components/ui/thai-date-input";
 import { useState } from "react";
 import { CalendarDays } from "lucide-react";
 import { Button } from "@/src/components/ui/button";
-import { Input } from "@/src/components/ui/input";
 import { Label } from "@/src/components/ui/label";
 import { Tabs, TabsList, TabsTrigger } from "@/src/components/ui/tabs";
 import {
@@ -115,17 +115,7 @@ export function PeriodFilter({
                 <Label htmlFor={`analytics-${key}`}>
                   {key === "from" ? "วันที่เริ่มต้น" : "วันที่สิ้นสุด"}
                 </Label>
-                <Input
-                  id={`analytics-${key}`}
-                  type="date"
-                  required
-                  value={draft[key]}
-                  aria-invalid={!!error}
-                  aria-describedby={error ? "analytics-range-error" : undefined}
-                  onChange={(event) =>
-                    setDraft({ ...draft, [key]: event.target.value })
-                  }
-                />
+                <ThaiDateInput id={`analytics-${key}`} type="date" required value={draft[key]} aria-invalid={!!error} aria-describedby={error ? "analytics-range-error" : undefined} onValueChange={(nanDateValue) => setDraft({ ...draft, [key]: nanDateValue })} />
               </div>
             ))}
             {error && (

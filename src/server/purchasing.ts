@@ -3,6 +3,8 @@ import type { PoolClient } from "pg";
 import { getFactoryDatabasePool } from "./auth/access-repository.ts";
 import { FactoryAuthError, requireFactoryModule, requireFactoryRole, type AuthenticatedFactoryUser } from "./auth/auth-service.ts";
 import { loadMasters } from "./factory-masters.ts";
+import { consumeNumber, DocumentNumberError, reserveNumberForPRCopy } from "./document-number/service.ts";
+import { purchasingReservationDocumentId } from "../lib/document-number/contract.ts";
 import { actionRules, copyPR, createPRRecord, deletePREvent, eventFor, newPR, savePRRecord, transitionPR, type PR, type PRAction, type PREvent } from "../features/purchase-requisitions/pr-domain.ts";
 import { allowedActions, blankItem, blankPo, savePo, transitionPo, type PoAction, type PurchaseOrder } from "../features/purchase-orders/po-domain.ts";
 import type { MasterRow, MasterSnapshot } from "../features/master-data/master-domain.ts";
@@ -228,8 +230,15 @@ export async function mutatePurchasing(user: AuthenticatedFactoryUser, raw: unkn
           if (old.masterRefs?.requester) draft.masterRefs!.requester = old.masterRefs.requester;
         }
         const all = data.filter((row) => row.kind === "pr").map((row) => row.payload as PR);
+        const copiedReservation = action === "copy" ? await reserveNumberForPRCopy(client, user, draft.date, draft.warehouseCode) : null;
+        const requestedNumber = action === "save" ? old!.number : copiedReservation?.documentNo ?? text(record(command.draft).number);
         const next = action === "save" ? savePRRecord(old!, draft, actor, command.submit === true)
-          : createPRRecord(draft, all, actor, command.submit === true);
+          : createPRRecord(draft, all, actor, command.submit === true, false, requestedNumber);
+        if (action !== "save") await consumeNumber(client, user, "pr", {
+          reservationId: copiedReservation?.id ?? command.reservationId, documentNo: next.number,
+          date: next.date, warehouseCode: next.warehouseCode,
+          documentId: purchasingReservationDocumentId("pr", next.id),
+        });
         await saveRow(client, kind, next);
         for (const event of next.history.slice(action === "save" ? old!.history.length : 0))
           await audit(client, user, next.id, "ใบขอซื้อ (PR)", next.number, event);
@@ -257,6 +266,7 @@ export async function mutatePurchasing(user: AuthenticatedFactoryUser, raw: unkn
         const old = pos.find((row) => row.id === rawDraft.id);
         if (old && old.updated_at !== rawDraft.updated_at) conflict("ใบสั่งซื้อถูกแก้ไขแล้ว กรุณาเปิดใหม่");
         const draft = parsePO(rawDraft, (await loadMasters(client)).rows, old);
+        if (old && old.po_no !== draft.po_no) conflict("ไม่สามารถเปลี่ยนเลขที่ PO ที่บันทึกแล้วได้");
         draft.created_by = old?.created_by ?? actor;
         if (old && old.request_ref_id !== draft.request_ref_id) invalid("เปลี่ยน PR ของใบสั่งซื้อที่บันทึกแล้วไม่ได้");
         if (draft.request_ref_id) {
@@ -267,6 +277,11 @@ export async function mutatePurchasing(user: AuthenticatedFactoryUser, raw: unkn
         } else if (draft.items.some((line) => line.request_ref_item_id)) invalid("รายการ PO ต้องอ้างอิง PR ที่เลือก");
         const result = savePo(pos, draft, crypto.randomUUID(), now, command.submit === true);
         if (!result.saved) invalid(Object.values(result.errors)[0]);
+        if (!old) await consumeNumber(client, user, "purchase_orders", {
+          reservationId: command.reservationId, documentNo: result.saved.po_no,
+          date: result.saved.po_date, warehouseCode: result.saved.warehouse_code,
+          documentId: purchasingReservationDocumentId("purchase_orders", result.saved.id),
+        });
         updates = [result.saved];
       } else {
         const selected = pos.filter((row) => ids.includes(row.id));
@@ -296,6 +311,7 @@ export async function mutatePurchasing(user: AuthenticatedFactoryUser, raw: unkn
     return { ...result, createdId };
   } catch (error) {
     try { await client.query("ROLLBACK"); } catch { broken = true; }
+    if (error instanceof DocumentNumberError) throw new PurchasingError(error.status, error.message);
     if (error instanceof FactoryAuthError || error instanceof PurchasingError) throw error;
     if (typeof error === "object" && error && "code" in error) {
       if (error.code === "23505") conflict("เลขเอกสารซ้ำ กรุณาใช้เลขใหม่");

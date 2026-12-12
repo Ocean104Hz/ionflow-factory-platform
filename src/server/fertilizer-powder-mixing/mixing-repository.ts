@@ -1,5 +1,7 @@
 import "server-only";
 import { randomUUID } from "node:crypto";
+import type { AuthenticatedFactoryUser } from "../auth/auth-service";
+import { consumeWriteNumber } from "../document-number/service";
 import type { Material, MixingReport } from "../../features/fertilizer-powder-mixing/mixing-domain";
 import {
   getDevelopmentDatabase,
@@ -186,9 +188,10 @@ export function createMixingRepository(db: Pick<DevelopmentDatabase, "readOnly" 
     get(id: string): Promise<MixingRecord | null> {
       return db.readOnly((q) => readOne(q, id));
     },
-    create(row: MixingInput, actor: MixingActor): Promise<MixingRecord> {
+    create(row: MixingInput, actor: MixingActor, user: AuthenticatedFactoryUser, reservationId: unknown): Promise<MixingRecord> {
       return db.write(async (tx) => {
         const id = randomUUID();
+        await consumeWriteNumber(tx,user,"fertilizer_powder_mixing",{reservationId,documentNo:row.doc_no,date:row.report_date,documentId:id});
         await tx.query(`INSERT INTO ${HEADER} (
           id, document_number, report_date, fertilizer_snapshot, lot_no, shift,
           location_snapshot, loader_no, mix_duration, inspector, inspector_date,
@@ -204,6 +207,7 @@ export function createMixingRepository(db: Pick<DevelopmentDatabase, "readOnly" 
     update(id: string, version: string, row: MixingInput, actor: MixingActor): Promise<MixingRecord> {
       return db.write(async (tx) => {
         const before = await lockRecord(tx, id, version);
+        if (before.doc_no !== row.doc_no.trim()) throw new MixingConflictError();
         const updated = await tx.query(`UPDATE ${HEADER} SET
           document_number=$1, report_date=$2, fertilizer_snapshot=$3, lot_no=$4,
           shift=$5, location_snapshot=$6, loader_no=$7, mix_duration=$8,

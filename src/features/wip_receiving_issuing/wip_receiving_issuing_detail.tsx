@@ -146,6 +146,7 @@ export function WipReceivingIssuingDetail({
                   <div className="flex flex-wrap items-start justify-between gap-3">
                     <div>
                       <h2 className="text-base font-semibold">{labels.document}</h2>
+                      {sheet.doc_no && <p className="mt-1 text-sm">เอกสารเลขที่: {sheet.doc_no}</p>}
                       <p className="mt-1 text-xs text-muted-foreground">
                         {WIP_FORM_CODE}
                       </p>

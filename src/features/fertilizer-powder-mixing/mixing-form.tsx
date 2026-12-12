@@ -1,5 +1,7 @@
 "use client";
 import { useRef, useState } from "react";
+import { DocumentNumberGeneratorDialog } from "@/src/components/factory/document-number-generator";
+import type { NumberReservation } from "@/src/lib/document-number/contract";
 import { MixingHeader } from "./mixing-header";
 import { MixingMaterialTable } from "./mixing-material-table";
 import { MixingRoundTable } from "./mixing-round-table";
@@ -21,12 +23,15 @@ export function MixingForm({
   onDirtyChange?: () => void;
 }) {
   const [row, setRow] = useState(() => structuredClone(initial));
+  const [numberOpen, setNumberOpen] = useState(false);
+  const [numberReservation, setNumberReservation] = useState<NumberReservation | null>(null);
   const [errors, setErrors] = useState<FieldErrors>({});
   const summary = useRef<HTMLDivElement>(null);
   const submitting = useRef(false);
   const { save, busy, loading, error: loadError } = useMixing();
   const patch = (value: Partial<MixingReport>) => {
     if (submitting.current || busy) return;
+    if (!row.id && value.report_date !== undefined && value.report_date !== row.report_date) setNumberReservation(null);
     setRow((r) => ({ ...r, ...value }));
     onDirtyChange?.();
   };
@@ -41,7 +46,13 @@ export function MixingForm({
         submitting.current = true;
         setErrors({});
         try {
-          await save(row);
+          if (!row.id && (!numberReservation || numberReservation.documentNo !== row.doc_no ||
+            numberReservation.documentDate !== row.report_date || !(Date.parse(numberReservation.expiresAt) > Date.now()))) {
+            setErrors({ doc_no: "Generate a new number matching the report date." });
+            summary.current?.focus();
+            return;
+          }
+          await save(row, numberReservation?.id);
           onSaved();
         } catch (error: unknown) {
           setErrors(
@@ -75,7 +86,7 @@ export function MixingForm({
           </div>
         )}
       </div>
-      <MixingHeader row={row} onChange={patch} errors={errors} />
+      <MixingHeader row={row} onChange={patch} errors={errors} onGenerateNumber={() => { if (!row.id) setNumberOpen(true); }} />
       <section aria-label="ตารางรอบผสมและวัตถุดิบ" className="space-y-3 rounded-xl border border-border bg-card p-3 shadow-sm">
         <h2 className="border-b border-border pb-3 text-base font-semibold">ตารางรอบผสมและวัตถุดิบ</h2>
       <MixingMaterialTable
@@ -92,6 +103,13 @@ export function MixingForm({
       />
       </section>
       <MixingSigners row={row} onChange={patch} errors={errors} />
+      <DocumentNumberGeneratorDialog type="fertilizer_powder_mixing" date={row.report_date} open={numberOpen} onOpenChange={setNumberOpen}
+        onApply={(reservation) => {
+          if (row.id) return;
+          patch({ report_date: reservation.documentDate, doc_no: reservation.documentNo });
+          setNumberReservation(reservation);
+          setNumberOpen(false);
+        }} />
     </form>
   );
 }

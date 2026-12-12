@@ -1,5 +1,6 @@
 "use client";
 
+import { ThaiDateInput } from "@/src/components/ui/thai-date-input";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { ConfirmDialog } from "@/src/components/factory/confirm-dialog";
@@ -106,7 +107,7 @@ export function UpdateFoliarDelivery({ id, status }: { id: string; status: strin
           <Input name={name} placeholder={placeholder} required={name !== "vehicleType"} maxLength={length}
             pattern={name === "nationalId" ? "[0-9]{13}" : undefined} type={name === "driverPhone" ? "tel" : "text"} />
         </label>)}
-        <label className="grid gap-1 text-sm">กำหนดรับสินค้า (เวลาไทย)<Input name="pickup" type="datetime-local" required /></label>
+        <label className="grid gap-1 text-sm">กำหนดรับสินค้า (เวลาไทย)<ThaiDateInput name="pickup" type="datetime-local" required /></label>
         {([["DRIVER_ID_DOCUMENT", "เอกสารคนขับ"], ["DRIVER_PHOTO", "รูปคนขับ"], ["VEHICLE_PHOTO", "รูปรถ"]] as const).map(([name, label]) =>
           <label className="grid gap-1 text-sm" key={name}>{label}
             <Input type="file" name={name} accept={`image/jpeg,image/png,image/webp${name === "DRIVER_ID_DOCUMENT" ? ",application/pdf" : ""}`} required />

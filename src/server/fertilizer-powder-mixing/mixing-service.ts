@@ -255,12 +255,12 @@ type MixingServiceDependencies = {
 };
 
 export function createMixingService(deps: MixingServiceDependencies) {
-  async function requireUser(): Promise<MixingActor> {
+  async function requireUser(): Promise<{ actor: MixingActor; user: AuthenticatedFactoryUser }> {
     const user = await deps.readUser();
     if (!user) throw new FactoryAuthError("INVALID_CREDENTIALS", 401);
     requireFactoryModule(user, "fertilizer_powder_mixing");
     requireFactoryRole(user, "factory_admin");
-    return { id: user.id, displayName: user.displayName };
+    return { actor: { id: user.id, displayName: user.displayName }, user };
   }
 
   return {
@@ -278,13 +278,14 @@ export function createMixingService(deps: MixingServiceDependencies) {
       return deps.loadCatalog();
     },
     async create(payload: unknown) {
-      const actor = await requireUser();
+      const { actor, user } = await requireUser();
+      const command = readObject(payload);
       const input = parseMixingInput(payload);
       const validated = verifyMixingMaterials(input, await deps.loadCatalog());
-      return deps.getRepository().create(validated, actor);
+      return deps.getRepository().create(validated, actor, user, command.numberReservationId);
     },
     async update(id: unknown, payload: unknown) {
-      const actor = await requireUser();
+      const { actor } = await requireUser();
       const documentId = readDocumentId(id);
       const body = readObject(payload);
       const version = readVersion(body.version);
@@ -293,7 +294,7 @@ export function createMixingService(deps: MixingServiceDependencies) {
       return deps.getRepository().update(documentId, version, validated, actor);
     },
     async archive(id: unknown, payload: unknown) {
-      const actor = await requireUser();
+      const { actor } = await requireUser();
       const documentId = readDocumentId(id);
       const version = readVersion(readObject(payload).version);
       await deps.getRepository().archive(documentId, version, actor);

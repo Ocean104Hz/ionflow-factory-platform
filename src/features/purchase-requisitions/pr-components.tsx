@@ -174,15 +174,15 @@ export function PRItemsTable({
           <dl className="min-w-56 space-y-1 text-xs leading-relaxed">
             <div>
               <dt className="inline text-muted-foreground">ผู้ขาย: </dt>
-              <dd className="inline break-words">{item.supplierName || "—"}</dd>
+              <dd className="inline wrap-break-word">{item.supplierName || "—"}</dd>
             </div>
             <div>
               <dt className="inline text-muted-foreground">สเปก: </dt>
-              <dd className="inline break-words">{item.specification || "—"}</dd>
+              <dd className="inline wrap-break-word">{item.specification || "—"}</dd>
             </div>
             <div>
               <dt className="inline text-muted-foreground">หมายเหตุ: </dt>
-              <dd className="inline break-words">{item.remarks || "—"}</dd>
+              <dd className="inline wrap-break-word">{item.remarks || "—"}</dd>
             </div>
           </dl>
         ),
@@ -418,7 +418,7 @@ export function PRPreview({
         <div className="min-h-0 min-w-0 flex-1 space-y-5 overflow-x-hidden overflow-y-auto pr-1">
           {records.map((pr) => (
             <section key={pr.id} className="min-w-0 space-y-3 border-t pt-4 first:border-t-0 first:pt-0">
-              <h2 className="break-words font-semibold">
+              <h2 className="wrap-break-word font-semibold">
                 {pr.number} · {statusLabel[pr.status]}
               </h2>
               <p className="text-sm leading-relaxed">

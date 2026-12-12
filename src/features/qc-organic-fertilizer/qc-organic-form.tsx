@@ -1,4 +1,5 @@
 "use client";
+import { ThaiDateInput } from "@/src/components/ui/thai-date-input";
 import { type ComponentProps } from "react";
 import { Input } from "@/src/components/ui/input";
 import { Textarea } from "@/src/components/ui/textarea";
@@ -28,11 +29,13 @@ export function OrganicField({
   label,
   error,
   readOnly = false,
+  onDateChange,
   ...props
 }: ComponentProps<typeof Input> & {
   label: string;
   error?: string;
   readOnly?: boolean;
+  onDateChange?: (value: string) => void;
 }) {
   return (
     <div
@@ -47,6 +50,8 @@ export function OrganicField({
         <p className="whitespace-pre-wrap break-words text-sm">
           {String(props.value || "—")}
         </p>
+      ) : props.type === "date" && onDateChange ? (
+        <ThaiDateInput id={props.id} value={String(props.value ?? "")} onValueChange={onDateChange} disabled={props.disabled} required={props.required} min={props.min} max={props.max} name={props.name} form={props.form} className={props.className} aria-invalid={!!error} aria-describedby={error ? `${props.id}-error` : undefined} />
       ) : (
         <Input
           {...props}
@@ -66,12 +71,14 @@ export function OrganicFormSections({
   row,
   onChange,
   onProfile,
+  onGenerate,
   errors = {},
   print = false,
 }: {
   row: OrganicReport;
   onChange?: (row: OrganicReport) => void;
   onProfile?: (profile: Profile) => void;
+  onGenerate?: () => void;
   errors?: Errors;
   print?: boolean;
 }) {
@@ -81,7 +88,7 @@ export function OrganicFormSections({
   const field = (key: ReportField) => {
     const def = reportFields.find((f) => f[0] === key)!;
     return (
-      <OrganicField
+      <OrganicField onDateChange={(nanDateValue) => patch({ [key]: nanDateValue })}
         key={key}
         id={`${prefix}-${key}`}
         label={def[1]}
@@ -124,7 +131,7 @@ export function OrganicFormSections({
               onChange={(v) => onProfile?.(v as Profile)}
             />
           )}
-          {(["date", "doc_no", "location"] as const).map(field)}
+          {(["date", "doc_no", "location"] as const).map((key) => key === "doc_no" && !readOnly ? <div key={key} className="grid gap-2"><OrganicField id={`${prefix}-${key}`} label="เลขที่เอกสาร" value={row.doc_no} readOnly /><Button type="button" variant="outline" onClick={onGenerate} disabled={!!row.id}>สร้างเลข</Button>{errors.doc_no && <p className="text-xs text-danger">{errors.doc_no}</p>}</div> : field(key))}
           {readOnly ? (
             <p>Line การผลิต: {row.line || "—"}</p>
           ) : (
@@ -397,7 +404,11 @@ export function OrganicFormSections({
                     ["machine_stop_reason", "สาเหตุที่หยุดเครื่อง", "text"],
                   ] as const
                 ).map(([key, label, type]) => (
-                  <OrganicField
+                  <OrganicField onDateChange={(nanDateValue) => patch({
+                        stop_start: row.stop_start.map((x) =>
+                          x.id === s.id ? { ...x, [key]: nanDateValue } : x,
+                        ),
+                      })}
                     key={key}
                     id={`${prefix}-stop-${s.id}-${key}`}
                     label={`${label} ${i + 1}`}

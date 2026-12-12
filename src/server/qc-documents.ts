@@ -1,6 +1,7 @@
 import "server-only";
 import { isDeepStrictEqual } from "node:util";
 import { randomUUID } from "node:crypto";
+import { prepareSampleLogAttachments, syncSampleLogAttachments, discardUploadedObjects, type UploadedObject } from "./sample-log-attachments.ts";
 import type { PoolClient } from "pg";
 import type { AuditEntry } from "../lib/mock-data/audit-log.ts";
 import { blankReport, saveReport, timeSlots, validateReport } from "../features/qc-organic-fertilizer/qc-organic-domain.ts";
@@ -9,8 +10,10 @@ import { newSubmission, saveSubmission, validateSubmission } from "../features/s
 import { blankLog, saveLog, validateLog, withLogDocumentDate } from "../features/sample_submission_log/submission_log_domain.ts";
 import { blankLabSheet, saveLabSheet, validateLabSheet } from "../features/lab_sample_receiving/lab_sample_receiving_domain.ts";
 import { blankQcWeightDocument, saveQcWeightDocument, validateQcWeightDocument, withQcWeightGroupTimes } from "../features/qc_product_weight_check/qc_product_weight_check_domain.tsx";
+import { blankInspection, validateInspection, saveInspection } from "../features/material-receiving-inspection/material-receiving-inspection-domain.ts";
 import { getFactoryDatabasePool } from "./auth/access-repository.ts";
 import { requireFactoryModule, type AuthenticatedFactoryUser } from "./auth/auth-service.ts";
+import { consumeNumber, DocumentNumberError } from "./document-number/service.ts";
 
 export class QcError extends Error {
   constructor(readonly status: number, message: string) { super(message); }
@@ -97,6 +100,7 @@ export const qcKinds = {
       return weightDefinition.save(withQcWeightGroupTimes(raw, previous), records, at);
     },
   },
+  material_receiving_inspection: define("ใบบันทึกการตรวจรับวัสดุ", blankInspection(), validateInspection, saveInspection),
 };
 export type QcKind = keyof typeof qcKinds;
 
@@ -127,6 +131,7 @@ function changes(before: Document | undefined, after: Document | undefined): Aud
 export async function writeQcDocument(
   user: AuthenticatedFactoryUser, kind: QcKind, input: unknown,
   connect = () => getFactoryDatabasePool().connect(),
+  attachmentFiles?: unknown,
 ) {
   requireFactoryModule(user, kind);
   const command = object(input);
@@ -139,6 +144,8 @@ export async function writeQcDocument(
 
   const client = await connect();
   let broken = false;
+  let commitStarted = false;
+  const uploaded: UploadedObject[] = [];
   try {
     await client.query("BEGIN");
     await client.query("SELECT pg_catalog.pg_advisory_xact_lock(20261125, pg_catalog.hashtext($1))", [kind]);
@@ -147,6 +154,32 @@ export async function writeQcDocument(
     if (id && (!previous || previous.version !== version)) throw new QcError(409, "มีการแก้ไขหรือลบเอกสารแล้ว กรุณาโหลดข้อมูลใหม่");
     const at = new Date().toISOString();
     const saved = draft ? qcKinds[kind].save(draft, all.map(row => row.payload), at) : undefined;
+    if ((kind === "nc_reports" || kind === "sample_submission_log" || kind === "qc_product_weight_check" || kind === "sample_submissions" || kind === "qc_organic_fertilizer") && saved && draft) {
+      if (previous) {
+        if (saved.doc_no !== previous.payload.doc_no) throw new QcError(409, "ไม่สามารถเปลี่ยนเลขเอกสารเดิมได้");
+      } else {
+        try {
+          await consumeNumber(client, user, kind, {
+            reservationId: command.numberReservationId, documentNo: saved.doc_no,
+            date: kind === "qc_organic_fertilizer" ? object(saved).date : object(saved).doc_date, documentId: saved.id,
+          });
+        } catch (error) {
+          if (error instanceof DocumentNumberError) throw new QcError(error.status, error.message);
+          throw error;
+        }
+      }
+    }
+    let prepared: Awaited<ReturnType<typeof prepareSampleLogAttachments>> | undefined;
+    if (kind === "sample_submission_log" && saved && draft) {
+      if (attachmentFiles !== undefined) {
+        prepared = await prepareSampleLogAttachments(client, saved.id, draft.attachments, attachmentFiles, uploaded);
+        Object.assign(saved, { attachments: prepared.metadata });
+      } else if (Object.hasOwn(draft, "attachments") && !isDeepStrictEqual(draft.attachments, previous ? object(previous.payload).attachments : undefined)) {
+        throw new QcError(400, "กรุณาบันทึกไฟล์แนบผ่าน API สำหรับเอกสารนี้");
+      } else if (previous && Object.hasOwn(previous.payload, "attachments")) {
+        Object.assign(saved, { attachments: object(previous.payload).attachments });
+      }
+    }
     const nextVersion = (previous?.version ?? 0) + 1;
     if (!saved) {
       await client.query("UPDATE foliar_fertilizer.qc_documents SET deleted_at=$2, updated_at=$2, version=$3 WHERE id=$1", [id, at, nextVersion]);
@@ -155,6 +188,7 @@ export async function writeQcDocument(
     } else {
       await client.query("INSERT INTO foliar_fertilizer.qc_documents (id,kind,payload,updated_at) VALUES ($1,$2,$3,$4)", [saved.id, kind, JSON.stringify(saved), at]);
     }
+    if (saved && prepared) await syncSampleLogAttachments(client, saved.id, prepared);
     const reference = saved?.doc_no || previous?.payload.doc_no || saved?.id || id;
     const action = !saved ? "DELETE" : previous ? "UPDATE" : "CREATE";
     const entry: AuditEntry = {
@@ -165,10 +199,12 @@ export async function writeQcDocument(
     };
     await client.query("INSERT INTO foliar_fertilizer.qc_audit (id,document_id,actor_id,occurred_at,payload) VALUES ($1,$2,$3,$4,$5)",
       [entry.id, saved?.id ?? id, user.id, at, JSON.stringify(entry)]);
+    commitStarted = true;
     await client.query("COMMIT");
     return saved ? { saved, version: nextVersion } : null;
   } catch (error) {
     try { await client.query("ROLLBACK"); } catch { broken = true; }
+    if (!commitStarted && !broken) await discardUploadedObjects(uploaded);
     throw error;
   } finally { client.release(broken); }
 }

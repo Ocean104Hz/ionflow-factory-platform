@@ -505,7 +505,7 @@ test("iCon sample log form uses capsule tabs and preserves draft on save failure
   }
   find(ast);
   assert.ok(saveNode);
-  const moduleSource = "export function makeSave(deps) { const { row, records, validateLog, setErrors, setMessage, summary, persist, newLogDraft, setRow, setBaseline, setTab } = deps; " + saveNode.getText(ast) + "; return save; }";
+  const moduleSource = "export function makeSave(deps) { const { row, records, validateLog, setErrors, setMessage, summary, persist, newLogDraft, setRow, setBaseline, setTab, numberReservation, setNumberReservation } = deps; " + saveNode.getText(ast) + "; return save; }";
   const { makeSave } = await import(url(js(moduleSource)));
   for (const scenario of ["success", "failure", "invalid"]) {
     const events = [];
@@ -521,6 +521,7 @@ test("iCon sample log form uses capsule tabs and preserves draft on save failure
       setRow: (value) => events.push(["row", value]),
       setBaseline: (value) => events.push(["baseline", value]),
       setTab: (value) => events.push(["tab", value]),
+      setNumberReservation: () => {},
     });
     await save();
     assert.equal(events.filter(([name]) => name === "persist").length, scenario === "invalid" ? 0 : 1);
@@ -734,7 +735,7 @@ test("new sample log dates use Bangkok today and saved dates are never refreshed
   }
   find(ast);
   assert.ok(tabNode);
-  const moduleSource = "export function makeTab(deps) { const { busy, loading, loadError, tab, row, baseline, newLogDraft, setRow, setBaseline, setTab } = deps; " + tabNode.getText(ast) + "; return changeTab; }";
+  const moduleSource = "export function makeTab(deps) { const { busy, loading, loadError, tab, row, baseline, newLogDraft, setRow, setBaseline, setTab, numberReservation, setNumberReservation } = deps; " + tabNode.getText(ast) + "; return changeTab; }";
   const { makeTab } = await import(url(js(moduleSource)));
   for (const scenario of ["new", "dirty", "saved", "busy", "history"]) {
     const original = scenario === "saved" ? saved : first;

@@ -12,6 +12,7 @@ import {
   TableRow,
 } from "@/src/components/ui/table";
 import { SectionCard } from "@/src/components/factory/patterns";
+import ThaiBuddhistDatePicker from "@/src/components/ui/thai-buddhist-date-picker";
 
 import {
   ORGANIC_QC_RESULTS,
@@ -76,7 +77,7 @@ const labels = {
   remark: "หมายเหตุ",
   receivedBy: "ผู้รับ",
   inspectedBy: "ผู้ตรวจสอบ",
-  save: "บันทึกข้อมูล",
+  save: "บันทึก",
   saveEdit: "บันทึกการแก้ไข",
   reset: "ล้างข้อมูล",
   cancel: "ยกเลิกการแก้ไข / เริ่มใหม่",
@@ -231,39 +232,17 @@ export function OrganicRawMaterialReceivingForm({
         <div className="min-w-0 space-y-4">
           <div className="grid gap-4 sm:grid-cols-2">
             <div className="min-w-0 space-y-2">
-              <label
-                htmlFor="organic-material-document-date"
-                className="block text-sm font-medium leading-5"
-              >
-                {labels.date} <span className="text-danger">*</span>
-              </label>
-              <Input
-                id="organic-material-document-date"
-                type="date"
+              <ThaiBuddhistDatePicker labelClassName="leading-none"
+                label={`${labels.date} *`}
                 value={sheet.document_date}
-                aria-invalid={Boolean(errors.document_date)}
-                aria-describedby={
-                  errors.document_date
-                    ? "organic-material-document-date-error"
-                    : undefined
-                }
-                onChange={(event) =>
+                onChange={(document_date) =>
                   onChange({
                     ...sheet,
-                    document_date: event.currentTarget.value,
+                    document_date,
                   })
                 }
-                className="h-9 w-full border-border bg-surface"
+                error={errors.document_date}
               />
-              {errors.document_date && (
-                <p
-                  id="organic-material-document-date-error"
-                  role="alert"
-                  className="text-xs text-danger"
-                >
-                  {errors.document_date}
-                </p>
-              )}
             </div>
             <div className="min-w-0 space-y-2">
               <p className="text-sm font-medium leading-5">{labels.code}</p>
@@ -494,9 +473,11 @@ export function OrganicRawMaterialReceivingForm({
       </SectionCard>
 
       <div className="flex flex-wrap items-center justify-end gap-3">
-        <Button type="button" variant="outline" onClick={onReset}>
-          {sheet.id ? labels.cancel : labels.reset}
-        </Button>
+        {sheet.id && (
+          <Button type="button" variant="outline" onClick={onReset}>
+            {labels.cancel}
+          </Button>
+        )}
         <Button type="submit" className="factory-itech-button-primary">
           {sheet.id ? labels.saveEdit : labels.save}
         </Button>

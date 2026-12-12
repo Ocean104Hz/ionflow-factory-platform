@@ -2,6 +2,7 @@ import "server-only";
 import type { PoolClient } from "pg";
 import { getFactoryDatabasePool } from "./auth/access-repository.ts";
 import { requireFactoryModule, type AuthenticatedFactoryUser } from "./auth/auth-service.ts";
+import { consumeNumber, DocumentNumberError } from "./document-number/service.ts";
 import { loadMasters } from "./factory-masters.ts";
 import { blankMaster, deleteFormula, deleteMaster, saveFormula, saveMaster, selectDefault, type BOMState, type Formula, type Master } from "../features/bom/bom-domain.ts";
 import { validDay } from "../features/purchase-orders/po-domain.ts";
@@ -158,10 +159,12 @@ async function listDocuments<T>(client: PoolClient, kind: Exclude<ProductionArea
 
 async function numberFor(client: PoolClient, kind: Exclude<ProductionArea, "bom">, prefix: string, date: string) {
   const monthly = `${prefix}-${date.slice(2, 4)}${date.slice(5, 7)}`;
-  const result = await client.query(
-    `SELECT coalesce(max(substring(document_no from $3::int)::int),0)+1 AS next
-       FROM foliar_fertilizer.production_v1_documents WHERE kind=$1 AND document_no LIKE $2`,
-    [kind, monthly + "%", monthly.length + 1],
+  const result = await client.query<{ next: number }>(
+    `SELECT greatest(
+       coalesce((SELECT max(substring(document_no from $3::int)::int) FROM foliar_fertilizer.production_v1_documents WHERE kind=$1 AND document_no LIKE $2),0),
+       coalesce((SELECT max(sequence) FROM foliar_fertilizer.document_number_reservations WHERE document_type=$4 AND document_no LIKE $2 AND status='reserved' AND expires_at>clock_timestamp()),0)
+     )+1 AS next`,
+    [kind, monthly + "%", monthly.length + 1, productionModules[kind]],
   );
   return monthly + String(result.rows[0].next).padStart(3, "0");
 }
@@ -189,11 +192,15 @@ async function nextPrdCandidate(client: PoolClient, date: string) {
       WHERE r.prefix='PRD' AND r.yy=$1 AND r.mm=$2
         AND r.status='reserved' AND r.expires_at <= now()
         AND NOT EXISTS (SELECT 1 FROM foliar_fertilizer.production_v1_documents d WHERE d.kind='order' AND d.document_no=r.doc_no)
+        AND NOT EXISTS (SELECT 1 FROM foliar_fertilizer.document_number_reservations shared
+          WHERE shared.document_type='product_production_orders_v1' AND (shared.document_no=r.doc_no OR
+            (shared.period_key='20'||r.yy||r.mm AND shared.sequence=r.seq)))
       ORDER BY r.seq LIMIT 1
     ), highest AS (
       SELECT greatest(
         coalesce((SELECT last_seq FROM foliar_fertilizer.production_order_doc_no_counters WHERE prefix='PRD' AND yy=$1 AND mm=$2),0),
         coalesce((SELECT max(seq) FROM foliar_fertilizer.production_order_doc_no_reservations WHERE prefix='PRD' AND yy=$1 AND mm=$2),0),
+        coalesce((SELECT max(sequence) FROM foliar_fertilizer.document_number_reservations WHERE document_type='product_production_orders_v1' AND period_key='20'||$1||$2),0),
         coalesce((SELECT max(substring(document_no from 9)::integer) FROM foliar_fertilizer.production_v1_documents
           WHERE kind='order' AND document_no ~ '^PRD-[0-9]{2}(0[1-9]|1[0-2])[0-9]{3,}$' AND left(document_no,8)=$3),0)
       ) AS seq
@@ -230,6 +237,9 @@ async function requirePrdReservation(client: PoolClient, user: AuthenticatedFact
   const result = await client.query<{ doc_no: string }>(`SELECT r.doc_no FROM foliar_fertilizer.production_order_doc_no_reservations r
     WHERE r.id=$1 AND r.reserved_by=$2 AND r.yy=$3 AND r.mm=$4 AND r.status='reserved' AND r.expires_at>now()
     AND NOT EXISTS (SELECT 1 FROM foliar_fertilizer.production_v1_documents d WHERE d.kind='order' AND d.document_no=r.doc_no)
+    AND NOT EXISTS (SELECT 1 FROM foliar_fertilizer.document_number_reservations shared
+      WHERE shared.document_type='product_production_orders_v1' AND (shared.document_no=r.doc_no OR
+        (shared.period_key='20'||r.yy||r.mm AND shared.sequence=r.seq)))
     FOR UPDATE`, [reservationId,user.id,date.slice(2,4),date.slice(5,7)]);
   if (!result.rows[0]) throw new ProductionError(409,"เลข PRD ไม่สามารถใช้ได้ กรุณาล้างเลขและสร้างใหม่");
   return result.rows[0].doc_no;
@@ -330,8 +340,9 @@ async function createOrder(client: PoolClient, user: AuthenticatedFactoryUser, i
     return { ...item, code: material.code, name: material.name, quantity };
   });
   const id = previous?.id ?? crypto.randomUUID();
-  const reservationId = previous ? "" : str(raw.reservationId, 36);
-  const number = previous?.documentNumber ?? await requirePrdReservation(client, user, head.date, reservationId);
+  const reservationId = previous ? "" : (typeof raw.numberReservationId === "string" ? str(raw.numberReservationId, 36) : str(raw.reservationId, 36));
+  const centralReservationId = typeof raw.numberReservationId === "string" ? str(raw.numberReservationId, 36) : "";
+  const number = previous?.documentNumber ?? (centralReservationId ? str(raw.documentNumber, 100) : await requirePrdReservation(client, user, head.date, reservationId));
   const at = new Date().toISOString();
   const sheet: ProductionFormulaSheet = {
     id, orderId: id, orderNumber: number, orderDate: head.date, issuedAt: at, issuedBy: user.displayName,
@@ -347,11 +358,14 @@ async function createOrder(client: PoolClient, user: AuthenticatedFactoryUser, i
     await updateStoredOrder(client, user, order);
     return order;
   }
+  if (centralReservationId) await consumeNumber(client, user, "product_production_orders_v1", {
+    reservationId: centralReservationId, documentNo: number, date: head.date, documentId: id,
+  });
   await writeDocument(client, user, "order", id, number, head.date, null, order);
-  const used = await client.query(`UPDATE foliar_fertilizer.production_order_doc_no_reservations
+  const used = centralReservationId ? null : await client.query(`UPDATE foliar_fertilizer.production_order_doc_no_reservations
     SET status='used',used_at=now(),production_order_id=$2,updated_at=now()
     WHERE id=$1 AND reserved_by=$3 AND status='reserved'`, [reservationId,id,user.id]);
-  if (used.rowCount !== 1) throw new ProductionError(409,"ไม่สามารถยืนยันการใช้เลข PRD ได้");
+  if (used && used.rowCount !== 1) throw new ProductionError(409,"ไม่สามารถยืนยันการใช้เลข PRD ได้");
   return order;
 }
 
@@ -382,18 +396,22 @@ async function createReceipt(client: PoolClient, user: AuthenticatedFactoryUser,
   const p1Items = items("p1Items"), p2Items = items("p2Items"), moldingItems = items("moldingItems");
   const all = [...p1Items, ...p2Items, ...moldingItems];
   if (!all.length || new Set(all.map((row) => row.id)).size !== all.length) invalid("กรุณาเพิ่มรายการรับยอดผลิตอย่างน้อย 1 รายการ");
-  const documentNumber = await numberFor(client, "receipt", "PRV", header.documentDate);
+  const documentNumber = typeof raw.documentNumber === "string" ? str(raw.documentNumber,100) : await numberFor(client, "receipt", "PRV", header.documentDate);
+  const reservationId = typeof raw.reservationId === "string" ? raw.reservationId : "";
   const doc = {
     ...header, id: crypto.randomUUID(), orderId: order.id, productionOrderNumber: order.documentNumber,
     documentNumber, p1Items, p2Items, moldingItems, createdAt: new Date().toISOString(),
   };
+  if (reservationId) await consumeNumber(client, user, "production_receipts_v1", {
+    reservationId, documentNo: documentNumber, date: header.documentDate, documentId: doc.id,
+  });
   await writeDocument(client, user, "receipt", doc.id, documentNumber, doc.documentDate, order.id, doc);
   return doc;
 }
 
 async function updateReport(client: PoolClient, user: AuthenticatedFactoryUser, input: unknown) {
   const raw = obj(input);
-  const fieldsToSave = fields(raw, ["id", "orderId", "reportDate", "shift", "productionLine", "startTime", "endTime", "operator", "note"]);
+  const fieldsToSave = fields(raw, ["id", "orderId", "documentNumber", "reportDate", "shift", "productionLine", "startTime", "endTime", "operator", "note"]);
   const orders = await listDocuments<ProductionOrderV1>(client, "order");
   const order = orders.find((row) => row.id === fieldsToSave.orderId);
   if (!order) invalid("ไม่พบใบสั่งผลิต V1 ที่อ้างอิง");
@@ -411,7 +429,10 @@ async function updateReport(client: PoolClient, user: AuthenticatedFactoryUser, 
       !(raw.wasteQuantity === null || typeof raw.wasteQuantity === "number") || !Array.isArray(raw.materials)) invalid();
   const submitted = raw.materials.map(obj);
   const day = fieldsToSave.reportDate || order.date;
-  const number = previous?.documentNumber ?? await numberFor(client, "report", "RP", day);
+  const number = previous?.documentNumber ?? str(fieldsToSave.documentNumber, 100);
+  if (!previous) {
+    if (typeof raw.reservationId !== "string") throw new DocumentNumberError(409, "กรุณาจองเลขรายงานก่อนบันทึก");
+  }
   const report = newProductionReport(order.sheet, order.id, number);
   if (submitted.length !== report.materials.length) invalid("รายการวัตถุดิบไม่ตรงกับสูตร");
   const materials = report.materials.map((row) => {
@@ -420,9 +441,14 @@ async function updateReport(client: PoolClient, user: AuthenticatedFactoryUser, 
     return { ...row, actualQuantity: amount };
   });
   const result = saveProductionReport(reports, [], {
-    ...report, ...fieldsToSave, materials, status, goodQuantity: raw.goodQuantity, wasteQuantity: raw.wasteQuantity,
+    ...report, ...fieldsToSave, documentNumber: number, materials, status, goodQuantity: raw.goodQuantity, wasteQuantity: raw.wasteQuantity,
   }, [order.sheet], crypto.randomUUID(), new Date().toISOString());
-  if (result.saved) await writeDocument(client, user, "report", result.saved.id, number, day, order.id, result.saved);
+  if (result.saved) {
+    if (!previous) await consumeNumber(client, user, "production_reports", {
+      reservationId: raw.reservationId, documentNo: number, date: day, documentId: result.saved.id,
+    });
+    await writeDocument(client, user, "report", result.saved.id, number, day, order.id, result.saved);
+  }
   return result;
 }
 

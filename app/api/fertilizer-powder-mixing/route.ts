@@ -6,6 +6,7 @@ import {
   authErrorResponse,
 } from "@/src/server/auth/auth-http";
 import { BackendError } from "@/src/server/database/config";
+import { DocumentNumberError } from "@/src/server/document-number/service";
 import { MixingConflictError } from "@/src/server/fertilizer-powder-mixing/mixing-repository";
 import {
   mixingService,
@@ -51,6 +52,8 @@ function handleError(error: unknown): NextResponse {
   if (error instanceof FactoryAuthError) {
     return authErrorResponse(error);
   }
+
+  if (error instanceof DocumentNumberError) return failure(error.message, error.status);
 
   if (error instanceof MixingValidationError) {
     return failure(error.message, 400, error.field);

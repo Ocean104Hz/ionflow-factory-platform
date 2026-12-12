@@ -10,6 +10,7 @@ import {
 } from "@/src/components/ui/dialog";
 import { Button } from "@/src/components/ui/button";
 import { SubmissionLogSections } from "./submission_log_form";
+import { SubmissionLogAttachments } from "./submission_log_attachments";
 import type { SubmissionLog } from "./submission_log_domain";
 
 export function SubmissionLogDetail({
@@ -61,6 +62,7 @@ export function SubmissionLogDetail({
                 </p>
               </header>
               <SubmissionLogSections row={row} />
+              {!print && <SubmissionLogAttachments documentId={row.id} items={row.attachments ?? []} disabled />}
             </article>
           )}
         </div>

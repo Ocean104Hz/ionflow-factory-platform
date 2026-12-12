@@ -1,4 +1,5 @@
 "use client";
+import { ThaiDateInput } from "@/src/components/ui/thai-date-input";
 import { RowActionItem, RowActionMenu } from "@/src/components/factory/row-action-menu";
 import { useState, useRef } from "react";
 import { Eye, Pencil, Printer, Trash2 } from "lucide-react";
@@ -35,6 +36,8 @@ import { DocumentViewActions,
 import { ConfirmDialog } from "@/src/components/factory/confirm-dialog";
 import { useQcDocuments } from "@/src/features/qc-documents/use-qc-documents";
 import { OrganicFormSections } from "./qc-organic-form";
+import { DocumentNumberGeneratorDialog } from "@/src/components/factory/document-number-generator";
+import type { NumberReservation } from "@/src/lib/document-number/contract";
 import {
   blankReport,
   profiles,
@@ -48,6 +51,8 @@ const initialFilters = { search: "", profile: "all", from: "", to: "" };
 export function OrganicWorkspace() {
   const { records, persist, remove, loading, loadError, busy } = useQcDocuments<OrganicReport>("qc_organic_fertilizer");
   const [row, setRow] = useState(() => blankReport());
+  const [numberOpen, setNumberOpen] = useState(false);
+  const [numberReservation, setNumberReservation] = useState<NumberReservation | null>(null);
   const [baseline, setBaseline] = useState(() => JSON.stringify(blankReport()));
   const [tab, setTab] = useState("history"),
     [errors, setErrors] = useState<Errors>({}),
@@ -65,6 +70,7 @@ export function OrganicWorkspace() {
   const errorRef = useRef<HTMLDivElement>(null);
   const dirty = JSON.stringify(row) !== baseline;
   function openEditor(next: OrganicReport) {
+    setNumberReservation(null);
     setRow(structuredClone(next));
     setBaseline(JSON.stringify(next));
     setErrors({});
@@ -86,9 +92,11 @@ export function OrganicWorkspace() {
       errorRef.current?.focus();
       return;
     }
+    if (!row.id && (!numberReservation || numberReservation.documentNo !== row.doc_no || numberReservation.documentDate !== row.date || Date.parse(numberReservation.expiresAt) <= Date.now())) { setNumberReservation(null); setRow(current => ({ ...current, doc_no: "" })); setErrors(current => ({ ...current, doc_no: "กรุณาสร้างเลขเอกสารใหม่ให้ตรงกับวันที่และยังไม่หมดอายุ" })); return; }
     try {
-      const saved = await persist(row);
+      const saved = await persist(row, numberReservation?.id);
       setRow(saved);
+      setNumberReservation(null);
       setBaseline(JSON.stringify(saved));
       setMessage(
         "บันทึกเอกสารแล้ว",
@@ -233,9 +241,10 @@ export function OrganicWorkspace() {
           >
             <OrganicFormSections
               row={row}
-              onChange={setRow}
+              onChange={(next) => { if (!row.id && next.date !== row.date) { setNumberReservation(null); setRow({ ...next, doc_no: "" }); } else setRow(next); }}
               onProfile={profileChange}
               errors={errors}
+              onGenerate={() => setNumberOpen(true)}
             />
             <div className="flex flex-wrap justify-end gap-3 rounded-lg border bg-background p-4">
               <Button
@@ -298,14 +307,7 @@ export function OrganicWorkspace() {
                   <Label htmlFor={`organic-filter-${key}`}>
                     {i === 0 ? "ตั้งแต่วันที่" : "ถึงวันที่"}
                   </Label>
-                  <Input
-                    id={`organic-filter-${key}`}
-                    type="date"
-                    value={draft[key]}
-                    onChange={(e) =>
-                      setDraft({ ...draft, [key]: e.target.value })
-                    }
-                  />
+                  <ThaiDateInput id={`organic-filter-${key}`} type="date" value={draft[key]} onValueChange={(nanDateValue) => setDraft({ ...draft, [key]: nanDateValue })} />
                 </div>
               ))}
               <div className="flex items-end gap-2">
@@ -442,6 +444,7 @@ export function OrganicWorkspace() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+      <DocumentNumberGeneratorDialog type="qc_organic_fertilizer" date={row.date} open={numberOpen} onOpenChange={setNumberOpen} onApply={(reservation) => { setNumberReservation(reservation); setRow(current => ({ ...current, doc_no: reservation.documentNo, date: reservation.documentDate })); }} />
     </div>
   );
 }

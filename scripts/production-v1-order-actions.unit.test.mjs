@@ -31,6 +31,7 @@ const deps = {
   '../features/bom/bom-domain.ts': {},
   '../features/purchase-orders/po-domain.ts': { validDay: (date) => /^\d{4}-\d{2}-\d{2}$/.test(date) && !Number.isNaN(Date.parse(date)) && new Date(date).toISOString().slice(0, 10) === date },
   '../features/production-flow/production-flow-domain.ts': {},
+  './document-number/service.ts': { consumeNumber: async () => { throw Error('unexpected document-number consume in order action test'); }, DocumentNumberError: class DocumentNumberError extends Error {} },
 };
 const exports = {};
 runInNewContext(compiled.outputText, { exports, require: (id) => { assert.ok(Object.hasOwn(deps, id), `Unexpected import ${id}`); return deps[id]; }, crypto: webcrypto, Date, JSON, Number, String, Object, Array, Set, Error }, { filename: 'production-v1.compiled.cjs' });

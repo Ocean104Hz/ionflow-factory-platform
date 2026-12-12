@@ -12,6 +12,7 @@ import {
   TableRow,
 } from "@/src/components/ui/table";
 import { SectionCard } from "@/src/components/factory/patterns";
+import ThaiBuddhistDatePicker from "@/src/components/ui/thai-buddhist-date-picker";
 
 import {
   ORGANIC_EXTRACTION_MATERIAL_LEDGER_TITLE,
@@ -64,7 +65,7 @@ const labels = {
   remark: "หมายเหตุ",
   prepared: "ผู้จัดทำ",
   inspected: "ผู้ตรวจสอบ",
-  save: "บันทึกข้อมูล",
+  save: "บันทึก",
   saveEdit: "บันทึกการแก้ไข",
   reset: "ล้างข้อมูล",
   cancel: "ยกเลิกการแก้ไข / เริ่มใหม่",
@@ -98,12 +99,12 @@ const quantityColumns: readonly {
   field: OrganicExtractionMaterialQuantityField;
   label: string;
 }[] = [
-  { field: "opening_balance", label: labels.opening },
-  { field: "received", label: labels.received },
-  { field: "issued_for_production", label: labels.production },
-  { field: "issued_adjustment", label: labels.adjustment },
-  { field: "issued_waste", label: labels.waste },
-];
+    { field: "opening_balance", label: labels.opening },
+    { field: "received", label: labels.received },
+    { field: "issued_for_production", label: labels.production },
+    { field: "issued_adjustment", label: labels.adjustment },
+    { field: "issued_waste", label: labels.waste },
+  ];
 
 function formatClosingBalance(value: string): string {
   const dotIndex = value.indexOf(".");
@@ -184,33 +185,18 @@ export function OrganicExtractionMaterialLedgerForm({
               >
                 {labels.date} <span className="text-danger">*</span>
               </label>
-              <Input
-                id="extraction-ledger-document-date"
-                type="date"
+              <ThaiBuddhistDatePicker
+                label=""
+                triggerId="extraction-ledger-document-date"
                 value={sheet.document_date}
-                aria-invalid={Boolean(errors.document_date)}
-                aria-describedby={
-                  errors.document_date
-                    ? "extraction-ledger-document-date-error"
-                    : undefined
-                }
-                onChange={(event) =>
+                onChange={(document_date) =>
                   onChange({
                     ...sheet,
-                    document_date: event.currentTarget.value,
+                    document_date,
                   })
                 }
-                className="h-9 w-full border-border bg-surface"
+                error={errors.document_date}
               />
-              {errors.document_date && (
-                <p
-                  id="extraction-ledger-document-date-error"
-                  role="alert"
-                  className="text-xs text-danger"
-                >
-                  {errors.document_date}
-                </p>
-              )}
             </div>
             <div className="min-w-0 space-y-2">
               <p className="block text-sm font-medium leading-5">
@@ -444,9 +430,11 @@ export function OrganicExtractionMaterialLedgerForm({
       </SectionCard>
 
       <div className="flex flex-wrap items-center justify-end gap-3">
-        <Button type="button" variant="outline" onClick={onReset}>
-          {sheet.id ? labels.cancel : labels.reset}
-        </Button>
+        {sheet.id && (
+          <Button type="button" variant="outline" onClick={onReset}>
+            {labels.cancel}
+          </Button>
+        )}
         <Button type="submit" className="factory-itech-button-primary">{sheet.id ? labels.saveEdit : labels.save}</Button>
       </div>
       <p className="text-center text-xs text-muted-foreground">

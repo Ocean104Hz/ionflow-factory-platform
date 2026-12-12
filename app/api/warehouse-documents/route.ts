@@ -1,6 +1,7 @@
 import { type NextRequest, NextResponse } from "next/server";
 import { assertCsrf, assertTrustedAuthRequest, authErrorResponse } from "@/src/server/auth/auth-http";
 import { FactoryAuthError } from "@/src/server/auth/auth-service";
+import { DocumentNumberError } from "@/src/server/document-number/service";
 import { readCurrentFactoryUser } from "@/src/server/auth/server-auth";
 import { listReceipts, listRequisitions, previewReceipt, reserveReceipt, saveReceipt, WarehouseDocumentError, writeRequisition } from "@/src/server/warehouse-documents";
 
@@ -13,6 +14,7 @@ function ok(data: unknown) {
 function failure(error: unknown) {
   if (error instanceof FactoryAuthError) return authErrorResponse(error);
   if (error instanceof WarehouseDocumentError) return NextResponse.json({ ok: false, message: error.message }, { headers, status: error.status });
+  if (error instanceof DocumentNumberError) return NextResponse.json({ ok: false, message: error.message }, { headers, status: error.status });
   if (typeof error === "object" && error && "code" in error && error.code === "23505")
     return NextResponse.json({ ok: false, message: "เลขที่เอกสารนี้มีอยู่แล้ว" }, { headers, status: 409 });
   console.error("Warehouse document request failed", { name: error instanceof Error ? error.name : "UnknownError" });

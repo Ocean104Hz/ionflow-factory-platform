@@ -20,6 +20,7 @@ import {
   TabsTrigger,
 } from "@/src/components/ui/tabs";
 import { SectionCard } from "@/src/components/factory/patterns";
+import ThaiBuddhistDatePicker from "@/src/components/ui/thai-buddhist-date-picker";
 
 import {
   ORGANIC_EXTRACTION_FORM_TITLE,
@@ -84,7 +85,7 @@ const labels = {
   machineGroup: "เครื่องผลิต",
   preparedBy: "ผู้จัดทำ",
   inspectedBy: "ผู้ตรวจสอบ",
-  save: "บันทึกข้อมูล",
+  save: "บันทึก",
   saveEdit: "บันทึกการแก้ไข",
   reset: "ล้างข้อมูล",
   cancel: "ยกเลิกการแก้ไข / เริ่มใหม่",
@@ -218,9 +219,9 @@ export function OrganicExtractionTemperatureForm({
       usage_rows: round.usage_rows.map((row) =>
         row.row_number === rowNumber
           ? {
-              ...row,
-              quantities: { ...row.quantities, [machine]: value },
-            }
+            ...row,
+            quantities: { ...row.quantities, [machine]: value },
+          }
           : row,
       ),
     }));
@@ -250,9 +251,9 @@ export function OrganicExtractionTemperatureForm({
       temperature_rows: round.temperature_rows.map((row) =>
         row.minute === minute
           ? {
-              ...row,
-              temperatures: { ...row.temperatures, [machine]: value },
-            }
+            ...row,
+            temperatures: { ...row.temperatures, [machine]: value },
+          }
           : row,
       ),
     }));
@@ -299,39 +300,17 @@ export function OrganicExtractionTemperatureForm({
         <div className="space-y-4">
           <div className="grid gap-4 sm:grid-cols-2">
             <div className="min-w-0 space-y-2">
-              <label
-                htmlFor="organic-extraction-document-date"
-                className="block text-sm font-medium leading-5"
-              >
-                {labels.documentDate} <span className="text-danger">*</span>
-              </label>
-              <Input
-                id="organic-extraction-document-date"
-                type="date"
+              <ThaiBuddhistDatePicker labelClassName="leading-none"
+                label={`${labels.documentDate} *`}
                 value={sheet.document_date}
-                aria-invalid={Boolean(errors.document_date)}
-                aria-describedby={
-                  errors.document_date
-                    ? "organic-extraction-document-date-error"
-                    : undefined
-                }
-                onChange={(event) =>
+                onChange={(document_date) =>
                   onChange({
                     ...sheet,
-                    document_date: event.currentTarget.value,
+                    document_date,
                   })
                 }
-                className="h-9 w-full border-border bg-surface"
+                error={errors.document_date}
               />
-              {errors.document_date && (
-                <p
-                  id="organic-extraction-document-date-error"
-                  role="alert"
-                  className="text-xs text-danger"
-                >
-                  {errors.document_date}
-                </p>
-              )}
             </div>
             <div className="min-w-0 space-y-2">
               <p className="block text-sm font-medium leading-5">
@@ -355,7 +334,7 @@ export function OrganicExtractionTemperatureForm({
         </div>
       </SectionCard>
 
-      <SectionCard title="บันทึกข้อมูลรอบการผลิต">
+      <SectionCard title="บันทึกรอบการผลิต">
         <Tabs
           value={String(activeRound)}
           onValueChange={(value) => setActiveRound(value === "2" ? 2 : 1)}
@@ -591,7 +570,7 @@ export function OrganicExtractionTemperatureForm({
                                         value={material.material_code}
                                         error={
                                           errors[
-                                            `materials.${index}.material_code`
+                                          `materials.${index}.material_code`
                                           ]
                                         }
                                         onChange={(value) =>
@@ -644,7 +623,7 @@ export function OrganicExtractionTemperatureForm({
                                             value={usageRow.quantities[machine]}
                                             error={
                                               errors[
-                                                `rounds.${roundIndex}.usage_rows.${index}.quantities.${machine}`
+                                              `rounds.${roundIndex}.usage_rows.${index}.quantities.${machine}`
                                               ]
                                             }
                                             onChange={(value) =>
@@ -786,7 +765,7 @@ export function OrganicExtractionTemperatureForm({
                                             }
                                             error={
                                               errors[
-                                                `rounds.${roundIndex}.temperature_rows.${minuteIndex}.temperatures.${machine}`
+                                              `rounds.${roundIndex}.temperature_rows.${minuteIndex}.temperatures.${machine}`
                                               ]
                                             }
                                             onChange={(value) =>
@@ -839,7 +818,7 @@ export function OrganicExtractionTemperatureForm({
                                     value={round.ph_values[machine]}
                                     error={
                                       errors[
-                                        `rounds.${roundIndex}.ph_values.${machine}`
+                                      `rounds.${roundIndex}.ph_values.${machine}`
                                       ]
                                     }
                                     onChange={(value) =>
@@ -919,9 +898,11 @@ export function OrganicExtractionTemperatureForm({
       </SectionCard>
 
       <div className="flex flex-wrap items-center justify-end gap-3">
-        <Button type="button" variant="outline" onClick={onReset}>
-          {sheet.id ? labels.cancel : labels.reset}
-        </Button>
+        {sheet.id && (
+          <Button type="button" variant="outline" onClick={onReset}>
+            {labels.cancel}
+          </Button>
+        )}
         <Button type="submit" className="factory-itech-button-primary">
           {sheet.id ? labels.saveEdit : labels.save}
         </Button>

@@ -1,5 +1,7 @@
 "use client";
 
+import { cn } from "@/src/lib/utils";
+import { Popover, PopoverContent, PopoverTrigger } from "@/src/components/ui/popover";
 import {
   useCallback,
   useEffect,
@@ -32,6 +34,16 @@ type ThaiBuddhistDatePickerProps = {
   error?: string;
   placeholder?: string;
   disabled?: boolean;
+  triggerId?: string;
+  ariaLabel?: string;
+  ariaLabelledBy?: string;
+  ariaDescribedBy?: string;
+  invalid?: boolean;
+  min?: string;
+  max?: string;
+  triggerClassName?: string;
+  labelClassName?: string;
+  popupMode?: "legacy" | "popover";
 };
 
 type PopupPosition = {
@@ -51,6 +63,16 @@ export default function ThaiBuddhistDatePicker({
   error,
   placeholder = "วว/ดด/ปปปป",
   disabled = false,
+  triggerId,
+  ariaLabel,
+  ariaLabelledBy,
+  ariaDescribedBy,
+  invalid = false,
+  min,
+  max,
+  triggerClassName,
+  labelClassName,
+  popupMode = "legacy",
 }: ThaiBuddhistDatePickerProps) {
   const id = useId();
 
@@ -94,8 +116,8 @@ export default function ThaiBuddhistDatePicker({
     const maxLeft = Math.max(
       VIEWPORT_GAP,
       window.innerWidth -
-        POPUP_WIDTH -
-        VIEWPORT_GAP,
+      POPUP_WIDTH -
+      VIEWPORT_GAP,
     );
 
     const left = Math.min(
@@ -105,31 +127,31 @@ export default function ThaiBuddhistDatePicker({
 
     const openUpward =
       window.innerHeight - rect.bottom <
-        POPUP_HEIGHT_ESTIMATE &&
+      POPUP_HEIGHT_ESTIMATE &&
       rect.top > POPUP_HEIGHT_ESTIMATE;
 
     const top = openUpward
       ? Math.max(
-          VIEWPORT_GAP,
-          rect.top -
-            POPUP_HEIGHT_ESTIMATE -
-            TRIGGER_GAP,
-        )
+        VIEWPORT_GAP,
+        rect.top -
+        POPUP_HEIGHT_ESTIMATE -
+        TRIGGER_GAP,
+      )
       : Math.max(
+        VIEWPORT_GAP,
+        Math.min(
+          rect.bottom + TRIGGER_GAP,
+          window.innerHeight -
+          POPUP_HEIGHT_ESTIMATE -
           VIEWPORT_GAP,
-          Math.min(
-            rect.bottom + TRIGGER_GAP,
-            window.innerHeight -
-              POPUP_HEIGHT_ESTIMATE -
-              VIEWPORT_GAP,
-          ),
-        );
+        ),
+      );
 
     setPopupPosition({ top, left });
   }, []);
 
   useEffect(() => {
-    if (!open) return;
+    if (!open || popupMode === "popover") return;
 
     function handleMouseDown(event: MouseEvent) {
       const target = event.target;
@@ -197,7 +219,7 @@ export default function ThaiBuddhistDatePicker({
         true,
       );
     };
-  }, [open, updatePopupPosition]);
+  }, [open, updatePopupPosition, popupMode]);
 
   const calendarDays = useMemo(
     () => buildCalendarDays(viewYear, viewMonth),
@@ -219,7 +241,12 @@ export default function ThaiBuddhistDatePicker({
     setViewMonth(next.getMonth());
   }
 
+  function outsideRange(iso: string): boolean {
+    return Boolean(iso && ((min && iso < min) || (max && iso > max)));
+  }
+
   function handleSelectDate(iso: string): void {
+    if (popupMode === "popover" && (disabled || outsideRange(iso) || buttonRef.current?.matches(":disabled"))) return;
     onChange(iso);
     setOpen(false);
     buttonRef.current?.focus();
@@ -246,6 +273,11 @@ export default function ThaiBuddhistDatePicker({
     setViewYear(baseDate.getFullYear());
     setViewMonth(baseDate.getMonth());
 
+    if (popupMode === "popover") {
+      setOpen(true);
+      return;
+    }
+
     const dialog = buttonRef.current?.closest(
       "dialog[open], [role='dialog']",
     );
@@ -260,128 +292,169 @@ export default function ThaiBuddhistDatePicker({
     setOpen(true);
   }
 
-  const popup =
-    open && portalHost
-      ? createPortal(
-          <div
-            ref={popupRef}
-            id={`${id}-calendar`}
-            role="dialog"
-            aria-label="เลือกวันที่"
-            className="fixed z-9999 w-68 max-w-[calc(100vw-24px)] rounded-lg border border-border bg-popover p-3 text-popover-foreground shadow-lg"
-            style={{
-              top: popupPosition.top,
-              left: popupPosition.left,
-            }}
+  const calendarContent = open ? (<>
+    <div className="mb-3 flex items-center justify-between">
+      <button
+        type="button"
+        onClick={() => changeMonth(-1)}
+        className="flex size-7 items-center justify-center rounded-md border hover:bg-accent"
+        aria-label="เดือนก่อนหน้า"
+      >
+        <ChevronLeft className="size-4" />
+      </button>
+
+      <div className="text-sm font-semibold">
+        {THAI_MONTHS[viewMonth]}{" "}
+        {viewYear + 543}
+      </div>
+
+      <button
+        type="button"
+        onClick={() => changeMonth(1)}
+        className="flex size-7 items-center justify-center rounded-md border hover:bg-accent"
+        aria-label="เดือนถัดไป"
+      >
+        <ChevronRight className="size-4" />
+      </button>
+    </div>
+
+    <div className="mb-2 grid grid-cols-7 gap-1 text-center text-xs text-muted-foreground">
+      {THAI_WEEKDAYS.map((day) => (
+        <div key={day} className="py-1">
+          {day}
+        </div>
+      ))}
+    </div>
+
+    <div className="grid grid-cols-7 gap-1">
+      {calendarDays.map((cell) => {
+        const isSelected =
+          cell.iso === value;
+
+        const isToday =
+          cell.iso === todayIso;
+
+        return (
+          <button
+            key={cell.iso}
+            type="button"
+            aria-label={formatThaiDate(
+              cell.iso,
+            )}
+            aria-pressed={isSelected}
+            disabled={outsideRange(cell.iso)}
+            onClick={() =>
+              handleSelectDate(cell.iso)
+            }
+            className={`h-8 rounded-md border text-xs transition disabled:cursor-not-allowed disabled:opacity-30 ${isSelected
+                ? "border-primary bg-primary font-medium text-primary-foreground"
+                : cell.inCurrentMonth
+                  ? "text-foreground hover:bg-accent"
+                  : "text-muted-foreground/60 hover:bg-accent"
+              } ${isToday && !isSelected
+                ? "border-primary"
+                : isSelected
+                  ? ""
+                  : "border-transparent"
+              }`}
           >
-            <div className="mb-3 flex items-center justify-between">
-              <button
-                type="button"
-                onClick={() => changeMonth(-1)}
-                className="flex size-7 items-center justify-center rounded-md border hover:bg-accent"
-                aria-label="เดือนก่อนหน้า"
-              >
-                <ChevronLeft className="size-4" />
-              </button>
+            {cell.day}
+          </button>
+        );
+      })}
+    </div>
 
-              <div className="text-sm font-semibold">
-                {THAI_MONTHS[viewMonth]}{" "}
-                {viewYear + 543}
-              </div>
+    <div className="mt-3 flex items-center justify-between border-t pt-3">
+      <button
+        type="button"
+        disabled={outsideRange(todayIso)}
+        onClick={() =>
+          handleSelectDate(
+            todayInBangkok(),
+          )
+        }
+        className="text-xs font-medium text-primary hover:underline"
+      >
+        วันนี้
+      </button>
 
-              <button
-                type="button"
-                onClick={() => changeMonth(1)}
-                className="flex size-7 items-center justify-center rounded-md border hover:bg-accent"
-                aria-label="เดือนถัดไป"
-              >
-                <ChevronRight className="size-4" />
-              </button>
-            </div>
+      <button
+        type="button"
+        onClick={() => handleSelectDate("")}
+        className="text-xs text-muted-foreground hover:underline"
+      >
+        ล้างวันที่
+      </button>
 
-            <div className="mb-2 grid grid-cols-7 gap-1 text-center text-xs text-muted-foreground">
-              {THAI_WEEKDAYS.map((day) => (
-                <div key={day} className="py-1">
-                  {day}
-                </div>
-              ))}
-            </div>
+      <button
+        type="button"
+        onClick={() => {
+          setOpen(false);
+          buttonRef.current?.focus();
+        }}
+        className="text-xs text-muted-foreground hover:underline"
+      >
+        ปิด
+      </button>
+    </div>
+  </>) : null;
 
-            <div className="grid grid-cols-7 gap-1">
-              {calendarDays.map((cell) => {
-                const isSelected =
-                  cell.iso === value;
-
-                const isToday =
-                  cell.iso === todayIso;
-
-                return (
-                  <button
-                    key={cell.iso}
-                    type="button"
-                    aria-label={formatThaiDate(
-                      cell.iso,
-                    )}
-                    aria-pressed={isSelected}
-                    onClick={() =>
-                      handleSelectDate(cell.iso)
-                    }
-                    className={`h-8 rounded-md border text-xs transition ${
-                      isSelected
-                        ? "border-primary bg-primary font-medium text-primary-foreground"
-                        : cell.inCurrentMonth
-                          ? "text-foreground hover:bg-accent"
-                          : "text-muted-foreground/60 hover:bg-accent"
-                    } ${
-                      isToday && !isSelected
-                        ? "border-primary"
-                        : isSelected
-                          ? ""
-                          : "border-transparent"
-                    }`}
-                  >
-                    {cell.day}
-                  </button>
-                );
-              })}
-            </div>
-
-            <div className="mt-3 flex items-center justify-between border-t pt-3">
-              <button
-                type="button"
-                onClick={() =>
-                  handleSelectDate(
-                    todayInBangkok(),
-                  )
-                }
-                className="text-xs font-medium text-primary hover:underline"
-              >
-                วันนี้
-              </button>
-
-              <button
-                type="button"
-                onClick={() => handleSelectDate("")}
-                className="text-xs text-muted-foreground hover:underline"
-              >
-                ล้างวันที่
-              </button>
-
-              <button
-                type="button"
-                onClick={() => {
-                  setOpen(false);
-                  buttonRef.current?.focus();
-                }}
-                className="text-xs text-muted-foreground hover:underline"
-              >
-                ปิด
-              </button>
-            </div>
-          </div>,
-          portalHost,
-        )
+  const popup =
+    open && portalHost && popupMode === "legacy"
+      ? createPortal(
+        <div
+          ref={popupRef}
+          id={`${id}-calendar`}
+          role="dialog"
+          aria-label="เลือกวันที่"
+          className="fixed z-9999 w-68 max-w-[calc(100vw-24px)] rounded-lg border border-border bg-popover p-3 text-popover-foreground shadow-lg"
+          style={{
+            top: popupPosition.top,
+            left: popupPosition.left,
+          }}
+        >
+          {calendarContent}
+        </div>,
+        portalHost,
+      )
       : null;
+
+  const trigger = (
+    <button
+      id={triggerId ?? `${id}-trigger`}
+      ref={buttonRef}
+      type="button"
+      disabled={disabled}
+      onClick={popupMode === "legacy" ? handleToggleOpen : undefined}
+      aria-haspopup="dialog"
+      {...(popupMode === "legacy" ? { "aria-expanded": open, "aria-controls": open ? `${id}-calendar` : undefined } : {})}
+      aria-label={ariaLabel}
+      aria-labelledby={ariaLabelledBy}
+      data-invalid={Boolean(error || invalid)}
+      aria-describedby={
+        [ariaDescribedBy, error ? `${id}-error` : undefined].filter(Boolean).join(" ") || undefined
+      }
+      className={cn(`flex h-9 w-full items-center justify-between gap-2 rounded-md border bg-transparent px-3 text-left text-sm shadow-xs outline-none transition disabled:cursor-not-allowed disabled:opacity-50 ${error || invalid
+          ? "border-destructive"
+          : "border-input focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/30"
+        }`, triggerClassName)}
+    >
+      <span
+        className={
+          displayValue
+            ? "text-foreground"
+            : "text-muted-foreground"
+        }
+      >
+        {displayValue || placeholder}
+      </span>
+
+      <CalendarDays
+        className="size-4 shrink-0 text-muted-foreground"
+        aria-hidden="true"
+      />
+    </button>
+  );
 
   return (
     <>
@@ -391,48 +464,21 @@ export default function ThaiBuddhistDatePicker({
       >
         {label ? (
           <label
-            htmlFor={`${id}-trigger`}
-            className="block text-sm font-medium"
+            htmlFor={triggerId ?? `${id}-trigger`}
+            className={cn("block text-sm font-medium", labelClassName)}
           >
             {label}
           </label>
         ) : null}
 
-        <button
-          id={`${id}-trigger`}
-          ref={buttonRef}
-          type="button"
-          disabled={disabled}
-          onClick={handleToggleOpen}
-          aria-haspopup="dialog"
-          aria-expanded={open}
-          aria-controls={
-            open ? `${id}-calendar` : undefined
-          }
-          aria-describedby={
-            error ? `${id}-error` : undefined
-          }
-          className={`flex h-9 w-full items-center justify-between gap-2 rounded-md border bg-transparent px-3 text-left text-sm shadow-xs outline-none transition disabled:cursor-not-allowed disabled:opacity-50 ${
-            error
-              ? "border-destructive"
-              : "border-input focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/30"
-          }`}
-        >
-          <span
-            className={
-              displayValue
-                ? "text-foreground"
-                : "text-muted-foreground"
-            }
-          >
-            {displayValue || placeholder}
-          </span>
-
-          <CalendarDays
-            className="size-4 shrink-0 text-muted-foreground"
-            aria-hidden="true"
-          />
-        </button>
+        {popupMode === "popover" ? (
+          <Popover open={open} onOpenChange={(next) => { if (next) handleToggleOpen(); else setOpen(false); }}>
+            <PopoverTrigger asChild>{trigger}</PopoverTrigger>
+            <PopoverContent align="start" sideOffset={8} className="z-9999 w-68 max-w-[calc(100vw-24px)] max-h-(--radix-popover-content-available-height) overflow-y-auto p-3" aria-label="เลือกวันที่">
+              {calendarContent}
+            </PopoverContent>
+          </Popover>
+        ) : trigger}
 
         {error ? (
           <p

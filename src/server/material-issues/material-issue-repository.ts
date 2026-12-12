@@ -1,6 +1,8 @@
 
 import "server-only";
 
+import { consumeMaterialIssueNumber, DocumentNumberError } from "../document-number/service";
+import type { AuthenticatedFactoryUser } from "../auth/auth-service";
 import { randomUUID } from "node:crypto";
 
 import {
@@ -391,6 +393,8 @@ export async function createMaterialIssue(
   input: MaterialIssueInput,
   documentNo: string,
   actor: MaterialIssueActor,
+  user: AuthenticatedFactoryUser,
+  reservationId: unknown,
   transaction = withMaterialIssueWriteTransaction,
 ): Promise<MaterialIssueRecord> {
   if (input.header.location !== LOCATION) {
@@ -399,7 +403,11 @@ export async function createMaterialIssue(
 
   return transaction(
     async (queries) => {
-      const documentId = `mi-${randomUUID()}`;
+      const uuid = randomUUID();
+      const documentId = `mi-${uuid}`;
+      await consumeMaterialIssueNumber(queries, user, {
+        reservationId, documentNo, date: input.header.issueDate, documentId: uuid,
+      });
 
       const result = await queries.query<
         MaterialIssueHeaderRow &
@@ -538,6 +546,9 @@ export async function updateMaterialIssue(
           version,
         );
 
+      if (documentNo !== previousHeader.document_number) {
+        throw new DocumentNumberError(409, "ไม่สามารถเปลี่ยนเลขเอกสารเดิมได้");
+      }
       const previousItems =
         await findMaterialIssueItems(
           queries,

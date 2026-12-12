@@ -33,9 +33,9 @@ export const qualityApi={
     return result.map(parseQualityRecord);
   },
   async get(id: string): Promise<QualityRecord> { return parseQualityRecord(await request(url(id))); },
-  async save(row: Inspection): Promise<QualityRecord> {
+  async save(row: Inspection, numberReservationId?: string): Promise<QualityRecord> {
     const input=toQualityInput(row);
-    return parseQualityRecord(await (row.id ? write(url(row.id),"PUT",{...input,version:readVersion(row.version)}) : write(endpoint,"POST",input)));
+    return parseQualityRecord(await (row.id ? write(url(row.id),"PUT",{...input,version:readVersion(row.version)}) : write(endpoint,"POST",{...input,numberReservationId})));
   },
   async archive(row: Inspection): Promise<void> {
     const result=await write(url(row.id),"DELETE",{version:readVersion(row.version)});

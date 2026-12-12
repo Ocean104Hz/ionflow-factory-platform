@@ -8,6 +8,10 @@ import {
 } from "../organic-documents/use-organic-documents";
 
 import { Button } from "@/src/components/ui/button";
+import {
+  canApplyNumberDate,
+  type NumberReservation,
+} from "@/src/lib/document-number/contract";
 
 import {
   AlertDialog,
@@ -93,6 +97,7 @@ type WipDraftState = {
   baseline: string;
   request: StockOpeningRequest | null;
   stock: StockReferenceLoadState;
+  numberReservation: NumberReservation | null;
 };
 
 const STOCK_API = "/api/stock/wip-ff/balances";
@@ -263,6 +268,7 @@ function initializeWipDraft(sheet: WipReceivingIssuingSheet): WipDraftState {
       baseline: JSON.stringify(draft),
       request: null,
       stock: { status: "idle" },
+      numberReservation: null,
     },
     !draft.id,
   );
@@ -329,7 +335,52 @@ function changeWipDraft(
   const rows = nextSheet.rows.map((row) =>
     activeIds.has(row.item_id) ? { ...row, opening_balance: "" } : row,
   );
-  return requestStockOpening({ ...state, draft: { ...nextSheet, rows } }, true);
+  return requestStockOpening(
+    {
+      ...state,
+      draft: {
+        ...nextSheet,
+        rows,
+        ...(!nextSheet.id ? { doc_no: "" } : {}),
+      },
+      numberReservation: null,
+    },
+    true,
+  );
+}
+
+/** Apply a reserved number only to the same new document date. */
+function applyWipNumberReservation(
+  state: WipDraftState,
+  reservation: NumberReservation,
+): WipDraftState {
+  if (
+    state.draft.id ||
+    !canApplyNumberDate(state.draft.document_date, reservation.documentDate) ||
+    !(Date.parse(reservation.expiresAt) > Date.now())
+  ) {
+    return state;
+  }
+  const next = changeWipDraft(state, {
+    ...state.draft,
+    document_date: reservation.documentDate,
+  });
+  return {
+    ...next,
+    draft: { ...next.draft, doc_no: reservation.documentNo },
+    numberReservation: reservation,
+  };
+}
+
+function hasValidWipNumberReservation(state: WipDraftState): boolean {
+  if (state.draft.id) return true;
+  const reservation = state.numberReservation;
+  return Boolean(
+    reservation &&
+      reservation.documentNo === state.draft.doc_no &&
+      reservation.documentDate === state.draft.document_date &&
+      Date.parse(reservation.expiresAt) > Date.now(),
+  );
 }
 
 /** Match server validation without re-computing the stock ledger in the browser. */
@@ -415,6 +466,7 @@ export function WipReceivingIssuingWorkspace() {
     baseline,
     request: stockRequest,
     stock: stockReference,
+    numberReservation,
   } = documentState;
 
   /* ---------------- UI state ---------------- */
@@ -552,6 +604,10 @@ export function WipReceivingIssuingWorkspace() {
       ...stockOpeningErrors(documentState),
     };
 
+    if (!hasValidWipNumberReservation(documentState)) {
+      validationErrors.doc_no = "กรุณาสร้างและจองเลขเอกสารก่อนบันทึก";
+    }
+
     setErrors(validationErrors);
 
     if (Object.keys(validationErrors).length > 0) {
@@ -565,7 +621,10 @@ export function WipReceivingIssuingWorkspace() {
 
     operationLock.current = true;
     try {
-      const saved = await documents.save(draft);
+      const saved = await documents.save(
+        draft,
+        draft.id ? undefined : numberReservation?.id,
+      );
       setDocumentState(initializeWipDraft(saved));
 
       setErrors({});
@@ -860,6 +919,15 @@ export function WipReceivingIssuingWorkspace() {
                 sheet={draft}
                 errors={errors}
                 stockReferences={undefined}
+                numberReservation={numberReservation}
+                disabled={busy || loading || Boolean(loadError) || waitingForOpening}
+                onNumberApply={(reservation) => {
+                  if (busy || operationLock.current || loading || loadError) return;
+                  setDocumentState((previous) =>
+                    applyWipNumberReservation(previous, reservation),
+                  );
+                  setMessage("");
+                }}
                 onChange={(nextSheet) => {
                   if (operationLock.current) return;
                   setDocumentState((previous) =>

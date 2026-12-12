@@ -1,6 +1,8 @@
 
 "use client";
 import { Button } from "@/src/components/ui/button";
+import { DocumentNumberGenerator } from "@/src/components/factory/document-number-generator";
+import type { NumberReservation } from "@/src/lib/document-number/contract";
 import { Input } from "@/src/components/ui/input";
 import { Textarea } from "@/src/components/ui/textarea";
 import { Label } from "@/src/components/ui/label";
@@ -66,6 +68,8 @@ export function NCReportForm({
   onChange,
   onSave,
   onCancel,
+  onNumberApply,
+  numberReservation,
 }: {
   report: NCReport;
   errors: NCErrors;
@@ -73,6 +77,8 @@ export function NCReportForm({
   onChange: (r: NCReport) => void;
   onSave: () => void;
   onCancel: () => void;
+  onNumberApply: (reservation: NumberReservation) => void;
+  numberReservation: NumberReservation | null;
 }) {
   function field(
     key: NCTextField,
@@ -99,7 +105,7 @@ export function NCReportForm({
           key={key}
           className="min-w-0 [&_label]:leading-relaxed [&_button]:h-10 [&_button]:rounded-lg [&_button]:shadow-none"
         >
-          <ThaiBuddhistDatePicker
+          <ThaiBuddhistDatePicker labelClassName="leading-none"
             label={`${label} *`}
             value={report[key]}
             onChange={(value) => onChange({ ...report, [key]: value })}
@@ -115,7 +121,15 @@ export function NCReportForm({
           {label}
           {!optional && <span className="text-danger"> *</span>}
         </Label>
-        {multiline ? (
+        {key === "doc_no" ? (
+          <>
+            <div className="flex min-w-0 gap-2">
+              <Input {...props} readOnly placeholder="กดสร้างเลขเอกสาร" className="h-10 min-w-0 flex-1 rounded-lg bg-muted/40 shadow-none" />
+              {!report.id && <DocumentNumberGenerator type="nc_reports" date={report.doc_date} disabled={disabled} onApply={onNumberApply} />}
+            </div>
+            {!report.id && numberReservation && <p className="text-xs text-muted-foreground">หมดเวลาจอง {new Date(numberReservation.expiresAt).toLocaleTimeString("th-TH", { hour: "2-digit", minute: "2-digit", timeZone: "Asia/Bangkok" })} น.</p>}
+          </>
+        ) : multiline ? (
           <Textarea {...props} rows={4} className="min-h-24 resize-y rounded-lg leading-relaxed shadow-none" />
         ) : key === "department" || key === "unit" ? (
           <div className="relative min-w-0">

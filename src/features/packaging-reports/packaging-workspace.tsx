@@ -1,5 +1,7 @@
 "use client";
 import { useState } from "react";
+import { DocumentNumberGeneratorDialog } from "@/src/components/factory/document-number-generator";
+import type { NumberReservation } from "@/src/lib/document-number/contract";
 import { Button } from "@/src/components/ui/button";
 import {
   Dialog,
@@ -47,9 +49,12 @@ export function PackagingWorkspace() {
     [baseline, setBaseline] = useState(() => JSON.stringify(newReport())),
     [viewId, setViewId] = useState<string | null>(null),
     [pending, setPending] = useState<PackagingReport | null>(null);
+  const [numberOpen, setNumberOpen] = useState(false);
+  const [numberReservation, setNumberReservation] = useState<NumberReservation | null>(null);
   const viewed = records.find((r) => r.id === viewId),
     dirty = JSON.stringify(report) !== baseline;
   function open(r: PackagingReport) {
+    setNumberReservation(null);
     setEditorSession((session) => session + 1);
     setReport(structuredClone(r));
     setBaseline(JSON.stringify(r));
@@ -81,7 +86,9 @@ export function PackagingWorkspace() {
             <PackagingForm
               key={editorSession}
               report={report}
-              onChange={setReport}
+              numberReservation={numberReservation}
+              onGenerateNumber={() => { if (!report.id) setNumberOpen(true); }}
+              onChange={(next) => { if (!report.id && next.documentDate !== report.documentDate) setNumberReservation(null); setReport(next); }}
               onSaved={(r) => {
                 setReport(r);
                 setBaseline(JSON.stringify(r));
@@ -188,6 +195,13 @@ export function PackagingWorkspace() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+      <DocumentNumberGeneratorDialog type="packaging_report" date={report.documentDate} open={numberOpen} onOpenChange={setNumberOpen}
+        onApply={(reservation) => {
+          if (report.id) return;
+          setReport(current => ({ ...current, documentDate: reservation.documentDate, documentNumber: reservation.documentNo }));
+          setNumberReservation(reservation);
+          setNumberOpen(false);
+        }} />
     </div>
   );
 }

@@ -1,4 +1,5 @@
 import { formatThaiDate, todayInBangkok } from "../../lib/date/thai-date.ts";
+import type { SampleLogAttachment } from "./submission_log_attachment_contract";
 
 // NAN_SAMPLE_LOG_THAI_DATE_V5
 export const analysisItems = [
@@ -50,6 +51,7 @@ export const formOptions = [
 ] as const;
 export interface SubmissionLog {
   id: string;
+  attachments?: SampleLogAttachment[];
   doc_no: string;
   // Legacy saved records may not yet contain this field.
   doc_date?: string;
