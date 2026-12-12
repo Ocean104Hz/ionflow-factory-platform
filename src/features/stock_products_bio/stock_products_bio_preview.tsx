@@ -19,7 +19,7 @@ import {
   rowIdentity, validPeriod, type PreviewRow, type SourceCell, type StockRow,
 } from "./stock_products_bio_domain";
 import {
-  errorCode, parseImportPreview, parseImportResult, parseStoredRows, rowCells, selectablePreviewRows, stockPreviewIssues, updateSelection, visibleRows,
+  DRAFT_ENDPOINT, errorCode, fetchBioReport, parseImportPreview, parseImportResult, rowCells, selectablePreviewRows, stockPreviewIssues, updateSelection, visibleRows,
   type ImportPreview,
 } from "./stock_products_bio_client";
 
@@ -29,7 +29,6 @@ import { buildDraftChanges, newDraftRow, putDraftRow, rowLabel } from "./stock_p
 import { calculateStockTotals, compareStockTotals, formatStockTotal, isStockTotalRow, sourceStockTotals, type StockTotals } from "./stock_products_bio_totals";
 
 type TotalLine = { label: string; totals: StockTotals };
-const DRAFT_ENDPOINT = "/api/stock/products-bio/draft";
 const ENDPOINT = "/api/stock/products-bio";
 const PAGE_SIZE = 50;
 const DAILY_LABELS = STOCK_LABELS.slice(6, 13);
@@ -141,12 +140,14 @@ function BioTable({ rows, sheet, issues, selected, busy, selectionDisabled, onSe
   );
 }
 
-export function StockProductsBioPreview() {
+export function StockProductsBioPreview({ initialPeriod }: { initialPeriod: string }) {
   const periodId = useId();
   const fileId = useId();
   const searchId = useId();
-  const active = useRef(false);
-  const [period, setPeriod] = useState("");
+  const active = useRef(true);
+  // Capture the entry month once; a refresh of server props must not discard a draft.
+  const entryPeriod = useRef(initialPeriod);
+  const [period, setPeriod] = useState(initialPeriod);
   const [loadedPeriod, setLoadedPeriod] = useState("");
   const [stored, setStored] = useState<PreviewRow[]>([]);
   const [draft, setDraft] = useState<PreviewRow[]>([]);
@@ -169,13 +170,27 @@ export function StockProductsBioPreview() {
   const [page, setPage] = useState(1);
   const [daily, setDaily] = useState<StockRow | null>(null);
   const [confirmOpen, setConfirmOpen] = useState(false);
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState(true);
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
   const changes = useMemo(() => buildDraftChanges(stored, draft), [stored, draft]);
   const dirty = changes.upsert.length + changes.remove.length > 0;
   const canEdit = Boolean(revision && loadedPeriod === period && validPeriod(period) && !importOpen);
   useEffect(() => { if (!dirty) return; const warn = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = ""; }; window.addEventListener("beforeunload", warn); return () => window.removeEventListener("beforeunload", warn); }, [dirty]);
+  useEffect(() => {
+    const targetPeriod = entryPeriod.current;
+    const controller = new AbortController();
+    active.current = true;
+    void fetchBioReport(targetPeriod, controller.signal).then(({ data, revision: nextRevision }) => {
+      if (controller.signal.aborted) return;
+      setStored(data); setDraft(data); setRevision(nextRevision); setLoadedPeriod(targetPeriod); setPage(1);
+    }).catch((error: unknown) => {
+      if (!controller.signal.aborted) setError(message(error));
+    }).finally(() => {
+      if (!controller.signal.aborted) { active.current = false; setBusy(false); }
+    });
+    return () => controller.abort();
+  }, []);
   const sourceRows = useMemo(() => importOpen ? preview?.workbook.sheets.find(s => s.name === STOCK_SHEET)?.rows ?? [] : draft.filter(row => row.kind === "stock"), [importOpen, preview, draft]);
   const rows = useMemo(() => sourceRows.filter(row => !isStockTotalRow(row)), [sourceRows]);
   const issues = useMemo(() => stockPreviewIssues(preview), [preview]);
@@ -238,12 +253,8 @@ export function StockProductsBioPreview() {
     finally { active.current = false; setBusy(false); }
   }
   async function loadReport(targetPeriod: string) {
-    const response = await fetch(`${DRAFT_ENDPOINT}?period=${encodeURIComponent(targetPeriod)}`, { credentials: "same-origin", cache: "no-store" });
-    const result: unknown = await response.json();
-    if (!response.ok) throw new Error(errorCode(result, "BIO_READ_FAILED"));
-    const data = parseStoredRows(result, targetPeriod);
-    if (typeof result !== "object" || result === null || !("revision" in result) || typeof result.revision !== "string" || !/^[a-f0-9]{64}$/.test(result.revision)) throw new Error("BIO_READ_RESPONSE_INVALID");
-    setStored(data); setDraft(data); setRevision(result.revision); setLoadedPeriod(targetPeriod); setPage(1); return data;
+    const { data, revision: nextRevision } = await fetchBioReport(targetPeriod);
+    setStored(data); setDraft(data); setRevision(nextRevision); setLoadedPeriod(targetPeriod); setPage(1); return data;
   }
   function read() {
     if (!validPeriod(period)) return;
@@ -324,60 +335,89 @@ export function StockProductsBioPreview() {
   const importPeriodLabel = formatThaiMonth(importPeriod) || "ยังไม่ได้เลือกงวด";
   const periodLabel = formatThaiMonth(period) || "ยังไม่ได้เลือกงวด";
   const filterFields = (<>
-          <div className="grid items-end gap-3 sm:grid-cols-2">
-            <BioFilterSelect label="BU" value={bu ? `bu:${bu}` : "all"} onChange={value => { setBu(value === "all" ? "" : value.slice(3)); setPage(1); }} options={buOptions} disabled={busy} />
-            <div className="min-w-0 space-y-2"><Label htmlFor={searchId}>ค้นหาสินค้า</Label><div className="relative"><Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" aria-hidden="true" /><Input id={searchId} type="search" className="pl-9" value={search} disabled={busy} onChange={event => { setSearch(event.currentTarget.value); setPage(1); }} placeholder="ค้นหาจากข้อมูลในชีต" /></div></div>
-          </div>
-          <div className="mt-3 flex flex-wrap items-center gap-2"><Badge variant="outline">{filtered.length.toLocaleString("th-TH")} รายการ</Badge>{importOpen && <Button type="button" variant="outline" size="sm" disabled={busy || !importAllowed || eligibleVisible.length === 0} onClick={() => setSelected(previous => updateSelection(previous, eligibleVisible, issues, !allVisibleSelected))}>{allVisibleSelected ? "ยกเลิกแถวที่ค้นพบ" : `เลือกแถวที่ค้นพบและพร้อมนำเข้า (${eligibleVisible.length})`}</Button>}</div>
-        </>);
+    <div className="grid items-end gap-3 sm:grid-cols-2">
+      <BioFilterSelect label="BU" value={bu ? `bu:${bu}` : "all"} onChange={value => { setBu(value === "all" ? "" : value.slice(3)); setPage(1); }} options={buOptions} disabled={busy} />
+      <div className="min-w-0 space-y-2"><Label htmlFor={searchId}>ค้นหาสินค้า</Label><div className="relative"><Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" aria-hidden="true" /><Input id={searchId} type="search" className="pl-9" value={search} disabled={busy} onChange={event => { setSearch(event.currentTarget.value); setPage(1); }} placeholder="ค้นหาจากข้อมูลในชีต" /></div></div>
+    </div>
+    <div className="mt-3 flex flex-wrap items-center gap-2"><Badge variant="outline">{filtered.length.toLocaleString("th-TH")} รายการ</Badge>{importOpen && <Button type="button" variant="outline" size="sm" disabled={busy || !importAllowed || eligibleVisible.length === 0} onClick={() => setSelected(previous => updateSelection(previous, eligibleVisible, issues, !allVisibleSelected))}>{allVisibleSelected ? "ยกเลิกแถวที่ค้นพบ" : `เลือกแถวที่ค้นพบและพร้อมนำเข้า (${eligibleVisible.length})`}</Button>}</div>
+  </>);
   const dataSection = (<section className="w-full min-w-0 max-w-full space-y-4" aria-label="ข้อมูล Stock BIO">
-        <div className="rounded-xl border border-border bg-card p-4 sm:p-5">
-          <div className="mb-3 flex flex-wrap items-center justify-between gap-2"><p className="text-sm font-semibold">ตัวกรองสต็อกสินค้า BIO</p><Button type="button" variant="outline" size="sm" disabled={busy || (!bu && !search)} onClick={() => { setBu(""); setSearch(""); setPage(1); }}><RotateCcw className="size-4" aria-hidden="true" />ล้างตัวกรอง</Button></div>
-          {filterFields}
-        </div>
-        <div className="w-full min-w-0 max-w-full overflow-hidden rounded-xl border border-border bg-card">
-          <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 sm:px-5"><p className="text-sm font-semibold">สต็อกสินค้าสำเร็จรูปคงเหลือ BIO</p><p className="text-xs text-muted-foreground">{importOpen ? "Preview จากไฟล์" : loadedPeriod ? "ข้อมูลจากฐานข้อมูล" : "กรุณาเลือกงวดและโหลดข้อมูล"} · เก็บค่าตาม Excel</p></div>
-          {totalLines.length > 0 && <div className="space-y-1 border-t border-border px-4 py-2 text-xs text-muted-foreground sm:px-5">
-            <p>ยอดรวมตาม BU และคำค้นหา รวมทุกหน้าของผลการกรอง · รวมต่างหน่วยตาม Excel · ไม่คำนวณยอดคงเหลือรายสินค้าใหม่</p>
-            {importOpen && <p>ยอดพร้อมนำเข้า ยอดที่เลือก และยอด Excel ใช้เปรียบเทียบทั้งไฟล์ ไม่ขึ้นกับตัวกรอง</p>}
-            {importOpen && excelTotals.length > 0 && <p>แถวรวมจาก Excel {excelTotals.length} แถว ใช้เปรียบเทียบเท่านั้น ไม่นำเข้าเป็นสินค้า</p>}
-            {importOpen && excelTotals.length === 1 && <p role="status" className={comparison !== "match" ? "font-medium text-destructive" : undefined}>{comparison === "match" ? "ยอดแถวที่พร้อมนำเข้าตรงกับยอดรวม Excel" : comparison === "different" ? "ยอดแถวที่พร้อมนำเข้าไม่ตรงกับยอดรวม Excel กรุณาตรวจสอบแถวที่ยังไม่พร้อมนำเข้า" : "ยังเปรียบเทียบยอดรวม Excel ไม่ได้ เนื่องจากมีค่าที่ต้องตรวจสอบ"} · {selectedComparison === "match" ? "ยอดที่เลือกตรงกับ Excel" : "ยอดที่เลือกยังไม่ยืนยันว่าตรงกับ Excel"}</p>}
-            {importOpen && excelTotals.length !== 1 && <p>ไม่สามารถยืนยันยอดรวมต้นฉบับเพียงแถวเดียว กรุณาตรวจสอบ Excel</p>}
-          </div>}
-          <BioTable totals={totalLines} rows={pageRows} sheet={sheet} issues={importOpen ? issues : undefined} selected={selected} busy={busy} selectionDisabled={importOpen && !importAllowed} onSelect={(key, checked) => setSelected(previous => updateSelection(previous, [key], issues, checked))} onDaily={row => importOpen ? setDaily(row) : setDetail(row)} onDetails={setDetail} onEdit={beginEdit} onRemove={setRemoveRow} canEdit={canEdit} />
-          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border px-4 py-3"><p className="text-xs text-muted-foreground">หน้า {visiblePage} / {pageCount}</p><div className="flex gap-2"><Button type="button" variant="outline" size="sm" disabled={busy || visiblePage <= 1} onClick={() => setPage(visiblePage - 1)}>ก่อนหน้า</Button><Button type="button" variant="outline" size="sm" disabled={busy || visiblePage >= pageCount} onClick={() => setPage(visiblePage + 1)}>ถัดไป</Button></div></div>
-        </div>
-      </section>);
+    <div className="rounded-xl border border-border bg-card p-4 sm:p-5">
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-2"><p className="text-sm font-semibold">ตัวกรองสต็อกสินค้า BIO</p><Button type="button" variant="outline" size="sm" disabled={busy || (!bu && !search)} onClick={() => { setBu(""); setSearch(""); setPage(1); }}><RotateCcw className="size-4" aria-hidden="true" />ล้างตัวกรอง</Button></div>
+      {filterFields}
+    </div>
+    <div className="w-full min-w-0 max-w-full overflow-hidden rounded-xl border border-border bg-card">
+      <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 sm:px-5"><p className="text-sm font-semibold">สต็อกสินค้าสำเร็จรูปคงเหลือ BIO</p><p className="text-xs text-muted-foreground">{importOpen ? "Preview จากไฟล์" : loadedPeriod ? "ข้อมูลจากฐานข้อมูล" : "กรุณาเลือกงวดและโหลดข้อมูล"} · เก็บค่าตาม Excel</p></div>
+      {totalLines.length > 0 && <div className="space-y-1 border-t border-border px-4 py-2 text-xs text-muted-foreground sm:px-5">
+        <p>ยอดรวมตาม BU และคำค้นหา รวมทุกหน้าของผลการกรอง · รวมต่างหน่วยตาม Excel · ไม่คำนวณยอดคงเหลือรายสินค้าใหม่</p>
+        {importOpen && <p>ยอดพร้อมนำเข้า ยอดที่เลือก และยอด Excel ใช้เปรียบเทียบทั้งไฟล์ ไม่ขึ้นกับตัวกรอง</p>}
+        {importOpen && excelTotals.length > 0 && <p>แถวรวมจาก Excel {excelTotals.length} แถว ใช้เปรียบเทียบเท่านั้น ไม่นำเข้าเป็นสินค้า</p>}
+        {importOpen && excelTotals.length === 1 && <p role="status" className={comparison !== "match" ? "font-medium text-destructive" : undefined}>{comparison === "match" ? "ยอดแถวที่พร้อมนำเข้าตรงกับยอดรวม Excel" : comparison === "different" ? "ยอดแถวที่พร้อมนำเข้าไม่ตรงกับยอดรวม Excel กรุณาตรวจสอบแถวที่ยังไม่พร้อมนำเข้า" : "ยังเปรียบเทียบยอดรวม Excel ไม่ได้ เนื่องจากมีค่าที่ต้องตรวจสอบ"} · {selectedComparison === "match" ? "ยอดที่เลือกตรงกับ Excel" : "ยอดที่เลือกยังไม่ยืนยันว่าตรงกับ Excel"}</p>}
+        {importOpen && excelTotals.length !== 1 && <p>ไม่สามารถยืนยันยอดรวมต้นฉบับเพียงแถวเดียว กรุณาตรวจสอบ Excel</p>}
+      </div>}
+      <BioTable totals={totalLines} rows={pageRows} sheet={sheet} issues={importOpen ? issues : undefined} selected={selected} busy={busy} selectionDisabled={importOpen && !importAllowed} onSelect={(key, checked) => setSelected(previous => updateSelection(previous, [key], issues, checked))} onDaily={row => importOpen ? setDaily(row) : setDetail(row)} onDetails={setDetail} onEdit={beginEdit} onRemove={setRemoveRow} canEdit={canEdit} />
+      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border px-4 py-3"><p className="text-xs text-muted-foreground">หน้า {visiblePage} / {pageCount}</p><div className="flex gap-2"><Button type="button" variant="outline" size="sm" disabled={busy || visiblePage <= 1} onClick={() => setPage(visiblePage - 1)}>ก่อนหน้า</Button><Button type="button" variant="outline" size="sm" disabled={busy || visiblePage >= pageCount} onClick={() => setPage(visiblePage + 1)}>ถัดไป</Button></div></div>
+    </div>
+  </section>);
   return (
     <div className="factory-itech-theme w-full min-w-0 max-w-full space-y-5">
       <PageHeader title="สต็อกสินค้า BIO" description="จัดการสต็อกสินค้าคงเหลือและรับ-จ่ายรายวัน" actions={
-        <><Badge variant="outline">ฐานข้อมูล</Badge><Button type="button" variant="outline" disabled={busy || dirty || importOpen || editor !== null} title={dirty ? "กรุณาบันทึกหรือยกเลิกการแก้ไขก่อนนำเข้า" : undefined} onClick={openImport}><FileSpreadsheet className="size-4 text-success" aria-hidden="true" />นำเข้า Excel</Button><Button type="button" variant="outline" disabled={busy || importOpen || (dirty && !canEdit) || editor !== null} onClick={addRow}><Plus className="size-4" aria-hidden="true" />เพิ่มสินค้า</Button></>
+        <>
+          <Button
+            type="button"
+            variant="outline"
+            disabled={busy || dirty || importOpen || editor !== null}
+            title={dirty ? "กรุณาบันทึกหรือยกเลิกการแก้ไขก่อนนำเข้า" : undefined}
+            onClick={openImport}
+          >
+            <FileSpreadsheet className="size-4 text-success" aria-hidden="true" />
+            นำเข้า Excel
+          </Button>
+          <Button
+            type="button"
+            variant="outline"
+            disabled={busy || importOpen || (dirty && !canEdit) || editor !== null}
+            onClick={addRow}
+          >
+            <Plus className="size-4" aria-hidden="true" />
+            เพิ่มสินค้า
+          </Button>
+        </>
       } />
       {busy && <p role="status" className="rounded-lg border border-border bg-card p-3 text-sm text-muted-foreground">กำลังดำเนินการ...</p>}
       {notice && <p role="status" className="rounded-lg border border-border bg-card p-3 text-sm text-foreground">{notice}</p>}
       {error && <p role="alert" className="rounded-lg border border-danger/30 bg-danger/5 p-3 text-sm text-danger">{error}</p>}
       <div className="flex flex-wrap items-end justify-between gap-3 rounded-xl border border-border bg-card px-4 py-3 sm:px-5">
         <div className="flex items-center gap-3"><Boxes className="size-5 shrink-0 text-primary" aria-hidden="true" /><div><p className="font-semibold">{periodLabel}</p><p className="text-xs text-muted-foreground">{STOCK_SHEET}</p></div></div>
-        <div className="flex flex-wrap items-end gap-2"><div className="space-y-2"><Label htmlFor={periodId}>งวดรายงาน (พ.ศ.)</Label><ThaiMonthInput theme="itech" id={periodId} value={period} disabled={busy} onValueChange={changePeriod} /></div>
-          <Badge variant="secondary">{dirty ? "มีการแก้ไขที่ยังไม่ได้บันทึก" : revision ? "ข้อมูลที่บันทึกแล้ว" : "กรุณาโหลดข้อมูล"}</Badge>
+        <div className="flex flex-wrap items-end gap-2">
+          <div className="space-y-2">
+            <Label htmlFor={periodId}>งวดรายงาน (พ.ศ.)</Label>
+            <ThaiMonthInput
+              theme="itech"
+              id={periodId}
+              value={period}
+              disabled={busy}
+              onValueChange={changePeriod}
+            />
+          </div>
         </div>
       </div>
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-card p-4"><p className="text-xs text-muted-foreground">เพิ่ม แก้ไข รับ-จ่าย ตรวจนับ และนำรายการออกจากฉบับร่าง ก่อนกดบันทึกข้อมูล</p><div className="flex flex-wrap items-center gap-2"><Button type="button" variant="outline" disabled={busy || importOpen || !validPeriod(period)} onClick={read}><RefreshCw className="size-4" aria-hidden="true" />โหลดข้อมูลใหม่</Button><Button type="button" variant="outline" disabled={busy || !dirty || importOpen} onClick={() => setPending({ kind: "discard" })}><RotateCcw className="size-4" aria-hidden="true" />ยกเลิกการแก้ไข</Button><Button type="button" disabled={busy || !canEdit || !dirty} onClick={() => changes.remove.length ? setSaveOpen(true) : persistDraft()}><Save className="size-4" aria-hidden="true" />บันทึกข้อมูล</Button></div></div>
       {!importOpen && <>
-          <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-2">{[{ label: "รายการสินค้า", value: stockCount, Icon: Boxes }, { label: "รายการรับ-จ่ายรายวัน", value: dailyCount, Icon: CalendarDays }].map(({ label, value, Icon }) => <div key={label} className="min-w-0 rounded-xl border border-border bg-card p-4"><div className="flex items-center justify-between gap-2 text-muted-foreground"><p className="text-xs font-medium">{label}</p><Icon className="size-4 shrink-0" aria-hidden="true" /></div><p className="mt-2 text-2xl font-bold tracking-tight tabular-nums">{loadedPeriod === period && loadedPeriod !== "" ? value.toLocaleString("th-TH") : "-"}</p></div>)}</div>
+        <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-2">{[{ label: "รายการสินค้า", value: stockCount, Icon: Boxes }, { label: "รายการรับ-จ่ายรายวัน", value: dailyCount, Icon: CalendarDays }].map(({ label, value, Icon }) => <div key={label} className="min-w-0 rounded-xl border border-border bg-card p-4"><div className="flex items-center justify-between gap-2 text-muted-foreground"><p className="text-xs font-medium">{label}</p><Icon className="size-4 shrink-0" aria-hidden="true" /></div><p className="mt-2 text-2xl font-bold tracking-tight tabular-nums">{loadedPeriod === period && loadedPeriod !== "" ? value.toLocaleString("th-TH") : "-"}</p></div>)}</div>
         {dataSection}
       </>}
       {importOpen && <Dialog open onOpenChange={open => { if (!open && !active.current && !confirmOpen && daily === null) closeImport(); }}><DialogContent className="factory-itech-theme" variant="preview" showCloseButton={!busy} onEscapeKeyDown={event => { if (active.current || confirmOpen) event.preventDefault(); }} onPointerDownOutside={event => { if (active.current || confirmOpen) event.preventDefault(); }}><DialogHeader><DialogTitle className="flex items-center gap-2"><FileSpreadsheet className="size-5 text-success" aria-hidden="true" />นำเข้า Excel</DialogTitle><DialogDescription>เลือกงวดและไฟล์ Excel ตรวจสอบก่อนยืนยันนำเข้าฐานข้อมูล BIO</DialogDescription></DialogHeader><div className="min-h-0 flex-1 space-y-3 overflow-y-auto pr-1"><div className="space-y-2"><Label htmlFor={`${periodId}-import`}>งวดรายงาน (พ.ศ.)</Label><ThaiMonthInput theme="itech" id={`${periodId}-import`} value={importPeriod} disabled={busy} onValueChange={value => { setImportPeriod(value); resetPreview(); setError(""); setNotice(""); if (file && validPeriod(value)) previewFile(file, value); }} /></div>{busy && <p role="status" className="text-sm text-muted-foreground">กำลังดำเนินการ...</p>}{error && <p role="alert" className="rounded-lg border border-danger/30 bg-danger/5 p-3 text-sm text-danger">{error}</p>}{notice && <p role="status" className="text-sm">{notice}</p>}
-<section aria-label="นำเข้า Excel" className="space-y-3 rounded-xl border border-dashed border-border bg-card p-4 sm:p-5" onDragOver={event => { event.preventDefault(); }} onDrop={event => { event.preventDefault(); if (!busy) selectImportFile(event.dataTransfer.files[0] ?? null); }}>
-        <div className="flex flex-wrap items-end gap-3"><div className="min-w-0 space-y-2"><Label htmlFor={fileId}>เลือกหรือลากไฟล์ Excel (.xls, .xlsx)</Label><Input id={fileId} type="file" accept=".xls,.xlsx,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" disabled={busy} onChange={event => { selectImportFile(event.currentTarget.files?.[0] ?? null); event.currentTarget.value = ""; }} /></div><Button type="button" variant="outline" disabled={busy || !file || !validPeriod(importPeriod)} onClick={() => previewFile()}>Preview Excel</Button></div>
-        <p className="text-xs text-muted-foreground">เลือกงวดให้ตรงกับวันที่หัวรายงาน รองรับไฟล์ .xls และ .xlsx ไม่รองรับการแทนที่ข้อมูลเดิม</p>
-        {file && <p className="text-sm">{file.name}</p>}
-        {preview && <><p className="text-sm">{preview.workbook.fileName} · {preview.workbook.sheets.find(s => s.name === STOCK_SHEET)?.headers[1]?.[0]?.text}</p>
-          {!importAllowed && <p role="alert" className="text-sm text-danger">งวดนี้มีข้อมูลแล้ว ไม่สามารถยืนยันนำเข้าได้</p>}
-          <div className="flex flex-wrap items-center gap-2"><Badge variant="outline">เลือก {selected.length} รายการ</Badge><Button type="button" variant="outline" size="sm" disabled={busy || !selected.length} onClick={() => setSelected([])}>ล้างการเลือกทั้งหมด</Button><Button type="button" disabled={busy || !importAllowed || selected.length === 0 || selected.length > 2000} onClick={() => setConfirmOpen(true)}>ยืนยันนำเข้า</Button></div>
-          <p className="text-xs text-muted-foreground">นำเข้าเฉพาะชีตสรุปสินค้าสำเร็จรูปคงเหลือ BIO · ไม่แสดง {excludedCount} แถวที่เลือกไม่ได้ (รวมแถวสรุปและแถวที่ต้องตรวจสอบ) · บันทึกเฉพาะแถวสินค้าที่เลือก</p></>}
-      </section>
-{preview && dataSection}</div><DialogFooter><Button type="button" variant="outline" disabled={busy || confirmOpen} onClick={closeImport}>ปิดหน้าต่าง</Button></DialogFooter></DialogContent></Dialog>}
+        <section aria-label="นำเข้า Excel" className="space-y-3 rounded-xl border border-dashed border-border bg-card p-4 sm:p-5" onDragOver={event => { event.preventDefault(); }} onDrop={event => { event.preventDefault(); if (!busy) selectImportFile(event.dataTransfer.files[0] ?? null); }}>
+          <div className="flex flex-wrap items-end gap-3"><div className="min-w-0 space-y-2"><Label htmlFor={fileId}>เลือกหรือลากไฟล์ Excel (.xls, .xlsx)</Label><Input id={fileId} type="file" accept=".xls,.xlsx,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" disabled={busy} onChange={event => { selectImportFile(event.currentTarget.files?.[0] ?? null); event.currentTarget.value = ""; }} /></div><Button type="button" variant="outline" disabled={busy || !file || !validPeriod(importPeriod)} onClick={() => previewFile()}>Preview Excel</Button></div>
+          <p className="text-xs text-muted-foreground">เลือกงวดให้ตรงกับวันที่หัวรายงาน รองรับไฟล์ .xls และ .xlsx ไม่รองรับการแทนที่ข้อมูลเดิม</p>
+          {file && <p className="text-sm">{file.name}</p>}
+          {preview && <><p className="text-sm">{preview.workbook.fileName} · {preview.workbook.sheets.find(s => s.name === STOCK_SHEET)?.headers[1]?.[0]?.text}</p>
+            {!importAllowed && <p role="alert" className="text-sm text-danger">งวดนี้มีข้อมูลแล้ว ไม่สามารถยืนยันนำเข้าได้</p>}
+            <div className="flex flex-wrap items-center gap-2"><Badge variant="outline">เลือก {selected.length} รายการ</Badge><Button type="button" variant="outline" size="sm" disabled={busy || !selected.length} onClick={() => setSelected([])}>ล้างการเลือกทั้งหมด</Button><Button type="button" disabled={busy || !importAllowed || selected.length === 0 || selected.length > 2000} onClick={() => setConfirmOpen(true)}>ยืนยันนำเข้า</Button></div>
+            <p className="text-xs text-muted-foreground">นำเข้าเฉพาะชีตสรุปสินค้าสำเร็จรูปคงเหลือ BIO · ไม่แสดง {excludedCount} แถวที่เลือกไม่ได้ (รวมแถวสรุปและแถวที่ต้องตรวจสอบ) · บันทึกเฉพาะแถวสินค้าที่เลือก</p></>}
+        </section>
+        {preview && dataSection}</div><DialogFooter><Button type="button" variant="outline" disabled={busy || confirmOpen} onClick={closeImport}>ปิดหน้าต่าง</Button></DialogFooter></DialogContent></Dialog>}
 
       {createPeriodOpen && <Dialog open onOpenChange={open => { if (!open && !busy) setCreatePeriodOpen(false); }}><DialogContent className="factory-itech-theme" showCloseButton={!busy} onEscapeKeyDown={event => { if (busy) event.preventDefault(); }} onPointerDownOutside={event => { if (busy) event.preventDefault(); }}><DialogHeader><DialogTitle>เลือกเดือนที่จะเพิ่มสินค้า</DialogTitle><DialogDescription>โหลดข้อมูลของงวดที่เลือกก่อนเปิดฟอร์มเพิ่มรายการ</DialogDescription></DialogHeader><div className="space-y-2"><Label htmlFor={`${periodId}-create`}>งวดรายงาน (พ.ศ.)</Label><ThaiMonthInput theme="itech" id={`${periodId}-create`} value={createPeriod} disabled={busy} onValueChange={setCreatePeriod} />{error && <p role="alert" className="text-sm text-destructive">{error}</p>}</div><DialogFooter><Button type="button" variant="outline" disabled={busy} onClick={() => setCreatePeriodOpen(false)}>ยกเลิก</Button><Button type="button" disabled={busy || !validPeriod(createPeriod)} onClick={loadCreatePeriod}>{busy ? "กำลังโหลด..." : "เลือกเดือน"}</Button></DialogFooter></DialogContent></Dialog>}
       {detail && <BioDetail row={detail} period={periodLabel} readOnly={!canEdit} onEdit={(mode, day) => beginEdit(detail, mode, day, true)} onClose={() => setDetail(null)} />}

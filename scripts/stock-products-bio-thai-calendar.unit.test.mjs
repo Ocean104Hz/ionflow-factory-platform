@@ -107,7 +107,7 @@ test("compact picker uses shared theme primitives, abbreviated four-column grid 
 test("BIO month controls keep their explicit QC theme on the trigger and portalled popup", () => {
   const ui = source("src/features/stock_products_bio/stock_products_bio_preview.tsx");
   const picker = source("src/components/ui/thai-month-input.tsx");
-  assert.equal(ui.match(/<ThaiMonthInput theme="itech"/g)?.length, 3);
+  assert.equal(ui.match(/<ThaiMonthInput\s+theme="itech"/g)?.length, 3);
   assert.match(picker, /theme = "default"/);
   assert.match(picker, /theme === "itech" \? "factory-itech-theme" : ""/);
   assert.match(picker, /<Button id=\{id\}[^\n]*\$\{themeClass\}/);

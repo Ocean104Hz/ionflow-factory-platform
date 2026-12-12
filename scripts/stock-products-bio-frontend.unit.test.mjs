@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { mapStockRow, mapSoRow, rowIdentity, SO_SHEETS, STOCK_SHEET, stockGroup, soGroup, STOCK_LABELS, SO_LABELS, DAILY_FIELDS } from "../src/features/stock_products_bio/stock_products_bio_domain.ts";
-import { isBioRow, parseImportPreview, parseImportResult, parseStoredRows, rowCells, selectablePreviewRows, stockPreviewIssues, updateSelection, visibleRows } from "../src/features/stock_products_bio/stock_products_bio_client.ts";
+import { fetchBioReport, isBioRow, parseImportPreview, parseImportResult, parseStoredRows, rowCells, selectablePreviewRows, stockPreviewIssues, updateSelection, visibleRows } from "../src/features/stock_products_bio/stock_products_bio_client.ts";
 const period = "2026-11";
 const stock = mapStockRow(7, column => ({ text: column === 1 ? "1" : column === 2 ? "KA" : column === 4 ? "Product" : column === 6 ? "0" : "" }));
 const so = mapSoRow("KA", 4, column => ({ text: column === 3 ? "SO-1" : column === 5 ? "Product" : "" }));
@@ -76,7 +76,7 @@ test("BIO sidebar has one warehouse entry and permission is enforced at page/API
 test("BIO opts out of instant prerendering before request-scoped authorization", () => {
   const source = read("app/(factory)/stock_products_bio/page.tsx");
   assert.match(source, /^export const instant = false;$/m);
-  assert.match(source, /await requireAuthenticatedFactoryModule\(MODULE_KEY\);\s*return <StockProductsBioPreview \/>;/);
+  assert.match(source, /await requireAuthenticatedFactoryModule\(MODULE_KEY\);\s*return <StockProductsBioPreview initialPeriod=\{todayInBangkok\(\)\.slice\(0, 7\)\} \/>;/);
   assert.doesNotMatch(source, /["']use cache["']|export const dynamic\s*=/);
 });
 
@@ -162,7 +162,7 @@ test("stock-only workspace and import use the same BU and search filters and pre
   assert.match(source, /<Label htmlFor=\{searchId\}>ค้นหาสินค้า<\/Label>/);
   assert.match(source, /const PAGE_SIZE = 50/);
   assert.equal((source.match(/newDraftRow\(STOCK_SHEET,/g) ?? []).length, 2);
-  assert.match(source, /setStored\(data\); setDraft\(data\); setRevision\(result.revision\)/);
+  assert.match(source, /const \{ data, revision: nextRevision \} = await fetchBioReport\(targetPeriod\);\s*setStored\(data\); setDraft\(data\); setRevision\(nextRevision\); setLoadedPeriod\(targetPeriod\)/);
   assert.match(source, /const changes = useMemo\(\(\) => buildDraftChanges\(stored, draft\), \[stored, draft\]\)/);
   assert.match(source, /const filteredTotals = useMemo\(\(\) => calculateStockTotals\(filtered\), \[filtered\]\)/);
   assert.match(source, /\{preview && dataSection\}/);
@@ -202,4 +202,58 @@ test("stock import counts and confirmation are scoped to the main sheet", () => 
   assert.match(source, /นำเข้าเฉพาะชีตสรุปสินค้าสำเร็จรูปคงเหลือ BIO/);
   assert.match(source, /ชีตอื่นจะไม่ถูกบันทึก/);
   assert.doesNotMatch(source, /selectedStock|เพิ่มรายการ SO|ตรวจสอบครบทุกชีต/);
+});
+
+
+test("BIO starts on the Bangkok entry month and loads it once without resetting later drafts", () => {
+  const route = read("app/(factory)/stock_products_bio/page.tsx");
+  const ui = read("src/features/stock_products_bio/stock_products_bio_preview.tsx");
+  assert.match(route, /import \{ todayInBangkok \} from "@\/src\/lib\/date\/thai-date"/);
+  assert.match(route, /initialPeriod=\{todayInBangkok\(\)\.slice\(0, 7\)\}/);
+  assert.match(ui, /const entryPeriod = useRef\(initialPeriod\)/);
+  assert.match(ui, /const \[period, setPeriod\] = useState\(initialPeriod\)/);
+  assert.match(ui, /const active = useRef\(true\)/);
+  assert.match(ui, /const \[busy, setBusy\] = useState\(true\)/);
+  assert.match(ui, /const targetPeriod = entryPeriod.current/);
+  assert.match(ui, /fetchBioReport\(targetPeriod, controller.signal\)/);
+  assert.match(ui, /if \(controller.signal.aborted\) return;/);
+  assert.match(ui, /setStored\(data\); setDraft\(data\); setRevision\(nextRevision\); setLoadedPeriod\(targetPeriod\)/);
+  assert.match(ui, /if \(!controller.signal.aborted\) \{ active.current = false; setBusy\(false\); \}/);
+  assert.match(ui, /return \(\) => controller.abort\(\);\s*\}, \[\]\)/);
+  assert.match(ui, /if \(dirty\) \{ setPending\(\{ kind: "period", period: value \}\); return; \}/);
+  assert.match(ui, /if \(validPeriod\(value\)\) void run\(async \(\) => \{ await loadReport\(value\); \}\)/);
+  assert.match(ui, /await fetchBioReport\(targetPeriod\)/);
+});
+
+test("read-only report loader handles the current empty month and an explicitly selected historical month", async (t) => {
+  const revision = "a".repeat(64);
+  const controller = new AbortController();
+  const calls = [];
+  t.mock.method(globalThis, "fetch", async (url, options) => {
+    calls.push({ url, options });
+    return Response.json(url.endsWith("2026-12") ? { ok: true, rows: [], revision } : { ...stored, revision });
+  });
+  assert.deepEqual(await fetchBioReport("2026-12", controller.signal), { data: [], revision });
+  assert.deepEqual(await fetchBioReport(period), { data: [stock, so], revision });
+  assert.deepEqual(calls.map(c => c.url), ["/api/stock/products-bio/draft?period=2026-12", "/api/stock/products-bio/draft?period=2026-11"]);
+  assert.equal(calls[0].options.signal, controller.signal);
+  for (const { options } of calls) {
+    assert.equal(options.method ?? "GET", "GET");
+    assert.equal(options.cache, "no-store");
+    assert.equal(options.credentials, "same-origin");
+    assert.equal(options.body, undefined);
+  }
+});
+
+test("report loader rejects invalid periods, wrong-month responses, bad revisions and authorization errors", async (t) => {
+  let payload = { ...stored, revision: "a".repeat(64) };
+  let status = 200;
+  const mocked = t.mock.method(globalThis, "fetch", async () => Response.json(payload, { status }));
+  await assert.rejects(fetchBioReport("2026-13"), /INVALID_PERIOD/);
+  assert.equal(mocked.mock.callCount(), 0);
+  await assert.rejects(fetchBioReport("2026-12"), /BIO_READ_RESPONSE_INVALID/);
+  payload = { ok: true, rows: [], revision: "invalid" };
+  await assert.rejects(fetchBioReport("2026-12"), /BIO_READ_RESPONSE_INVALID/);
+  payload = { ok: false, code: "ACCESS_DENIED" }; status = 403;
+  await assert.rejects(fetchBioReport("2026-12"), /ACCESS_DENIED/);
 });

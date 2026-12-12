@@ -119,3 +119,15 @@ export function parseImportResult(value: unknown, expected: number): number {
       !Number.isSafeInteger(value.stock) || !Number.isSafeInteger(value.so) || value.stock < 0 || value.so < 0 || value.stock + value.so !== expected) throw new Error("BIO_CONFIRM_RESPONSE_INVALID");
   return expected;
 }
+
+// Read-only report loader shared by initial load, month selection and manual reload.
+export const DRAFT_ENDPOINT = "/api/stock/products-bio/draft";
+export async function fetchBioReport(period: string, signal?: AbortSignal): Promise<{ data: PreviewRow[]; revision: string }> {
+  if (!validPeriod(period)) throw new Error("INVALID_PERIOD");
+  const response = await fetch(`${DRAFT_ENDPOINT}?period=${encodeURIComponent(period)}`, { credentials: "same-origin", cache: "no-store", signal });
+  const result: unknown = await response.json();
+  if (!response.ok) throw new Error(errorCode(result, "BIO_READ_FAILED"));
+  const data = parseStoredRows(result, period);
+  if (!record(result) || typeof result.revision !== "string" || !/^[a-f0-9]{64}$/.test(result.revision)) throw new Error("BIO_READ_RESPONSE_INVALID");
+  return { data, revision: result.revision };
+}
