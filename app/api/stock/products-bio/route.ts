@@ -3,8 +3,10 @@ import { NextResponse, type NextRequest } from "next/server";
 import { FactoryAuthError, requireFactoryModule } from "@/src/server/auth/auth-service.ts";
 import { assertCsrf, assertTrustedAuthRequest, authErrorResponse } from "@/src/server/auth/auth-http.ts";
 import { readCurrentFactoryUser } from "@/src/server/auth/server-auth.ts";
-import { MODULE_KEY, validPeriod, type PreviewWorkbook } from "@/src/features/stock_products_bio/stock_products_bio_domain";
+import { MODULE_KEY, validPeriod, type PreviewWorkbook, type StockRow } from "@/src/features/stock_products_bio/stock_products_bio_domain";
 import { previewBioExcel } from "@/src/server/stock-products-bio/excel-preview";
+import { parseStoredRows } from "@/src/features/stock_products_bio/stock_products_bio_client";
+import { isStockTotalRow } from "@/src/features/stock_products_bio/stock_products_bio_totals";
 import { readBioReport } from "@/src/server/stock-products-bio/repository";
 import { BioImportError, candidates, periodOccupied, previewFingerprint, saveFirstImport, verifyPeriod } from "@/src/server/stock-products-bio/import-service";
 import { withStockWriteTransaction } from "../_lib/stock-write-database.ts";
@@ -20,6 +22,25 @@ function fail(code: string, status: number) { return NextResponse.json({ ok: fal
 export async function GET(request: NextRequest) {
   try {
     await authorize(); const p = request.nextUrl.searchParams; const period = p.get("period");
+    // Yearly summary: every month of one year, aggregated per product. Read-only.
+    const year = p.get("year");
+    if (year !== null) {
+      if (p.size !== 1 || !/^\d{4}$/.test(year) || Number(year) < 1900) return fail("INVALID_PERIOD", 400);
+      const months = await withStockWriteTransaction(async db => {
+        await db.query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY");
+        const found: { period: string; rows: { item: StockRow["item"]; summary: StockRow["summary"] }[] }[] = [];
+        for (let month = 1; month <= 12; month++) {
+          const monthPeriod = `${year}-${String(month).padStart(2, "0")}`;
+          const stored = await readBioReport(db, monthPeriod);
+          const rows = parseStoredRows({ ok: true, rows: stored }, monthPeriod)
+            .filter((row): row is StockRow => row.kind === "stock" && !isStockTotalRow(row))
+            .map(row => ({ item: row.item, summary: row.summary }));
+          if (rows.length > 0) found.push({ period: monthPeriod, rows });
+        }
+        return found;
+      });
+      return NextResponse.json({ ok: true, year, months }, { headers });
+    }
     if (p.size !== 1 || !period || !validPeriod(period)) return fail("INVALID_PERIOD", 400);
     const rows = await withStockWriteTransaction(async db => { await db.query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"); return readBioReport(db, period); });
     return NextResponse.json({ ok: true, rows }, { headers });

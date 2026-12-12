@@ -4,6 +4,7 @@ import {
   type PreviewRow, type PreviewWorkbook, type SourceCell,
 } from "./stock_products_bio_domain.ts";
 import { recalcStockRow } from "./stock_products_bio_totals.ts";
+import type { MonthRows } from "./stock_products_bio_year.ts";
 
 export type Candidate = { key: string; issue: string | null };
 export type ImportPreview = {
@@ -132,4 +133,21 @@ export async function fetchBioReport(period: string, signal?: AbortSignal): Prom
   const data = parseStoredRows(result, period);
   if (!record(result) || typeof result.revision !== "string" || !/^[a-f0-9]{64}$/.test(result.revision)) throw new Error("BIO_READ_RESPONSE_INVALID");
   return { data, revision: result.revision };
+}
+
+// Yearly summary (read-only): item + summary of every stock row, grouped by month that has data.
+export async function fetchBioYear(year: string, signal?: AbortSignal): Promise<MonthRows[]> {
+  if (!/^\d{4}$/.test(year)) throw new Error("INVALID_PERIOD");
+  const response = await fetch(`/api/stock/products-bio?year=${encodeURIComponent(year)}`, { credentials: "same-origin", cache: "no-store", signal });
+  const result: unknown = await response.json();
+  if (!response.ok) throw new Error(errorCode(result, "BIO_READ_FAILED"));
+  if (!record(result) || result.ok !== true || !Array.isArray(result.months)) throw new Error("BIO_READ_RESPONSE_INVALID");
+  return result.months.map((month: unknown): MonthRows => {
+    if (!record(month) || typeof month.period !== "string" || !month.period.startsWith(`${year}-`) || !Array.isArray(month.rows)) throw new Error("BIO_READ_RESPONSE_INVALID");
+    const rows = month.rows.map((row: unknown) => {
+      if (!record(row) || !cellRecord(row.item, ITEM_FIELDS) || !cellRecord(row.summary, SUMMARY_FIELDS)) throw new Error("BIO_READ_RESPONSE_INVALID");
+      return { item: row.item, summary: row.summary };
+    });
+    return { period: month.period, rows };
+  });
 }

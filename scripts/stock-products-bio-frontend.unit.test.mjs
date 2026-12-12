@@ -112,7 +112,7 @@ test("preview-only filtering happens before BU options and pagination; source fo
   assert.match(source, /importOpen \? selectablePreviewRows\(rows, issues\) : rows/);
   assert.match(source, /new Set\(displayRows\.filter/);
   assert.match(source, /visibleRows\(displayRows, sheet, search, bu\)/);
-  assert.match(source, /const pageRows = filtered\.slice/);
+  assert.match(source, /const pageRows = Number\.isFinite\(pageSize\) \? filtered\.slice/);
   assert.match(source, /sourceRows\.filter\(\(row\): row is StockRow => row.kind === "stock" && isStockTotalRow\(row\)\)/);
   assert.match(source, /const excludedCount = \[...issues.values\(\)\].filter\(issue => issue !== null\).length/);
   assert.match(source, /!selected\.every\(k => issues\.get\(k\) === null\)/);
@@ -160,7 +160,8 @@ test("stock-only workspace and import use the same BU and search filters and pre
   assert.match(source, /const issues = useMemo\(\(\) => stockPreviewIssues\(preview\), \[preview\]\)/);
   assert.match(source, /<BioFilterSelect label="BU"/);
   assert.match(source, /<Label htmlFor=\{searchId\}>ค้นหาสินค้า<\/Label>/);
-  assert.match(source, /const PAGE_SIZE = 50/);
+  assert.match(source, /useState\(DEFAULT_PAGE_SIZE\)/);
+  assert.match(source, /const pageSize = pageSizeNumber\(pageSizeValue\)/);
   assert.equal((source.match(/newDraftRow\(STOCK_SHEET,/g) ?? []).length, 2);
   assert.match(source, /const \{ data, revision: nextRevision \} = await fetchBioReport\(targetPeriod\);\s*setStored\(data\); setDraft\(data\); setRevision\(nextRevision\); setLoadedPeriod\(targetPeriod\)/);
   assert.match(source, /const changes = useMemo\(\(\) => buildDraftChanges\(stored, draft\), \[stored, draft\]\)/);
@@ -181,7 +182,7 @@ test("BIO uses the existing i-Tech theme for the workspace and its portalled dia
 });
 
 // Stock-only display is the owner's replacement for the dataset tabs.
-test("filter card retains its original two-column layout and item count, with no dataset controls", () => {
+test("filter card keeps BU, search and item count, and adds the rows per page selector", () => {
   const source = read("src/features/stock_products_bio/stock_products_bio_preview.tsx");
   const fieldsStart = source.indexOf("const filterFields =");
   const cardStart = source.indexOf("const dataSection =");
@@ -190,7 +191,8 @@ test("filter card retains its original two-column layout and item count, with no
   const card = source.slice(cardStart, tableStart);
   assert.match(card, /ตัวกรองสต็อกสินค้า BIO/);
   assert.match(card, /\{filterFields\}/);
-  assert.match(fields, /grid items-end gap-3 sm:grid-cols-2/);
+  assert.match(fields, /grid items-end gap-3 sm:grid-cols-\[1fr_1fr_auto_auto\]/);
+  assert.match(fields, /<BioPageSizeSelect/);
   assert.match(fields, /<Badge variant="outline">\{filtered.length.toLocaleString\("th-TH"\)\} รายการ<\/Badge>/);
   assert.doesNotMatch(card, /<Tabs|#[0-9a-fA-F]{3,8}\b/);
   assert.match(source, /const stockCount = rows.filter/);
