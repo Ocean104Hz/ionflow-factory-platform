@@ -23,7 +23,8 @@ import {
 
 import {
   WIP_FORM_CODE,
-  WIP_MASTER_ITEMS,
+  WIP_QUANTITY_FIELDS,
+  getWipSheetMasterItems,
   calculateWipClosingBalance,
   formatWipDate,
   formatWipDateTime,
@@ -36,6 +37,8 @@ import { WipReceivingIssuingPaper } from "./wip_receiving_issuing_paper";
 
 type Props = {
   sheet: WipReceivingIssuingSheet | null;
+  /** @deprecated Units are determined per item by the WIP master list. */
+  unitName?: string;
   print: boolean;
   onClose: () => void;
   onEdit: (sheet: WipReceivingIssuingSheet) => void;
@@ -207,9 +210,13 @@ export function WipReceivingIssuingDetail({
                         </TableRow>
                       </TableHeader>
                       <TableBody>
-                        {WIP_MASTER_ITEMS.map((item, index) => {
+                        {getWipSheetMasterItems(sheet).map((item, index) => {
                           const row = sheet.rows.find((entry) => entry.item_id === item.id);
-                          const balance = row
+                          const hasAmounts =
+                            row && WIP_QUANTITY_FIELDS.some(
+                              (field) => row[field].trim() !== "",
+                            );
+                          const balance = row && hasAmounts
                             ? calculateWipClosingBalance(row)
                             : null;
 

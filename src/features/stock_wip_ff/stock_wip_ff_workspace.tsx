@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
   CheckCircle2,
@@ -32,13 +32,20 @@ import {
   DialogDescription,
   DialogTitle,
 } from "@/src/components/ui/dialog";
+import {
+  WIP_MASTER_ITEMS,
+  isValidWipDate,
+  wipSavedDateKey,
+} from "@/src/features/wip_receiving_issuing/wip_receiving_issuing_domain";
 
 import {
   addStockWipRow,
   DEFAULT_STOCK_WIP_FILTERS,
+  STOCK_WIP_MONTHS,
   STOCK_WIP_MOVEMENT_FIELDS,
   STOCK_WIP_SUMMARY_FIELDS,
   blankStockWipSheet,
+  blankStockWipSummary,
   stockWipSourceSheetName,
   stockWipSupportsBioTransfer,
   stockWipPeriodKey,
@@ -68,6 +75,8 @@ import { StockWipTable } from "./stock_wip_ff_table";
 /**
  * The Workspace owns the editable draft. Save and confirmed imports write to the database.
  * Daily, monthly and annual values are independent snapshots.
+ * Display one report at a time. The selected-month ledger is read-only;
+ * never copy its quantities into an editable Excel draft or a save request.
  */
 
 const STOCK_API = "/api/stock/wip-ff";
@@ -113,9 +122,296 @@ function copyFilters(filters: StockWipFilterValues): StockWipFilterValues {
   };
 }
 
+/** The API currently supports monthly reports for B.E. 2569 only. */
+function defaultCurrentWipFilters(): StockWipFilterValues {
+  const [year, month] = wipSavedDateKey(new Date().toISOString())
+    .split("-")
+    .map(Number);
+  const supportedMonth = STOCK_WIP_MONTHS.find((value) => value === month);
+  if (year + 543 === 2569 && supportedMonth !== undefined) {
+    return {
+      ...DEFAULT_STOCK_WIP_FILTERS,
+      period: { view: "MONTH", year_be: 2569, month: supportedMonth },
+    };
+  }
+  // Do not request a year unsupported by the existing API/domain.
+  return copyFilters(DEFAULT_STOCK_WIP_FILTERS);
+}
+
+function selectedMonthStart(period: StockWipPeriod): string | null {
+  return period.view === "MONTH"
+    ? `${period.year_be - 543}-${String(period.month).padStart(2, "0")}-01`
+    : null;
+}
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
+
+type LiveStockMovements = {
+  received: string;
+  issued_for_production: string;
+  issued_as_product: string;
+  transferred_out: string;
+};
+
+type LiveStockBalance = {
+  wip_item_id: (typeof WIP_MASTER_ITEMS)[number]["id"];
+  code_new: string;
+  wip_name: string;
+  unit: (typeof WIP_MASTER_ITEMS)[number]["unit"];
+  status: "CALCULATED" | "OPENING_REQUIRED";
+  opening_balance: string | null;
+  closing_balance: string | null;
+  movements: LiveStockMovements;
+};
+
+type LiveStockState =
+  | {
+      status: "READY";
+      asOfDate: string;
+      openingDate: string;
+      documentCount: number;
+      balances: readonly LiveStockBalance[];
+    }
+  | {
+      status:
+        | "SETUP_REQUIRED"
+        | "UNAVAILABLE"
+        | "NOT_SUPPORTED"
+        | "SNAPSHOT"
+        | "FUTURE"
+        | "WAITING_FOR_OPENING";
+    }
+  | { status: "NOT_STARTED"; openingDate: string };
+
+function isLiveStockAmount(value: unknown): value is string {
+  // The projection service returns exact, non-negative decimal strings.
+  return typeof value === "string" && /^\d+(?:\.\d+)?$/.test(value);
+}
+
+function readLiveStockBalance(value: unknown): LiveStockBalance | null {
+  if (!isRecord(value)) return null;
+  const master = WIP_MASTER_ITEMS.find((item) => item.id === value.wip_item_id);
+  if (
+    !master ||
+    value.wip_name !== master.name ||
+    value.unit !== master.unit ||
+    typeof value.code_new !== "string" ||
+    !value.code_new.trim() ||
+    value.code_new !== value.code_new.trim() ||
+    !isRecord(value.movements)
+  ) {
+    return null;
+  }
+  const {
+    received,
+    issued_for_production,
+    issued_as_product,
+    transferred_out,
+  } = value.movements;
+  if (
+    !isLiveStockAmount(received) ||
+    !isLiveStockAmount(issued_for_production) ||
+    !isLiveStockAmount(issued_as_product) ||
+    !isLiveStockAmount(transferred_out)
+  ) {
+    return null;
+  }
+  const { status, opening_balance, closing_balance } = value;
+  if (status === "CALCULATED") {
+    if (
+      !isLiveStockAmount(opening_balance) ||
+      !isLiveStockAmount(closing_balance)
+    ) {
+      return null;
+    }
+  } else if (status === "OPENING_REQUIRED") {
+    if (opening_balance !== null || closing_balance !== null) return null;
+  } else {
+    return null;
+  }
+  return {
+    wip_item_id: master.id,
+    code_new: value.code_new,
+    wip_name: master.name,
+    unit: master.unit,
+    status,
+    opening_balance,
+    closing_balance,
+    movements: {
+      received,
+      issued_for_production,
+      issued_as_product,
+      transferred_out,
+    },
+  };
+}
+
+/** An invalid live response must never replace a valid historical snapshot. */
+function readLiveStock(value: unknown): LiveStockState {
+  const unavailable: LiveStockState = { status: "UNAVAILABLE" };
+  if (value === undefined) return { status: "NOT_SUPPORTED" };
+  if (
+    !isRecord(value) ||
+    typeof value.as_of_date !== "string" ||
+    !isValidWipDate(value.as_of_date)
+  ) {
+    return unavailable;
+  }
+  if (value.status === "SETUP_REQUIRED" || value.status === "UNAVAILABLE") {
+    return value.projection === null ? { status: value.status } : unavailable;
+  }
+  if (value.status === "NOT_STARTED") {
+    if (
+      value.projection !== null ||
+      typeof value.opening_date !== "string" ||
+      !isValidWipDate(value.opening_date) ||
+      value.opening_date <= value.as_of_date
+    ) {
+      return unavailable;
+    }
+    return { status: "NOT_STARTED", openingDate: value.opening_date };
+  }
+  if (value.status !== "READY" || !isRecord(value.projection))
+    return unavailable;
+  const projection = value.projection;
+  if (
+    typeof projection.opening_date !== "string" ||
+    !isValidWipDate(projection.opening_date) ||
+    projection.through_date !== value.as_of_date ||
+    projection.opening_date > value.as_of_date ||
+    typeof projection.document_count !== "number" ||
+    !Number.isSafeInteger(projection.document_count) ||
+    projection.document_count < 0 ||
+    !Array.isArray(projection.balances) ||
+    projection.balances.length !== WIP_MASTER_ITEMS.length
+  ) {
+    return unavailable;
+  }
+  const byId = new Map<string, LiveStockBalance>();
+  const codes = new Set<string>();
+  for (const raw of projection.balances as unknown[]) {
+    const balance = readLiveStockBalance(raw);
+    if (
+      !balance ||
+      byId.has(balance.wip_item_id) ||
+      codes.has(balance.code_new)
+    ) {
+      return unavailable;
+    }
+    byId.set(balance.wip_item_id, balance);
+    codes.add(balance.code_new);
+  }
+  const balances: LiveStockBalance[] = [];
+  for (const item of WIP_MASTER_ITEMS) {
+    const balance = byId.get(item.id);
+    if (!balance) return unavailable;
+    balances.push(balance);
+  }
+  return {
+    status: "READY",
+    asOfDate: value.as_of_date,
+    openingDate: projection.opening_date,
+    documentCount: projection.document_count,
+    balances,
+  };
+}
+
+/** Never mistake the cumulative live_stock payload for a monthly report. */
+function readPeriodStock(
+  value: unknown,
+  expectedKey: string,
+  monthStart: string | null,
+): LiveStockState {
+  if (value === undefined) return { status: "NOT_SUPPORTED" };
+  if (!isRecord(value) || value.period_key !== expectedKey) {
+    return { status: "UNAVAILABLE" };
+  }
+  if (
+    value.status === "SNAPSHOT" ||
+    value.status === "FUTURE" ||
+    value.status === "SETUP_REQUIRED" ||
+    value.status === "UNAVAILABLE"
+  ) {
+    return { status: value.status };
+  }
+  if (value.status === "NOT_STARTED") return { status: "WAITING_FOR_OPENING" };
+  if (
+    monthStart === null ||
+    value.status !== "READY" ||
+    value.period_start !== monthStart
+  ) {
+    return { status: "UNAVAILABLE" };
+  }
+  const stock = readLiveStock(value);
+  if (
+    stock.status !== "READY" ||
+    stock.openingDate < monthStart ||
+    stock.asOfDate.slice(0, 7) !== monthStart.slice(0, 7)
+  ) {
+    return { status: "UNAVAILABLE" };
+  }
+  return stock;
+}
+
+/** Format without converting exact decimal amounts to JavaScript Number. */
+function formatLiveStockAmount(value: string | null): string {
+  if (value === null) return "–";
+  const [whole, fraction] = value.split(".");
+  const grouped = whole.replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+  return fraction === undefined ? grouped : `${grouped}.${fraction}`;
+}
+
+/** Reuse the original table's row shape, without changing Excel drafts. */
+function buildPeriodTableRows(
+  balances: readonly LiveStockBalance[],
+  snapshotRows: readonly StockWipRow[],
+  supportsBio: boolean,
+): StockWipRow[] {
+  const byCode = new Map(
+    balances.map((balance) => [balance.code_new, balance]),
+  );
+  function summaryFor(balance: LiveStockBalance | undefined) {
+    const summary = blankStockWipSummary(supportsBio);
+    if (!balance) return summary;
+    return {
+      ...summary,
+      opening_balance: balance.opening_balance ?? "",
+      received: balance.movements.received,
+      used_for_production: balance.movements.issued_for_production,
+      // The source has a product issue and a total transfer, not packaging
+      // or individual destinations. Do not invent a category allocation.
+      closing_balance: balance.closing_balance ?? "",
+    };
+  }
+  const rows = snapshotRows.map((row): StockWipRow => {
+    const balance = byCode.get(row.item.code_new.trim());
+    byCode.delete(row.item.code_new.trim());
+    return {
+      item: { ...row.item },
+      summary: summaryFor(balance),
+      daily: [],
+    };
+  });
+  let nextNo = rows.reduce((highest, row) => Math.max(highest, row.item.no), 0);
+  for (const balance of byCode.values()) {
+    nextNo += 1;
+    rows.push({
+      item: {
+        no: nextNo,
+        code_new: balance.code_new,
+        code_old: null,
+        name: balance.wip_name,
+      },
+      summary: summaryFor(balance),
+      daily: [],
+    });
+  }
+  return rows;
+}
+
+
 
 function getCsrfToken(): string {
   try {
@@ -269,21 +565,32 @@ function readSnapshot(
   return { sheet, revision };
 }
 
-async function loadStockWip(
-  period: StockWipPeriod,
-  signal: AbortSignal,
-): Promise<SavedSnapshot> {
+function stockWipRequestUrl(period: StockWipPeriod): string {
   const params = new URLSearchParams({
     view: period.view,
     year_be: String(period.year_be),
   });
   if (period.view === "MONTH") params.set("month", String(period.month));
+  return `${STOCK_API}?${params}`;
+}
+
+async function loadStockWip(
+  period: StockWipPeriod,
+  signal: AbortSignal,
+): Promise<{ snapshot: SavedSnapshot; liveStock: LiveStockState }> {
   const payload = await requestStockJson(
-    `${STOCK_API}?${params}`,
+    stockWipRequestUrl(period),
     { signal },
     false,
   );
-  return readSnapshot(payload, period, false);
+  return {
+    snapshot: readSnapshot(payload, period, false),
+    liveStock: readPeriodStock(
+      payload.period_stock,
+      stockWipPeriodKey(period),
+      selectedMonthStart(period),
+    ),
+  };
 }
 
 function rowSignature(row: StockWipRow): string {
@@ -436,15 +743,19 @@ function filterStockWipRows(
 }
 
 export function StockWipWorkspace() {
+  const [initialFilters] = useState(defaultCurrentWipFilters);
   const [snapshot, setSnapshot] = useState<SavedSnapshot | null>(null);
+  const [showSnapshot, setShowSnapshot] = useState(false);
+  const [liveStock, setLiveStock] = useState<LiveStockState | null>(null);
+  const [isRefreshingLiveStock, setIsRefreshingLiveStock] = useState(false);
   const [draft, setDraft] = useState<StockWipSheet>(() =>
-    blankStockWipSheet(DEFAULT_STOCK_WIP_FILTERS.period),
+    blankStockWipSheet(initialFilters.period),
   );
   const [filters, setFilters] = useState<StockWipFilterValues>(() =>
-    copyFilters(DEFAULT_STOCK_WIP_FILTERS),
+    copyFilters(initialFilters),
   );
   const [loadTarget, setLoadTarget] = useState<StockWipFilterValues | null>(
-    () => copyFilters(DEFAULT_STOCK_WIP_FILTERS),
+    () => copyFilters(initialFilters),
   );
   const [isSaving, setIsSaving] = useState(false);
   const [reloadRequired, setReloadRequired] = useState(false);
@@ -466,6 +777,7 @@ export function StockWipWorkspace() {
 
   const errorSummaryRef = useRef<HTMLDivElement>(null);
   const saveLock = useRef(false);
+  const liveRefreshController = useRef<AbortController | null>(null);
 
   const savedSheet = snapshot?.sheet;
   const hasUnsavedChanges = Boolean(
@@ -473,16 +785,50 @@ export function StockWipWorkspace() {
     JSON.stringify(draft.rows) !== JSON.stringify(savedSheet.rows),
   );
   const isLoading = loadTarget !== null;
+  const liveStockUrl = stockWipRequestUrl(filters.period);
+  const livePeriodKey = stockWipPeriodKey(filters.period);
+  const liveMonthStart = selectedMonthStart(filters.period);
   const isBusy = isLoading || isSaving;
-  const canEdit =
+  const snapshotView =
+    filters.period.view === "YEAR" ||
+    liveStock?.status === "SNAPSHOT" ||
+    showSnapshot ||
+    hasUnsavedChanges;
+  const canManageSnapshot =
     Boolean(snapshot) && !isBusy && !reloadRequired && !importOpen;
+  const canEdit = canManageSnapshot && snapshotView;
+  const readyStock = liveStock?.status === "READY" ? liveStock : null;
+  const displayRows = useMemo(() => {
+    if (snapshotView) return draft.rows;
+    if (!readyStock || !savedSheet || isLoading || isRefreshingLiveStock)
+      return [];
+    return buildPeriodTableRows(
+      readyStock.balances,
+      savedSheet.rows,
+      savedSheet.supports_bio_transfer,
+    );
+  }, [
+    snapshotView,
+    draft.rows,
+    readyStock,
+    savedSheet,
+    isLoading,
+    isRefreshingLiveStock,
+  ]);
   const visibleRows = useMemo(
-    () => filterStockWipRows(draft.rows, filters),
-    [draft.rows, filters],
+    () => filterStockWipRows(displayRows, filters),
+    [displayRows, filters],
   );
+  const unallocatedMovements =
+    readyStock?.balances.filter(
+      (balance) =>
+        /[1-9]/.test(balance.movements.issued_as_product) ||
+        /[1-9]/.test(balance.movements.transferred_out),
+    ) ?? [];
   const selectedDailyRow =
     selectedDailyCode && draft.period.view === "MONTH"
-      ? draft.rows.find((row) => row.item.code_new === selectedDailyCode)
+      ? (draft.rows.find((row) => row.item.code_new === selectedDailyCode) ??
+        displayRows.find((row) => row.item.code_new === selectedDailyCode))
       : undefined;
   const selectedMonthlyRow =
     selectedMonthlyCode && draft.period.view === "YEAR"
@@ -509,6 +855,80 @@ export function StockWipWorkspace() {
   const dialogOpen = editorDialogOpen || pendingDeleteSave !== null;
   const errorCount = Object.keys(errors).length;
 
+  // Live refresh is read-only. Never replace the editable snapshot, revision,
+  // draft, filters, pending deletions or validation errors with this response.
+  const refreshLiveStock = useCallback(async () => {
+    if (isLoading || liveRefreshController.current !== null) return;
+
+    const controller = new AbortController();
+    liveRefreshController.current = controller;
+    setIsRefreshingLiveStock(true);
+
+    try {
+      const payload = await requestStockJson(
+        liveStockUrl,
+        { signal: controller.signal },
+        false,
+      );
+      if (
+        !controller.signal.aborted &&
+        liveRefreshController.current === controller
+      ) {
+        const next = readPeriodStock(
+          payload.period_stock,
+          livePeriodKey,
+          liveMonthStart,
+        );
+        setLiveStock((current) =>
+          next.status === "UNAVAILABLE" && current?.status === "SNAPSHOT"
+            ? current
+            : next,
+        );
+      }
+    } catch {
+      if (
+        !controller.signal.aborted &&
+        liveRefreshController.current === controller
+      ) {
+        // A failed refresh is not a verified balance or a reason to discard
+        // the user's unrelated Excel draft.
+        setLiveStock((current) =>
+          current?.status === "SNAPSHOT" ? current : { status: "UNAVAILABLE" },
+        );
+      }
+    } finally {
+      if (liveRefreshController.current === controller) {
+        liveRefreshController.current = null;
+        setIsRefreshingLiveStock(false);
+      }
+    }
+  }, [isLoading, liveStockUrl, livePeriodKey, liveMonthStart]);
+
+  useEffect(() => {
+    function refreshWhenVisible() {
+      if (document.visibilityState === "visible") {
+        void refreshLiveStock();
+      }
+    }
+
+    window.addEventListener("focus", refreshWhenVisible);
+    document.addEventListener("visibilitychange", refreshWhenVisible);
+    return () => {
+      window.removeEventListener("focus", refreshWhenVisible);
+      document.removeEventListener("visibilitychange", refreshWhenVisible);
+      // Do not allow a response from the previous period or an unmounted
+      // workspace to update the current stock panel.
+      liveRefreshController.current?.abort();
+      liveRefreshController.current = null;
+    };
+  }, [refreshLiveStock]);
+
+  function cancelLiveStockRefresh() {
+    liveRefreshController.current?.abort();
+    liveRefreshController.current = null;
+    setIsRefreshingLiveStock(false);
+  }
+
   useEffect(() => {
     if (errorCount > 0) {
       errorSummaryRef.current?.focus();
@@ -524,20 +944,25 @@ export function StockWipWorkspace() {
       try {
         const next = await loadStockWip(target.period, controller.signal);
         if (controller.signal.aborted) return;
-        setSnapshot(next);
-        setDraft(structuredClone(next.sheet));
+        setSnapshot(next.snapshot);
+        setLiveStock(next.liveStock);
+        setDraft(structuredClone(next.snapshot.sheet));
         setFilters(copyFilters(target));
         setErrors({});
         setReloadRequired(false);
       } catch (error) {
         if (controller.signal.aborted) return;
+        setLiveStock({ status: "UNAVAILABLE" });
         setNotice({
           tone: "error",
           title: "โหลดข้อมูลไม่สำเร็จ",
           text: error instanceof StockWipApiError ? error.message : LOAD_FAILED,
         });
       } finally {
-        if (!controller.signal.aborted) setLoadTarget(null);
+        if (!controller.signal.aborted) {
+          setIsRefreshingLiveStock(false);
+          setLoadTarget(null);
+        }
       }
     }
 
@@ -558,6 +983,9 @@ export function StockWipWorkspace() {
   function openPeriod(nextFilters: StockWipFilterValues) {
     if (isBusy || saveLock.current || importOpen) return;
     // Keep the current draft until the requested period loads successfully.
+    cancelLiveStockRefresh();
+    if (stockWipPeriodKey(nextFilters.period) !== livePeriodKey)
+      setShowSnapshot(false);
     setCreateOpen(false);
     setSelectedDailyCode(null);
     setSelectedMonthlyCode(null);
@@ -597,13 +1025,20 @@ export function StockWipWorkspace() {
   }
 
   function openImportDialog() {
-    if (!canEdit || saveLock.current || dialogOpen || hasUnsavedChanges) return;
+    if (
+      !canManageSnapshot ||
+      saveLock.current ||
+      dialogOpen ||
+      hasUnsavedChanges
+    )
+      return;
     setImportOpen(true);
     setNotice(null);
   }
 
   function invalidateImportedSnapshot() {
     // Never use a preview or its revision as the next editable snapshot.
+    cancelLiveStockRefresh();
     setSnapshot(null);
     setReloadRequired(true);
     setErrors({});
@@ -850,7 +1285,7 @@ export function StockWipWorkspace() {
     <div className="min-w-0 space-y-5">
       <PageHeader
         title="Stock WIP FF"
-        description="สต็อกสินค้าระหว่างการผลิตจากไฟล์ Stock WIP FF 2569.xlsx"
+        description="ยอดสต๊อก WIP ตามช่วงเวลาที่เลือกจากฐานข้อมูล"
         actions={
           <>
             <Badge variant="outline">DATABASE</Badge>{" "}
@@ -858,7 +1293,7 @@ export function StockWipWorkspace() {
               type="button"
               variant="outline"
               onClick={openImportDialog}
-              disabled={!canEdit || dialogOpen || hasUnsavedChanges}
+              disabled={!canManageSnapshot || dialogOpen || hasUnsavedChanges}
               title={
                 hasUnsavedChanges
                   ? "กรุณาบันทึกหรือยกเลิกฉบับร่างก่อนนำเข้า Excel"
@@ -897,9 +1332,7 @@ export function StockWipWorkspace() {
         <StockWipFilters
           value={filters}
           onChange={handleFiltersChange}
-          onReset={() =>
-            handleFiltersChange(copyFilters(DEFAULT_STOCK_WIP_FILTERS))
-          }
+          onReset={() => handleFiltersChange(defaultCurrentWipFilters())}
         />
       </fieldset>
 
@@ -909,9 +1342,11 @@ export function StockWipWorkspace() {
             {periodLabel(filters.period)}
           </p>
           <p className="text-xs text-muted-foreground">
-            {snapshot ? (
+            {!snapshotView ? (
+              "รายการเคลื่อนไหว Stock จากฐานข้อมูล · แก้ไขผ่านหน้ารับ-จ่าย WIP"
+            ) : snapshot ? (
               <>
-                {draft.source_sheet_name} · แสดง{" "}
+                {draft.source_sheet_name} · Excel เดิม · แสดง{" "}
                 {visibleRows.length.toLocaleString("th-TH")} จาก{" "}
                 {draft.rows.length.toLocaleString("th-TH")} รายการ
               </>
@@ -922,15 +1357,19 @@ export function StockWipWorkspace() {
           <p className="text-xs text-muted-foreground">
             {loadTarget
               ? `กำลังโหลด ${periodLabel(loadTarget.period)} ...`
-              : isSaving
-                ? "กำลังบันทึกข้อมูล..."
-                : reloadRequired
-                  ? "กรุณาโหลดข้อมูลล่าสุดก่อนแก้ไขหรือบันทึกอีกครั้ง"
-                  : !snapshot
-                    ? "ยังไม่ได้โหลดข้อมูลจากฐานข้อมูล"
-                    : hasUnsavedChanges
-                      ? "มีการแก้ไขที่ยังไม่ได้บันทึก"
-                      : "ข้อมูลตรงกับฉบับที่โหลดหรือบันทึกไว้ล่าสุด"}
+              : !snapshotView
+                ? isRefreshingLiveStock
+                  ? "กำลังอัปเดตยอดตามงวด..."
+                  : "ข้อมูลตามงวดที่เลือก"
+                : isSaving
+                  ? "กำลังบันทึกข้อมูล..."
+                  : reloadRequired
+                    ? "กรุณาโหลดข้อมูลล่าสุดก่อนแก้ไขหรือบันทึกอีกครั้ง"
+                    : !snapshot
+                      ? "ยังไม่ได้โหลดข้อมูลจากฐานข้อมูล"
+                      : hasUnsavedChanges
+                        ? "มีการแก้ไขที่ยังไม่ได้บันทึก"
+                        : "ข้อมูลตรงกับฉบับที่โหลดหรือบันทึกไว้ล่าสุด"}
           </p>
           {pendingDeleteCount > 0 && (
             <p className="text-xs font-medium text-danger">
@@ -941,21 +1380,55 @@ export function StockWipWorkspace() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          {filters.period.view === "MONTH" &&
+            liveStock?.status !== "SNAPSHOT" && (
+              <Button
+                type="button"
+                variant="outline"
+                disabled={
+                  isBusy || dialogOpen || hasUnsavedChanges || !snapshot
+                }
+                onClick={() => {
+                  if (snapshotView) {
+                    setShowSnapshot(false);
+                    void refreshLiveStock();
+                  } else {
+                    setShowSnapshot(true);
+                    handleReload();
+                  }
+                }}
+              >
+                {snapshotView ? "ดูยอดจริง" : "ดูข้อมูล Excel เดิม"}
+              </Button>
+            )}
           <Button
             type="button"
             variant="outline"
-            onClick={handleReload}
-            disabled={isBusy || dialogOpen}
+            onClick={() => {
+              if (snapshotView || !snapshot) handleReload();
+              else void refreshLiveStock();
+            }}
+            disabled={
+              isBusy || dialogOpen || (!snapshotView && isRefreshingLiveStock)
+            }
           >
-            <RefreshCw className="size-4" aria-hidden="true" />
+            <RefreshCw
+              className={
+                !snapshotView && isRefreshingLiveStock
+                  ? "size-4 animate-spin"
+                  : "size-4"
+              }
+              aria-hidden="true"
+            />
             โหลดข้อมูลใหม่
           </Button>
-
           <Button
             type="button"
             variant="outline"
             onClick={handleDiscard}
-            disabled={isBusy || dialogOpen || !hasUnsavedChanges}
+            disabled={
+              !snapshotView || isBusy || dialogOpen || !hasUnsavedChanges
+            }
           >
             <RotateCcw className="size-4" aria-hidden="true" />
             ยกเลิกการแก้ไข
@@ -1009,33 +1482,68 @@ export function StockWipWorkspace() {
 
       {snapshot && (
         <>
-          <StockWipSummary rows={visibleRows} />
-          <StockWipTable
-            rows={visibleRows}
-            totalRows={draft.rows}
-            supportsBioTransfer={draft.supports_bio_transfer}
-            onChange={handleSummaryChange}
-            onViewDaily={
-              draft.period.view === "MONTH"
-                ? (row) => {
-                    if (!isBusy && !saveLock.current && !dialogOpen) {
-                      setSelectedDailyCode(row.item.code_new);
+          {snapshotView ? (
+            <StockWipSummary rows={visibleRows} />
+          ) : (
+            <div
+              className="space-y-1"
+              role="status"
+              aria-busy={isLoading || isRefreshingLiveStock}
+            >
+           
+              {readyStock && !isLoading && !isRefreshingLiveStock && (
+                <>
+        
+                  {unallocatedMovements.map((balance) => (
+                    <p
+                      key={balance.wip_item_id}
+                      className="text-xs text-muted-foreground"
+                    >
+                      {balance.code_new} · จ่ายสินค้า{" "}
+                      {formatLiveStockAmount(
+                        balance.movements.issued_as_product,
+                      )}
+                      {" · โอนรวม "}
+                      {formatLiveStockAmount(
+                        balance.movements.transferred_out,
+                      )}{" "}
+                      {balance.unit}
+                      {" (หักจากยอดคงเหลือแล้ว)"}
+                    </p>
+                  ))}
+                </>
+              )}
+            </div>
+          )}
+          {(snapshotView ||
+            (readyStock && !isLoading && !isRefreshingLiveStock)) && (
+            <StockWipTable
+              rows={visibleRows}
+              totalRows={snapshotView ? draft.rows : []}
+              supportsBioTransfer={draft.supports_bio_transfer}
+              onChange={handleSummaryChange}
+              onViewDaily={
+                draft.period.view === "MONTH"
+                  ? (row) => {
+                      if (!isBusy && !saveLock.current && !dialogOpen) {
+                        setSelectedDailyCode(row.item.code_new);
+                      }
                     }
-                  }
-                : undefined
-            }
-            onViewMonthly={
-              draft.period.view === "YEAR"
-                ? (row) => {
-                    if (!isBusy && !saveLock.current && !dialogOpen) {
-                      setSelectedMonthlyCode(row.item.code_new);
+                  : undefined
+              }
+              onViewMonthly={
+                draft.period.view === "YEAR"
+                  ? (row) => {
+                      if (!isBusy && !saveLock.current && !dialogOpen) {
+                        setSelectedMonthlyCode(row.item.code_new);
+                      }
                     }
-                  }
-                : undefined
-            }
-            onDelete={openDeleteWip}
-            disabled={!canEdit || dialogOpen}
-          />
+                  : undefined
+              }
+              onDelete={openDeleteWip}
+              disabled={!canEdit || dialogOpen}
+            />
+          )}
         </>
       )}
 
@@ -1046,7 +1554,7 @@ export function StockWipWorkspace() {
         onReloadRequired={handleImportReloadRequired}
       />
 
-      {draft.period.view === "MONTH" && (
+      {snapshotView && draft.period.view === "MONTH" && (
         <StockWipFfCreateForm
           key={draft.id}
           open={createOpen}
@@ -1081,6 +1589,12 @@ export function StockWipWorkspace() {
                 ดูและแก้ไขยอดเคลื่อนไหวรายวัน โดยต้องกดบันทึกข้อมูลจากหน้า Stock
                 WIP หลัก
               </DialogDescription>
+              {!snapshotView && (
+                <p className="text-xs text-muted-foreground">
+                  รายละเอียดรายวันจาก Excel เดิม (อ่านอย่างเดียว)
+                  ไม่ใช่รายการเคลื่อนไหว Stock จริงตามวันที่
+                </p>
+              )}
               <StockWipDailyDetail
                 sheet={draft}
                 row={selectedDailyRow}
