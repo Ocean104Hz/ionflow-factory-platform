@@ -3,9 +3,12 @@ export type FinishedGoodsItem = { id: number; code: string; name: string; quanti
 export type FinishedGoodsSigner = { name: string; date: string };
 export type FinishedGoodsOrderDraft = {
   location: string; date: string; documentNumber: string;
-  stock: boolean; other: boolean; otherReason: string;
+  stock: boolean; order: boolean; other: boolean; otherReason: string;
   items: FinishedGoodsItem[]; responsible: FinishedGoodsSigner; approver: FinishedGoodsSigner;
 };
-export type FinishedGoodsOrder = FinishedGoodsOrderDraft & {
-  id: string; locationName: string; unitNames: Record<string, string>; reason: string; createdAt: string;
+// stock (เพื่อสต็อก) adds to stock_products_bio received_in; order (มีออเดอร์) subtracts via issued_customer.
+export type FinishedGoodsStockPosting = { code: string; period: string; day: number; field: "received_in" | "issued_customer"; quantity: string; documentId: string; remainingBefore: string; remainingAfter: string };
+export type FinishedGoodsOrder = Omit<FinishedGoodsOrderDraft, "order"> & {
+  order?: boolean; id: string; locationName: string; unitNames: Record<string, string>; reason: string; createdAt: string;
+  stockPostings?: FinishedGoodsStockPosting[];
 };
