@@ -1,6 +1,9 @@
 "use client";
 
-import { RowActionItem, RowActionMenu } from "@/src/components/factory/row-action-menu";
+import {
+  RowActionItem,
+  RowActionMenu,
+} from "@/src/components/factory/row-action-menu";
 import { CalendarDays, Trash2 } from "lucide-react";
 
 import { Button } from "@/src/components/ui/button";
@@ -115,10 +118,13 @@ function StockWipQuantityInput({
       }
       className={
         "h-8 min-w-24 rounded-none border-0 bg-transparent text-right " +
-        "text-sm tabular-nums shadow-none hover:bg-muted/40 " +
+        "text-sm font-medium tabular-nums shadow-none hover:bg-muted/40 " +
+        "disabled:opacity-100! " +
         "focus-visible:border-0 focus-visible:bg-accent/60 focus-visible:ring-0 " +
         "dark:bg-transparent dark:hover:bg-muted/30 dark:focus-visible:bg-accent/40 " +
-        (isInvalid ? "bg-danger/5 text-danger dark:bg-danger/10" : "")
+        (isInvalid
+          ? "bg-danger/5 text-danger dark:bg-danger/10"
+          : "text-foreground")
       }
     />
   );
@@ -203,9 +209,7 @@ export function StockWipTable({
   const detailLabel = onViewMonthly ? "รายเดือน" : "รายวัน";
   const totalColumns =
     4 + quantityColumns.length + (onViewDetail ? 1 : 0) + (onDelete ? 1 : 0);
-  const widthClass = supportsBioTransfer
-    ? "min-w-[1700px]"
-    : "min-w-[1580px]";
+  const widthClass = supportsBioTransfer ? "min-w-[1700px]" : "min-w-[1580px]";
   const deleteWidthClass = supportsBioTransfer
     ? "min-w-[1820px]"
     : "min-w-[1700px]";
@@ -228,9 +232,7 @@ export function StockWipTable({
       </div>
 
       <div className="min-w-0 rounded-lg border bg-card">
-        <Table
-          className={onDelete ? deleteWidthClass : widthClass}
-        >
+        <Table className={onDelete ? deleteWidthClass : widthClass}>
           <TableHeader className="bg-muted/60">
             <TableRow className="hover:bg-transparent">
               <TableHead rowSpan={2} scope="col" className="w-14 text-center">
@@ -380,12 +382,20 @@ export function StockWipTable({
                     </TableCell>
                   )}
                   {onDelete && (
-                    <TableCell className="text-center"><RowActionMenu>
-                      <RowActionItem type="button" disabled={disabled} onClick={() => onDelete(row)} aria-label={`ลบรายการ ${row.item.code_new} ${row.item.name}`} className="w-full justify-start text-destructive">
-                        <Trash2 className="size-4" aria-hidden="true" />
-                        ลบ
-                      </RowActionItem>
-                    </RowActionMenu></TableCell>
+                    <TableCell className="text-center">
+                      <RowActionMenu>
+                        <RowActionItem
+                          type="button"
+                          disabled={disabled}
+                          onClick={() => onDelete(row)}
+                          aria-label={`ลบรายการ ${row.item.code_new} ${row.item.name}`}
+                          className="w-full justify-start text-destructive"
+                        >
+                          <Trash2 className="size-4" aria-hidden="true" />
+                          ลบ
+                        </RowActionItem>
+                      </RowActionMenu>
+                    </TableCell>
                   )}
                 </TableRow>
               ))
@@ -401,7 +411,6 @@ export function StockWipTable({
                   className="text-center font-semibold text-inherit"
                 >
                   ST
-                
                 </TableHead>
                 {quantityColumns.map((column) => {
                   const total = sumStockWipColumn(totalRows, column.field);

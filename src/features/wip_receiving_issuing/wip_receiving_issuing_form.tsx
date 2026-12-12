@@ -15,7 +15,7 @@ import { SectionCard } from "@/src/components/factory/patterns";
 
 import {
   WIP_FORM_CODE,
-  WIP_MASTER_ITEMS,
+  getWipSheetMasterItems,
   WIP_QUANTITY_FIELDS,
   calculateWipClosingBalance,
   getWipItemDisplayName,
@@ -25,10 +25,15 @@ import {
   type WipReceivingIssuingSheet,
   type WipRowField,
 } from "./wip_receiving_issuing_domain";
+import type {
+  WipStockReferenceBalance,
+  WipStockReferenceStatus,
+} from "./wip_receiving_issuing_stock";
 
 type Props = {
   sheet: WipReceivingIssuingSheet;
   errors: WipErrors;
+  stockReferences?: readonly WipStockReferenceBalance[];
   onChange: (sheet: WipReceivingIssuingSheet) => void;
   onSave: () => void;
   onReset: () => void;
@@ -64,10 +69,8 @@ const text = {
   checked: "ผู้ตรวจสอบ",
   preparedPlaceholder: "ระบุชื่อผู้จัดทำ",
   checkedPlaceholder: "ระบุชื่อผู้ตรวจสอบ",
-  note: "",
-  fixed: "",
   uncertain: "",
-  missing: "",
+  missing: "รายการ WIP ไม่ตรงกับรูปแบบเอกสาร",
   save: "บันทึกข้อมูล",
   saveEdit: "บันทึกการแก้ไข",
   reset: "ล้างข้อมูล",
@@ -99,6 +102,33 @@ function formatBalance(balance: string): string {
   return fraction === undefined ? grouped : `${grouped}.${fraction}`;
 }
 
+const STOCK_REFERENCE_STATUS_LABELS: Record<WipStockReferenceStatus, string> = {
+  REFERENCE_ONLY: "ยอดอ้างอิง",
+  NOT_FOUND: "ยังไม่พบข้อมูล",
+  CONFLICT: "ข้อมูลขัดแย้ง",
+  UNCONFIRMED_CODE: "รอยืนยันรหัส",
+  NO_MONTHLY_SNAPSHOT: "ยังไม่มียอดรายเดือน",
+};
+
+function formatReferencePeriod(value: string | null): string {
+  if (value === null) return "—";
+
+  const [year, month] = value.split("-");
+  return `${month}/${Number(year) + 543}`;
+}
+
+function StockReferenceMetadata({ reference }: { reference: WipStockReferenceBalance }) {
+  return (
+    <div className="mt-1 space-y-0.5 whitespace-normal text-xs text-muted-foreground">
+      {reference.code_new && <p>{reference.code_new}</p>}
+      {reference.period_date && (
+        <p>งวด {formatReferencePeriod(reference.period_date)}</p>
+      )}
+      <p>{STOCK_REFERENCE_STATUS_LABELS[reference.status]}</p>
+    </div>
+  );
+}
+
 function QuantityField({
   itemId,
   field,
@@ -122,7 +152,7 @@ function QuantityField({
         aria-describedby={error ? errorId : undefined}
         value={value}
         onChange={(event) => onChange(event.currentTarget.value)}
-        placeholder="0"
+        placeholder={field === "opening_balance" ? "—" : "0"}
         className={numberClass}
       />
       {error && (
@@ -137,6 +167,7 @@ function QuantityField({
 export function WipReceivingIssuingForm({
   sheet,
   errors,
+  stockReferences,
   onChange,
   onSave,
   onReset,
@@ -150,9 +181,11 @@ export function WipReceivingIssuingForm({
     });
   }
 
-  const hasUnconfirmedNames = WIP_MASTER_ITEMS.some(
+  const masterItems = getWipSheetMasterItems(sheet);
+  const hasUnconfirmedNames = masterItems.some(
     (item) => item.name === null,
   );
+  const hasMixedUnits = new Set(masterItems.map((item) => item.unit)).size > 1;
 
   return (
     <form
@@ -208,8 +241,10 @@ export function WipReceivingIssuingForm({
           </div>
 
           <div className="space-y-1 text-xs text-muted-foreground">
-            <p>{text.fixed}</p>
-            <p>{text.note}</p>
+            <p>รายการ WIP {masterItems.length} รายการ</p>
+            {hasMixedUnits && (
+              <p>กรอกจำนวนตามหน่วยของแต่ละรายการ (ลิตร / กก.)</p>
+            )}
             {hasUnconfirmedNames && (
               <p className="font-medium text-warning" role="status">
                 {text.uncertain}
@@ -220,6 +255,14 @@ export function WipReceivingIssuingForm({
           {errors.rows && (
             <p role="alert" className="text-sm text-danger">
               {errors.rows}
+            </p>
+          )}
+
+          {stockReferences !== undefined && (
+            <p className="text-xs text-muted-foreground">
+              ยอดยกมาเบื้องต้นมาจากยอดคงเหลือของงวด Stock ที่อ้างอิง
+              สามารถแก้ไขได้ คงเหลือคำนวณจากยอดยกมาและรายการรับ-จ่ายในใบนี้
+              ยังไม่ใช่ยอดสต๊อกสะสมจริง
             </p>
           )}
 
@@ -273,7 +316,7 @@ export function WipReceivingIssuingForm({
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {WIP_MASTER_ITEMS.map((item, index) => {
+                {masterItems.map((item, index) => {
                   const row = sheet.rows[index];
 
                   if (!row || row.item_id !== item.id) {
@@ -293,6 +336,9 @@ export function WipReceivingIssuingForm({
                     );
                   }
 
+                  const reference = stockReferences?.find(
+                    (entry) => entry.wip_item_id === item.id,
+                  );
                   const balance = calculateWipClosingBalance(row);
                   const hasAmounts = WIP_QUANTITY_FIELDS.some(
                     (field) => row[field].trim() !== "",
@@ -312,6 +358,9 @@ export function WipReceivingIssuingForm({
                         <div className="font-medium">
                           {getWipItemDisplayName(item.id)}
                         </div>
+                        {reference && (
+                          <StockReferenceMetadata reference={reference} />
+                        )}
                       </TableCell>
                       <TableCell className={`${cellClass} text-center`}>
                         {item.unit}

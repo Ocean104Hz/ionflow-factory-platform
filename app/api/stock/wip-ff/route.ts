@@ -12,6 +12,15 @@ import {
 } from "@/src/server/auth/auth-http.ts";
 import { readCurrentFactoryUser } from "@/src/server/auth/server-auth.ts";
 import { BackendError } from "@/src/server/database/config.ts";
+import { wipSavedDateKey } from "@/src/features/wip_receiving_issuing/wip_receiving_issuing_domain.ts";
+import { readConfiguredWipStockOpening } from "@/src/server/organic-documents.ts";
+import { getWipStockMappingCandidates } from "@/src/server/stock/wip-stock-mapping.ts";
+import {
+  calculateWipRunningBalance,
+  readWipStockLedgerProjection,
+  type WipStockDatabaseOpening,
+  type WipStockProjection,
+} from "@/src/server/stock/wip-stock-service.ts";
 import {
   STOCK_WIP_MONTHS,
   STOCK_WIP_MOVEMENT_FIELDS,
@@ -51,7 +60,8 @@ const maxChangedRows = 2000;
 const maxImportRequestBytes = 4 * 1024 * 1024;
 const maxPreviewRowsPerSheet = 50;
 
-// GET: { ok, sheet, revision } for one MONTH or YEAR snapshot.
+// GET: { ok, sheet, revision, live_stock } for one MONTH or YEAR snapshot
+// plus the current and selected-period stock projections.
 // POST: { action: "save_sheet", period, expected_revision, changes, deleted_refs?, confirm_hard_delete? }.
 // A ref is the exact Code New in that period, never a cross-period master lookup.
 // Manual creation is MONTH-only. Excel import can create both YEAR and MONTH.
@@ -1150,6 +1160,230 @@ async function importWorkbook(request: NextRequest, userId: string) {
 
 /* ---------------- GET: read a monthly or annual snapshot ---------------- */
 
+/** Add verified report codes without ever selecting a snapshot item ID. */
+function withWipReportCodes(projection: WipStockProjection) {
+  const codeById = new Map(
+    getWipStockMappingCandidates([]).map(
+      (item) => [item.wip_item_id, item.suggested_code] as const,
+    ),
+  );
+  const usedCodes = new Set<string>();
+  const balances = projection.balances.map((balance) => {
+    const code = codeById.get(balance.wip_item_id);
+    if (!code || usedCodes.has(code)) {
+      throw new Error("WIP_STOCK_PROJECTION_CODE_INVALID");
+    }
+    usedCodes.add(code);
+    return { ...balance, code_new: code };
+  });
+  return { ...projection, balances };
+}
+
+function previousWipPeriodDate(date: string): string {
+  const previous = new Date(`${date}T00:00:00Z`);
+  previous.setUTCDate(previous.getUTCDate() - 1);
+  return previous.toISOString().slice(0, 10);
+}
+
+/** The two cumulative projections were read in the same read-only transaction. */
+function subtractEarlierWipPeriod(
+  current: WipStockProjection,
+  previous: WipStockProjection | null,
+  coverageStart: string,
+): WipStockProjection {
+  if (!previous) {
+    if (current.opening_date !== coverageStart) {
+      throw new Error("WIP_STOCK_INVALID_PERIOD_COVERAGE");
+    }
+    return current;
+  }
+  if (
+    previous.opening_date !== current.opening_date ||
+    previous.through_date !== previousWipPeriodDate(coverageStart) ||
+    current.through_date < coverageStart ||
+    previous.document_count > current.document_count
+  ) {
+    throw new Error("WIP_STOCK_INVALID_PERIOD_COVERAGE");
+  }
+  const previousById = new Map(
+    previous.balances.map((balance) => [balance.wip_item_id, balance]),
+  );
+  const balances = current.balances.map((balance) => {
+    const earlier = previousById.get(balance.wip_item_id);
+    if (
+      !earlier ||
+      earlier.status !== balance.status ||
+      earlier.opening_balance !== balance.opening_balance ||
+      earlier.unit !== balance.unit
+    ) {
+      throw new Error("WIP_STOCK_PERIOD_ITEM_MISMATCH");
+    }
+    // Exact decimal subtraction via the existing domain arithmetic. Do not
+    // subtract through floating point or reuse month-end cumulative totals.
+    const difference = (amount: string, before: string) =>
+      calculateWipRunningBalance(balance.wip_item_id, amount, [
+        {
+          received: "",
+          issued_for_production: before,
+          issued_as_product: "",
+          transferred_out: "",
+        },
+      ]);
+    return {
+      ...balance,
+      opening_balance: earlier.closing_balance,
+      movements: {
+        received: difference(
+          balance.movements.received,
+          earlier.movements.received,
+        ),
+        issued_for_production: difference(
+          balance.movements.issued_for_production,
+          earlier.movements.issued_for_production,
+        ),
+        issued_as_product: difference(
+          balance.movements.issued_as_product,
+          earlier.movements.issued_as_product,
+        ),
+        transferred_out: difference(
+          balance.movements.transferred_out,
+          earlier.movements.transferred_out,
+        ),
+      },
+    };
+  });
+  return {
+    opening_date: coverageStart,
+    through_date: current.through_date,
+    document_count: current.document_count - previous.document_count,
+    balances,
+  };
+}
+
+/** The selected month is a separate read model, never part of the saved sheet. */
+async function readWipPeriodStock(
+  period: StockWipPeriod,
+  asOfDate: string,
+  opening: WipStockDatabaseOpening | null,
+  readProjection: (date: string) => Promise<WipStockProjection>,
+) {
+  const periodKey = stockWipPeriodKey(period);
+  if (period.view === "YEAR") {
+    return { status: "SNAPSHOT", period_key: periodKey } as const;
+  }
+  const start = periodDate(period);
+  const end = new Date(Date.UTC(period.year_be - 543, period.month, 0))
+    .toISOString()
+    .slice(0, 10);
+  if (start > asOfDate) {
+    return { status: "FUTURE", period_key: periodKey } as const;
+  }
+  if (!opening) {
+    return { status: "SETUP_REQUIRED", period_key: periodKey } as const;
+  }
+  if (end < opening.opening_date) {
+    return { status: "SNAPSHOT", period_key: periodKey } as const;
+  }
+  const through = end < asOfDate ? end : asOfDate;
+  const coverageStart =
+    start > opening.opening_date ? start : opening.opening_date;
+  if (coverageStart > through) {
+    return { status: "NOT_STARTED", period_key: periodKey } as const;
+  }
+  const current = await readProjection(through);
+  const previous =
+    coverageStart > opening.opening_date
+      ? await readProjection(previousWipPeriodDate(coverageStart))
+      : null;
+  const projection = subtractEarlierWipPeriod(current, previous, coverageStart);
+  return {
+    status: "READY",
+    period_key: periodKey,
+    period_start: start,
+    as_of_date: through,
+    projection: withWipReportCodes(projection),
+  } as const;
+}
+
+/**
+ * Keep the old current-stock response compatible, and provide period_stock
+ * separately. Both read the same committed ledger and approved opening.
+ * Never modify a SNAPSHOT or write from this GET.
+ */
+async function readLiveWipStock(period: StockWipPeriod) {
+  const asOfDate = wipSavedDateKey(new Date().toISOString());
+  const periodKey = stockWipPeriodKey(period);
+  const unavailable = {
+    status: "UNAVAILABLE",
+    as_of_date: asOfDate,
+    projection: null,
+    message:
+      "ไม่สามารถอ่านยอดสต๊อก WIP สะสมได้ กรุณาโหลดใหม่หรือแจ้งผู้ดูแลระบบ",
+  } as const;
+  let completedPeriod:
+    | Awaited<ReturnType<typeof readWipPeriodStock>>
+    | undefined;
+  try {
+    return await withStockWriteTransaction(async (db) => {
+      await db.query(
+        "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY",
+      );
+      const opening = await readConfiguredWipStockOpening(db);
+      const cached = new Map<string, WipStockProjection>();
+      async function readProjection(date: string) {
+        if (!opening) throw new Error("WIP_STOCK_OPENING_REQUIRED");
+        const existing = cached.get(date);
+        if (existing) return existing;
+        const projection = await readWipStockLedgerProjection(db, {
+          ...opening,
+          through_date: date,
+        });
+        cached.set(date, projection);
+        return projection;
+      }
+      // A historical period remains readable even if the current ledger fails.
+      const periodStock = await readWipPeriodStock(
+        period,
+        asOfDate,
+        opening,
+        readProjection,
+      );
+      completedPeriod = periodStock;
+      const liveStock = !opening
+        ? ({
+            status: "SETUP_REQUIRED",
+            as_of_date: asOfDate,
+            projection: null,
+          } as const)
+        : asOfDate < opening.opening_date
+          ? ({
+              status: "NOT_STARTED",
+              as_of_date: asOfDate,
+              opening_date: opening.opening_date,
+              projection: null,
+            } as const)
+          : ({
+              status: "READY",
+              as_of_date: asOfDate,
+              projection: withWipReportCodes(await readProjection(asOfDate)),
+            } as const);
+      return { live_stock: liveStock, period_stock: periodStock };
+    });
+  } catch {
+    console.error("WIP_STOCK_PROJECTION_READ_FAILED");
+    return {
+      live_stock: unavailable,
+      period_stock: {
+        status:
+          period.view === "YEAR" || completedPeriod?.status === "SNAPSHOT"
+            ? "SNAPSHOT"
+            : "UNAVAILABLE",
+        period_key: periodKey,
+      } as const,
+    };
+  }
+}
+
 export async function GET(request: NextRequest) {
   try {
     await authorize();
@@ -1160,7 +1394,11 @@ export async function GET(request: NextRequest) {
       );
       return periodResponse(period, await readPeriod(db, period, false));
     });
-    return NextResponse.json({ ok: true, ...result }, { headers });
+    const stockViews = await readLiveWipStock(period);
+    return NextResponse.json(
+      { ok: true, ...result, ...stockViews },
+      { headers },
+    );
   } catch (error) {
     return errorResponse(error, false);
   }
