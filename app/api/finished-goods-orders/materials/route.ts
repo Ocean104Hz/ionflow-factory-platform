@@ -1,4 +1,4 @@
-import { NextResponse } from "next/server";
+import { NextResponse, type NextRequest } from "next/server";
 import { authErrorResponse } from "@/src/server/auth/auth-http.ts";
 import { FactoryAuthError, requireFactoryModule } from "@/src/server/auth/auth-service.ts";
 import { readCurrentFactoryUser } from "@/src/server/auth/server-auth.ts";
@@ -13,7 +13,10 @@ function str(value: unknown): string {
   return typeof value === "string" ? value.trim() : "";
 }
 
-export async function GET() {
+export async function GET(request: NextRequest) {
+  // Read outside the try block: reading the request makes this handler dynamic, so `next build` bails out of
+  // prerendering instead of running (and logging) the handler. The bail-out must not be caught.
+  if (request.nextUrl.searchParams.size !== 0) return NextResponse.json({ ok: false, message: "คำขอไม่ถูกต้อง" }, { status: 400, headers });
   try {
     const user = await readCurrentFactoryUser();
     if (!user) throw new FactoryAuthError("INVALID_CREDENTIALS", 401);
