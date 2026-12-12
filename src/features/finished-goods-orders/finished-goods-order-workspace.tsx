@@ -5,7 +5,8 @@ import { DocumentNumberGeneratorDialog } from "@/src/components/factory/document
 import { canApplyNumberDate, type NumberReservation } from "@/src/lib/document-number/contract";
 import type { FinishedGoodsOrder, FinishedGoodsOrderDraft } from "./finished-goods-order-domain";
 import { filterFinishedGoodsOrders, hasUsableFinishedGoodsNumber, loadFinishedGoodsOrders, saveFinishedGoodsOrder, sortFinishedGoodsOrders } from "./finished-goods-order-client";
-import { Plus, Trash2 } from "lucide-react";
+import { Plus, Search, Trash2 } from "lucide-react";
+import { FinishedGoodsMaterialPickerModal, type FinishedGoodsMaterial } from "./finished-goods-material-picker-modal";
 import { DocumentViewActions, FactoryDataTable, HistoryFilterBar, PageHeader, Pagination, SectionCard } from "@/src/components/factory/patterns";
 import { readFactoryCsrfToken, useSettingsPostgres } from "@/src/components/factory/use-settings-postgres";
 import { Button } from "@/src/components/ui/button";
@@ -57,6 +58,7 @@ export function FinishedGoodsOrderWorkspace() {
   const savingRef = useRef(false);
   const [saveError, setSaveError] = useState("");
   const [notice, setNotice] = useState("");
+  const [pickerOpen, setPickerOpen] = useState(false);
   const [stock, setStock] = useState(false);
   const [other, setOther] = useState(false);
   const [otherReason, setOtherReason] = useState("");
@@ -73,6 +75,22 @@ export function FinishedGoodsOrderWorkspace() {
   function back() { if (savingRef.current) return; if (dirty && !window.confirm("ข้อมูลที่กรอกยังไม่ได้บันทึก ต้องการกลับประวัติหรือไม่?")) return; clearForm(); setTab("history"); }
   function updateItem(id: number, field: ItemField, value: string) { setItems(previous => previous.map(item => item.id === id ? { ...item, [field]: value } : item)); }
   function addItem() { if (items.length >= 100) return; setItems(previous => [...previous, blankItem(nextId)]); setNextId(previous => previous + 1); }
+  function addMaterials(materials: FinishedGoodsMaterial[]) {
+    const unitFor = (text: string) => { const key = text.trim().toLowerCase(); return key ? units.find(unit => unit.name.trim().toLowerCase() === key || unit.id.toLowerCase() === key)?.id ?? "" : ""; };
+    const queue = [...materials];
+    let id = nextId;
+    const next = items.map(item => {
+      if (item.code || item.name || queue.length === 0) return item;
+      const material = queue.shift()!;
+      return { ...item, code: material.code, name: material.name, unit: unitFor(material.unit) };
+    });
+    while (queue.length > 0 && next.length < 100) {
+      const material = queue.shift()!;
+      next.push({ ...blankItem(id++), code: material.code, name: material.name, unit: unitFor(material.unit) });
+    }
+    setItems(next); setNextId(id); setPickerOpen(false);
+    if (queue.length > 0) setSaveError("เพิ่มรายการได้สูงสุด 100 แถว รายการที่เกินไม่ถูกเพิ่ม");
+  }
   function updateFilter(key: keyof typeof filters, value: string) { setFilters(current => ({ ...current, [key]: value })); setPage(1); }
   const filtered = filterFinishedGoodsOrders(records, filters);
   const activePage = Math.min(page, Math.max(1, Math.ceil(filtered.length / pageSize)));
@@ -144,7 +162,7 @@ export function FinishedGoodsOrderWorkspace() {
               <Table className="min-w-225 table-fixed border-collapse">
                 <colgroup><col className="w-14" /><col className="w-36" /><col /><col className="w-24" /><col className="w-32" /><col className="w-44" /><col className="w-14" /></colgroup>
                 <TableHeader variant="history"><TableRow><TableHead scope="col" className="border text-center">ลำดับ</TableHead>{fields.map(field => <TableHead key={field.key} scope="col" className="border text-center">{field.label}</TableHead>)}<TableHead scope="col" className="border text-center">จัดการ</TableHead></TableRow></TableHeader>
-                <TableBody>{items.map((item, index) => <TableRow key={item.id}><TableCell className="border text-center tabular-nums">{index + 1}</TableCell>{fields.map(field => <TableCell key={field.key} className="border p-1.5">{field.key === "unit" ? <Select disabled={loading || Boolean(loadError)} value={item.unit} onValueChange={value => updateItem(item.id, "unit", value === "__clear_unit__" ? "" : value)}><SelectTrigger aria-label={`${field.label} แถว ${index + 1}`} className="w-full min-w-0 bg-surface"><SelectValue placeholder="เลือกหน่วย" /></SelectTrigger><SelectContent><SelectItem value="__clear_unit__">เลือกหน่วย</SelectItem>{units.map(unit => <SelectItem key={unit.id} value={unit.id}>{unit.name}</SelectItem>)}</SelectContent></Select> : <Input aria-label={`${field.label} แถว ${index + 1}`} type={field.key === "quantity" ? "number" : "text"} min={field.key === "quantity" ? 0 : undefined} step={field.key === "quantity" ? "0.001" : undefined} value={item[field.key]} onChange={e => updateItem(item.id, field.key, e.currentTarget.value)} />}</TableCell>)}<TableCell className="border text-center"><Button type="button" size="icon-sm" variant="ghost" className="text-danger" aria-label={`ลบรายการแถว ${index + 1}`} disabled={items.length === 1} onClick={() => setItems(previous => previous.filter(row => row.id !== item.id))}><Trash2 /></Button></TableCell></TableRow>)}</TableBody>
+                <TableBody>{items.map((item, index) => <TableRow key={item.id}><TableCell className="border text-center tabular-nums">{index + 1}</TableCell>{fields.map(field => <TableCell key={field.key} className="border p-1.5">{field.key === "code" || field.key === "name" ? <div className="relative"><Input readOnly aria-label={`${field.label} แถว ${index + 1}`} title={item[field.key]} placeholder="คลิกเพื่อค้นหาสต็อก" value={item[field.key]} className="cursor-pointer truncate bg-surface pr-9" onClick={() => setPickerOpen(true)} onKeyDown={e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); setPickerOpen(true); } }} /><Search aria-hidden className="pointer-events-none absolute right-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" /></div> : field.key === "unit" ? <Select disabled={loading || Boolean(loadError)} value={item.unit} onValueChange={value => updateItem(item.id, "unit", value === "__clear_unit__" ? "" : value)}><SelectTrigger aria-label={`${field.label} แถว ${index + 1}`} className="w-full min-w-0 bg-surface"><SelectValue placeholder="เลือกหน่วย" /></SelectTrigger><SelectContent><SelectItem value="__clear_unit__">เลือกหน่วย</SelectItem>{units.map(unit => <SelectItem key={unit.id} value={unit.id}>{unit.name}</SelectItem>)}</SelectContent></Select> : <Input aria-label={`${field.label} แถว ${index + 1}`} type={field.key === "quantity" ? "number" : "text"} min={field.key === "quantity" ? 0 : undefined} step={field.key === "quantity" ? "0.001" : undefined} value={item[field.key]} onChange={e => updateItem(item.id, field.key, e.currentTarget.value)} />}</TableCell>)}<TableCell className="border text-center"><Button type="button" size="icon-sm" variant="ghost" className="text-danger" aria-label={`ลบรายการแถว ${index + 1}`} disabled={items.length === 1} onClick={() => setItems(previous => previous.filter(row => row.id !== item.id))}><Trash2 /></Button></TableCell></TableRow>)}</TableBody>
               </Table>
               <Button type="button" variant="outline" className="factory-itech-button-outline" disabled={items.length >= 100} onClick={addItem}><Plus /> เพิ่มรายการ</Button>
             </div>
@@ -166,6 +184,7 @@ export function FinishedGoodsOrderWorkspace() {
           </div>
         </fieldset>
       )}
+      <FinishedGoodsMaterialPickerModal open={pickerOpen && tab === "form"} onOpenChange={setPickerOpen} onConfirm={addMaterials} />
       <DocumentNumberGeneratorDialog type="finished_goods_orders" date={date} open={numberOpen} onOpenChange={setNumberOpen} onApply={value => {
         if (savingRef.current || !canApplyNumberDate(date, value.documentDate) || !hasUsableFinishedGoodsNumber(value, value.documentDate)) throw new Error("เลขที่จองไม่ตรงกับวันที่เอกสารหรือหมดอายุ");
         setDate(value.documentDate); setReservation(value); setSaveError(""); setNumberOpen(false);
