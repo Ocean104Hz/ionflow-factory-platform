@@ -193,7 +193,7 @@ export async function saveAccessUser(input: {
         [input.roleIds],
       );
       if (validRoles.rowCount !== input.roleIds.length)
-        throw new FactoryAuthError("INVALID_REQUEST", 400);
+        throw new FactoryAuthError("INVALID_ROLE_IDS", 400);
       const admin = await client.query(
         `SELECT r.id::text FROM foliar_fertilizer.app_roles r WHERE r.code='factory_admin'`,
       );
