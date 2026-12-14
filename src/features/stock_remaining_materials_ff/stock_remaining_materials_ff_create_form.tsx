@@ -348,7 +348,7 @@ function CreateFormSession({
         }
       }}
     >
-      <DialogContent className="flex h-[min(90dvh,900px)] max-h-[calc(100dvh-1rem)] w-[calc(100vw-1rem)] max-w-none flex-col gap-0 overflow-hidden p-0 sm:w-[calc(100vw-2rem)] sm:max-w-4xl">
+      <DialogContent className="flex h-[min(90dvh,900px)] max-h-[calc(100dvh-1rem)] w-[calc(100vw-1rem)] max-w-none flex-col gap-0 overflow-hidden p-0 sm:w-[calc(100vw-2rem)] sm:max-w-4xl factory-itech-theme factory-stock-material-theme">
         <div className="min-w-0 shrink-0 space-y-1 border-b border-border bg-background px-4 py-4 pr-12 sm:px-6">
           <div className="flex items-center gap-2">
             <PackagePlus
@@ -471,7 +471,7 @@ function CreateFormSession({
                     aria-invalid={Boolean(unitError)}
                     aria-describedby={`${unitHintId}${unitError ? ` ${unitErrorId}` : ""}`}
                     disabled={disabled || unitLoad.status !== "ready" || selectableUnits.length === 0}
-                    className="h-10 w-full min-w-0 rounded-md border border-input bg-background px-3 text-sm shadow-xs outline-none focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/50 disabled:opacity-50"
+                    className="h-10 w-full min-w-0 rounded-md border border-input bg-surface px-3 text-sm shadow-xs outline-none focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/50 disabled:opacity-50"
                   >
                     <option value="" disabled>
                       {unitLoad.status === "loading"
@@ -806,7 +806,7 @@ export function StockRemainingMaterialsFfCreateForm(
   if (!period) {
     return (
       <Dialog open onOpenChange={props.onOpenChange}>
-        <DialogContent>
+        <DialogContent className="factory-itech-theme factory-stock-material-theme">
           <DialogTitle>งวดรายงานไม่ถูกต้อง</DialogTitle>
           <DialogDescription>
             กรุณาปิดหน้าต่างและเลือกปีรายงานกับงวดใหม่ก่อนเพิ่มวัสดุ

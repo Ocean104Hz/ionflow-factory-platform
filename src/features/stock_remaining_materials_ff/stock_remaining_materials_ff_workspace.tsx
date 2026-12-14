@@ -1163,7 +1163,7 @@ export function StockRemainingMaterialsFfWorkspace() {
   }
 
   return (
-    <div className="min-w-0 space-y-5">
+    <div className="min-w-0 space-y-5 factory-itech-theme factory-stock-material-theme">
       <PageHeader
         title="วัสดุคงเหลือ FF"
         description="รายการวัสดุและบรรจุภัณฑ์ตามปีรายงานและชีต Excel"
@@ -1415,6 +1415,7 @@ export function StockRemainingMaterialsFfWorkspace() {
         <DialogContent
           showCloseButton={false}
           className={
+            "factory-itech-theme factory-stock-material-theme " +
             "max-h-[calc(100dvh-2rem)] w-[calc(100vw-2rem)] " +
             "max-w-none overflow-y-auto p-2 " +
             "sm:max-w-[calc(100vw-3rem)] sm:p-4 2xl:max-w-360"
@@ -1474,7 +1475,7 @@ export function StockRemainingMaterialsFfWorkspace() {
           if (!open && !saveLock.current) setConfirmDeleteSaveOpen(false);
         }}
       >
-        <AlertDialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto">
+        <AlertDialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto factory-itech-theme factory-stock-material-theme">
           <AlertDialogHeader>
             <AlertDialogTitle>ยืนยันบันทึกและลบวัสดุถาวร</AlertDialogTitle>
             <AlertDialogDescription>
@@ -1528,7 +1529,7 @@ export function StockRemainingMaterialsFfWorkspace() {
           }
         }}
       >
-        <AlertDialogContent>
+        <AlertDialogContent className="factory-itech-theme factory-stock-material-theme">
           <AlertDialogHeader>
             <AlertDialogTitle>มีข้อมูลที่ยังไม่ได้บันทึก</AlertDialogTitle>
             <AlertDialogDescription>

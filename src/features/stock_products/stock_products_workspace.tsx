@@ -865,7 +865,7 @@ function StockProductsDailyView({
       </div>
       <div className="max-h-[55dvh] overflow-auto rounded-lg border border-border">
         <Table className="min-w-275 text-xs">
-          <TableHeader className="sticky top-0 z-10 bg-background">
+          <TableHeader variant="history" className="sticky top-0 z-10">
             <TableRow>
               <TableHead className="min-w-28">{COPY.date}</TableHead>
               {DAILY_COLUMNS.map((column) => (
@@ -893,7 +893,7 @@ function StockProductsDailyView({
                     </TableCell>
                   ))}
                   <TableCell className="text-center">
-                    <RowActionMenu>
+                    <RowActionMenu contentClassName="factory-itech-theme factory-stock-material-theme">
                       <RowActionItem
                         type="button"
                         disabled={readOnly}
@@ -943,7 +943,7 @@ function StockProductsSoTable({
         "aria-label": "รายการ SO",
       }}
     >
-      <TableHeader className="bg-muted/40">
+      <TableHeader variant="history">
         <TableRow>
           <TableHead className="min-w-28">{COPY.soDate}</TableHead>
           <TableHead className="min-w-36">{COPY.soNumber}</TableHead>
@@ -975,7 +975,7 @@ function StockProductsSoTable({
               >
                 {originalCell(row.date_raw)}
                 {row.document_date === null && (
-                  <span className="block text-xs text-amber-700 dark:text-amber-400">
+                  <span className="block text-xs text-warning">
                     {String(row.date_raw ?? "").trim()
                       ? "วันที่ไม่ถูกต้อง"
                       : "ไม่ระบุวันที่"}
@@ -1424,7 +1424,7 @@ export function StockProductsWorkspace() {
   }
 
   return (
-    <div className="w-full min-w-0 max-w-full space-y-5">
+    <div className="w-full min-w-0 max-w-full space-y-5 factory-itech-theme factory-stock-material-theme">
       <PageHeader
         title={COPY.title}
         description={COPY.desc}
@@ -1439,7 +1439,7 @@ export function StockProductsWorkspace() {
               onClick={openImportExcel}
             >
               <FileSpreadsheet
-                className="size-4 text-emerald-600"
+                className="size-4 text-success"
                 aria-hidden="true"
               />
               {COPY.importExcel}
@@ -1485,7 +1485,7 @@ export function StockProductsWorkspace() {
       {notice && (
         <p
           role="status"
-          className="rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-700"
+          className="rounded-lg border border-success/30 bg-success/5 p-3 text-sm text-success"
         >
           {notice}
         </p>
@@ -1557,6 +1557,7 @@ export function StockProductsWorkspace() {
         <div className="rounded-xl border border-border bg-card p-4 sm:p-5">
           <div className="grid items-end gap-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,2fr)] xl:grid-cols-[minmax(0,1fr)_minmax(0,2fr)_auto]">
             <SelectField
+              selectContentClassName="factory-itech-theme"
               label={COPY.stockGroup}
               value={selectedStockGroup}
               onChange={chooseStockGroup}
@@ -1637,7 +1638,7 @@ export function StockProductsWorkspace() {
                 "aria-label": COPY.stock,
               }}
             >
-              <TableHeader className="bg-muted/40">
+              <TableHeader variant="history">
                 <TableRow>
                   <TableHead className="min-w-24 text-center">
                     {COPY.group}
@@ -1718,7 +1719,7 @@ export function StockProductsWorkspace() {
                         </Button>
                       </TableCell>
                       <TableCell>
-                        <RowActionMenu>
+                        <RowActionMenu contentClassName="factory-itech-theme factory-stock-material-theme">
                           <RowActionItem
                             type="button"
                             disabled={readOnly}
@@ -1775,7 +1776,7 @@ export function StockProductsWorkspace() {
           if (!open) setSelectedStockKey(null);
         }}
       >
-        <DialogContent className="max-h-[calc(100dvh-2rem)] w-[calc(100vw-2rem)] max-w-none overflow-y-auto sm:max-w-[calc(100vw-3rem)] lg:max-w-5xl">
+        <DialogContent className="max-h-[calc(100dvh-2rem)] w-[calc(100vw-2rem)] max-w-none overflow-y-auto sm:max-w-[calc(100vw-3rem)] lg:max-w-5xl factory-itech-theme factory-stock-material-theme">
           <div className="min-w-0 space-y-1 pr-6">
             <DialogTitle>{COPY.dailyTitle}</DialogTitle>
             <DialogDescription>
@@ -1857,7 +1858,7 @@ export function StockProductsWorkspace() {
         }}
       >
         <DialogContent
-          className="w-[calc(100vw-2rem)] sm:max-w-md"
+          className="w-[calc(100vw-2rem)] sm:max-w-md factory-itech-theme factory-stock-material-theme"
           showCloseButton={!isSaving}
         >
           <DialogTitle>ยืนยันการลบสินค้าถาวร</DialogTitle>

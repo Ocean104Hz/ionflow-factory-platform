@@ -123,6 +123,7 @@ function FilterControls({
 
       <div className="grid min-w-0 gap-4 sm:grid-cols-2 xl:grid-cols-3">
         <SelectField
+          selectContentClassName="factory-itech-theme"
           label={yearLabel}
           value={year}
           onChange={(next) => {
@@ -133,6 +134,7 @@ function FilterControls({
         />
 
         <SelectField
+          selectContentClassName="factory-itech-theme"
           label={periodLabel}
           value={period}
           onChange={(next) => {

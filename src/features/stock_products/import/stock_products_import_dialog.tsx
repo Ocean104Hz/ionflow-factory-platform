@@ -788,7 +788,7 @@ function SoPreviewPanel({ preview }: { preview: ImportPreview }) {
           ชีตที่ไม่มีรายการจะแสดงจำนวน 0 ตามไฟล์ต้นฉบับ
         </p>
         {preview.so_summary.invalid_date_count > 0 && (
-          <p className="text-xs text-amber-700 dark:text-amber-400">
+          <p className="text-xs text-warning">
             พบวันที่ SO ที่ไม่สามารถกำหนดวันที่จริงได้{" "}
             {preview.so_summary.invalid_date_count.toLocaleString("th-TH")}{" "}
             รายการ ระบบจะรักษาข้อความวันที่ต้นฉบับไว้
@@ -857,7 +857,7 @@ function SoPreviewPanel({ preview }: { preview: ImportPreview }) {
           "aria-label": "ตารางรายการ SO จาก Excel",
         }}
       >
-        <TableHeader className="sticky top-0 z-10 bg-background">
+        <TableHeader variant="history" className="sticky top-0 z-10">
           <TableRow>
             <TableHead>ชีต</TableHead>
             <TableHead>แถว Excel</TableHead>
@@ -891,7 +891,7 @@ function SoPreviewPanel({ preview }: { preview: ImportPreview }) {
               <TableCell className="whitespace-nowrap">
                 {showCell(row.date_raw)}
                 {row.document_date === null && (
-                  <span className="block text-[11px] text-amber-700 dark:text-amber-400">
+                  <span className="block text-[11px] text-warning">
                     ไม่มีวันที่จริง
                   </span>
                 )}
@@ -1013,7 +1013,7 @@ function UnitPlanPanel({
         ))}
       </div>
       {!completed && toCreate.length > 0 && (
-        <p className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900 dark:border-amber-900 dark:bg-amber-950/40 dark:text-amber-300">
+        <p className="rounded-md border border-warning/30 bg-warning/5 px-3 py-2 text-xs text-warning">
           หากตรวจสอบผ่านและยืนยันแทนที่ข้อมูล ระบบจะสร้างหน่วยนับใหม่{" "}
           {toCreate.length.toLocaleString("th-TH")} รายการในข้อมูลตั้งค่ากลาง
           พร้อมกับบันทึก Stock และ SO
@@ -1037,7 +1037,7 @@ function UnitPlanPanel({
               "aria-label": "ตารางผลตรวจสอบหน่วยนับกลาง",
             }}
           >
-            <TableHeader className="sticky top-0 z-10 bg-background">
+            <TableHeader variant="history" className="sticky top-0 z-10">
               <TableRow>
                 <TableHead>หน่วยจาก Excel</TableHead>
                 <TableHead>ชื่อ Master</TableHead>
@@ -1070,8 +1070,8 @@ function UnitPlanPanel({
                   <TableCell
                     className={
                       entry.action === "create" && !completed
-                        ? "text-amber-700 dark:text-amber-400"
-                        : "text-emerald-700 dark:text-emerald-400"
+                        ? "text-warning"
+                        : "text-success"
                     }
                   >
                     {entry.action === "reuse"
@@ -1168,7 +1168,7 @@ function ImportPreviewPanel({
         <span
           className={
             preview.can_confirm
-              ? "font-medium text-emerald-700 dark:text-emerald-400"
+              ? "font-medium text-success"
               : "font-medium text-destructive"
           }
         >
@@ -1177,7 +1177,7 @@ function ImportPreviewPanel({
         <span
           className={
             preview.summary.warning_count > 0
-              ? "text-amber-700 dark:text-amber-400"
+              ? "text-warning"
               : "text-muted-foreground"
           }
         >
@@ -1193,7 +1193,7 @@ function ImportPreviewPanel({
           ข้อผิดพลาด {preview.summary.error_count.toLocaleString("th-TH")}
         </span>
         {preview.so_summary.invalid_date_count > 0 && (
-          <span className="text-amber-700 dark:text-amber-400">
+          <span className="text-warning">
             วันที่ SO ที่ต้องตรวจสอบ{" "}
             {preview.so_summary.invalid_date_count.toLocaleString("th-TH")}
           </span>
@@ -1260,7 +1260,7 @@ function ImportPreviewPanel({
               "aria-label": "ตารางรายการสินค้าจาก Excel",
             }}
           >
-            <TableHeader className="sticky top-0 z-10 bg-background">
+            <TableHeader variant="history" className="sticky top-0 z-10">
               <TableRow>
                 <TableHead>รหัสสินค้า</TableHead>
                 <TableHead className="min-w-64">ชื่อสินค้า</TableHead>
@@ -1371,7 +1371,7 @@ function ImportPreviewPanel({
                 >
                   <AlertCircle
                     aria-hidden="true"
-                    className={`mt-0.5 size-4 shrink-0 ${issue.severity === "error" ? "text-destructive" : "text-amber-600 dark:text-amber-400"}`}
+                    className={`mt-0.5 size-4 shrink-0 ${issue.severity === "error" ? "text-destructive" : "text-warning"}`}
                   />
                   <div className="min-w-0 wrap-break-word">
                     <p>{issue.message}</p>
@@ -1575,8 +1575,8 @@ function ImportDialogSession({
         variant={preview ? "preview" : "default"}
         className={
           preview
-            ? "h-auto max-h-[calc(100dvh-1rem)] sm:h-auto sm:max-h-[92dvh] sm:max-w-6xl"
-            : undefined
+            ? "h-auto max-h-[calc(100dvh-1rem)] sm:h-auto sm:max-h-[92dvh] sm:max-w-6xl factory-itech-theme factory-stock-material-theme"
+            : "factory-itech-theme factory-stock-material-theme"
         }
         showCloseButton={busy === null}
         onDragOver={(event) => event.preventDefault()}
@@ -1592,7 +1592,7 @@ function ImportDialogSession({
           <DialogTitle className="flex items-center gap-2">
             <FileSpreadsheet
               aria-hidden="true"
-              className="size-5 text-emerald-600 dark:text-emerald-400"
+              className="size-5 text-success"
             />
             นำเข้า Excel
           </DialogTitle>
@@ -1672,7 +1672,7 @@ function ImportDialogSession({
             <div
               role="status"
               aria-live="polite"
-              className="flex items-start gap-3 rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-emerald-800 dark:border-emerald-900 dark:bg-emerald-950/40 dark:text-emerald-300"
+              className="flex items-start gap-3 rounded-lg border border-success/30 bg-success/5 p-3 text-success"
             >
               <CheckCircle2
                 aria-hidden="true"

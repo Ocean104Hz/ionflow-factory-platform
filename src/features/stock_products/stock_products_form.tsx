@@ -254,6 +254,7 @@ export function StockProductsForm({
     >
       <DialogContent
         className="
+          factory-itech-theme factory-stock-material-theme
           max-h-[calc(100dvh-2rem)]
           w-[calc(100vw-2rem)]
           max-w-none
@@ -368,7 +369,7 @@ export function StockProductsForm({
                       : `${unitInputId}-hint`
                   }
                   onChange={(event) => updateUnit(event.currentTarget.value)}
-                  className="h-9 w-full min-w-0 rounded-md border border-input bg-background px-3 py-1 text-sm shadow-xs outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 aria-invalid:border-destructive"
+                  className="h-9 w-full min-w-0 rounded-md border border-input bg-surface px-3 py-1 text-sm shadow-xs outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 aria-invalid:border-destructive"
                 >
                   {!isCreate && (
                     <option value={ORIGINAL_UNIT}>
@@ -432,7 +433,7 @@ export function StockProductsForm({
                   )}
                 {unitLoad.status === "ready" &&
                   activeUnits.length > selectableUnits.length && (
-                    <p className="text-xs text-amber-700 dark:text-amber-400">
+                    <p className="text-xs text-warning">
                       หน่วยนับที่มีชื่อหรือชื่อเรียกซ้ำกับ Master
                       อื่นจะไม่แสดงให้เลือก
                     </p>
