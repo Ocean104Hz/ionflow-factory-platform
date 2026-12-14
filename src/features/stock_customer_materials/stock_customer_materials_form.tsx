@@ -364,7 +364,7 @@ export function CustomerMaterialsForm<Row extends MaterialFormRow>({
         }
       }}
     >
-      <DialogContent className="max-h-[calc(100dvh-2rem)] w-[calc(100vw-2rem)] max-w-none overflow-y-auto sm:max-w-4xl lg:max-w-6xl xl:max-w-7xl">
+      <DialogContent className="max-h-[calc(100dvh-2rem)] w-[calc(100vw-2rem)] max-w-none overflow-y-auto sm:max-w-4xl lg:max-w-6xl xl:max-w-7xl factory-itech-theme factory-stock-material-theme">
         <div className="space-y-1 pr-6">
           <DialogTitle>
             {isCreate ? "เพิ่มวัสดุใหม่" : "แก้ไขข้อมูลวัสดุ"}
@@ -467,7 +467,7 @@ export function CustomerMaterialsForm<Row extends MaterialFormRow>({
                       ? `${formId}-so-sheet-hint ${formId}-so-sheet-error`
                       : `${formId}-so-sheet-hint`
                   }
-                  className="h-10 w-full min-w-0 rounded-md border border-input bg-background px-3 text-sm shadow-xs outline-none focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/50"
+                  className="h-10 w-full min-w-0 rounded-md border border-input bg-surface px-3 text-sm shadow-xs outline-none focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/50"
                   onChange={(event) => updateSoSheet(event.currentTarget.value)}
                 >
                   <option value="" disabled={isCreate}>
@@ -561,7 +561,7 @@ export function CustomerMaterialsForm<Row extends MaterialFormRow>({
                       ? `${formId}-unit-hint ${formId}-unit-error`
                       : `${formId}-unit-hint`
                   }
-                  className="h-10 w-full min-w-0 rounded-md border border-input bg-background px-3 text-sm shadow-xs outline-none focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/50 disabled:opacity-50"
+                  className="h-10 w-full min-w-0 rounded-md border border-input bg-surface px-3 text-sm shadow-xs outline-none focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/50 disabled:opacity-50"
                   disabled={isCreate && unitLoad.status !== "ready"}
                   onChange={(event) => {
                     setUnitSelection(event.currentTarget.value);

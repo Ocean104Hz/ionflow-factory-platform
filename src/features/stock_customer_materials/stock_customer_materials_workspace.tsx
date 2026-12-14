@@ -821,7 +821,7 @@ function WorkspaceCreatePeriodDialog({
         if (!open) onCancel();
       }}
     >
-      <DialogContent className="w-[calc(100vw-2rem)] sm:max-w-md">
+      <DialogContent className="w-[calc(100vw-2rem)] sm:max-w-md factory-itech-theme factory-stock-material-theme">
         <DialogTitle>เลือกเดือนที่จะเพิ่มวัสดุ</DialogTitle>
         <DialogDescription>
           โหลดข้อมูลของเดือนที่เลือกก่อนเปิดฟอร์มเพิ่มวัสดุ
@@ -836,7 +836,7 @@ function WorkspaceCreatePeriodDialog({
               id={inputId}
               value={name}
               onChange={(event) => setName(event.currentTarget.value)}
-              className="h-10 w-full min-w-0 rounded-md border border-input bg-background px-3 text-sm shadow-xs outline-none focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/50"
+              className="h-10 w-full min-w-0 rounded-md border border-input bg-surface px-3 text-sm shadow-xs outline-none focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/50"
             >
               <option value="" disabled>
                 กรุณาเลือกเดือน
@@ -1017,7 +1017,7 @@ function WorkspaceQuantity({ quantity }: { quantity: WorkspaceQuantityTotal }) {
     <>
       <span className="tabular-nums">{formatWorkspaceQuantity(quantity)}</span>
       {quantity.textCount > 0 && (
-        <span className="block text-xs font-normal text-amber-700 dark:text-amber-400">
+        <span className="block text-xs font-normal text-warning">
           ไม่รวมข้อความ {quantity.textCount.toLocaleString("th-TH")} ช่อง
         </span>
       )}
@@ -1275,7 +1275,7 @@ function WorkspaceAnnualMaterialsTable({
         aria-label="ตารางสรุปวัสดุทั้งปีแบบเลื่อนแนวนอนและแนวตั้ง"
       >
         <Table className="min-w-[1800px] text-xs">
-          <TableHeader className="sticky top-0 z-10 bg-background">
+          <TableHeader variant="history" className="sticky top-0 z-10">
             <TableRow>
               {MATERIAL_TABLE_PRIMARY_COLUMNS.map(({ field, label }) => (
                 <TableHead
@@ -1559,7 +1559,7 @@ function WorkspaceDailySummary({
               "aria-label": "ตารางสรุปรับจ่ายรายวัน",
             }}
           >
-            <TableHeader className="sticky top-0 z-10 bg-background">
+            <TableHeader variant="history" className="sticky top-0 z-10">
               <TableRow>
                 <TableHead>วันที่</TableHead>
                 {CUSTOMER_MATERIALS_DAILY_FIELDS.map((field) => (
@@ -1591,7 +1591,7 @@ function WorkspaceDailySummary({
                       วันที่ {day}
                     </Button>
                     {outsidePeriod && (
-                      <p className="mt-1 text-xs text-amber-700 dark:text-amber-400">
+                      <p className="mt-1 text-xs text-warning">
                         ช่องนอกเดือน
                       </p>
                     )}
@@ -1629,7 +1629,7 @@ function WorkspaceDailySummary({
                 {dayRowCount.toLocaleString("th-TH")} รายการ
               </h3>
               {activeDay.outsidePeriod && (
-                <p className="text-xs text-amber-700 dark:text-amber-400">
+                <p className="text-xs text-warning">
                   แสดงช่องนอกเดือนตามข้อมูลต้นฉบับ
                 </p>
               )}
@@ -1643,7 +1643,7 @@ function WorkspaceDailySummary({
                 "aria-label": "รายละเอียดวัสดุรายวัน",
               }}
             >
-              <TableHeader className="sticky top-0 z-10 bg-background">
+              <TableHeader variant="history" className="sticky top-0 z-10">
                 <TableRow>
                   <TableHead className="min-w-64">รายละเอียด</TableHead>
                   <TableHead>หน่วยนับ</TableHead>
@@ -1746,7 +1746,7 @@ function ReportReadOnlyDetail({
         if (!open) onClose();
       }}
     >
-      <DialogContent className="max-h-[90dvh] w-[calc(100vw-2rem)] overflow-y-auto sm:max-w-4xl">
+      <DialogContent className="max-h-[90dvh] w-[calc(100vw-2rem)] overflow-y-auto sm:max-w-4xl factory-itech-theme factory-stock-material-theme">
         <DialogTitle>{displayValue(row.item.description)}</DialogTitle>
         <DialogDescription>
           {period.label} ({row.sheet_name})
@@ -1792,7 +1792,7 @@ function ReportReadOnlyDetail({
           className="min-w-140 text-xs"
           containerProps={{ className: "max-h-[40dvh] overflow-auto" }}
         >
-          <TableHeader>
+          <TableHeader variant="history">
             <TableRow>
               <TableHead>วันที่</TableHead>
               {CUSTOMER_MATERIALS_DAILY_FIELDS.map((field) => (
@@ -2549,7 +2549,7 @@ export function StockCustomerMaterialsWorkspace() {
   }
 
   return (
-    <div className="min-w-0 space-y-5">
+    <div className="min-w-0 space-y-5 factory-itech-theme factory-stock-material-theme">
       <PageHeader
         title="วัสดุคงเหลือลูกค้า"
         description="จัดการวัสดุของลูกค้า ยอดสรุป รับ-จ่ายรายวัน และตรวจนับ แยกตามงวดข้อมูล"
@@ -2574,7 +2574,7 @@ export function StockCustomerMaterialsWorkspace() {
               className="w-full xl:w-auto"
             >
               <FileSpreadsheet
-                className="size-4 text-emerald-600 dark:text-emerald-400"
+                className="size-4 text-success"
                 aria-hidden="true"
               />
               นำเข้า Excel
@@ -2618,7 +2618,7 @@ export function StockCustomerMaterialsWorkspace() {
       {notice && (
         <p
           role="status"
-          className="rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-700"
+          className="rounded-lg border border-success/30 bg-success/5 p-3 text-sm text-success"
         >
           {notice}
         </p>
@@ -2761,6 +2761,7 @@ export function StockCustomerMaterialsWorkspace() {
 
         <div className="grid items-end gap-3 sm:grid-cols-2 xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,1fr)_minmax(0,2fr)]">
           <SelectField
+            selectContentClassName="factory-itech-theme"
             label="ปี (พ.ศ.)"
             value={String(selectedYear)}
             options={years.map((year) => ({
@@ -2771,6 +2772,7 @@ export function StockCustomerMaterialsWorkspace() {
             disabled={isSaving || dialog !== null || pendingLoad !== null}
           />
           <SelectField
+            selectContentClassName="factory-itech-theme"
             label="เดือน"
             value={selectedSheet}
             options={periods.map(({ sheet_name: name, label }) => ({
@@ -2784,6 +2786,7 @@ export function StockCustomerMaterialsWorkspace() {
             disabled={isSaving || dialog !== null || pendingLoad !== null}
           />
           <SelectField
+            selectContentClassName="factory-itech-theme"
             label="กลุ่ม SO"
             value={selectedSo}
             onChange={chooseSo}
@@ -2912,7 +2915,7 @@ export function StockCustomerMaterialsWorkspace() {
               aria-label="ตารางวัสดุแบบเลื่อนแนวนอนและแนวตั้ง"
             >
               <Table className="min-w-[2000px] text-xs">
-                <TableHeader className="sticky top-0 z-10 bg-background">
+                <TableHeader variant="history" className="sticky top-0 z-10">
                   <TableRow>
                     {MATERIAL_TABLE_PRIMARY_COLUMNS.map(({ field, label }) => (
                       <TableHead
@@ -3004,7 +3007,7 @@ export function StockCustomerMaterialsWorkspace() {
                           {displayValue(row.remark)}
                         </TableCell>
                         <TableCell>
-                          <RowActionMenu>
+                          <RowActionMenu contentClassName="factory-itech-theme factory-stock-material-theme">
                             <Button
                               type="button"
                               variant="outline"
@@ -3152,7 +3155,7 @@ export function StockCustomerMaterialsWorkspace() {
             if (!open) setPendingLoad(null);
           }}
         >
-          <DialogContent className="w-[calc(100vw-2rem)] sm:max-w-md">
+          <DialogContent className="w-[calc(100vw-2rem)] sm:max-w-md factory-itech-theme factory-stock-material-theme">
             <DialogTitle>มีข้อมูลที่ยังไม่ได้บันทึก</DialogTitle>
             <DialogDescription>
               {sameRequest(pendingLoad, loadRequest)
@@ -3232,7 +3235,7 @@ export function StockCustomerMaterialsWorkspace() {
             if (!open) closeEditor();
           }}
         >
-          <DialogContent className="w-[calc(100vw-2rem)] sm:max-w-md">
+          <DialogContent className="w-[calc(100vw-2rem)] sm:max-w-md factory-itech-theme factory-stock-material-theme">
             <DialogTitle>นำวัสดุออกจากฉบับร่าง</DialogTitle>
             <DialogDescription>
               นำวัสดุและข้อมูลรับ-จ่ายของงวดที่เลือกออกจากฉบับร่าง
@@ -3280,7 +3283,7 @@ export function StockCustomerMaterialsWorkspace() {
             if (!open && !savingRef.current) setDialog(null);
           }}
         >
-          <DialogContent className="max-h-[calc(100dvh-2rem)] w-[calc(100vw-2rem)] overflow-y-auto sm:max-w-lg">
+          <DialogContent className="max-h-[calc(100dvh-2rem)] w-[calc(100vw-2rem)] overflow-y-auto sm:max-w-lg factory-itech-theme factory-stock-material-theme">
             <DialogTitle>ยืนยันบันทึกและลบวัสดุถาวร</DialogTitle>
             <DialogDescription>
               รายการที่แสดงด้านล่างจะถูกลบถาวรพร้อมยอดสรุปและข้อมูลรับ-จ่ายของงวดที่เลือก
