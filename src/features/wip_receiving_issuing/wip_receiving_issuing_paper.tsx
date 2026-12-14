@@ -9,7 +9,7 @@ import {
 
 import {
   WIP_FORM_CODE,
-  WIP_MASTER_ITEMS,
+  getWipSheetMasterItems,
   WIP_QUANTITY_FIELDS,
   calculateWipClosingBalance,
   formatWipDate,
@@ -21,6 +21,8 @@ import {
 
 type Props = {
   sheet: WipReceivingIssuingSheet;
+  /** Retained for compatibility; units come from the saved item layout. */
+  unitName?: string;
 };
 
 /* ---------------- labels ---------------- */
@@ -103,7 +105,7 @@ export function WipReceivingIssuingPaper({ sheet }: Props) {
         </p>
       </header>
 
-      {/* WIP table: 11 fixed rows in the same order as the paper form */}
+      {/* WIP table: keep the saved document layout and item order */}
       <Table className="w-full table-fixed border-collapse text-black">
         <caption className="sr-only">{labels.title}</caption>
         <colgroup>
@@ -152,7 +154,7 @@ export function WipReceivingIssuingPaper({ sheet }: Props) {
           </TableRow>
         </TableHeader>
         <TableBody>
-          {WIP_MASTER_ITEMS.map((item, index) => {
+          {getWipSheetMasterItems(sheet).map((item, index) => {
             const row = sheet.rows.find((entry) => entry.item_id === item.id);
             const hasQuantity = row
               ? WIP_QUANTITY_FIELDS.some((field) => row[field].trim() !== "")

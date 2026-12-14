@@ -2,7 +2,7 @@ import { formatThaiDate } from "../../lib/date/thai-date.ts";
 
 /**
  * ข้อมูลและกฎพื้นฐานสำหรับบันทึกการรับ-จ่าย WIP รายวัน
- * หนึ่งวันมีหนึ่งเอกสาร และหนึ่งเอกสารมี WIP 11 รายการคงที่
+ * หนึ่งวันมีหนึ่งเอกสาร และหนึ่งเอกสารมี WIP 8 รายการสำหรับใบใหม่
  */
 
 export const WIP_FORM_CODE = "FR-P2-14/Rev.00";
@@ -10,29 +10,47 @@ export const WIP_FORM_CODE = "FR-P2-14/Rev.00";
 export type WipMasterItem = {
   readonly id: string;
   readonly name: string | null;
-  readonly unit: "ลิตร";
+  readonly unit: "ลิตร" | "กก.";
 };
 
-/**
- * ลำดับรายการตรงกับกระดาษตัวอย่าง
- * null = ยังอ่านชื่อจากภาพไม่ชัด ไม่ใช่ชื่อสินค้าใหม่
- * ห้ามแทนชื่อเหล่านี้ด้วยชื่อที่คาดเดาก่อนตรวจสอบกับโรงงาน
- */
-export const WIP_MASTER_ITEMS = [
+/** Historical item order, used only for existing 11-row documents. */
+export const WIP_LEGACY_MASTER_ITEMS = [
   { id: "wip-01", name: "อะซิโทน", unit: "ลิตร" },
-  { id: "wip-02", name: null, unit: "ลิตร" },
+  { id: "wip-02", name: "ปุ๋ยน้ำ", unit: "ลิตร" },
   { id: "wip-03", name: "B เงิน", unit: "ลิตร" },
   { id: "wip-04", name: "B ส้ม", unit: "ลิตร" },
   { id: "wip-05", name: "B แดง", unit: "ลิตร" },
   { id: "wip-06", name: "ไอเอส", unit: "ลิตร" },
-  { id: "wip-07", name: null, unit: "ลิตร" },
+  { id: "wip-07", name: "ไอเอสไรซ์", unit: "ลิตร" },
   { id: "wip-08", name: "พารา", unit: "ลิตร" },
-  { id: "wip-09", name: null, unit: "ลิตร" },
-  { id: "wip-10", name: null, unit: "ลิตร" },
-  { id: "wip-11", name: null, unit: "ลิตร" },
+  { id: "wip-09", name: "ไอเอ็มโอ", unit: "ลิตร" },
+  { id: "wip-10", name: "ไบโอเอ็ม", unit: "ลิตร" },
+  { id: "wip-11", name: "ไบโออาร์", unit: "ลิตร" },
 ] as const satisfies readonly WipMasterItem[];
 
-export type WipItemId = (typeof WIP_MASTER_ITEMS)[number]["id"];
+/** Historical seven-row document layout. */
+export const WIP_PREVIOUS_MASTER_ITEMS = [
+  { id: "wip-12", name: "อะมิโน", unit: "ลิตร" },
+  WIP_LEGACY_MASTER_ITEMS[2],
+  WIP_LEGACY_MASTER_ITEMS[3],
+  WIP_LEGACY_MASTER_ITEMS[4],
+  WIP_LEGACY_MASTER_ITEMS[5],
+  WIP_LEGACY_MASTER_ITEMS[6],
+  { id: "wip-13", name: "มาคา", unit: "ลิตร" },
+] as const satisfies readonly WipMasterItem[];
+
+/** Active item order for new documents. */
+export const WIP_MASTER_ITEMS = [
+  ...WIP_PREVIOUS_MASTER_ITEMS,
+  { id: "wip-14", name: "ผงอะมิโน", unit: "กก." },
+] as const satisfies readonly WipMasterItem[];
+
+type WipKnownMasterItem =
+  | (typeof WIP_MASTER_ITEMS)[number]
+  | (typeof WIP_LEGACY_MASTER_ITEMS)[number];
+
+export type WipItemId = WipKnownMasterItem["id"];
+export type WipSheetLayout = "current" | "previous" | "legacy";
 
 export const WIP_QUANTITY_FIELDS = [
   "opening_balance",
@@ -45,8 +63,7 @@ export const WIP_QUANTITY_FIELDS = [
 export type WipQuantityField = (typeof WIP_QUANTITY_FIELDS)[number];
 export type WipRowField = WipQuantityField | "remark";
 
-export interface WipReceivingIssuingRow
-  extends Record<WipRowField, string> {
+export interface WipReceivingIssuingRow extends Record<WipRowField, string> {
   item_id: WipItemId;
 }
 
@@ -77,34 +94,51 @@ export const emptyWipFilters: WipHistoryFilters = {
   to: "",
 };
 
-export function getWipItemDisplayName(itemId: WipItemId): string {
-  const index = WIP_MASTER_ITEMS.findIndex((item) => item.id === itemId);
-
-  if (index < 0) {
-    return "ไม่พบรายการ WIP";
+/** Existing documents retain their original item layout. */
+export function getWipSheetMasterItems(
+  sheet: Pick<WipReceivingIssuingSheet, "id" | "rows">,
+): readonly WipKnownMasterItem[] {
+  if (sheet.id) {
+    if (sheet.rows.length === WIP_LEGACY_MASTER_ITEMS.length) {
+      return WIP_LEGACY_MASTER_ITEMS;
+    }
+    if (sheet.rows.length === WIP_PREVIOUS_MASTER_ITEMS.length) {
+      return WIP_PREVIOUS_MASTER_ITEMS;
+    }
   }
+  return WIP_MASTER_ITEMS;
+}
 
-  return (
-    WIP_MASTER_ITEMS[index].name ??
-    `รายการที่ ${index + 1} (รอยืนยันชื่อ)`
-  );
+export function getWipItemDisplayName(itemId: WipItemId): string {
+  const item =
+    WIP_MASTER_ITEMS.find((entry) => entry.id === itemId) ??
+    WIP_LEGACY_MASTER_ITEMS.find((entry) => entry.id === itemId);
+  return item?.name ?? "ไม่พบรายการ WIP";
 }
 
 export function getUnconfirmedWipItems(): WipItemId[] {
-  return WIP_MASTER_ITEMS.filter((item) => item.name === null).map(
+  return WIP_MASTER_ITEMS.filter((item): boolean => item.name === null).map(
     (item) => item.id,
   );
 }
 
 /** การสร้างวันใหม่ไม่คัดลอกยอดยกมาจากวันก่อน */
-export function blankWipSheet(): WipReceivingIssuingSheet {
+export function blankWipSheet(
+  layout: WipSheetLayout = "current",
+): WipReceivingIssuingSheet {
+  const items =
+    layout === "legacy"
+      ? WIP_LEGACY_MASTER_ITEMS
+      : layout === "previous"
+        ? WIP_PREVIOUS_MASTER_ITEMS
+        : WIP_MASTER_ITEMS;
   return {
     id: "",
     doc_no: "",
     document_date: "",
     prepared_by: "",
     checked_by: "",
-    rows: WIP_MASTER_ITEMS.map((item) => ({
+    rows: items.map((item) => ({
       item_id: item.id,
       opening_balance: "",
       received: "",
@@ -128,8 +162,7 @@ export function isValidWipDate(value: string): boolean {
   const date = new Date(`${value}T00:00:00Z`);
 
   return (
-    Number.isFinite(date.getTime()) &&
-    date.toISOString().slice(0, 10) === value
+    Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value
   );
 }
 
@@ -244,25 +277,24 @@ export function calculateWipClosingBalance(
 
 /* ---------------- validation ---------------- */
 
-export function validateWipSheet(
-  sheet: WipReceivingIssuingSheet,
-): WipErrors {
+export function validateWipSheet(sheet: WipReceivingIssuingSheet): WipErrors {
   const errors: WipErrors = {};
 
   if (!isValidWipDate(sheet.document_date)) {
     errors.document_date = "กรุณาระบุวันที่เอกสารให้ถูกต้อง";
   }
 
-  if (sheet.rows.length !== WIP_MASTER_ITEMS.length) {
-    errors.rows = "รายการ WIP ต้องตรงกับรายการคงที่ทั้ง 11 แถว";
+  const masterItems = getWipSheetMasterItems(sheet);
+
+  if (sheet.rows.length !== masterItems.length) {
+    errors.rows = `รายการ WIP ต้องตรงกับแบบฟอร์ม ${masterItems.length} แถว`;
   }
 
-  WIP_MASTER_ITEMS.forEach((masterItem, index) => {
+  masterItems.forEach((masterItem, index) => {
     const row = sheet.rows[index];
 
     if (!row || row.item_id !== masterItem.id) {
-      errors[`rows.${index}.item_id`] =
-        "ลำดับรายการ WIP ไม่ตรงกับเอกสารต้นแบบ";
+      errors[`rows.${index}.item_id`] = "ลำดับรายการ WIP ไม่ตรงกับเอกสารต้นแบบ";
       return;
     }
 
@@ -311,18 +343,25 @@ export function saveWipSheet(
     throw new Error("ไม่พบเอกสารที่ต้องการแก้ไข");
   }
 
+  // Editing an existing document must not replace its item identities or layout.
   if (
-    !draft.id &&
-    (!newId || records.some((sheet) => sheet.id === newId))
+    oldSheet &&
+    (oldSheet.rows.length !== draft.rows.length ||
+      oldSheet.rows.some(
+        (row, index) => row.item_id !== draft.rows[index]?.item_id,
+      ))
   ) {
+    throw new Error("ไม่สามารถเปลี่ยนรายการ WIP ของเอกสารเดิมได้");
+  }
+
+  if (!draft.id && (!newId || records.some((sheet) => sheet.id === newId))) {
     throw new Error("รหัสเอกสารซ้ำ กรุณาลองใหม่");
   }
 
   if (
     records.some(
       (sheet) =>
-        sheet.document_date === draft.document_date &&
-        sheet.id !== draft.id,
+        sheet.document_date === draft.document_date && sheet.id !== draft.id,
     )
   ) {
     throw new Error("มีแบบบันทึกรับ-จ่าย WIP สำหรับวันที่นี้อยู่แล้ว");
@@ -435,9 +474,6 @@ export function paginateWipSheets<T>(
   return {
     page,
     totalPages,
-    items: records.slice(
-      (page - 1) * safePageSize,
-      page * safePageSize,
-    ),
+    items: records.slice((page - 1) * safePageSize, page * safePageSize),
   };
 }
