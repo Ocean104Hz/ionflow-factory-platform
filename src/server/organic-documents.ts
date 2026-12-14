@@ -7,9 +7,12 @@ import {
   WIP_LEGACY_MASTER_ITEMS,
   WIP_PREVIOUS_MASTER_ITEMS,
   blankWipSheet,
+  readWipDocumentMasterItems,
+  readWipRegistryMasterItems,
   saveWipSheet,
   validateWipSheet,
   type WipReceivingIssuingSheet,
+  type WipRegisteredMasterItem,
   type WipSheetLayout,
 } from "../features/wip_receiving_issuing/wip_receiving_issuing_domain.ts";
 import { blankOrganicRawMaterialSheet, saveOrganicRawMaterialSheet, validateOrganicRawMaterialSheet } from "../features/organic_raw_material_receiving/organic_raw_material_receiving_domain.ts";
@@ -21,14 +24,13 @@ import { validDay } from "../features/purchase-orders/po-domain.ts";
 import type { ReadOnlyQueries, WriteQueries } from "./database/database.ts";
 import {
   calculateWipRunningBalance,
-  calculateWipStockProjection,
   ensureWipStockOpening,
-  readWipStockDailyMovements,
+  readWipStockDocumentOpeningProjection,
   readWipStockDatabaseOpening,
   syncWipStockMovements,
   type WipStockDatabaseOpening,
-  type WipStockProjectionInput,
 } from "./stock/wip-stock-service.ts";
+import { WipRegistryError } from "./stock/wip-stock-registry.ts";
 
 export class OrganicDocumentError extends Error {
   constructor(readonly status: number, message: string) { super(message); }
@@ -97,17 +99,39 @@ function validateEffervescent(draft: EffervescentMaterialLedgerSheet): Record<st
   return {};
 }
 
-const wipSheetDefinition = defineSheet(blankWipSheet, validateWipSheet, saveWipSheet);
-
-/**
- * New WIP documents must use the active layout. Existing documents may retain
- * their historical layout; saveWipSheet checks item identities against the
- * stored document before any database write.
+/** Parse the frozen registry metadata separately from the fixed legacy template.
+ * This is only structural validation. New document identities are checked
+ * against the authoritative stock registry under the transaction lock below.
  */
 function parseWipSheet(input: unknown): WipReceivingIssuingSheet {
-  const data = object(input);
-  let layout: WipSheetLayout = "current";
+  const source = object(input);
+  // Older documents predate generated document numbers. Do not reject their
+  // edit/delete simply because doc_no is absent.
+  const data = Object.hasOwn(source, "doc_no")
+    ? source
+    : { ...source, doc_no: "" };
 
+  if (Object.hasOwn(data, "master_items")) {
+    let masterItems: WipRegisteredMasterItem[];
+    try {
+      masterItems = readWipDocumentMasterItems(data.master_items);
+    } catch {
+      throw new OrganicDocumentError(400, "ข้อมูลทะเบียน WIP ในเอกสารไม่ถูกต้อง");
+    }
+    if (masterItems.length === 0) {
+      throw new OrganicDocumentError(400, "เอกสารต้องมีรายการ WIP อย่างน้อยหนึ่งรายการ");
+    }
+    const template = blankWipSheet();
+    const parsed = parseFields({
+      ...template,
+      rows: masterItems.map((item) => ({ ...template.rows[0], item_id: item.id })),
+    }, data) as WipReceivingIssuingSheet;
+    return { ...parsed, master_items: masterItems };
+  }
+
+  // Historical documents retain the original template. The domain also
+  // validates the exact item identities and order, not just the row count.
+  let layout: WipSheetLayout = "current";
   if (typeof data.id === "string" && data.id.length > 0 && Array.isArray(data.rows)) {
     if (data.rows.length === WIP_LEGACY_MASTER_ITEMS.length) {
       layout = "legacy";
@@ -115,12 +139,39 @@ function parseWipSheet(input: unknown): WipReceivingIssuingSheet {
       layout = "previous";
     }
   }
-
   return parseFields(blankWipSheet(layout), data) as WipReceivingIssuingSheet;
 }
 
+/** Keep the existing organicSheets interface, with an extra trusted argument
+ * for WIP saves. A browser-provided master_items list is never authoritative.
+ */
+function saveParsedWipSheet(
+  records: SheetIdentity[],
+  draft: SheetIdentity,
+  id: string,
+  savedAt: string,
+  expectedMasterItems?: readonly WipRegisteredMasterItem[],
+): WipReceivingIssuingSheet {
+  const parsed = parseWipSheet(draft);
+  const errors = Object.values(validateWipSheet(parsed, expectedMasterItems));
+  if (errors.length) throw new OrganicDocumentError(400, errors[0]);
+  try {
+    return saveWipSheet(
+      records.map(parseWipSheet),
+      parsed,
+      id,
+      savedAt,
+      expectedMasterItems,
+    ).saved;
+  } catch (error) {
+    throw new OrganicDocumentError(409, error instanceof Error ? error.message : "ไม่สามารถบันทึกเอกสาร WIP ได้");
+  }
+}
+
+const wipSheetDefinition = { parse: parseWipSheet, save: saveParsedWipSheet };
+
 export const organicSheets = {
-  wip_receiving_issuing: { ...wipSheetDefinition, parse: parseWipSheet },
+  wip_receiving_issuing: wipSheetDefinition,
   organic_raw_material_receiving: defineSheet(blankOrganicRawMaterialSheet, validateOrganicRawMaterialSheet, saveOrganicRawMaterialSheet),
   organic_extraction_temperature: defineSheet(blankOrganicExtractionSheet, validateOrganicExtractionSheet, saveOrganicExtractionSheet),
   organic_extraction_material_ledger: defineSheet(blankOrganicExtractionMaterialLedgerSheet, validateOrganicExtractionMaterialLedgerSheet, saveOrganicExtractionMaterialLedgerSheet),
@@ -162,7 +213,8 @@ export async function readConfiguredWipStockOpening(
   try {
     return await readWipStockDatabaseOpening(db, WIP_STOCK_OPENING_GROUP_CODE);
   } catch (error) {
-    if (error instanceof Error && error.message.startsWith("WIP_STOCK_")) {
+    if (error instanceof WipRegistryError ||
+        (error instanceof Error && error.message.startsWith("WIP_STOCK_"))) {
       throw new OrganicDocumentError(503, "ข้อมูลยอดตั้งต้น WIP ในฐานข้อมูลไม่ถูกต้อง กรุณาแจ้งผู้ดูแลระบบ");
     }
     throw error;
@@ -185,40 +237,88 @@ function assertWipStockChangeDate(opening: WipStockOpening, date: string): void 
   }
 }
 
-/** Validate the entire affected timeline, including later saved documents. */
-async function validateWipStockChange(
-  db: ReadOnlyQueries,
+/** Resolve the expected identity list inside the locked stock transaction.
+ * A new document must use the full registry effective on its document date.
+ * An existing document retains its historical identities and frozen metadata.
+ */
+function expectedWipSaveMasterItems(
+  draft: WipReceivingIssuingSheet,
+  previous: WipReceivingIssuingSheet | undefined,
   opening: WipStockOpening,
-  saved: WipReceivingIssuingSheet | null,
-): Promise<void> {
-  // This is a validation horizon, not a report period or the current stock date.
-  const input: WipStockProjectionInput = { ...opening, through_date: "9999-12-31" };
-  try {
-    // Read within the same transaction, after the tentative save/delete.
-    // The transaction sees its own writes and the WIP advisory lock is held.
-    const documents = await readWipStockDailyMovements(db, input);
-    const projection = calculateWipStockProjection(input, documents);
+): readonly WipRegisteredMasterItem[] | undefined {
+  const registry = opening.registry;
+  if (!registry?.length) {
+    throw new OrganicDocumentError(503, "ไม่พบทะเบียน WIP ที่ยืนยันจากฐานข้อมูล");
+  }
+  const itemsForDate = (date: string) => {
+    try {
+      return readWipRegistryMasterItems(registry, date);
+    } catch {
+      throw new OrganicDocumentError(503, "ข้อมูลทะเบียน WIP ในฐานข้อมูลไม่ถูกต้อง");
+    }
+  };
+  const active = itemsForDate(draft.document_date);
+  if (!active.length) {
+    throw new OrganicDocumentError(409, "ไม่มีรายการ WIP ที่เปิดใช้งานในวันที่เอกสาร");
+  }
 
-    for (const balance of projection.balances) {
-      if (balance.status === "OPENING_REQUIRED" &&
-          Object.values(balance.movements).some((amount) => amount !== "0")) {
-        throw new OrganicDocumentError(409, `ยังไม่ได้ยืนยันยอดตั้งต้น ${balance.wip_name}`);
+  if (previous) {
+    if ((previous.master_items === undefined) !== (draft.master_items === undefined)) {
+      throw new OrganicDocumentError(409, "ไม่สามารถเปลี่ยนรูปแบบทะเบียนของเอกสารเดิมได้ กรุณาเปิดเอกสารจากประวัติใหม่");
+    }
+    // Moving a historical document across an item activation date would
+    // change the intended set of products. Do not silently add/drop rows.
+    if (previous.document_date !== draft.document_date) {
+      const before = itemsForDate(previous.document_date);
+      if (before.length !== active.length || before.some((item, index) => item.id !== active[index]?.id)) {
+        throw new OrganicDocumentError(409, "ไม่สามารถเปลี่ยนวันที่ข้ามช่วงที่รายการทะเบียน WIP เปลี่ยนแปลงได้");
       }
     }
-    if (!saved) return;
+    return previous.master_items;
+  }
 
-    // Daily opening is the confirmed opening plus strictly earlier documents.
-    // Exclude the document being edited or created; do not count it twice.
-    const before = calculateWipStockProjection(
-      { ...opening, through_date: saved.document_date },
-      documents.filter((document) => document.document_date < saved.document_date),
-    );
+  // New forms must use the complete date-effective database registry.
+  // Fixed layouts remain supported only when editing existing documents.
+  if (draft.master_items === undefined) {
+    throw new OrganicDocumentError(409, "กรุณาโหลดรายการสินค้า WIP จากฐานข้อมูลก่อนสร้างใบใหม่");
+  }
+  return active;
+}
+
+/**
+ * Run after syncWipStockMovements, before COMMIT, under the shared WIP lock.
+ * Sync validates the entire tentative timeline (including later documents).
+ * Read the same verified pre-document projection as balances/route.ts:
+ * include same-day registry postings, but exclude the organic document itself.
+ * A stale opening throws and rolls back the document, ledger and number together.
+ */
+async function validateWipDocumentOpening(
+  db: ReadOnlyQueries,
+  opening: WipStockOpening,
+  saved: WipReceivingIssuingSheet,
+): Promise<void> {
+  try {
+    const before = await readWipStockDocumentOpeningProjection(db, {
+      ...opening,
+      through_date: saved.document_date,
+    });
     const expectedBalances = new Map<string, (typeof before.balances)[number]>(
       before.balances.map((balance) => [balance.wip_item_id, balance]),
     );
     for (const row of saved.rows) {
       const expected = expectedBalances.get(row.item_id);
-      if (!expected) continue; // Historical identities are not mapped to new items.
+      if (!expected) {
+        if (saved.master_items !== undefined) {
+          throw new OrganicDocumentError(409, "ไม่พบยอดยกมาของรายการ WIP ในวันที่เอกสาร กรุณาโหลดทะเบียนใหม่");
+        }
+        // Historical placeholders may be absent before their activation.
+        // Never invent a zero or accept a nonblank opening for such an item.
+        const registered = opening.registry?.find((item) => item.wip_item_id === row.item_id);
+        if (registered && registered.opening_date > saved.document_date && row.opening_balance.trim() !== "") {
+          throw new OrganicDocumentError(409, `ยังไม่ถึงวันเริ่มนับสต๊อก ${registered.name}`);
+        }
+        continue;
+      }
       if (expected.closing_balance === null) {
         if (row.opening_balance.trim() !== "") {
           throw new OrganicDocumentError(409, `ยังไม่ได้ยืนยันยอดตั้งต้น ${expected.wip_name}`);
@@ -234,6 +334,9 @@ async function validateWipStockChange(
   } catch (error) {
     if (error instanceof Error && error.message === "WIP_STOCK_NEGATIVE_BALANCE") {
       throw new OrganicDocumentError(409, "การเปลี่ยนแปลงนี้ทำให้ยอดสต๊อก WIP ติดลบ กรุณาตรวจสอบเอกสารรับ-จ่าย");
+    }
+    if (error instanceof Error && error.message === "WIP_STOCK_MOVEMENT_BEFORE_ITEM_OPENING") {
+      throw new OrganicDocumentError(409, "ไม่สามารถบันทึกรับ-จ่ายก่อนวันเริ่มนับสต๊อกของสินค้าได้");
     }
     if (error instanceof Error && error.message.startsWith("WIP_STOCK_")) {
       throw new OrganicDocumentError(409, "ข้อมูล WIP ที่ใช้คำนวณยอดไม่สอดคล้องกัน กรุณาแจ้งผู้ดูแลระบบ");
@@ -261,9 +364,7 @@ export async function writeOrganicDocument(
   requireFactoryModule(user, kind);
   const command = object(input);
   const definition = organicSheets[kind];
-  const rawDocument = command.action === "save" && kind === "wip_receiving_issuing" ? object(command.document) : null;
-  const draft = command.action === "save" ? definition.parse(rawDocument && !Object.hasOwn(rawDocument, "doc_no")
-    ? { ...rawDocument, doc_no: "" } : command.document) : null;
+  const draft = command.action === "save" ? definition.parse(command.document) : null;
   const id = draft?.id ?? command.id;
   const version = draft?.updated_at ?? command.updated_at;
   if ((command.action !== "save" && command.action !== "delete") ||
@@ -293,8 +394,9 @@ export async function writeOrganicDocument(
     const stockOpening = kind === "wip_receiving_issuing"
       ? await ensureWipStockOpening(stockQueries)
       : null;
+    const previousWip = stockOpening && previous ? parseWipSheet(previous) : undefined;
     if (stockOpening) {
-      if (previous) assertWipStockChangeDate(stockOpening, parseWipSheet(previous).document_date);
+      if (previousWip) assertWipStockChangeDate(stockOpening, previousWip.document_date);
       if (draft) assertWipStockChangeDate(stockOpening, documentDate);
     }
     if (!draft) {
@@ -303,14 +405,22 @@ export async function writeOrganicDocument(
         [id, user.id],
       );
       if (stockOpening) {
-        await validateWipStockChange(stockQueries, stockOpening, null);
+        // Sync checks the entire timeline before cancelling/reposting organic ledger rows.
+        // Registry-origin postings remain untouched.
         await syncWipStockMovements(stockQueries, stockOpening);
       }
       await client.query("COMMIT");
       return null;
     }
     const savedAt = new Date(Math.max(Date.now(), previous ? Date.parse(previous.updated_at) + 1 : 0)).toISOString();
-    const saved = definition.save(records, draft, crypto.randomUUID(), savedAt);
+    const newId = crypto.randomUUID();
+    const saved = stockOpening
+      ? (() => {
+          const wipDraft = parseWipSheet(draft);
+          const expected = expectedWipSaveMasterItems(wipDraft, previousWip, stockOpening);
+          return saveParsedWipSheet(records, wipDraft, newId, savedAt, expected);
+        })()
+      : definition.save(records, draft, newId, savedAt);
     if (kind === "wip_receiving_issuing") {
       const documentNo = "doc_no" in saved ? saved.doc_no : undefined;
       if (previous) {
@@ -336,17 +446,25 @@ export async function writeOrganicDocument(
       [saved.id, kind, documentDate, JSON.stringify(saved), user.id, savedAt],
     );
     if (stockOpening) {
-      await validateWipStockChange(stockQueries, stockOpening, parseWipSheet(saved));
+      // The verified opening reader requires the organic ledger to match the
+      // tentative source document. Synchronize first, then verify before COMMIT.
       await syncWipStockMovements(stockQueries, stockOpening);
+      await validateWipDocumentOpening(stockQueries, stockOpening, parseWipSheet(saved));
     }
     await client.query("COMMIT");
     return saved;
   } catch (error) {
     try { await client.query("ROLLBACK"); } catch { broken = true; }
+    if (kind === "wip_receiving_issuing" && error instanceof WipRegistryError) {
+      throw new OrganicDocumentError(503, "ไม่สามารถยืนยันทะเบียน WIP จากฐานข้อมูลได้ กรุณาแจ้งผู้ดูแลระบบ");
+    }
     if (kind === "wip_receiving_issuing" && error instanceof Error &&
         error.message.startsWith("WIP_STOCK_")) {
       if (error.message === "WIP_STOCK_NEGATIVE_BALANCE") {
         throw new OrganicDocumentError(409, "การเปลี่ยนแปลงนี้ทำให้ยอดสต๊อก WIP ติดลบ กรุณาตรวจสอบเอกสารรับ-จ่าย");
+      }
+      if (error.message === "WIP_STOCK_MOVEMENT_BEFORE_ITEM_OPENING") {
+        throw new OrganicDocumentError(409, "ไม่สามารถบันทึกรับ-จ่ายก่อนวันเริ่มนับสต๊อกของสินค้าได้");
       }
       if (error.message === "WIP_STOCK_OPENING_REQUIRED") {
         throw new OrganicDocumentError(409, "ยังไม่ได้ยืนยันยอดตั้งต้นของ WIP ที่มีรายการรับ-จ่าย");

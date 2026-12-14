@@ -24,7 +24,6 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/src/components/ui/alert-dialog";
-import { Badge } from "@/src/components/ui/badge";
 import { Button } from "@/src/components/ui/button";
 import {
   Dialog,
@@ -33,8 +32,8 @@ import {
   DialogTitle,
 } from "@/src/components/ui/dialog";
 import {
-  WIP_MASTER_ITEMS,
   isValidWipDate,
+  readWipRegistryMasterItems,
   wipSavedDateKey,
 } from "@/src/features/wip_receiving_issuing/wip_receiving_issuing_domain";
 
@@ -65,7 +64,16 @@ import {
   StockWipFfImportDialog,
   type StockWipFfImportResult,
 } from "./import/stock_wip_ff_import_dialog";
-import { StockWipFfCreateForm } from "./stock_wip_ff_create_form";
+import {
+  StockWipFfCreateForm,
+  StockWipRegistryCreateForm,
+} from "./stock_wip_ff_create_form";
+import type {
+  WipRegistryCreateInput,
+  WipRegistryCreateWithMovementsInput,
+  WipRegistryItem,
+  WipRegistryUnit,
+} from "@/src/server/stock/wip-stock-registry.ts";
 import { StockWipDailyDetail } from "./stock_wip_ff_daily_detail";
 import { StockWipMonthlyDetail } from "./stock_wip_ff_monthly_detail";
 import { StockWipFilters } from "./stock_wip_ff_filters";
@@ -156,14 +164,18 @@ type LiveStockMovements = {
 };
 
 type LiveStockBalance = {
-  wip_item_id: (typeof WIP_MASTER_ITEMS)[number]["id"];
+  wip_item_id: string;
+  stock_item_id?: string;
+  opening_date?: string;
   code_new: string;
   wip_name: string;
-  unit: (typeof WIP_MASTER_ITEMS)[number]["unit"];
+  unit: WipRegistryUnit;
   status: "CALCULATED" | "OPENING_REQUIRED";
   opening_balance: string | null;
   closing_balance: string | null;
   movements: LiveStockMovements;
+  registry_movements: Record<StockWipMovementField, string>;
+  organic_movements: LiveStockMovements;
 };
 
 type LiveStockState =
@@ -190,61 +202,144 @@ function isLiveStockAmount(value: unknown): value is string {
   return typeof value === "string" && /^\d+(?:\.\d+)?$/.test(value);
 }
 
+const LIVE_STOCK_MOVEMENT_FIELDS = [
+  "received",
+  "issued_for_production",
+  "issued_as_product",
+  "transferred_out",
+] as const satisfies readonly (keyof LiveStockMovements)[];
+
+function readLiveAmountFields<Field extends string>(
+  value: unknown,
+  fields: readonly Field[],
+): Record<Field, string> | null {
+  if (!isRecord(value) || Object.keys(value).length !== fields.length) {
+    return null;
+  }
+  const entries: [Field, string][] = [];
+  for (const field of fields) {
+    const amount = value[field];
+    if (!isLiveStockAmount(amount)) return null;
+    entries.push([field, amount]);
+  }
+  return Object.fromEntries(entries) as Record<Field, string>;
+}
+
+/** Verify decimal totals exactly, without a floating-point stock conversion. */
+function equalLiveAmountSums(
+  left: readonly string[],
+  right: readonly string[],
+): boolean {
+  const scale = Math.max(
+    0,
+    ...[...left, ...right].map((amount) => (amount.split(".")[1] ?? "").length),
+  );
+  const sum = (amounts: readonly string[]) =>
+    amounts.reduce((total, amount) => {
+      const [whole, fraction = ""] = amount.split(".");
+      return total + BigInt(`${whole}${fraction.padEnd(scale, "0")}`);
+    }, BigInt(0));
+  return sum(left) === sum(right);
+}
+
 function readLiveStockBalance(value: unknown): LiveStockBalance | null {
   if (!isRecord(value)) return null;
-  const master = WIP_MASTER_ITEMS.find((item) => item.id === value.wip_item_id);
+  const { wip_item_id, wip_name, unit, stock_item_id, opening_date } = value;
   if (
-    !master ||
-    value.wip_name !== master.name ||
-    value.unit !== master.unit ||
+    typeof wip_item_id !== "string" ||
+    !/^wip-(?:\d{2}|db-[1-9]\d{0,18})$/.test(wip_item_id) ||
+    typeof wip_name !== "string" ||
+    !wip_name.trim() ||
+    (unit !== "ลิตร" && unit !== "กก.") ||
+    typeof stock_item_id !== "string" ||
+    !/^[1-9]\d{0,18}$/.test(stock_item_id) ||
+    (stock_item_id.length === 19 && stock_item_id > "9223372036854775807") ||
+    typeof opening_date !== "string" ||
+    !isValidWipDate(opening_date) ||
+    (wip_item_id.startsWith("wip-db-") &&
+      wip_item_id !== `wip-db-${stock_item_id}`) ||
     typeof value.code_new !== "string" ||
     !value.code_new.trim() ||
     value.code_new !== value.code_new.trim() ||
-    !isRecord(value.movements)
+    value.status !== "CALCULATED" ||
+    !isLiveStockAmount(value.opening_balance) ||
+    !isLiveStockAmount(value.closing_balance)
   ) {
     return null;
   }
-  const {
-    received,
-    issued_for_production,
-    issued_as_product,
-    transferred_out,
-  } = value.movements;
+
+  // The current report API includes both source breakdowns for every real
+  // registered item. Missing breakdowns are not verified zero quantities.
+  const movements = readLiveAmountFields(
+    value.movements,
+    LIVE_STOCK_MOVEMENT_FIELDS,
+  );
+  const registryMovements = readLiveAmountFields(
+    value.registry_movements,
+    STOCK_WIP_MOVEMENT_FIELDS,
+  );
+  const organicMovements = readLiveAmountFields(
+    value.organic_movements,
+    LIVE_STOCK_MOVEMENT_FIELDS,
+  );
+  if (!movements || !registryMovements || !organicMovements) return null;
+
   if (
-    !isLiveStockAmount(received) ||
-    !isLiveStockAmount(issued_for_production) ||
-    !isLiveStockAmount(issued_as_product) ||
-    !isLiveStockAmount(transferred_out)
+    !equalLiveAmountSums(
+      [movements.received],
+      [registryMovements.received, organicMovements.received],
+    ) ||
+    !equalLiveAmountSums(
+      [movements.issued_for_production],
+      [
+        registryMovements.used_for_production,
+        organicMovements.issued_for_production,
+      ],
+    ) ||
+    !equalLiveAmountSums(
+      [movements.issued_as_product],
+      [
+        registryMovements.used_for_packaging,
+        registryMovements.other_issues,
+        organicMovements.issued_as_product,
+      ],
+    ) ||
+    !equalLiveAmountSums(
+      [movements.transferred_out],
+      [
+        registryMovements.transfer_kan_1,
+        registryMovements.transfer_kan_3,
+        registryMovements.transfer_ico,
+        registryMovements.transfer_bio,
+        organicMovements.transferred_out,
+      ],
+    ) ||
+    !equalLiveAmountSums(
+      [value.opening_balance, movements.received],
+      [
+        value.closing_balance,
+        movements.issued_for_production,
+        movements.issued_as_product,
+        movements.transferred_out,
+      ],
+    )
   ) {
     return null;
   }
-  const { status, opening_balance, closing_balance } = value;
-  if (status === "CALCULATED") {
-    if (
-      !isLiveStockAmount(opening_balance) ||
-      !isLiveStockAmount(closing_balance)
-    ) {
-      return null;
-    }
-  } else if (status === "OPENING_REQUIRED") {
-    if (opening_balance !== null || closing_balance !== null) return null;
-  } else {
-    return null;
-  }
+
   return {
-    wip_item_id: master.id,
+    wip_item_id,
+    stock_item_id,
+    opening_date,
     code_new: value.code_new,
-    wip_name: master.name,
-    unit: master.unit,
-    status,
-    opening_balance,
-    closing_balance,
-    movements: {
-      received,
-      issued_for_production,
-      issued_as_product,
-      transferred_out,
-    },
+    wip_name,
+    unit,
+    status: "CALCULATED",
+    opening_balance: value.opening_balance,
+    closing_balance: value.closing_balance,
+    movements,
+    registry_movements: registryMovements,
+    organic_movements: organicMovements,
   };
 }
 
@@ -285,30 +380,32 @@ function readLiveStock(value: unknown): LiveStockState {
     !Number.isSafeInteger(projection.document_count) ||
     projection.document_count < 0 ||
     !Array.isArray(projection.balances) ||
-    projection.balances.length !== WIP_MASTER_ITEMS.length
+    projection.balances.length === 0
   ) {
     return unavailable;
   }
   const byId = new Map<string, LiveStockBalance>();
   const codes = new Set<string>();
+  const stockIds = new Set<string>();
   for (const raw of projection.balances as unknown[]) {
     const balance = readLiveStockBalance(raw);
     if (
       !balance ||
       byId.has(balance.wip_item_id) ||
-      codes.has(balance.code_new)
+      codes.has(balance.code_new.toUpperCase()) ||
+      (balance.stock_item_id !== undefined &&
+        stockIds.has(balance.stock_item_id)) ||
+      (balance.opening_date !== undefined &&
+        balance.opening_date > value.as_of_date)
     ) {
       return unavailable;
     }
     byId.set(balance.wip_item_id, balance);
-    codes.add(balance.code_new);
+    codes.add(balance.code_new.toUpperCase());
+    if (balance.stock_item_id !== undefined)
+      stockIds.add(balance.stock_item_id);
   }
-  const balances: LiveStockBalance[] = [];
-  for (const item of WIP_MASTER_ITEMS) {
-    const balance = byId.get(item.id);
-    if (!balance) return unavailable;
-    balances.push(balance);
-  }
+  const balances = [...byId.values()];
   return {
     status: "READY",
     asOfDate: value.as_of_date,
@@ -366,52 +463,142 @@ function formatLiveStockAmount(value: string | null): string {
 /** Reuse the original table's row shape, without changing Excel drafts. */
 function buildPeriodTableRows(
   balances: readonly LiveStockBalance[],
-  snapshotRows: readonly StockWipRow[],
+  registry: readonly WipRegistryItem[],
   supportsBio: boolean,
 ): StockWipRow[] {
-  const byCode = new Map(
-    balances.map((balance) => [balance.code_new, balance]),
-  );
-  function summaryFor(balance: LiveStockBalance | undefined) {
-    const summary = blankStockWipSummary(supportsBio);
-    if (!balance) return summary;
-    return {
-      ...summary,
-      opening_balance: balance.opening_balance ?? "",
-      received: balance.movements.received,
-      used_for_production: balance.movements.issued_for_production,
-      // The source has a product issue and a total transfer, not packaging
-      // or individual destinations. Do not invent a category allocation.
-      closing_balance: balance.closing_balance ?? "",
-    };
-  }
-  const rows = snapshotRows.map((row): StockWipRow => {
-    const balance = byCode.get(row.item.code_new.trim());
-    byCode.delete(row.item.code_new.trim());
-    return {
-      item: { ...row.item },
-      summary: summaryFor(balance),
-      daily: [],
-    };
-  });
-  let nextNo = rows.reduce((highest, row) => Math.max(highest, row.item.no), 0);
-  for (const balance of byCode.values()) {
-    nextNo += 1;
-    rows.push({
-      item: {
-        no: nextNo,
-        code_new: balance.code_new,
-        code_old: null,
-        name: balance.wip_name,
-      },
-      summary: summaryFor(balance),
-      daily: [],
+  const byStockId = new Map(registry.map((item) => [item.stock_item_id, item]));
+  return balances
+    .filter(
+      (balance) =>
+        balance.stock_item_id !== undefined && balance.status === "CALCULATED",
+    )
+    .map((balance, index) => {
+      const item =
+        balance.stock_item_id === undefined
+          ? undefined
+          : byStockId.get(balance.stock_item_id);
+      const codeOld =
+        item?.code_new === balance.code_new &&
+        item.wip_item_id === balance.wip_item_id
+          ? item.code_old
+          : null;
+      return {
+        item: {
+          no: index + 1,
+          code_new: balance.code_new,
+          code_old: codeOld,
+          name: balance.wip_name,
+        },
+        summary: {
+          ...blankStockWipSummary(supportsBio),
+          opening_balance: balance.opening_balance ?? "",
+          received: balance.movements.received,
+          used_for_production: balance.movements.issued_for_production,
+          used_for_packaging: balance.registry_movements.used_for_packaging,
+          other_issues: balance.registry_movements.other_issues,
+          transfer_kan_1: balance.registry_movements.transfer_kan_1,
+          transfer_kan_3: balance.registry_movements.transfer_kan_3,
+          transfer_ico: balance.registry_movements.transfer_ico,
+          transfer_bio: supportsBio
+            ? balance.registry_movements.transfer_bio
+            : null,
+          // Organic product issues and aggregate transfers already reduce the
+          // closing balance; keep them separate rather than guessing a column.
+          closing_balance: balance.closing_balance ?? "",
+        },
+        daily: [],
+      };
     });
-  }
-  return rows;
 }
 
+type RegistryState = {
+  items: readonly WipRegistryItem[];
+  canCreate: boolean;
+};
 
+function readRegistryItems(value: unknown): WipRegistryItem[] {
+  if (!Array.isArray(value)) throw new StockWipApiError(INVALID_RESPONSE);
+  const rawById = new Map<string, Record<string, unknown>>();
+  for (const raw of value as unknown[]) {
+    if (
+      !isRecord(raw) ||
+      typeof raw.stock_item_id !== "string" ||
+      rawById.has(raw.stock_item_id)
+    ) {
+      throw new StockWipApiError(INVALID_RESPONSE);
+    }
+    rawById.set(raw.stock_item_id, raw);
+  }
+  return readWipRegistryMasterItems(value, "9999-12-31").map((item) => {
+    const amount = rawById.get(item.stock_item_id)?.opening_balance;
+    if (!isLiveStockAmount(amount))
+      throw new StockWipApiError(INVALID_RESPONSE);
+    const { id, ...metadata } = item;
+    return { ...metadata, wip_item_id: id, opening_balance: amount };
+  });
+}
+
+async function loadRegistry(signal: AbortSignal): Promise<RegistryState> {
+  const payload = await requestStockJson(
+    `${STOCK_API}?view=REGISTRY`,
+    { signal },
+    false,
+  );
+  if (typeof payload.can_create !== "boolean")
+    throw new StockWipApiError(INVALID_RESPONSE);
+  return {
+    items: readRegistryItems(payload.registry),
+    canCreate: payload.can_create,
+  };
+}
+
+type RegistryCreateCommandInput =
+  | WipRegistryCreateInput
+  | WipRegistryCreateWithMovementsInput;
+
+async function createRegistryItem(
+  input: RegistryCreateCommandInput,
+): Promise<WipRegistryItem> {
+  const action =
+    "daily" in input
+      ? "create_registry_item_with_movements"
+      : "create_registry_item";
+  // Never silently fall back to the opening-only command when daily was sent.
+  const body = JSON.stringify({ action, item: input });
+  if (new TextEncoder().encode(body).byteLength > MAX_BODY_BYTES) {
+    throw new StockWipApiError("ข้อมูลเกินขนาดที่รองรับ (4 MiB)");
+  }
+  const payload = await requestStockJson(
+    STOCK_API,
+    {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "x-csrf-token": getCsrfToken(),
+      },
+      body,
+    },
+    true,
+  );
+  try {
+    const [item] = readRegistryItems([payload.item]);
+    if (
+      !item ||
+      item.code_new !== input.code_new ||
+      item.code_old !== (input.code_old || null) ||
+      item.name !== input.name ||
+      item.unit !== input.unit ||
+      item.opening_date !== input.opening_date ||
+      item.opening_balance !== input.opening_balance
+    ) {
+      throw new Error(INVALID_RESPONSE);
+    }
+    return item;
+  } catch {
+    // A successful HTTP status with an invalid response is an uncertain write.
+    throw new StockWipApiError(UNCERTAIN_SAVE, true);
+  }
+}
 
 function getCsrfToken(): string {
   try {
@@ -577,13 +764,18 @@ function stockWipRequestUrl(period: StockWipPeriod): string {
 async function loadStockWip(
   period: StockWipPeriod,
   signal: AbortSignal,
-): Promise<{ snapshot: SavedSnapshot; liveStock: LiveStockState }> {
-  const payload = await requestStockJson(
-    stockWipRequestUrl(period),
-    { signal },
-    false,
-  );
+): Promise<{
+  snapshot: SavedSnapshot;
+  liveStock: LiveStockState;
+  registry: RegistryState | null;
+}> {
+  const [payload, registry] = await Promise.all([
+    requestStockJson(stockWipRequestUrl(period), { signal }, false),
+    // Registry failure must not discard a readable historical report.
+    loadRegistry(signal).catch(() => null),
+  ]);
   return {
+    registry,
     snapshot: readSnapshot(payload, period, false),
     liveStock: readPeriodStock(
       payload.period_stock,
@@ -760,6 +952,8 @@ export function StockWipWorkspace() {
   const [isSaving, setIsSaving] = useState(false);
   const [reloadRequired, setReloadRequired] = useState(false);
   const [createOpen, setCreateOpen] = useState(false);
+  const [registryOpen, setRegistryOpen] = useState(false);
+  const [registry, setRegistry] = useState<RegistryState | null>(null);
   const [importOpen, setImportOpen] = useState(false);
   const [selectedDailyCode, setSelectedDailyCode] = useState<string | null>(
     null,
@@ -797,24 +991,28 @@ export function StockWipWorkspace() {
   const canManageSnapshot =
     Boolean(snapshot) && !isBusy && !reloadRequired && !importOpen;
   const canEdit = canManageSnapshot && snapshotView;
+  const canOpenRegistry =
+    canManageSnapshot &&
+    !hasUnsavedChanges &&
+    !isRefreshingLiveStock &&
+    Boolean(registry?.items.length);
+  const earliestOpeningDate = registry?.items.reduce<string | undefined>(
+    (earliest, item) =>
+      !earliest || item.opening_date < earliest ? item.opening_date : earliest,
+    undefined,
+  );
   const readyStock = liveStock?.status === "READY" ? liveStock : null;
   const displayRows = useMemo(() => {
     if (snapshotView) return draft.rows;
-    if (!readyStock || !savedSheet || isLoading || isRefreshingLiveStock)
-      return [];
+    // A read-only refresh must keep the last verified rows visible.
+    // A full period load still waits for the matching snapshot and ledger.
+    if (!readyStock || !savedSheet || isLoading) return [];
     return buildPeriodTableRows(
       readyStock.balances,
-      savedSheet.rows,
+      registry?.items ?? [],
       savedSheet.supports_bio_transfer,
     );
-  }, [
-    snapshotView,
-    draft.rows,
-    readyStock,
-    savedSheet,
-    isLoading,
-    isRefreshingLiveStock,
-  ]);
+  }, [snapshotView, draft.rows, readyStock, savedSheet, registry, isLoading]);
   const visibleRows = useMemo(
     () => filterStockWipRows(displayRows, filters),
     [displayRows, filters],
@@ -822,13 +1020,14 @@ export function StockWipWorkspace() {
   const unallocatedMovements =
     readyStock?.balances.filter(
       (balance) =>
-        /[1-9]/.test(balance.movements.issued_as_product) ||
-        /[1-9]/.test(balance.movements.transferred_out),
+        /[1-9]/.test(balance.organic_movements.issued_as_product) ||
+        /[1-9]/.test(balance.organic_movements.transferred_out) ||
+        (!draft.supports_bio_transfer &&
+          /[1-9]/.test(balance.registry_movements.transfer_bio)),
     ) ?? [];
   const selectedDailyRow =
-    selectedDailyCode && draft.period.view === "MONTH"
-      ? (draft.rows.find((row) => row.item.code_new === selectedDailyCode) ??
-        displayRows.find((row) => row.item.code_new === selectedDailyCode))
+    snapshotView && selectedDailyCode && draft.period.view === "MONTH"
+      ? draft.rows.find((row) => row.item.code_new === selectedDailyCode)
       : undefined;
   const selectedMonthlyRow =
     selectedMonthlyCode && draft.period.view === "YEAR"
@@ -848,6 +1047,7 @@ export function StockWipWorkspace() {
   const editorDialogOpen =
     importOpen ||
     createOpen ||
+    registryOpen ||
     Boolean(selectedDailyRow) ||
     Boolean(selectedMonthlyRow) ||
     Boolean(deleteRow) ||
@@ -858,22 +1058,23 @@ export function StockWipWorkspace() {
   // Live refresh is read-only. Never replace the editable snapshot, revision,
   // draft, filters, pending deletions or validation errors with this response.
   const refreshLiveStock = useCallback(async () => {
-    if (isLoading || liveRefreshController.current !== null) return;
+    if (isLoading || saveLock.current || liveRefreshController.current !== null)
+      return;
 
     const controller = new AbortController();
     liveRefreshController.current = controller;
     setIsRefreshingLiveStock(true);
 
     try {
-      const payload = await requestStockJson(
-        liveStockUrl,
-        { signal: controller.signal },
-        false,
-      );
+      const [payload, nextRegistry] = await Promise.all([
+        requestStockJson(liveStockUrl, { signal: controller.signal }, false),
+        loadRegistry(controller.signal).catch(() => null),
+      ]);
       if (
         !controller.signal.aborted &&
         liveRefreshController.current === controller
       ) {
+        setRegistry(nextRegistry);
         const next = readPeriodStock(
           payload.period_stock,
           livePeriodKey,
@@ -890,6 +1091,7 @@ export function StockWipWorkspace() {
         !controller.signal.aborted &&
         liveRefreshController.current === controller
       ) {
+        setRegistry(null);
         // A failed refresh is not a verified balance or a reason to discard
         // the user's unrelated Excel draft.
         setLiveStock((current) =>
@@ -945,6 +1147,7 @@ export function StockWipWorkspace() {
         const next = await loadStockWip(target.period, controller.signal);
         if (controller.signal.aborted) return;
         setSnapshot(next.snapshot);
+        setRegistry(next.registry);
         setLiveStock(next.liveStock);
         setDraft(structuredClone(next.snapshot.sheet));
         setFilters(copyFilters(target));
@@ -953,6 +1156,7 @@ export function StockWipWorkspace() {
       } catch (error) {
         if (controller.signal.aborted) return;
         setLiveStock({ status: "UNAVAILABLE" });
+        setRegistry(null);
         setNotice({
           tone: "error",
           title: "โหลดข้อมูลไม่สำเร็จ",
@@ -987,6 +1191,7 @@ export function StockWipWorkspace() {
     if (stockWipPeriodKey(nextFilters.period) !== livePeriodKey)
       setShowSnapshot(false);
     setCreateOpen(false);
+    setRegistryOpen(false);
     setSelectedDailyCode(null);
     setSelectedMonthlyCode(null);
     setDeleteCode(null);
@@ -1061,6 +1266,72 @@ export function StockWipWorkspace() {
       title: "กรุณาตรวจสอบผลการนำเข้า",
       text: message,
     });
+  }
+
+  function openRegistryForm() {
+    if (!canOpenRegistry || saveLock.current || dialogOpen) return;
+    setNotice(null);
+    setRegistryOpen(true);
+  }
+
+  async function handleRegistryCreate(
+    input: RegistryCreateCommandInput,
+  ): Promise<void> {
+    if (
+      !registryOpen ||
+      !canOpenRegistry ||
+      saveLock.current ||
+      !registry?.canCreate
+    ) {
+      throw new StockWipApiError(
+        "ระบบยังไม่พร้อมบันทึกทะเบียน WIP จริง กรุณาตรวจสอบและโหลดข้อมูลใหม่",
+      );
+    }
+    if (
+      registry.items.some(
+        (item) => item.code_new.toUpperCase() === input.code_new.toUpperCase(),
+      )
+    ) {
+      throw new StockWipApiError("รหัสสินค้านี้มีอยู่ในทะเบียน WIP จริงแล้ว");
+    }
+    saveLock.current = true;
+    cancelLiveStockRefresh();
+    setIsSaving(true);
+    setNotice(null);
+    try {
+      const created = await createRegistryItem(input);
+      if (
+        registry.items.some(
+          (item) =>
+            item.stock_item_id === created.stock_item_id ||
+            item.wip_item_id === created.wip_item_id,
+        )
+      ) {
+        throw new StockWipApiError(UNCERTAIN_SAVE, true);
+      }
+      // Commit succeeded; reload the selected period. Never write a live item
+      // into an Excel draft or retry the create if the subsequent read fails.
+      setRegistryOpen(false);
+      setRegistry(null);
+      setReloadRequired(true);
+      setLoadTarget(copyFilters({ ...filters, search: "" }));
+      if (filters.period.view === "MONTH" && !snapshotView)
+        setShowSnapshot(false);
+      setNotice({
+        tone: "success",
+        title: "บันทึกทะเบียน WIP สำเร็จ",
+        text: `เพิ่ม ${created.code_new} ${created.name} แล้ว ระบบจะโหลดทะเบียนและยอดจริงใหม่ตามงวดที่เลือก`,
+      });
+    } catch (error) {
+      if (!(error instanceof StockWipApiError) || error.reloadRequired) {
+        setRegistry(null);
+        setReloadRequired(true);
+      }
+      throw error;
+    } finally {
+      saveLock.current = false;
+      setIsSaving(false);
+    }
   }
 
   function openCreateForm() {
@@ -1281,6 +1552,28 @@ export function StockWipWorkspace() {
     setPendingFilters(null);
   }
 
+  // The live creation form is a separate view of this workspace, not a modal.
+  // Keep the existing draft, filter, save and refresh state while it is open.
+  if (registryOpen) {
+    return (
+      <StockWipRegistryCreateForm
+        open={registryOpen}
+        onOpenChange={(open) => {
+          if (!open && !saveLock.current) setRegistryOpen(false);
+          else if (open) openRegistryForm();
+        }}
+        onCreate={handleRegistryCreate}
+        onCreateWithMovements={handleRegistryCreate}
+        existingCodes={registry?.items.map((item) => item.code_new) ?? []}
+        earliestOpeningDate={earliestOpeningDate}
+        disabled={
+          isBusy || isRefreshingLiveStock || reloadRequired || !registry
+        }
+        submitDisabled={!registry?.canCreate}
+      />
+    );
+  }
+
   return (
     <div className="min-w-0 space-y-5">
       <PageHeader
@@ -1288,7 +1581,6 @@ export function StockWipWorkspace() {
         description="ยอดสต๊อก WIP ตามช่วงเวลาที่เลือกจากฐานข้อมูล"
         actions={
           <>
-            <Badge variant="outline">DATABASE</Badge>{" "}
             <Button
               type="button"
               variant="outline"
@@ -1303,22 +1595,30 @@ export function StockWipWorkspace() {
               <FileSpreadsheet className="size-4" aria-hidden="true" />
               นำเข้า Excel
             </Button>
-            {draft && (
+            <Button
+              type="button"
+              variant="outline"
+              onClick={openRegistryForm}
+              disabled={!canOpenRegistry || dialogOpen}
+              title={
+                registry?.canCreate
+                  ? "เพิ่มทะเบียนสินค้า WIP จริง"
+                  : "เปิดดูฟอร์มได้ แต่ยังไม่เปิดบันทึกทะเบียนจริง"
+              }
+            >
+              <Plus className="size-4" aria-hidden="true" />
+              เพิ่มรายการ WIP
+            </Button>
+            {snapshotView && draft.period.view === "MONTH" && (
               <Button
                 type="button"
                 variant="outline"
                 onClick={openCreateForm}
-                disabled={
-                  !canEdit || dialogOpen || draft.period.view !== "MONTH"
-                }
-                title={
-                  draft.period.view === "YEAR"
-                    ? "กรุณาเลือกงวดรายเดือนก่อนเพิ่มรายการ WIP"
-                    : "เพิ่มรายการ WIP"
-                }
+                disabled={!canEdit || dialogOpen}
+                title="เพิ่มรายการ Excel"
               >
                 <Plus className="size-4" aria-hidden="true" />
-                เพิ่มรายการ WIP
+                เพิ่มรายการ Excel
               </Button>
             )}
           </>
@@ -1359,7 +1659,9 @@ export function StockWipWorkspace() {
               ? `กำลังโหลด ${periodLabel(loadTarget.period)} ...`
               : !snapshotView
                 ? isRefreshingLiveStock
-                  ? "กำลังอัปเดตยอดตามงวด..."
+                  ? readyStock
+                    ? "กำลังอัปเดตยอดตามงวด... (แสดงยอดล่าสุดที่โหลดสำเร็จ)"
+                    : "กำลังอัปเดตยอดตามงวด..."
                   : "ข้อมูลตามงวดที่เลือก"
                 : isSaving
                   ? "กำลังบันทึกข้อมูล..."
@@ -1405,7 +1707,7 @@ export function StockWipWorkspace() {
             type="button"
             variant="outline"
             onClick={() => {
-              if (snapshotView || !snapshot) handleReload();
+              if (reloadRequired || snapshotView || !snapshot) handleReload();
               else void refreshLiveStock();
             }}
             disabled={
@@ -1446,6 +1748,31 @@ export function StockWipWorkspace() {
         </div>
       </div>
 
+      {!snapshotView &&
+        !isLoading &&
+        !isRefreshingLiveStock &&
+        liveStock?.status === "UNAVAILABLE" && (
+          <Alert variant="destructive">
+            <AlertTriangle className="size-4" aria-hidden="true" />
+            <AlertTitle>{"ยังอ่านยอด Stock WIP จริงไม่ได้"}</AlertTitle>
+            <AlertDescription>
+              {
+                "กรุณาตรวจสอบ API และ Stock Service ว่าเป็นฉบับล่าสุด แล้วโหลดข้อมูลใหม่"
+              }
+            </AlertDescription>
+          </Alert>
+        )}
+
+      {!isLoading && snapshot && !registry && (
+        <Alert>
+          <AlertTriangle className="size-4" aria-hidden="true" />
+          <AlertTitle>ยังอ่านทะเบียน WIP จริงไม่ได้</AlertTitle>
+          <AlertDescription>
+            กรุณาโหลดข้อมูลใหม่ก่อนเพิ่มทะเบียน ข้อมูล Excel
+            เดิมยังใช้งานแยกกันได้
+          </AlertDescription>
+        </Alert>
+      )}
       {notice && (
         <Alert variant={notice.tone === "error" ? "destructive" : "default"}>
           {notice.tone === "success" ? (
@@ -1490,40 +1817,54 @@ export function StockWipWorkspace() {
               role="status"
               aria-busy={isLoading || isRefreshingLiveStock}
             >
-           
-              {readyStock && !isLoading && !isRefreshingLiveStock && (
+              {readyStock && !isLoading && (
                 <>
-        
                   {unallocatedMovements.map((balance) => (
                     <p
                       key={balance.wip_item_id}
                       className="text-xs text-muted-foreground"
                     >
-                      {balance.code_new} · จ่ายสินค้า{" "}
+                      {balance.code_new} {" · ใบรับ-จ่าย WIP: จ่ายสินค้า "}
                       {formatLiveStockAmount(
-                        balance.movements.issued_as_product,
+                        balance.organic_movements.issued_as_product,
                       )}
                       {" · โอนรวม "}
                       {formatLiveStockAmount(
-                        balance.movements.transferred_out,
+                        balance.organic_movements.transferred_out,
                       )}{" "}
                       {balance.unit}
-                      {" (หักจากยอดคงเหลือแล้ว)"}
+                      {!draft.supports_bio_transfer &&
+                        /[1-9]/.test(
+                          balance.registry_movements.transfer_bio,
+                        ) && (
+                          <>
+                            {" · BIO (ไม่มีคอลัมน์ในงวดนี้) "}
+                            {formatLiveStockAmount(
+                              balance.registry_movements.transfer_bio,
+                            )}{" "}
+                            {balance.unit}
+                          </>
+                        )}
+                      {" (หักจากยอดคงเหลือแล้ว ไม่นับซ้ำในช่องด้านล่าง)"}
                     </p>
                   ))}
+                  <p className="text-xs text-muted-foreground">
+                    {
+                      "ยอดจริงสรุปตามงวด · API ยังไม่ส่งรายละเอียดยอดจริงแยกรายวัน · ดูรายวัน Excel ได้ในโหมด Excel เดิม"
+                    }
+                  </p>
                 </>
               )}
             </div>
           )}
-          {(snapshotView ||
-            (readyStock && !isLoading && !isRefreshingLiveStock)) && (
+          {(snapshotView || (readyStock && !isLoading)) && (
             <StockWipTable
               rows={visibleRows}
               totalRows={snapshotView ? draft.rows : []}
               supportsBioTransfer={draft.supports_bio_transfer}
               onChange={handleSummaryChange}
               onViewDaily={
-                draft.period.view === "MONTH"
+                snapshotView && draft.period.view === "MONTH"
                   ? (row) => {
                       if (!isBusy && !saveLock.current && !dialogOpen) {
                         setSelectedDailyCode(row.item.code_new);
@@ -1589,12 +1930,6 @@ export function StockWipWorkspace() {
                 ดูและแก้ไขยอดเคลื่อนไหวรายวัน โดยต้องกดบันทึกข้อมูลจากหน้า Stock
                 WIP หลัก
               </DialogDescription>
-              {!snapshotView && (
-                <p className="text-xs text-muted-foreground">
-                  รายละเอียดรายวันจาก Excel เดิม (อ่านอย่างเดียว)
-                  ไม่ใช่รายการเคลื่อนไหว Stock จริงตามวันที่
-                </p>
-              )}
               <StockWipDailyDetail
                 sheet={draft}
                 row={selectedDailyRow}

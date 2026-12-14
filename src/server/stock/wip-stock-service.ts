@@ -7,6 +7,9 @@ import {
   calculateWipClosingBalance,
   isValidWipDate,
   isValidWipQuantity,
+  readWipDocumentMasterItems,
+  readWipRegistryMasterItems,
+  type WipRegisteredMasterItem,
   type WipItemId,
   type WipReceivingIssuingRow,
 } from "../../features/wip_receiving_issuing/wip_receiving_issuing_domain.ts";
@@ -16,6 +19,16 @@ import {
   readWipStockMappingCandidates,
   type WipStockMappingCandidate,
 } from "./wip-stock-mapping.ts";
+import {
+  readWipStockRegistry,
+  readWipRegistryInitialMovements,
+  WIP_REGISTRY_DAILY_FIELDS,
+  WIP_REGISTRY_ORIGINAL_GROUP,
+  type WipRegistryDailyField,
+  type WipRegistryInitialMovement,
+  type WipRegistryItem,
+  type VerifyWipRegistryIntegratedStock,
+} from "./wip-stock-registry.ts";
 
 export type WipStockSnapshot = Readonly<{
   item_id: string;
@@ -302,7 +315,8 @@ export function calculateWipRunningBalance(
 
 /* ---------------- cumulative stock projection ---------------- */
 
-type ActiveWipItemId = (typeof WIP_MASTER_ITEMS)[number]["id"];
+// Legacy IDs stay valid; additional items use the stable ID from the registry.
+type ActiveWipItemId = WipItemId;
 
 const WIP_MOVEMENT_FIELDS = [
   "received",
@@ -321,11 +335,18 @@ export type WipStockProjectionInput = Readonly<{
   opening_date: string;
   through_date: string;
   openings: Readonly<Partial<Record<ActiveWipItemId, string>>>;
+  /** All registered openings, including items activated after the report date. */
+  registry?: readonly WipRegistryItem[];
+  /** Verified initial daily postings; all dates, read in the same transaction. */
+  registry_initial_movements?: readonly WipRegistryInitialMovement[];
 }>;
 
 /** An approved database opening, before movements on its document date. */
 export type WipStockDatabaseOpening = Readonly<
-  Pick<WipStockProjectionInput, "opening_date" | "openings">
+  Pick<
+    WipStockProjectionInput,
+    "opening_date" | "openings" | "registry" | "registry_initial_movements"
+  >
 >;
 
 /**
@@ -343,7 +364,7 @@ export type WipStockDatabaseOpening = Readonly<
  * Call in the transaction that reads the daily movements. Write validation
  * must use the same WIP advisory lock as organic-document changes.
  */
-export async function readWipStockDatabaseOpening(
+async function readOriginalWipStockDatabaseOpening(
   db: ReadOnlyQueries,
   sourceGroupCode: string,
 ): Promise<WipStockDatabaseOpening | null> {
@@ -380,10 +401,13 @@ export async function readWipStockDatabaseOpening(
   if (rows.length === 0) return null;
 
   const codes = new Map(
-    getWipStockMappingCandidates([]).map((mapping) => [
-      mapping.suggested_code,
-      WIP_MASTER_ITEMS.find((item) => item.id === mapping.wip_item_id),
-    ] as const),
+    getWipStockMappingCandidates([]).map(
+      (mapping) =>
+        [
+          mapping.suggested_code,
+          WIP_MASTER_ITEMS.find((item) => item.id === mapping.wip_item_id),
+        ] as const,
+    ),
   );
   const openings: Partial<Record<ActiveWipItemId, string>> = {};
   const seenLines = new Set<string>();
@@ -432,7 +456,11 @@ export async function readWipStockDatabaseOpening(
     const quantity = row.quantity;
     const counted = row.counted_qty;
     let amount: string;
-    if (quantity === null && typeof counted === "string" && /^0(?:\.0+)?$/.test(counted)) {
+    if (
+      quantity === null &&
+      typeof counted === "string" &&
+      /^0(?:\.0+)?$/.test(counted)
+    ) {
       amount = "0";
     } else if (
       typeof quantity === "string" &&
@@ -456,9 +484,69 @@ export async function readWipStockDatabaseOpening(
   return opening;
 }
 
+/**
+ * Preserve the original approved cutover, then read the live registry in the
+ * same transaction. Individual openings are not Excel snapshot balances.
+ */
+export async function readWipStockDatabaseOpening(
+  db: ReadOnlyQueries,
+  sourceGroupCode: string,
+): Promise<WipStockDatabaseOpening | null> {
+  const original = await readOriginalWipStockDatabaseOpening(
+    db,
+    sourceGroupCode,
+  );
+  if (sourceGroupCode !== WIP_REGISTRY_ORIGINAL_GROUP) return original;
+
+  const registry = await readWipStockRegistry(db);
+  // Check the opening audit against the independently posted stock lines.
+  // Also fail closed on orphan initial movements when no opening exists.
+  const registryInitialMovements = await readWipRegistryInitialMovements(
+    db,
+    registry,
+  );
+  if (!original) {
+    if (registry.length !== 0) throw new Error("WIP_STOCK_OPENING_CONFLICT");
+    return null;
+  }
+  const master = readProjectionRegistry(registry);
+  const registryById = new Map(
+    registry.map((item) => [item.wip_item_id, item]),
+  );
+  const masterById = new Map<string, WipRegisteredMasterItem>(
+    master.map((item) => [item.id, item]),
+  );
+  const openings: Partial<Record<ActiveWipItemId, string>> = {};
+  for (const item of master) {
+    const amount = registryById.get(item.id)?.opening_balance;
+    if (amount === undefined) throw new Error("WIP_STOCK_INVALID_REGISTRY");
+    openings[item.id] = calculateWipRunningBalance(item.id, amount, []);
+  }
+  for (const [id, amount] of Object.entries(original.openings)) {
+    const registered = masterById.get(id);
+    if (
+      !registered ||
+      registered.opening_date !== original.opening_date ||
+      openings[registered.id] !== amount
+    ) {
+      throw new Error("WIP_STOCK_REGISTRY_OPENING_MISMATCH");
+    }
+  }
+  const opening: WipStockDatabaseOpening = {
+    opening_date: original.opening_date,
+    openings,
+    registry,
+    registry_initial_movements: registryInitialMovements,
+  };
+  validateProjectionInput({ ...opening, through_date: original.opening_date });
+  return opening;
+}
+
 export type WipStockDailyMovement = Readonly<{
   document_id: string;
   document_date: string;
+  /** Frozen identity metadata for registry-based documents. */
+  master_items?: readonly WipRegisteredMasterItem[];
   rows: readonly (WipStockMovement & { readonly item_id: WipItemId })[];
 }>;
 
@@ -466,10 +554,19 @@ export type WipStockProjectedBalance = Readonly<{
   wip_item_id: ActiveWipItemId;
   wip_name: string;
   unit: (typeof WIP_MASTER_ITEMS)[number]["unit"];
+  /** Database identities for the report APIs; absent in legacy pure projections. */
+  code_new?: string;
+  stock_item_id?: string;
+  opening_date?: string;
   status: "CALCULATED" | "OPENING_REQUIRED";
   opening_balance: string | null;
   closing_balance: string | null;
+  /** Combined totals in the existing four-field receiving contract. */
   movements: WipStockMovement;
+  /** Original eight categories from registry-origin postings only. */
+  registry_movements?: Readonly<Record<WipRegistryDailyField, string>>;
+  /** Organic-document totals, without any registry-origin posting. */
+  organic_movements?: WipStockMovement;
 }>;
 
 export type WipStockProjection = Readonly<{
@@ -479,6 +576,16 @@ export type WipStockProjection = Readonly<{
   balances: readonly WipStockProjectedBalance[];
 }>;
 
+function readProjectionRegistry(
+  registry: readonly WipRegistryItem[],
+): WipRegisteredMasterItem[] {
+  try {
+    return readWipRegistryMasterItems(registry, "9999-12-31");
+  } catch {
+    throw new Error("WIP_STOCK_INVALID_REGISTRY");
+  }
+}
+
 function validateProjectionInput(input: WipStockProjectionInput): void {
   if (
     !isValidWipDate(input.opening_date) ||
@@ -487,7 +594,13 @@ function validateProjectionInput(input: WipStockProjectionInput): void {
   ) {
     throw new Error("WIP_STOCK_INVALID_PROJECTION_PERIOD");
   }
-  const activeIds = new Set<string>(WIP_MASTER_ITEMS.map((item) => item.id));
+  const registered =
+    input.registry === undefined
+      ? undefined
+      : readProjectionRegistry(input.registry);
+  const activeIds = new Set<string>(
+    (registered ?? WIP_MASTER_ITEMS).map((item) => item.id),
+  );
   for (const [id, quantity] of Object.entries(input.openings)) {
     if (
       !activeIds.has(id) ||
@@ -498,6 +611,84 @@ function validateProjectionInput(input: WipStockProjectionInput): void {
       throw new Error("WIP_STOCK_INVALID_OPENING");
     }
   }
+  if (registered !== undefined) {
+    const byId = new Map(
+      input.registry?.map((item) => [item.wip_item_id, item]),
+    );
+    if (
+      !registered.length ||
+      registered.length !== Object.keys(input.openings).length ||
+      !registered.some((item) => item.opening_date === input.opening_date) ||
+      registered.some((item) => {
+        const opening = byId.get(item.id)?.opening_balance;
+        return (
+          item.opening_date < input.opening_date ||
+          typeof opening !== "string" ||
+          !opening.trim() ||
+          !isValidWipQuantity(opening) ||
+          input.openings[item.id] !==
+            calculateWipRunningBalance(item.id, opening, [])
+        );
+      })
+    ) {
+      throw new Error("WIP_STOCK_REGISTRY_OPENING_MISMATCH");
+    }
+  }
+  validateRegistryInitialMovements(input);
+}
+
+/** The database reader verifies the source; pure calculations also check identity and shape. */
+function validateRegistryInitialMovements(
+  input: WipStockProjectionInput,
+): void {
+  if (input.registry_initial_movements === undefined) return;
+  if (input.registry === undefined) {
+    if (input.registry_initial_movements.length !== 0) {
+      throw new Error("WIP_STOCK_INVALID_INITIAL_MOVEMENT");
+    }
+    return;
+  }
+  const byId = new Map(input.registry.map((item) => [item.wip_item_id, item]));
+  const dates = new Set<string>();
+  for (const entry of input.registry_initial_movements) {
+    const item = byId.get(entry.wip_item_id);
+    const key = `${entry.stock_item_id}:${entry.date}`;
+    if (
+      !item ||
+      item.stock_item_id !== entry.stock_item_id ||
+      !isValidWipDate(entry.date) ||
+      entry.date < item.opening_date ||
+      dates.has(key) ||
+      !isRecord(entry.values) ||
+      Object.keys(entry.values).length !== WIP_REGISTRY_DAILY_FIELDS.length ||
+      WIP_REGISTRY_DAILY_FIELDS.some((field) => {
+        const amount = entry.values[field];
+        return (
+          typeof amount !== "string" ||
+          (amount !== "" && !/^(?:0|[1-9]\d*)(?:\.\d+)?$/.test(amount))
+        );
+      }) ||
+      WIP_REGISTRY_DAILY_FIELDS.every((field) => entry.values[field] === "")
+    ) {
+      throw new Error("WIP_STOCK_INVALID_INITIAL_MOVEMENT");
+    }
+    dates.add(key);
+  }
+}
+
+/** Use the verified initial ledger, never trust a caller-supplied cached amount. */
+async function withVerifiedRegistryMovements(
+  db: ReadOnlyQueries,
+  input: WipStockProjectionInput,
+): Promise<WipStockProjectionInput> {
+  if (input.registry === undefined) return input;
+  return {
+    ...input,
+    registry_initial_movements: await readWipRegistryInitialMovements(
+      db,
+      input.registry,
+    ),
+  };
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -505,14 +696,33 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 function movementMasterItems(rowCount: number) {
-  if (rowCount === WIP_LEGACY_MASTER_ITEMS.length) return WIP_LEGACY_MASTER_ITEMS;
-  if (rowCount === WIP_PREVIOUS_MASTER_ITEMS.length) return WIP_PREVIOUS_MASTER_ITEMS;
+  if (rowCount === WIP_LEGACY_MASTER_ITEMS.length)
+    return WIP_LEGACY_MASTER_ITEMS;
+  if (rowCount === WIP_PREVIOUS_MASTER_ITEMS.length)
+    return WIP_PREVIOUS_MASTER_ITEMS;
   if (rowCount === WIP_MASTER_ITEMS.length) return WIP_MASTER_ITEMS;
   throw new Error("WIP_STOCK_INVALID_DOCUMENT_LAYOUT");
 }
 
+function readStoredWipMasterItems(
+  value: unknown,
+  date: string,
+): WipRegisteredMasterItem[] {
+  try {
+    const items = readWipDocumentMasterItems(value);
+    if (!items.length || items.some((item) => item.opening_date > date)) {
+      throw new Error("WIP_STOCK_INVALID_DOCUMENT_LAYOUT");
+    }
+    return items;
+  } catch {
+    throw new Error("WIP_STOCK_INVALID_DOCUMENT_LAYOUT");
+  }
+}
+
 /** Validate the stored item order and movement fields, never trust opening_balance. */
-function readWipDailyMovement(row: Record<string, unknown>): WipStockDailyMovement {
+function readWipDailyMovement(
+  row: Record<string, unknown>,
+): WipStockDailyMovement {
   const payload = row.payload;
   if (
     !isRecord(payload) ||
@@ -528,7 +738,14 @@ function readWipDailyMovement(row: Record<string, unknown>): WipStockDailyMoveme
   }
 
   const payloadRows: unknown[] = payload.rows;
-  const master = movementMasterItems(payloadRows.length);
+  const registered =
+    payload.master_items === undefined
+      ? undefined
+      : readStoredWipMasterItems(payload.master_items, row.document_date);
+  const master = registered ?? movementMasterItems(payloadRows.length);
+  if (master.length !== payloadRows.length) {
+    throw new Error("WIP_STOCK_INVALID_DOCUMENT_LAYOUT");
+  }
 
   const rows = master.map((item, index) => {
     const value = payloadRows[index];
@@ -553,6 +770,7 @@ function readWipDailyMovement(row: Record<string, unknown>): WipStockDailyMoveme
   return {
     document_id: row.document_id,
     document_date: row.document_date,
+    ...(registered === undefined ? {} : { master_items: registered }),
     rows,
   };
 }
@@ -583,14 +801,73 @@ export async function readWipStockDailyMovements(
   return rows.map(readWipDailyMovement);
 }
 
-function addWipAmount(itemId: ActiveWipItemId, total: string, amount: string): string {
+function addWipAmount(
+  itemId: ActiveWipItemId,
+  total: string,
+  amount: string,
+): string {
   // Reuse the domain's exact decimal arithmetic, including grouped input.
-  return calculateWipRunningBalance(itemId, total, [{
-    received: amount,
-    issued_for_production: "",
-    issued_as_product: "",
-    transferred_out: "",
-  }]);
+  return calculateWipRunningBalance(itemId, total, [
+    {
+      received: amount,
+      issued_for_production: "",
+      issued_as_product: "",
+      transferred_out: "",
+    },
+  ]);
+}
+
+type DatedWipMovement = Readonly<{
+  date: string;
+  source: "REGISTRY" | "ORGANIC";
+  movement: WipStockMovement;
+}>;
+
+function emptyRegistryTotals(): Record<WipRegistryDailyField, string> {
+  return {
+    received: "0",
+    used_for_production: "0",
+    used_for_packaging: "0",
+    other_issues: "0",
+    transfer_kan_1: "0",
+    transfer_kan_3: "0",
+    transfer_ico: "0",
+    transfer_bio: "0",
+  };
+}
+
+function emptyMovementTotals(): Record<WipMovementField, string> {
+  return {
+    received: "0",
+    issued_for_production: "0",
+    issued_as_product: "0",
+    transferred_out: "0",
+  };
+}
+
+/** Aggregate for the existing four-field contract, without losing the original eight fields. */
+function aggregateRegistryMovement(
+  itemId: WipItemId,
+  values: Readonly<Record<WipRegistryDailyField, string>>,
+): WipStockMovement {
+  const sum = (fields: readonly WipRegistryDailyField[]) =>
+    fields.reduce(
+      (total, field) => addWipAmount(itemId, total, values[field]),
+      "0",
+    );
+  return {
+    received: values.received,
+    issued_for_production: values.used_for_production,
+    // Compatibility aggregate only: packaging and other issues remain separately
+    // available in registry_movements; this is not a change of business meaning.
+    issued_as_product: sum(["used_for_packaging", "other_issues"]),
+    transferred_out: sum([
+      "transfer_kan_1",
+      "transfer_kan_3",
+      "transfer_ico",
+      "transfer_bio",
+    ]),
+  };
 }
 
 /** Pure projection; do not add the opening balance stored in each document. */
@@ -599,13 +876,43 @@ export function calculateWipStockProjection(
   documents: readonly WipStockDailyMovement[],
 ): WipStockProjection {
   validateProjectionInput(input);
-  const activeIds = new Set<WipItemId>(WIP_MASTER_ITEMS.map((item) => item.id));
+  const registered =
+    input.registry === undefined
+      ? undefined
+      : readProjectionRegistry(input.registry);
+  const registeredById = new Map<string, WipRegisteredMasterItem>(
+    registered?.map((item) => [item.id, item]),
+  );
+  const legacyIds = new Set<WipItemId>(WIP_MASTER_ITEMS.map((item) => item.id));
   const documentIds = new Set<string>();
   const documentDates = new Set<string>();
   const ordered = [...documents].sort((a, b) =>
     a.document_date.localeCompare(b.document_date),
   );
-  const movements = new Map<WipItemId, WipStockMovement[]>();
+  const movements = new Map<WipItemId, DatedWipMovement[]>();
+  const registryTotals = new Map<
+    WipItemId,
+    Record<WipRegistryDailyField, string>
+  >();
+  // Registry-origin postings are already confirmed, not synthetic organic
+  // documents. Keep them outside document IDs, dates and cancellation logic.
+  for (const entry of input.registry_initial_movements ?? []) {
+    if (entry.date > input.through_date) continue;
+    const item = registeredById.get(entry.wip_item_id);
+    if (!item) throw new Error("WIP_STOCK_INVALID_INITIAL_MOVEMENT");
+    const totals = registryTotals.get(item.id) ?? emptyRegistryTotals();
+    for (const field of WIP_REGISTRY_DAILY_FIELDS) {
+      totals[field] = addWipAmount(item.id, totals[field], entry.values[field]);
+    }
+    registryTotals.set(item.id, totals);
+    const history = movements.get(item.id) ?? [];
+    history.push({
+      date: entry.date,
+      source: "REGISTRY",
+      movement: aggregateRegistryMovement(item.id, entry.values),
+    });
+    movements.set(item.id, history);
+  }
 
   for (const document of ordered) {
     if (
@@ -620,40 +927,128 @@ export function calculateWipStockProjection(
     }
     documentIds.add(document.document_id);
     documentDates.add(document.document_date);
-    const master = movementMasterItems(document.rows.length);
+    const frozen =
+      document.master_items === undefined
+        ? undefined
+        : readStoredWipMasterItems(
+            document.master_items,
+            document.document_date,
+          );
+    const master = frozen ?? movementMasterItems(document.rows.length);
+    if (master.length !== document.rows.length) {
+      throw new Error("WIP_STOCK_INVALID_DOCUMENT_LAYOUT");
+    }
+    if (frozen) {
+      // Historical names may be frozen in the document. Never allow an ID,
+      // code, unit, activation date or ledger slot to be reassigned.
+      for (const item of frozen) {
+        const trusted = registeredById.get(item.id);
+        if (
+          !trusted ||
+          trusted.stock_item_id !== item.stock_item_id ||
+          trusted.code_new !== item.code_new ||
+          trusted.unit !== item.unit ||
+          trusted.opening_date !== item.opening_date ||
+          trusted.ledger_line_no !== item.ledger_line_no
+        ) {
+          throw new Error("WIP_STOCK_DOCUMENT_REGISTRY_MISMATCH");
+        }
+      }
+    }
     for (const [index, row] of document.rows.entries()) {
-      if (row.item_id !== master[index].id) {
+      if (row.item_id !== master[index]?.id) {
         throw new Error("WIP_STOCK_INVALID_DOCUMENT_LAYOUT");
       }
-      if (WIP_MOVEMENT_FIELDS.some((field) =>
-        typeof row[field] !== "string" || !isValidWipQuantity(row[field]),
-      )) {
+      if (
+        WIP_MOVEMENT_FIELDS.some(
+          (field) =>
+            typeof row[field] !== "string" || !isValidWipQuantity(row[field]),
+        )
+      ) {
         throw new Error("WIP_STOCK_INVALID_MOVEMENT");
       }
-      if (!activeIds.has(row.item_id)) {
-        // A legacy identity must never be reassigned to a current product.
-        if (WIP_MOVEMENT_FIELDS.some((field) => /[1-9]/.test(row[field]))) {
-          throw new Error("WIP_STOCK_UNMAPPED_MOVEMENT");
-        }
+      const nonzero = WIP_MOVEMENT_FIELDS.some((field) =>
+        /[1-9]/.test(row[field]),
+      );
+      const live = registeredById.get(row.item_id);
+      if (live && live.opening_date > document.document_date) {
+        if (nonzero) throw new Error("WIP_STOCK_MOVEMENT_BEFORE_ITEM_OPENING");
+        continue;
+      }
+      if (!live && !legacyIds.has(row.item_id)) {
+        // A historical identity must never be reassigned to a new product.
+        if (nonzero) throw new Error("WIP_STOCK_UNMAPPED_MOVEMENT");
         continue;
       }
       const history = movements.get(row.item_id) ?? [];
-      history.push(row);
+      history.push({
+        date: document.document_date,
+        source: "ORGANIC",
+        movement: row,
+      });
       movements.set(row.item_id, history);
     }
   }
 
-  const balances = WIP_MASTER_ITEMS.map((item): WipStockProjectedBalance => {
-    const history = movements.get(item.id) ?? [];
-    const totals = {
-      received: "0",
-      issued_for_production: "0",
-      issued_as_product: "0",
-      transferred_out: "0",
-    };
-    for (const movement of history) {
+  // Preserve the old unconfirmed placeholders until their registration.
+  // Registered items appear only from their own opening date, never earlier.
+  const items =
+    registered === undefined
+      ? WIP_MASTER_ITEMS.map((item, index) => ({
+          id: item.id,
+          name: item.name,
+          unit: item.unit,
+          lineNo: index + 1,
+          registered: undefined,
+        }))
+      : [
+          ...WIP_MASTER_ITEMS.flatMap((item, index) =>
+            registeredById.has(item.id)
+              ? []
+              : [
+                  {
+                    id: item.id,
+                    name: item.name,
+                    unit: item.unit,
+                    lineNo: index + 1,
+                    registered: undefined,
+                  },
+                ],
+          ),
+          ...registered
+            .filter((item) => item.opening_date <= input.through_date)
+            .map((item) => ({
+              id: item.id,
+              name: item.name,
+              unit: item.unit,
+              lineNo: item.ledger_line_no,
+              registered: item,
+            })),
+        ].sort((left, right) => left.lineNo - right.lineNo);
+  const balances = items.map((item): WipStockProjectedBalance => {
+    // At a given date, posted registry-origin movements precede the separate
+    // organic document. This is a source-order rule, not an inferred timestamp.
+    const history = (movements.get(item.id) ?? []).sort(
+      (left, right) =>
+        left.date.localeCompare(right.date) ||
+        (left.source === right.source
+          ? 0
+          : left.source === "REGISTRY"
+            ? -1
+            : 1),
+    );
+    const totals = emptyMovementTotals();
+    const organicTotals = emptyMovementTotals();
+    for (const { source, movement } of history) {
       for (const field of WIP_MOVEMENT_FIELDS) {
         totals[field] = addWipAmount(item.id, totals[field], movement[field]);
+        if (source === "ORGANIC") {
+          organicTotals[field] = addWipAmount(
+            item.id,
+            organicTotals[field],
+            movement[field],
+          );
+        }
       }
     }
     const opening = input.openings[item.id];
@@ -661,14 +1056,38 @@ export function calculateWipStockProjection(
       wip_item_id: item.id,
       wip_name: item.name,
       unit: item.unit,
+      ...(registered === undefined
+        ? {}
+        : {
+            code_new: item.registered?.code_new ?? wipStockCode(item.id),
+            ...(item.registered === undefined
+              ? {}
+              : {
+                  stock_item_id: item.registered.stock_item_id,
+                  opening_date: item.registered.opening_date,
+                }),
+          }),
       status: opening === undefined ? "OPENING_REQUIRED" : "CALCULATED",
-      opening_balance: opening === undefined
-        ? null
-        : calculateWipRunningBalance(item.id, opening, []),
-      closing_balance: opening === undefined
-        ? null
-        : calculateWipRunningBalance(item.id, opening, history),
+      opening_balance:
+        opening === undefined
+          ? null
+          : calculateWipRunningBalance(item.id, opening, []),
+      closing_balance:
+        opening === undefined
+          ? null
+          : calculateWipRunningBalance(
+              item.id,
+              opening,
+              history.map((entry) => entry.movement),
+            ),
       movements: totals,
+      ...(registered === undefined
+        ? {}
+        : {
+            registry_movements:
+              registryTotals.get(item.id) ?? emptyRegistryTotals(),
+            organic_movements: organicTotals,
+          }),
     };
   });
   return {
@@ -684,13 +1103,14 @@ export async function readWipStockProjection(
   db: ReadOnlyQueries,
   input: WipStockProjectionInput,
 ): Promise<WipStockProjection> {
-  const documents = await readWipStockDailyMovements(db, input);
-  return calculateWipStockProjection(input, documents);
+  const verifiedInput = await withVerifiedRegistryMovements(db, input);
+  const documents = await readWipStockDailyMovements(db, verifiedInput);
+  return calculateWipStockProjection(verifiedInput, documents);
 }
 /* ---------------- automatic WIP stock posting ---------------- */
 
 export const WIP_STOCK_LEDGER_GROUP_CODE = "stock_wip_ff_receiving_issuing";
-const WIP_STOCK_OPENING_GROUP_CODE = "stock_wip_ff_opening";
+const WIP_STOCK_OPENING_GROUP_CODE = WIP_REGISTRY_ORIGINAL_GROUP;
 // Approved one-time cutover: start of 2026-12-12, before daily movements.
 const WIP_STOCK_APPROVED_OPENING_DATE = "2026-12-12";
 // These are verification guards, not the values inserted into the database.
@@ -718,6 +1138,7 @@ type WipLiveItem = Readonly<{
   stockId: string;
   unit: string;
   lineNo: number;
+  openingDate: string;
 }>;
 
 type WipLedgerDocument = Readonly<{
@@ -769,7 +1190,10 @@ function requireKnownWipMovements(projection: WipStockProjection): void {
 }
 
 /** Read and validate the approved source without changing the database. */
-async function readApprovedWipOpeningSeed(db: ReadOnlyQueries, lockSource: boolean) {
+async function readApprovedWipOpeningSeed(
+  db: ReadOnlyQueries,
+  lockSource: boolean,
+) {
   // A previous incomplete/cancelled setup or orphan ledger needs investigation,
   // not another automatic opening.
   const conflicts = await db.query(
@@ -798,7 +1222,8 @@ async function readApprovedWipOpeningSeed(db: ReadOnlyQueries, lockSource: boole
   const sourceDocument = readWipDailyMovement(source[0]);
   const payload = source[0].payload;
   if (
-    !isRecord(payload) || !Array.isArray(payload.rows) ||
+    !isRecord(payload) ||
+    !Array.isArray(payload.rows) ||
     payload.rows.length !== WIP_MASTER_ITEMS.length ||
     WIP_MASTER_ITEMS.length !== 8
   ) {
@@ -808,9 +1233,12 @@ async function readApprovedWipOpeningSeed(db: ReadOnlyQueries, lockSource: boole
   const openings: Partial<Record<ActiveWipItemId, string>> = {};
   const seeds = WIP_MASTER_ITEMS.flatMap((item, index) => {
     const row = payloadRows[index];
-    if (!isRecord(row) || row.item_id !== item.id ||
-        typeof row.opening_balance !== "string" ||
-        !isValidWipQuantity(row.opening_balance)) {
+    if (
+      !isRecord(row) ||
+      row.item_id !== item.id ||
+      typeof row.opening_balance !== "string" ||
+      !isValidWipQuantity(row.opening_balance)
+    ) {
       throw new Error("WIP_STOCK_INVALID_APPROVED_OPENING");
     }
     const amount = row.opening_balance.trim()
@@ -826,14 +1254,20 @@ async function readApprovedWipOpeningSeed(db: ReadOnlyQueries, lockSource: boole
     // A blank opening is unknown, not zero. The projection below rejects
     // any nonzero movement for an item without a known opening.
     if (amount === null) return [];
-    if (typeof item.name !== "string" || !item.name.trim() || !item.unit.trim()) {
+    if (
+      typeof item.name !== "string" ||
+      !item.name.trim() ||
+      !item.unit.trim()
+    ) {
       throw new Error("WIP_STOCK_INVALID_MASTER_ITEM");
     }
     openings[item.id] = amount;
     return [{ item, code: wipStockCode(item.id), amount, lineNo: index + 1 }];
   });
-  if (seeds.length < WIP_STOCK_REVIEWED_OPENINGS.size ||
-      new Set(seeds.map((seed) => seed.code)).size !== seeds.length) {
+  if (
+    seeds.length < WIP_STOCK_REVIEWED_OPENINGS.size ||
+    new Set(seeds.map((seed) => seed.code)).size !== seeds.length
+  ) {
     throw new Error("WIP_STOCK_INVALID_APPROVED_OPENING");
   }
   const opening: WipStockDatabaseOpening = {
@@ -854,7 +1288,10 @@ async function readApprovedWipOpeningSeed(db: ReadOnlyQueries, lockSource: boole
 export async function readWipStockOpeningPreview(
   db: ReadOnlyQueries,
 ): Promise<WipStockDatabaseOpening> {
-  const existing = await readWipStockDatabaseOpening(db, WIP_STOCK_OPENING_GROUP_CODE);
+  const existing = await readWipStockDatabaseOpening(
+    db,
+    WIP_STOCK_OPENING_GROUP_CODE,
+  );
   if (existing) {
     if (existing.opening_date !== WIP_STOCK_APPROVED_OPENING_DATE) {
       throw new Error("WIP_STOCK_UNEXPECTED_OPENING_DATE");
@@ -874,7 +1311,10 @@ export async function ensureWipStockOpening(
   db: WriteQueries,
 ): Promise<WipStockDatabaseOpening> {
   await lockWipStockWrite(db);
-  const existing = await readWipStockDatabaseOpening(db, WIP_STOCK_OPENING_GROUP_CODE);
+  const existing = await readWipStockDatabaseOpening(
+    db,
+    WIP_STOCK_OPENING_GROUP_CODE,
+  );
   if (existing) {
     if (existing.opening_date !== WIP_STOCK_APPROVED_OPENING_DATE) {
       throw new Error("WIP_STOCK_UNEXPECTED_OPENING_DATE");
@@ -882,7 +1322,10 @@ export async function ensureWipStockOpening(
     return existing;
   }
 
-  const { opening, seeds, sourceDocument } = await readApprovedWipOpeningSeed(db, true);
+  const { opening, seeds, sourceDocument } = await readApprovedWipOpeningSeed(
+    db,
+    true,
+  );
 
   // Historical per-period masters are not live identities. Refuse an ambiguous
   // existing non-snapshot master rather than silently creating a second one.
@@ -913,8 +1356,11 @@ export async function ensureWipStockOpening(
        (document_type, document_date, source_group_code, status, note)
      VALUES ('OPENING', $1::date, $2, 'CONFIRMED', $3)
      RETURNING id::text AS id`,
-    [opening.opening_date, WIP_STOCK_OPENING_GROUP_CODE,
-      `Approved opening from organic document ${sourceDocument.document_id}`],
+    [
+      opening.opening_date,
+      WIP_STOCK_OPENING_GROUP_CODE,
+      `Approved opening from organic document ${sourceDocument.document_id}`,
+    ],
   );
   const openingId = readWipStockDbId(header[0]?.id);
   for (const seed of seeds) {
@@ -932,21 +1378,33 @@ export async function ensureWipStockOpening(
           quantity, counted_qty, unit, source_data)
        VALUES ($1::bigint, $2, $3::bigint, 'COMPANY', $4::date,
                $5::numeric, $6::numeric, $7, $8::json)`,
-      [openingId, seed.lineNo, stockId, opening.opening_date,
+      [
+        openingId,
+        seed.lineNo,
+        stockId,
+        opening.opening_date,
         seed.amount === "0" ? null : seed.amount,
-        seed.amount === "0" ? "0" : null, seed.item.unit,
+        seed.amount === "0" ? "0" : null,
+        seed.item.unit,
         JSON.stringify({
           source_kind: "wip_receiving_issuing",
           source_document_id: sourceDocument.document_id,
           wip_item_id: seed.item.id,
           opening_balance: seed.amount,
-        })],
+        }),
+      ],
     );
   }
-  const verified = await readWipStockDatabaseOpening(db, WIP_STOCK_OPENING_GROUP_CODE);
-  if (!verified || verified.opening_date !== opening.opening_date ||
-      Object.keys(verified.openings).length !== seeds.length ||
-      seeds.some((seed) => verified.openings[seed.item.id] !== seed.amount)) {
+  const verified = await readWipStockDatabaseOpening(
+    db,
+    WIP_STOCK_OPENING_GROUP_CODE,
+  );
+  if (
+    !verified ||
+    verified.opening_date !== opening.opening_date ||
+    Object.keys(verified.openings).length !== seeds.length ||
+    seeds.some((seed) => verified.openings[seed.item.id] !== seed.amount)
+  ) {
     throw new Error("WIP_STOCK_OPENING_VERIFICATION_FAILED");
   }
   return verified;
@@ -956,6 +1414,29 @@ async function readWipLiveItems(
   db: ReadOnlyQueries,
   opening: WipStockDatabaseOpening,
 ): Promise<Map<ActiveWipItemId, WipLiveItem>> {
+  if (opening.registry !== undefined) {
+    // The approved registry was read in the same transaction as the opening.
+    // Keep the stable ledger line number, even when an item was opened later.
+    const registered = readProjectionRegistry(opening.registry);
+    const items = new Map<ActiveWipItemId, WipLiveItem>();
+    for (const item of registered) {
+      if (opening.openings[item.id] === undefined) {
+        throw new Error("WIP_STOCK_LIVE_MASTER_CONFLICT");
+      }
+      items.set(item.id, {
+        wipId: item.id,
+        stockId: item.stock_item_id,
+        unit: item.unit,
+        lineNo: item.ledger_line_no,
+        openingDate: item.opening_date,
+      });
+    }
+    if (items.size !== Object.keys(opening.openings).length) {
+      throw new Error("WIP_STOCK_LIVE_MASTER_CONFLICT");
+    }
+    return items;
+  }
+  // Compatibility only for callers with the original non-registry opening.
   const rows = await db.query(
     `SELECT i.id::text AS stock_id, i.item_code AS code_new
      FROM foliar_fertilizer.m_stock_documents d
@@ -968,15 +1449,27 @@ async function readWipLiveItems(
   const items = new Map<ActiveWipItemId, WipLiveItem>();
   const stockIds = new Set<string>();
   for (const row of rows) {
-    const index = WIP_MASTER_ITEMS.findIndex((item) => wipStockCode(item.id) === row.code_new);
+    const index = WIP_MASTER_ITEMS.findIndex(
+      (item) => wipStockCode(item.id) === row.code_new,
+    );
     const master = WIP_MASTER_ITEMS[index];
     const stockId = readWipStockDbId(row.stock_id);
-    if (!master || items.has(master.id) || stockIds.has(stockId) ||
-        opening.openings[master.id] === undefined) {
+    if (
+      !master ||
+      items.has(master.id) ||
+      stockIds.has(stockId) ||
+      opening.openings[master.id] === undefined
+    ) {
       throw new Error("WIP_STOCK_LIVE_MASTER_CONFLICT");
     }
     stockIds.add(stockId);
-    items.set(master.id, { wipId: master.id, stockId, unit: master.unit, lineNo: index + 1 });
+    items.set(master.id, {
+      wipId: master.id,
+      stockId,
+      unit: master.unit,
+      lineNo: index + 1,
+      openingDate: opening.opening_date,
+    });
   }
   if (items.size !== Object.keys(opening.openings).length) {
     throw new Error("WIP_STOCK_LIVE_MASTER_CONFLICT");
@@ -991,7 +1484,7 @@ function wipLedgerKey(sourceId: string, field: WipMovementField): string {
   return `wip:${sourceId}:${field}`;
 }
 
-/** Only this service's confirmed ledger documents are counted. */
+/** Organic-origin ledger only. Registry postings are verified independently. */
 async function readConfirmedWipLedger(
   db: ReadOnlyQueries,
   opening: WipStockDatabaseOpening,
@@ -1013,46 +1506,89 @@ async function readConfirmedWipLedger(
      ORDER BY d.id, l.line_no`,
     [WIP_STOCK_LEDGER_GROUP_CODE],
   );
-  const byStockId = new Map(Array.from(items.values(), (item) => [item.stockId, item]));
-  const documents = new Map<string, StoredWipLedgerDocument & { amounts: Map<ActiveWipItemId, string> }>();
+  const byStockId = new Map(
+    Array.from(items.values(), (item) => [item.stockId, item]),
+  );
+  const documents = new Map<
+    string,
+    StoredWipLedgerDocument & { amounts: Map<ActiveWipItemId, string> }
+  >();
   for (const row of rows) {
-    const match = typeof row.document_no === "string"
-      ? /^wip:([0-9a-f-]+):([a-z_]+)$/i.exec(row.document_no)
-      : null;
+    const match =
+      typeof row.document_no === "string"
+        ? /^wip:([0-9a-f-]+):([a-z_]+)$/i.exec(row.document_no)
+        : null;
     const sourceId = match?.[1];
     const field = WIP_MOVEMENT_FIELDS.find((value) => value === match?.[2]);
     const date = row.document_date;
     const stockDocumentId = readWipStockDbId(row.stock_document_id);
-    const item = typeof row.stock_id === "string" ? byStockId.get(row.stock_id) : undefined;
-    if (!sourceId || !field || typeof date !== "string" || !isValidWipDate(date) ||
-        date < opening.opening_date || row.status !== "CONFIRMED" ||
-        row.document_type !== WIP_LEDGER_DOCUMENT_TYPES[field] || !item ||
-        row.line_no !== item.lineNo || row.owner_kind !== "COMPANY" ||
-        row.unit !== item.unit || row.reason_code !== field || row.occurred_on !== date ||
-        row.counted_qty !== null || row.from_location_id !== null ||
-        row.to_location_id !== null || row.count_location_id !== null ||
-        typeof row.quantity !== "string" ||
-        !/^(?:0|[1-9]\d*)(?:\.\d+)?$/.test(row.quantity) || !/[1-9]/.test(row.quantity)) {
+    const item =
+      typeof row.stock_id === "string"
+        ? byStockId.get(row.stock_id)
+        : undefined;
+    if (
+      !sourceId ||
+      !field ||
+      typeof date !== "string" ||
+      !isValidWipDate(date) ||
+      date < opening.opening_date ||
+      row.status !== "CONFIRMED" ||
+      row.document_type !== WIP_LEDGER_DOCUMENT_TYPES[field] ||
+      !item ||
+      date < item.openingDate ||
+      row.line_no !== item.lineNo ||
+      row.owner_kind !== "COMPANY" ||
+      row.unit !== item.unit ||
+      row.reason_code !== field ||
+      row.occurred_on !== date ||
+      row.counted_qty !== null ||
+      row.from_location_id !== null ||
+      row.to_location_id !== null ||
+      row.count_location_id !== null ||
+      typeof row.quantity !== "string" ||
+      !/^(?:0|[1-9]\d*)(?:\.\d+)?$/.test(row.quantity) ||
+      !/[1-9]/.test(row.quantity)
+    ) {
       throw new Error("WIP_STOCK_INVALID_LEDGER");
     }
     const key = wipLedgerKey(sourceId, field);
     let document = documents.get(key);
     if (!document) {
-      document = { key, sourceId, date, field, stockDocumentId, amounts: new Map() };
+      document = {
+        key,
+        sourceId,
+        date,
+        field,
+        stockDocumentId,
+        amounts: new Map(),
+      };
       documents.set(key, document);
     }
-    if (document.stockDocumentId !== stockDocumentId || document.date !== date ||
-        document.amounts.has(item.wipId)) {
+    if (
+      document.stockDocumentId !== stockDocumentId ||
+      document.date !== date ||
+      document.amounts.has(item.wipId)
+    ) {
       throw new Error("WIP_STOCK_DUPLICATE_LEDGER_DOCUMENT");
     }
-    document.amounts.set(item.wipId, calculateWipRunningBalance(item.wipId, row.quantity, []));
+    document.amounts.set(
+      item.wipId,
+      calculateWipRunningBalance(item.wipId, row.quantity, []),
+    );
   }
   return documents;
 }
 
-function sameWipLedgerDocument(a: WipLedgerDocument, b: WipLedgerDocument): boolean {
-  return a.date === b.date && a.field === b.field && a.amounts.size === b.amounts.size &&
-    [...a.amounts].every(([id, amount]) => b.amounts.get(id) === amount);
+function sameWipLedgerDocument(
+  a: WipLedgerDocument,
+  b: WipLedgerDocument,
+): boolean {
+  return (
+    a.date === b.date &&
+    a.field === b.field &&
+    a.amounts.size === b.amounts.size &&
+    [...a.amounts].every(([id, amount]) => b.amounts.get(id) === amount)
+  );
 }
 
 function buildDesiredWipLedger(
@@ -1066,11 +1602,22 @@ function buildDesiredWipLedger(
       for (const item of items.values()) {
         const row = source.rows.find((value) => value.item_id === item.wipId);
         const amount = addWipAmount(item.wipId, "0", row?.[field] ?? "");
-        if (amount !== "0") amounts.set(item.wipId, amount);
+        if (amount !== "0") {
+          if (source.document_date < item.openingDate) {
+            throw new Error("WIP_STOCK_MOVEMENT_BEFORE_ITEM_OPENING");
+          }
+          amounts.set(item.wipId, amount);
+        }
       }
       if (!amounts.size) continue;
       const key = wipLedgerKey(source.document_id, field);
-      desired.set(key, { key, sourceId: source.document_id, date: source.document_date, field, amounts });
+      desired.set(key, {
+        key,
+        sourceId: source.document_id,
+        date: source.document_date,
+        field,
+        amounts,
+      });
     }
   }
   return desired;
@@ -1080,10 +1627,13 @@ function matchesWipLedger(
   actual: ReadonlyMap<string, WipLedgerDocument>,
   expected: ReadonlyMap<string, WipLedgerDocument>,
 ): boolean {
-  return actual.size === expected.size && [...expected].every(([key, document]) => {
-    const stored = actual.get(key);
-    return stored !== undefined && sameWipLedgerDocument(stored, document);
-  });
+  return (
+    actual.size === expected.size &&
+    [...expected].every(([key, document]) => {
+      const stored = actual.get(key);
+      return stored !== undefined && sameWipLedgerDocument(stored, document);
+    })
+  );
 }
 
 /**
@@ -1097,7 +1647,10 @@ export async function syncWipStockMovements(
   opening: WipStockDatabaseOpening,
 ): Promise<void> {
   await lockWipStockWrite(db);
-  const input = { ...opening, through_date: "9999-12-31" };
+  const input = await withVerifiedRegistryMovements(db, {
+    ...opening,
+    through_date: "9999-12-31",
+  });
   const sourceDocuments = await readWipStockDailyMovements(db, input);
   requireKnownWipMovements(calculateWipStockProjection(input, sourceDocuments));
   const items = await readWipLiveItems(db, opening);
@@ -1114,7 +1667,8 @@ export async function syncWipStockMovements(
        RETURNING id::text AS id`,
       [old.stockDocumentId, WIP_STOCK_LEDGER_GROUP_CODE],
     );
-    if (cancelled.length !== 1) throw new Error("WIP_STOCK_LEDGER_CANCEL_FAILED");
+    if (cancelled.length !== 1)
+      throw new Error("WIP_STOCK_LEDGER_CANCEL_FAILED");
   }
   for (const [key, document] of desired) {
     const old = stored.get(key);
@@ -1123,7 +1677,12 @@ export async function syncWipStockMovements(
       `INSERT INTO foliar_fertilizer.m_stock_documents
          (document_type, document_no, document_date, source_group_code, status)
        VALUES ($1, $2, $3::date, $4, 'CONFIRMED') RETURNING id::text AS id`,
-      [WIP_LEDGER_DOCUMENT_TYPES[document.field], key, document.date, WIP_STOCK_LEDGER_GROUP_CODE],
+      [
+        WIP_LEDGER_DOCUMENT_TYPES[document.field],
+        key,
+        document.date,
+        WIP_STOCK_LEDGER_GROUP_CODE,
+      ],
     );
     const stockDocumentId = readWipStockDbId(inserted[0]?.id);
     for (const [wipId, quantity] of document.amounts) {
@@ -1137,11 +1696,21 @@ export async function syncWipStockMovements(
             quantity, unit, reason_code, source_data)
          VALUES ($1::bigint, $2, $3::bigint, 'COMPANY', $4::date,
                  $5::numeric, $6, $7, $8::json)`,
-        [stockDocumentId, item.lineNo, item.stockId, document.date, quantity,
-          item.unit, document.field, JSON.stringify({
-            source_kind: "wip_receiving_issuing", source_document_id: document.sourceId,
-            wip_item_id: wipId, movement_field: document.field,
-          })],
+        [
+          stockDocumentId,
+          item.lineNo,
+          item.stockId,
+          document.date,
+          quantity,
+          item.unit,
+          document.field,
+          JSON.stringify({
+            source_kind: "wip_receiving_issuing",
+            source_document_id: document.sourceId,
+            wip_item_id: wipId,
+            movement_field: document.field,
+          }),
+        ],
       );
     }
   }
@@ -1160,29 +1729,74 @@ export async function syncWipStockMovements(
  */
 export async function readWipStockLedgerProjection(
   db: ReadOnlyQueries,
-  input: WipStockProjectionInput,
+  requestedInput: WipStockProjectionInput,
 ): Promise<WipStockProjection> {
+  const input = await withVerifiedRegistryMovements(db, requestedInput);
   validateProjectionInput(input);
+  return readVerifiedWipLedgerProjection(db, input, false);
+}
+
+/**
+ * Selected-date balance before the organic document's own movements.
+ * Includes registry-origin postings through that day, because they are already
+ * posted separately. The caller must label this as the pre-document balance,
+ * not the start-of-day balance; present the same-day registry detail separately.
+ * Verify the full selected-day ledger before excluding the organic document.
+ */
+export async function readWipStockDocumentOpeningProjection(
+  db: ReadOnlyQueries,
+  requestedInput: WipStockProjectionInput,
+): Promise<WipStockProjection> {
+  const input = await withVerifiedRegistryMovements(db, requestedInput);
+  validateProjectionInput(input);
+  return readVerifiedWipLedgerProjection(db, input, true);
+}
+
+async function readVerifiedWipLedgerProjection(
+  db: ReadOnlyQueries,
+  input: WipStockProjectionInput,
+  excludeSelectedOrganic: boolean,
+): Promise<WipStockProjection> {
   const items = await readWipLiveItems(db, input);
   const allLedger = await readConfirmedWipLedger(db, input, items);
-  const ledger = new Map([...allLedger].filter(([, entry]) => entry.date <= input.through_date));
+  const ledger = new Map(
+    [...allLedger].filter(([, entry]) => entry.date <= input.through_date),
+  );
   const sourceDocuments = await readWipStockDailyMovements(db, input);
   requireKnownWipMovements(calculateWipStockProjection(input, sourceDocuments));
-  if (!matchesWipLedger(ledger, buildDesiredWipLedger(sourceDocuments, items))) {
+  if (
+    !matchesWipLedger(ledger, buildDesiredWipLedger(sourceDocuments, items))
+  ) {
     throw new Error("WIP_STOCK_LEDGER_NOT_SYNCED");
   }
-  const documents = new Map<string, {
-    document_id: string;
-    document_date: string;
-    rows: (Record<WipMovementField, string> & { item_id: ActiveWipItemId })[];
-  }>(sourceDocuments.map((source) => [source.document_id, {
-    document_id: source.document_id,
-    document_date: source.document_date,
-    rows: WIP_MASTER_ITEMS.map((item) => ({
-      item_id: item.id, received: "", issued_for_production: "",
-      issued_as_product: "", transferred_out: "",
-    })),
-  }]));
+  const documents = new Map<
+    string,
+    {
+      document_id: string;
+      document_date: string;
+      master_items?: readonly WipRegisteredMasterItem[];
+      rows: (Record<WipMovementField, string> & { item_id: ActiveWipItemId })[];
+    }
+  >(
+    sourceDocuments.map((source) => [
+      source.document_id,
+      {
+        document_id: source.document_id,
+        document_date: source.document_date,
+        ...(source.master_items === undefined
+          ? {}
+          : { master_items: source.master_items }),
+        // Keep each source document's actual historical or dynamic layout.
+        rows: source.rows.map((item) => ({
+          item_id: item.item_id,
+          received: "",
+          issued_for_production: "",
+          issued_as_product: "",
+          transferred_out: "",
+        })),
+      },
+    ]),
+  );
   for (const entry of ledger.values()) {
     const document = documents.get(entry.sourceId);
     if (!document || document.document_date !== entry.date) {
@@ -1194,7 +1808,89 @@ export async function readWipStockLedgerProjection(
       row[entry.field] = amount;
     }
   }
-  const projection = calculateWipStockProjection(input, [...documents.values()]);
+  const projection = calculateWipStockProjection(input, [
+    ...documents.values(),
+  ]);
   requireKnownWipMovements(projection);
-  return projection;
+  if (!excludeSelectedOrganic) return projection;
+  const before = calculateWipStockProjection(
+    input,
+    [...documents.values()].filter(
+      (document) => document.document_date < input.through_date,
+    ),
+  );
+  requireKnownWipMovements(before);
+  return before;
 }
+
+/**
+ * Integration verifier for createWipStockRegistryItemWithMovements(). Run
+ * within its write transaction under the same WIP advisory lock, before COMMIT.
+ * Never pass a no-op verifier or enable the API before callers are integrated.
+ */
+export const verifyWipRegistryIntegratedStock: VerifyWipRegistryIntegratedStock =
+  async (db, item, initialMovements) => {
+    const opening = await readWipStockDatabaseOpening(
+      db,
+      WIP_STOCK_OPENING_GROUP_CODE,
+    );
+    const registered = opening?.registry?.find(
+      (entry) => entry.stock_item_id === item.stock_item_id,
+    );
+    if (
+      !opening ||
+      !registered ||
+      registered.wip_item_id !== item.wip_item_id ||
+      registered.code_new !== item.code_new ||
+      registered.name !== item.name ||
+      registered.code_old !== item.code_old ||
+      registered.unit !== item.unit ||
+      registered.opening_date !== item.opening_date ||
+      registered.opening_balance !== item.opening_balance ||
+      registered.ledger_line_no !== item.ledger_line_no
+    ) {
+      throw new Error("WIP_STOCK_REGISTRY_OPENING_MISMATCH");
+    }
+    const verified = opening.registry_initial_movements ?? [];
+    const byKey = new Map(
+      verified.map((entry) => [`${entry.stock_item_id}:${entry.date}`, entry]),
+    );
+    const seen = new Set<string>();
+    if (
+      verified.length !== initialMovements.length ||
+      initialMovements.some((entry) => {
+        const key = `${entry.stock_item_id}:${entry.date}`;
+        const match = byKey.get(key);
+        if (
+          seen.has(key) ||
+          !match ||
+          match.wip_item_id !== entry.wip_item_id ||
+          WIP_REGISTRY_DAILY_FIELDS.some(
+            (field) => match.values[field] !== entry.values[field],
+          )
+        ) {
+          return true;
+        }
+        seen.add(key);
+        return false;
+      })
+    ) {
+      throw new Error("WIP_STOCK_INITIAL_MOVEMENT_MISMATCH");
+    }
+    // Verify both persisted ledgers and the complete timeline, not only the
+    // newly inserted item. Do not rewrite existing organic documents here.
+    const projection = await readWipStockLedgerProjection(db, {
+      ...opening,
+      through_date: "9999-12-31",
+    });
+    const balance = projection.balances.find(
+      (entry) => entry.stock_item_id === item.stock_item_id,
+    );
+    if (
+      !balance ||
+      balance.status !== "CALCULATED" ||
+      balance.closing_balance === null
+    ) {
+      throw new Error("WIP_STOCK_REGISTRY_VERIFICATION_FAILED");
+    }
+  };

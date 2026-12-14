@@ -14,10 +14,20 @@ import { readCurrentFactoryUser } from "@/src/server/auth/server-auth.ts";
 import { BackendError } from "@/src/server/database/config.ts";
 import { wipSavedDateKey } from "@/src/features/wip_receiving_issuing/wip_receiving_issuing_domain.ts";
 import { readConfiguredWipStockOpening } from "@/src/server/organic-documents.ts";
-import { getWipStockMappingCandidates } from "@/src/server/stock/wip-stock-mapping.ts";
+import {
+  createWipStockRegistryItem,
+  createWipStockRegistryItemWithMovements,
+  parseWipRegistryCreateInput,
+  parseWipRegistryCreateWithMovementsInput,
+  readWipRegistryInitialMovements,
+  readWipStockRegistry,
+  WIP_REGISTRY_DAILY_FIELDS,
+  WipRegistryError,
+} from "@/src/server/stock/wip-stock-registry.ts";
 import {
   calculateWipRunningBalance,
   readWipStockLedgerProjection,
+  verifyWipRegistryIntegratedStock,
   type WipStockDatabaseOpening,
   type WipStockProjection,
 } from "@/src/server/stock/wip-stock-service.ts";
@@ -60,6 +70,17 @@ const maxChangedRows = 2000;
 const maxImportRequestBytes = 4 * 1024 * 1024;
 const maxPreviewRowsPerSheet = 50;
 
+// Activate only after both workspaces, selected-date opening API and organic
+// document validation consume registry-origin daily postings as well as the
+// organic ledger. Both write actions remain gated until that integration is
+// verified. Never enable just the client-side button.
+const registryWritesEnabled: boolean = true;
+
+// GET ?view=REGISTRY: { ok, registry } for confirmed live WIP masters.
+// POST: { action: "create_registry_item", item: WipRegistryCreateInput }.
+// POST: { action: "create_registry_item_with_movements",
+//         item: WipRegistryCreateWithMovementsInput } (1-31 daily entries).
+// Both writes remain staged until the complete stock/document integration.
 // GET: { ok, sheet, revision, live_stock } for one MONTH or YEAR snapshot
 // plus the current and selected-period stock projections.
 // POST: { action: "save_sheet", period, expected_revision, changes, deleted_refs?, confirm_hard_delete? }.
@@ -700,8 +721,41 @@ async function authorize() {
   return user;
 }
 
+function registryErrorMessage(error: WipRegistryError): string {
+  switch (error.code) {
+    case "WIP_REGISTRY_INVALID_INPUT":
+      return "กรุณาตรวจสอบรหัสสินค้า ชื่อ หน่วยนับ วันที่ ยอดตั้งต้น และรายการรับ-จ่ายรายวัน";
+    case "WIP_REGISTRY_NEGATIVE_BALANCE":
+      return "ยอดคงเหลือ WIP ติดลบในบางวัน กรุณาตรวจสอบยอดตั้งต้นและยอดรับ-จ่ายตามวันที่";
+    case "WIP_REGISTRY_DUPLICATE_CODE":
+      return "รหัสสินค้านี้มีอยู่ในทะเบียน WIP จริงแล้ว กรุณาโหลดข้อมูลใหม่";
+    case "WIP_REGISTRY_EXISTING_MASTER_CONFLICT":
+      return "พบทะเบียนสินค้าที่ใช้รหัสนี้อยู่แล้ว กรุณาตรวจสอบก่อนเพิ่มรายการ";
+    case "WIP_REGISTRY_ORIGINAL_OPENING_REQUIRED":
+      return "ยังไม่พบยอดตั้งต้นเดิมของ Stock WIP กรุณาตรวจสอบกับผู้ดูแลระบบ";
+    case "WIP_REGISTRY_BEFORE_CUTOVER":
+      return "วันที่เริ่มนับสินค้าต้องไม่อยู่ก่อนวันเริ่มนับ Stock WIP";
+    case "WIP_REGISTRY_EXISTING_MOVEMENTS_REQUIRE_REVIEW":
+      return "พบข้อมูลรับ-จ่ายเดิมของสินค้านี้ กรุณาตรวจสอบก่อนยืนยันยอดตั้งต้น";
+    case "WIP_REGISTRY_NOT_READY":
+      return "ยังไม่เปิดใช้งานการเพิ่มทะเบียน WIP จริง เนื่องจากระบบรับ-จ่ายและคำนวณสต๊อกยังต้องปรับให้รองรับสินค้าใหม่";
+    default:
+      return "ไม่สามารถอ่านหรือบันทึกทะเบียน WIP ได้ กรุณาตรวจสอบกับผู้ดูแลระบบ";
+  }
+}
+
 function errorResponse(error: unknown, writing: boolean) {
   if (error instanceof FactoryAuthError) return authErrorResponse(error);
+  if (error instanceof WipRegistryError) {
+    return NextResponse.json(
+      {
+        ok: false,
+        code: error.code,
+        message: registryErrorMessage(error),
+      },
+      { status: error.status, headers },
+    );
+  }
   if (error instanceof StockWipFfExcelError) {
     return NextResponse.json(
       {
@@ -1160,21 +1214,28 @@ async function importWorkbook(request: NextRequest, userId: string) {
 
 /* ---------------- GET: read a monthly or annual snapshot ---------------- */
 
-/** Add verified report codes without ever selecting a snapshot item ID. */
+/** Live stock reports contain confirmed DB identities, never legacy placeholders. */
 function withWipReportCodes(projection: WipStockProjection) {
-  const codeById = new Map(
-    getWipStockMappingCandidates([]).map(
-      (item) => [item.wip_item_id, item.suggested_code] as const,
-    ),
-  );
   const usedCodes = new Set<string>();
-  const balances = projection.balances.map((balance) => {
-    const code = codeById.get(balance.wip_item_id);
-    if (!code || usedCodes.has(code)) {
+  const stockIds = new Set<string>();
+  const balances = projection.balances.flatMap((balance) => {
+    if (balance.status === "OPENING_REQUIRED" && balance.stock_item_id === undefined) {
+      // The service preserves these for historical forms only. No confirmed
+      // registry item exists, so it must not appear in the live stock report.
+      return [];
+    }
+    const code = balance.code_new;
+    const stockId = balance.stock_item_id;
+    if (
+      balance.status !== "CALCULATED" ||
+      !stockId || stockIds.has(stockId) || !balance.opening_date ||
+      !code || code !== code.trim() || usedCodes.has(code.toUpperCase())
+    ) {
       throw new Error("WIP_STOCK_PROJECTION_CODE_INVALID");
     }
-    usedCodes.add(code);
-    return { ...balance, code_new: code };
+    stockIds.add(stockId);
+    usedCodes.add(code.toUpperCase());
+    return [{ ...balance, code_new: code }];
   });
   return { ...projection, balances };
 }
@@ -1210,16 +1271,31 @@ function subtractEarlierWipPeriod(
   );
   const balances = current.balances.map((balance) => {
     const earlier = previousById.get(balance.wip_item_id);
+    // An item activated within this period has no balance before the period.
+    // Its own verified opening is the first balance, not a receipt or zero.
+    if (!earlier) {
+      if (balance.status !== "CALCULATED" || !balance.stock_item_id ||
+          !balance.opening_date || balance.opening_date < coverageStart ||
+          balance.opening_date > current.through_date ||
+          balance.opening_balance === null || balance.closing_balance === null) {
+        throw new Error("WIP_STOCK_PERIOD_ITEM_MISMATCH");
+      }
+      return balance;
+    }
+    previousById.delete(balance.wip_item_id);
     if (
-      !earlier ||
       earlier.status !== balance.status ||
       earlier.opening_balance !== balance.opening_balance ||
-      earlier.unit !== balance.unit
+      earlier.unit !== balance.unit ||
+      earlier.stock_item_id !== balance.stock_item_id ||
+      earlier.opening_date !== balance.opening_date ||
+      earlier.code_new !== balance.code_new ||
+      earlier.wip_name !== balance.wip_name
     ) {
       throw new Error("WIP_STOCK_PERIOD_ITEM_MISMATCH");
     }
-    // Exact decimal subtraction via the existing domain arithmetic. Do not
-    // subtract through floating point or reuse month-end cumulative totals.
+    // Subtract each source separately, not just the combined four-field
+    // total. A cumulative registry total must not leak into a later month.
     const difference = (amount: string, before: string) =>
       calculateWipRunningBalance(balance.wip_item_id, amount, [
         {
@@ -1229,29 +1305,59 @@ function subtractEarlierWipPeriod(
           transferred_out: "",
         },
       ]);
+    const subtractMovements = (
+      currentAmounts: typeof balance.movements,
+      earlierAmounts: typeof balance.movements,
+    ): typeof balance.movements => ({
+      received: difference(currentAmounts.received, earlierAmounts.received),
+      issued_for_production: difference(
+        currentAmounts.issued_for_production,
+        earlierAmounts.issued_for_production,
+      ),
+      issued_as_product: difference(
+        currentAmounts.issued_as_product,
+        earlierAmounts.issued_as_product,
+      ),
+      transferred_out: difference(
+        currentAmounts.transferred_out,
+        earlierAmounts.transferred_out,
+      ),
+    });
+    const currentRegistry = balance.registry_movements;
+    const earlierRegistry = earlier.registry_movements;
+    const currentOrganic = balance.organic_movements;
+    const earlierOrganic = earlier.organic_movements;
+    if (
+      (currentRegistry === undefined) !== (earlierRegistry === undefined) ||
+      (currentOrganic === undefined) !== (earlierOrganic === undefined) ||
+      (currentRegistry === undefined) !== (currentOrganic === undefined)
+    ) {
+      throw new Error("WIP_STOCK_PERIOD_MOVEMENT_SOURCE_MISMATCH");
+    }
+    const registryMovements = currentRegistry && earlierRegistry
+      ? { ...currentRegistry }
+      : undefined;
+    if (registryMovements && currentRegistry && earlierRegistry) {
+      for (const field of WIP_REGISTRY_DAILY_FIELDS) {
+        registryMovements[field] = difference(
+          currentRegistry[field],
+          earlierRegistry[field],
+        );
+      }
+    }
     return {
       ...balance,
       opening_balance: earlier.closing_balance,
-      movements: {
-        received: difference(
-          balance.movements.received,
-          earlier.movements.received,
-        ),
-        issued_for_production: difference(
-          balance.movements.issued_for_production,
-          earlier.movements.issued_for_production,
-        ),
-        issued_as_product: difference(
-          balance.movements.issued_as_product,
-          earlier.movements.issued_as_product,
-        ),
-        transferred_out: difference(
-          balance.movements.transferred_out,
-          earlier.movements.transferred_out,
-        ),
-      },
+      movements: subtractMovements(balance.movements, earlier.movements),
+      ...(registryMovements === undefined ? {} : {
+        registry_movements: registryMovements,
+      }),
+      ...(currentOrganic && earlierOrganic ? {
+        organic_movements: subtractMovements(currentOrganic, earlierOrganic),
+      } : {}),
     };
   });
+  if (previousById.size !== 0) throw new Error("WIP_STOCK_PERIOD_ITEM_MISMATCH");
   return {
     opening_date: coverageStart,
     through_date: current.through_date,
@@ -1384,10 +1490,71 @@ async function readLiveWipStock(period: StockWipPeriod) {
   }
 }
 
+/** Registry reads are independent of any historical Excel period. */
+async function readRegistryResponse() {
+  const registry = await withStockWriteTransaction(async (db) => {
+    await db.query(
+      "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY",
+    );
+    return readWipStockRegistry(db);
+  });
+  return NextResponse.json(
+    { ok: true, registry, can_create: registryWritesEnabled },
+    { headers },
+  );
+}
+
+/** Distinct commands prevent an opening-only save from dropping daily rows. */
+function readRegistryCreateCommand(body: Record<string, unknown>, now: Date) {
+  onlyFields(body, ["action", "item"]);
+  if (body.action === "create_registry_item_with_movements") {
+    return {
+      kind: "with_movements" as const,
+      input: parseWipRegistryCreateWithMovementsInput(body.item, now),
+    };
+  }
+  if (body.action !== "create_registry_item") return invalid();
+  return { kind: "opening_only" as const, input: parseWipRegistryCreateInput(body.item) };
+}
+
+/** Called only after the shared POST authorization and CSRF checks. */
+async function createRegistryResponse(body: Record<string, unknown>) {
+  const now = new Date();
+  const command = readRegistryCreateCommand(body, now);
+  if (!registryWritesEnabled) {
+    throw new WipRegistryError("WIP_REGISTRY_NOT_READY", 409);
+  }
+  const item = await withStockWriteTransaction(async (db) => {
+    await db.query("SET TRANSACTION ISOLATION LEVEL READ COMMITTED");
+    // Both paths hold the same WIP advisory transaction lock. Do not catch
+    // verifier failures inside this callback: all writes must roll back.
+    if (command.kind === "with_movements") {
+      return createWipStockRegistryItemWithMovements(
+        db,
+        command.input,
+        verifyWipRegistryIntegratedStock,
+        now,
+      );
+    }
+    const created = await createWipStockRegistryItem(db, command.input, now);
+    // Opening-only registration also changes the live layout, so validate
+    // the entire existing ledger before committing this new master.
+    const registry = await readWipStockRegistry(db);
+    const movements = await readWipRegistryInitialMovements(db, registry);
+    await verifyWipRegistryIntegratedStock(db, created, movements);
+    return created;
+  });
+  return NextResponse.json({ ok: true, item }, { status: 201, headers });
+}
+
 export async function GET(request: NextRequest) {
   try {
     await authorize();
-    const period = readQueryPeriod(request.nextUrl.searchParams);
+    const params = request.nextUrl.searchParams;
+    if (params.size === 1 && params.get("view") === "REGISTRY") {
+      return await readRegistryResponse();
+    }
+    const period = readQueryPeriod(params);
     const result = await withStockWriteTransaction(async (db) => {
       await db.query(
         "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY",
@@ -1421,9 +1588,14 @@ export async function POST(request: NextRequest) {
     assertCsrf(request);
     const user = await authorize();
     if (importing) return await importWorkbook(request, String(user.id));
-    const { period, changes, deletedRefs, expectedRevision } = parseSave(
-      await readBody(request),
-    );
+    const body = record(await readBody(request));
+    if (
+      body.action === "create_registry_item" ||
+      body.action === "create_registry_item_with_movements"
+    ) {
+      return await createRegistryResponse(body);
+    }
+    const { period, changes, deletedRefs, expectedRevision } = parseSave(body);
 
     const result = await withStockWriteTransaction(async (db) => {
       // The next SELECT must see the latest committed rows even when this
