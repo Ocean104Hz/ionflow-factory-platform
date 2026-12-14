@@ -1047,3 +1047,17 @@
   background: rgb(255 255 255 / 20%) !important;
   color: #ffffff !important;
 }
+
+/* NAN_STOCK_RAW_MATERIAL_THEME_V2 */
+/* Opt-in only: stock register and its independently portalled dialogs. */
+.factory-stock-material-theme :is([data-slot="button"], [data-slot="alert-dialog-cancel"])[data-variant="outline"] {
+  border-color: var(--ring);
+  background-color: var(--surface);
+  color: var(--primary-ink);
+}
+
+.factory-stock-material-theme :is([data-slot="button"], [data-slot="alert-dialog-cancel"])[data-variant="outline"]:hover:not(:disabled) {
+  background-color: var(--accent);
+  border-color: var(--ring);
+  color: var(--primary-ink);
+}

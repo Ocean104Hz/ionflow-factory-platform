@@ -1,5 +1,7 @@
 "use client";
 
+import { Badge } from "@/src/components/ui/badge";
+
 import { Pencil, Trash2 } from "lucide-react";
 
 import {
@@ -55,24 +57,25 @@ const COPY = {
 
 function MaterialStatus({ active }: { active: boolean }) {
   return (
-    <span
+    <Badge
+      variant="outline"
       className={
         active
-          ? "inline-flex items-center gap-1.5 whitespace-nowrap rounded-md bg-emerald-500/10 px-2 py-1 text-xs font-medium text-emerald-700 dark:text-emerald-400"
-          : "inline-flex items-center gap-1.5 whitespace-nowrap rounded-md bg-muted px-2 py-1 text-xs font-medium text-muted-foreground"
+          ? "inline-flex items-center gap-1.5 whitespace-nowrap rounded-md border-0 bg-success/10 px-2 py-1 text-xs font-medium text-success"
+          : "inline-flex items-center gap-1.5 whitespace-nowrap rounded-md border-0 bg-muted px-2 py-1 text-xs font-medium text-muted-foreground"
       }
     >
       <span
         aria-hidden="true"
         className={
           active
-            ? "size-1.5 rounded-full bg-emerald-500"
+            ? "size-1.5 rounded-full bg-success"
             : "size-1.5 rounded-full bg-muted-foreground"
         }
       />
 
       {active ? COPY.active : COPY.inactive}
-    </span>
+    </Badge>
   );
 }
 
@@ -101,7 +104,7 @@ export function StockRawMaterialCodesTable({
         "aria-label": "ทะเบียนรหัสวัตถุดิบ",
       }}
     >
-      <TableHeader className="bg-muted/40">
+      <TableHeader variant="history">
         <TableRow>
           <TableHead className="w-16 text-center">{COPY.index}</TableHead>
 
@@ -137,7 +140,7 @@ export function StockRawMaterialCodesTable({
           </TableRow>
         ) : (
           rows.map((material, index) => (
-            <TableRow key={material.code} className="hover:bg-muted/40">
+            <TableRow key={material.code}>
               {/* Index */}
 
               <TableCell className="text-center tabular-nums text-muted-foreground">
@@ -176,7 +179,7 @@ export function StockRawMaterialCodesTable({
 
               {showActions && (
                 <TableCell className="text-center">
-                  <RowActionMenu label={`${COPY.actions} ${material.code}`}>
+                  <RowActionMenu label={`${COPY.actions} ${material.code}`} contentClassName="factory-itech-theme">
                     {onEdit && (
                       <RowActionItem
                         type="button"

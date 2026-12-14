@@ -404,7 +404,7 @@ export function StockRawMaterialCodesForm({
     >
       <DialogContent
         showCloseButton={!saving}
-        className="max-h-[calc(100dvh-2rem)] w-[calc(100vw-2rem)] overflow-y-auto sm:max-w-2xl"
+        className="max-h-[calc(100dvh-2rem)] w-[calc(100vw-2rem)] overflow-y-auto sm:max-w-2xl factory-itech-theme factory-stock-material-theme"
         onEscapeKeyDown={(event) => {
           if (savingRef.current) {
             event.preventDefault();
@@ -545,6 +545,7 @@ export function StockRawMaterialCodesForm({
 
           {!isCreate && (
             <SelectField
+              selectContentClassName="factory-itech-theme"
               label="สถานะการใช้งาน"
               value={
                 isActive
