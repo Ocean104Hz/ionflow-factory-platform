@@ -1,0 +1,9 @@
+{
+  "extends": "../tsconfig.json",
+  "compilerOptions": { "noEmit": true, "incremental": false },
+  "include": [
+    "../app/api/factory-workspace/**/*.ts",
+    "../app/(factory-preview)/factory-workspace/**/*.tsx",
+    "../src/server/factories/master-pilot.ts"
+  ]
+}

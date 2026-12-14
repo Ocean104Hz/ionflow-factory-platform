@@ -1,4 +1,5 @@
 import "server-only";
+import { installTransactionContext } from "./transaction-context.ts";
 import type { PoolClient } from "pg";
 import { getFactoryDatabasePool } from "../auth/access-repository.ts";
 import { FactoryAuthError } from "../auth/auth-service.ts";
@@ -48,9 +49,7 @@ async function installScope(client: PoolClient, context: FactoryContext, uid: st
       AND current_setting('transaction_read_only')=$8`,
     [userId, uid, companyId, factoryId, context.factoryCode, op.role, op.module, op.mode === "read" ? "on" : "off"]);
   if (result.rowCount !== 1) throw deny();
-  await client.query(`SELECT set_config('ionflow.factory_id',$1,true),
-      set_config('ionflow.company_id',$2,true), set_config('ionflow.user_id',$3,true)`,
-    [factoryId, companyId, userId]);
+  await installTransactionContext(client, context);
 }
 
 async function run<T>(context: FactoryContext, uid: string, op: Operation, work: Work<T>): Promise<T> {

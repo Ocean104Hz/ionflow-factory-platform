@@ -1,4 +1,10 @@
-param([switch]$Browser, [switch]$Interactive)
+param([switch]$Browser, [switch]$Interactive, [switch]$Management, [switch]$MasterPilot, [switch]$MasterWorkspace, [switch]$MasterActions)
+$env:TEST_MASTER_ACTIONS=if ($MasterActions) {'1'} else {'0'}
+if ($MasterActions) { $MasterWorkspace=$true }
+if ($MasterWorkspace -and ($Management -or $MasterPilot)) { throw 'Use one test selector' }
+$env:TEST_MASTER_WORKSPACE=if ($MasterWorkspace) {'1'} else {'0'}
+if ($MasterPilot -and ($Browser -or $Interactive -or $Management)) { throw 'Master pilot is a standalone database test' }
+$env:TEST_MANAGEMENT=if ($Management) {'1'} else {'0'}
 $ErrorActionPreference='Stop'
 if ($Interactive) { $Browser = $true }
 $env:PREVIEW_INTERACTIVE=if ($Interactive) {'1'} else {'0'}
@@ -29,7 +35,11 @@ try {
 if ($LASTEXITCODE) {throw "db failed"}
 $env:REGISTRY_TEST_PGDATA=$dir
 $env:REGISTRY_TEST_PASSWORD=$env:PGPASSWORD
+if ($MasterPilot) {
+node --conditions=react-server --experimental-transform-types --test --test-isolation=none scripts/factory-master-pilot.integration.test.mjs
+} else {
 node --conditions=react-server --experimental-transform-types --test --test-isolation=none scripts/factory-preview.integration.test.mjs
+}
 if ($LASTEXITCODE) {throw "integration failed"}
 } finally {
 & "$bin/pg_ctl.exe" -D $dir -m fast -w stop

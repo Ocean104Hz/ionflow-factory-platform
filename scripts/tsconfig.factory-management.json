@@ -1,0 +1,10 @@
+{
+  "extends": "../tsconfig.json",
+  "compilerOptions": { "incremental": false, "noEmit": true },
+  "include": [
+    "../src/features/factory-preview/*.tsx",
+    "../app/(factory-preview)/platform/**/*.tsx",
+    "../app/api/platform/**/*.ts",
+    "../src/server/factories/management*.ts"
+  ]
+}

@@ -10,6 +10,18 @@ import { loadPreview } from "../src/server/factories/preview.ts";
 const dir = process.env.REGISTRY_TEST_PGDATA;
 const password = process.env.REGISTRY_TEST_PASSWORD;
 const cluster = process.env.FACTORY_PREVIEW_CLUSTER;
+const actions =
+  process.env.TEST_MASTER_ACTIONS === "1"
+    ? await import("./factory-master-actions.cases.mjs")
+    : null;
+const masters =
+  process.env.TEST_MASTER_WORKSPACE === "1"
+    ? await import("./factory-master-workspace.cases.mjs")
+    : null;
+const management =
+  process.env.TEST_MANAGEMENT === "1"
+    ? await import("./factory-management.cases.mjs")
+    : null;
 const config = {
   host: "127.0.0.1",
   port: 59637,
@@ -61,6 +73,10 @@ before(async () => {
     "0001_foliar_fertilizer_access",
     "0030_company_factory_foundation",
     "0031_factory_membership",
+    "0032_factory_management",
+    "0033_factory_module_configuration",
+    ...(masters ? ["0034_factory_scoped_masters"] : []),
+    ...(actions ? ["0035_factory_master_revisions"] : []),
   ])
     await owner.query(
       await readFile(
@@ -81,6 +97,7 @@ before(async () => {
   await connect("factory_preview");
   await owner.query(`
     SET search_path TO foliar_fertilizer,pg_catalog;
+    GRANT SELECT ON factory_modules TO foliar_fertilizer_app;
     UPDATE companies SET name=CASE code WHEN 'A' THEN 'บริษัทตัวอย่างภาคเหนือ' ELSE 'บริษัทตัวอย่างภาคกลาง' END;
     UPDATE factories SET name=CASE code WHEN 'A' THEN 'โรงงานเชียงใหม่' ELSE 'โรงงานสระบุรี' END;
     UPDATE app_users SET display_name='ผู้ทดสอบระบบ' WHERE firebase_uid='alice';
@@ -96,6 +113,9 @@ before(async () => {
   ).rows.map((r) => r.id);
   process.env.FACTORY_PREVIEW_PASSWORD = pass;
   process.env.FACTORY_PREVIEW = "enabled";
+  if (management) await management.setup(owner);
+  if (masters) await masters.setup(owner, a, b);
+  if (actions) await actions.setup(owner);
 });
 after(async () => {
   await owner?.end();
@@ -173,6 +193,11 @@ test("real database failure returns no fallback", async () => {
     await owner.query("ALTER TABLE fixture_offline RENAME TO factories");
   }
 });
+masters?.cases(() => ({ owner, a, b, hidden }));
+actions?.cases(() => ({ owner, a, b, hidden }));
+management?.cases(() => owner);
+if (management)
+  (await import("./factory-modules.cases.mjs")).moduleCases(() => owner);
 if (process.env.PREVIEW_BROWSER === "1")
   test("Next preview browser verification", async (t) => {
     const folder = path.resolve(".next");
@@ -200,12 +225,66 @@ if (process.env.PREVIEW_BROWSER === "1")
       ["scripts/factory-preview.browser.mjs"],
       {
         env,
-        timeout: env.PREVIEW_INTERACTIVE === "1" ? 800000 : 145000,
+        timeout:
+          (env.PREVIEW_INTERACTIVE === "1" ? 800000 : 145000) +
+          (management ? 180000 : 0),
         windowsHide: true,
       },
     );
+    let readbackError;
+    let verified = false,
+      modulesVerified = false;
     child.stdout.on("data", async (chunk) => {
+      if (management && chunk.includes("MANAGEMENT_SAVED")) {
+        const { rows } =
+          await owner.query(`SELECT f.name,c.name company,s.timezone,s.primary_color,a.is_active,r.code,
+        (SELECT count(*)::int FROM factory_management_audit_logs l WHERE l.factory_id=f.id AND l.actor_user_id=u.id) changes
+        FROM factories f JOIN companies c ON c.id=f.company_id JOIN factory_settings s ON s.factory_id=f.id
+        JOIN user_factory_access a ON a.factory_id=f.id JOIN user_factory_roles ur ON ur.user_id=a.user_id AND ur.factory_id=a.factory_id
+        JOIN app_roles r ON r.id=ur.role_id JOIN app_users u ON u.id=a.user_id WHERE f.code='SITE-1' AND u.firebase_uid='alice'`);
+        assert.deepEqual(rows, [
+          {
+            name: "โรงงานตัวอย่างฝั่งเหนือ",
+            company: "บริษัท สาธิตกลาง จำกัด",
+            timezone: "Asia/Tokyo",
+            primary_color: "#306caa",
+            is_active: false,
+            code: "factory_user",
+            changes: 7,
+          },
+        ]);
+        verified = true;
+        child.stdin.write("done\n");
+      }
       t.diagnostic(chunk.toString());
+      if (management && chunk.includes("MODULES_SAVED")) {
+        const result =
+          await owner.query(`SELECT f.code,m.module_key FROM factory_modules m JOIN factories f ON f.id=m.factory_id
+          WHERE m.is_enabled AND f.code IN ('A','B') ORDER BY f.code,m.module_key`);
+        assert.deepEqual(result.rows, [
+          { code: "A", module_key: "bom" },
+          { code: "A", module_key: "pr" },
+          { code: "B", module_key: "bom" },
+        ]);
+        modulesVerified = true;
+        child.stdin.write("done\n");
+      }
+      if (actions && chunk.includes("MASTER_ACTIONS_SAVED")) {
+        try {
+          await actions.verifySaved(owner, a);
+          verified = true;
+          t.diagnostic(
+            "PostgreSQL verified WEBWH revision 3 under WEBST, audit create/update/deactivate",
+          );
+        } catch (error) {
+          readbackError = error;
+        }
+        child.stdin.write("done\n");
+      }
+      if (masters && chunk.includes("MASTERS_ADMIN")) {
+        await masters.browserSetup(owner);
+        child.stdin.write("done\n");
+      }
       if (chunk.includes("RESET_DEMO_USER")) {
         await owner.query(
           "UPDATE user_factory_access SET is_active=true WHERE user_id=(SELECT id FROM app_users WHERE firebase_uid='alice')",
@@ -240,4 +319,8 @@ if (process.env.PREVIEW_BROWSER === "1")
         code === 0 ? resolve() : reject(new Error(stderr.slice(-3000))),
       ),
     );
+    if (management) assert.ok(modulesVerified, "Missing module readback");
+    if (readbackError) throw readbackError;
+    if (management || actions)
+      assert.ok(verified, "Missing PostgreSQL readback");
   });

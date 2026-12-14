@@ -13,11 +13,17 @@ async function verifiedUid() {
 
 export async function PreviewPage({
   params,
+  masters = false,
 }: {
+  masters?: boolean;
   params?: Promise<{ factoryId: string }>;
 }) {
   await connection();
-  const result = await loadPreview(verifiedUid, (await params)?.factoryId);
+  const result = await loadPreview(
+    verifiedUid,
+    (await params)?.factoryId,
+    masters ? "site_warehouse_master.read" : "workspace",
+  );
   if (result.state === "disabled" || result.state === "denied") notFound();
   if (result.state === "signedOut")
     return <Notice message="กรุณาเข้าสู่ระบบก่อนเลือกพื้นที่ทำงาน" />;

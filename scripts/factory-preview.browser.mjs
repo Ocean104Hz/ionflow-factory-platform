@@ -20,7 +20,8 @@ assert.ok(
     /^preview-\w{6}$/.test(path.basename(temp)),
 );
 const token = crypto.randomUUID();
-const base = "http://127.0.0.1:59783";
+// NextRequest normalizes the loopback origin to localhost.
+const base = "http://localhost:59783";
 let browser, app, server, page;
 const errors = [],
   apis = [];
@@ -38,6 +39,9 @@ async function check() {
     "app/globals.css",
     "app/not-found.tsx",
     "app/(factory-preview)",
+    ...(process.env.TEST_MANAGEMENT === "1"
+      ? ["app/api/platform", "app/api/auth/csrf"]
+      : []),
     "app/favicon.ico",
     "public/fonts",
     "src/components/ui",
@@ -46,6 +50,11 @@ async function check() {
     "src/lib/branding.ts",
     "src/lib/utils.ts",
     "src/features/factory-preview",
+    "src/features/master-data/master-domain.ts",
+    "src/server/database/transaction-context.ts",
+    ...(process.env.TEST_MASTER_ACTIONS === "1"
+      ? ["app/api/factory-workspace", "app/api/auth/csrf"]
+      : []),
     "src/server/factories",
     "src/server/auth/auth-http.ts",
     "src/server/auth/auth-service.ts",
@@ -65,8 +74,9 @@ async function check() {
     path.join(temp, "src/server/auth/firebase-admin.ts"),
     `
     import "server-only";
+    import { FactoryAuthError } from "./auth-service";
     export async function verifyFirebaseSessionCookie(value:string) {
-      if (process.env.NODE_ENV !== "development" || value !== process.env.PREVIEW_TEST_SESSION) throw Error("Invalid");
+      if (process.env.NODE_ENV !== "development" || value !== process.env.PREVIEW_TEST_SESSION) throw new FactoryAuthError("INVALID_CREDENTIALS",401);
       return {uid:"alice"};
     }`,
   );
@@ -88,13 +98,28 @@ async function check() {
   const interactive = process.env.PREVIEW_INTERACTIVE === "1";
   browser = await chromium.launch({
     channel: "chrome",
+    args: ["--host-resolver-rules=MAP localhost 127.0.0.1"],
     headless: !interactive,
   });
   const context = await browser.newContext({
     viewport: { width: 1340, height: 820 },
   });
+  const actions = process.env.TEST_MASTER_ACTIONS === "1";
+  const management = process.env.TEST_MANAGEMENT === "1";
   context.on("request", (r) => {
     const url = new URL(r.url());
+    if (
+      actions &&
+      (url.pathname.startsWith("/api/factory-workspace/") ||
+        url.pathname === "/api/auth/csrf")
+    )
+      return;
+    if (
+      management &&
+      (url.pathname.startsWith("/api/platform/") ||
+        url.pathname === "/api/auth/csrf")
+    )
+      return;
     if (
       url.pathname.startsWith("/api/") ||
       url.pathname.startsWith("/dashboard")
@@ -104,7 +129,22 @@ async function check() {
   context.on("page", (p) => {
     p.on("pageerror", (error) => errors.push(error.message));
     p.on("console", (msg) => {
-      if (msg.type() === "error") errors.push(msg.text());
+      if (msg.type() !== "error") return;
+      if (
+        actions &&
+        msg.location().url.endsWith("/masters") &&
+        msg.text().includes("409 (Conflict)")
+      ) {
+        console.log("Expected duplicate", msg.text());
+        return;
+      }
+      if (
+        management &&
+        /409 \(Conflict\)|503 \(Service Unavailable\)/.test(msg.text()) &&
+        msg.location().url.endsWith("/api/platform/companies")
+      ) {
+        console.log("Expected negative case", msg.text());
+      } else errors.push(msg.text());
     });
   });
   page = await context.newPage();
@@ -157,8 +197,14 @@ async function check() {
       await mkdir(process.env.PREVIEW_SHOTS, { recursive: true });
       await p.screenshot({
         path: path.join(process.env.PREVIEW_SHOTS, name + ".png"),
-        fullPage: true,
+        fullPage: ![
+          "master-history",
+          "master-edit-mobile",
+          "master-create",
+        ].includes(name),
         animations: "disabled",
+        // Don't mutate server-rendered input styles during hydration.
+        caret: "initial",
       });
     }
   };
@@ -242,6 +288,69 @@ async function check() {
     "บัญชีของคุณยังไม่ได้รับสิทธิ์เข้าถึงโรงงาน กรุณาติดต่อผู้ดูแลระบบ",
   );
   assert.equal(await page.getByRole("radio").count(), 0);
+  if (management) {
+    const { verifyManagement } = await import(
+      "./factory-management.browser.mjs"
+    );
+    await verifyManagement({
+      page,
+      second,
+      base,
+      token,
+      capture,
+      visible,
+      fit,
+      context,
+      signal,
+    });
+    await signal("MANAGEMENT_SAVED");
+    const { verifyModules } = await import("./factory-modules.browser.mjs");
+    await verifyModules({
+      page,
+      context,
+      base,
+      token,
+      a,
+      b,
+      capture,
+      signal,
+      fit,
+      visible,
+    });
+  }
+  if (actions) {
+    const { verifyActions } = await import(
+      "./factory-master-actions.browser.mjs"
+    );
+    await verifyActions({
+      page,
+      base,
+      a,
+      b,
+      fit,
+      visible,
+      signal,
+      capture,
+      denied,
+      token,
+      context,
+    });
+  } else if (process.env.TEST_MASTER_WORKSPACE === "1") {
+    const { verifyMasters } = await import(
+      "./factory-master-workspace.browser.mjs"
+    );
+    await verifyMasters({
+      page,
+      base,
+      a,
+      b,
+      fit,
+      visible,
+      signal,
+      capture,
+      denied,
+    });
+  }
   console.log(
     "Chrome",
     browser.version(),
@@ -259,6 +368,7 @@ async function check() {
     await second.close();
     await page.goto(selection);
     await visible("เลือกพื้นที่ทำงาน");
+    if (management) await page.goto(base + "/platform/companies");
     await page.bringToFront();
     await page.waitForEvent("close", { timeout: 600000 }).catch((error) => {
       if (error.name !== "TimeoutError") throw error;
