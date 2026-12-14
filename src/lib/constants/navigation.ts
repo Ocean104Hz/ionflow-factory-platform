@@ -182,6 +182,12 @@ export const navigation: FactoryNavigationItem[] = [
   },
   {
     group: "WAREHOUSE",
+    title: "สต็อกสินค้า BIO",
+    href: "/stock_products_bio",
+    icon: Boxes,
+  },
+  {
+    group: "WAREHOUSE",
     title: "วัสดุคงเหลือ ",
     href: "/stock_remaining_materials_ff",
     icon: Boxes,

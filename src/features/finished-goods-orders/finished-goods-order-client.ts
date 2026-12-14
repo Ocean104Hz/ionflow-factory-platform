@@ -37,3 +37,12 @@ export async function saveFinishedGoodsOrder(document: FinishedGoodsOrderDraft, 
   if (!isOrder(data) || data.documentNumber !== document.documentNumber || data.date !== document.date || data.location !== document.location) throw new Error("ผลการบันทึกไม่ตรงกับเอกสาร กรุณาตรวจประวัติก่อนลองใหม่");
   return data;
 }
+export async function updateFinishedGoodsOrder(id: string, document: FinishedGoodsOrderDraft, csrfToken: string): Promise<FinishedGoodsOrder> {
+  const data = await request({ method:"POST", headers:{ "Content-Type":"application/json", "x-csrf-token":csrfToken }, body:JSON.stringify({ action:"update", id, document }) });
+  if (!isOrder(data) || data.id !== id || data.documentNumber !== document.documentNumber) throw new Error("ผลการแก้ไขไม่ตรงกับเอกสาร กรุณาตรวจประวัติก่อนลองใหม่");
+  return data;
+}
+export async function deleteFinishedGoodsOrder(id: string, csrfToken: string): Promise<void> {
+  const data = object(await request({ method:"POST", headers:{ "Content-Type":"application/json", "x-csrf-token":csrfToken }, body:JSON.stringify({ action:"delete", id }) }));
+  if (data?.id !== id) throw new Error("ผลการลบไม่ตรงกับเอกสาร กรุณาตรวจประวัติก่อนลองใหม่");
+}
