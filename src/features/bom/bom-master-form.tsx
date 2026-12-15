@@ -1,10 +1,5 @@
 "use client";
 import { useState } from "react";
-import { Button } from "@/src/components/ui/button";
-import { Input } from "@/src/components/ui/input";
-import { Label } from "@/src/components/ui/label";
-import { Textarea } from "@/src/components/ui/textarea";
-import { SelectField, SectionCard } from "@/src/components/factory/patterns";
 import {
   blankMaster,
   masterErrors,
@@ -15,7 +10,7 @@ import {
 } from "./bom-domain";
 import { useBOM } from "./bom-provider";
 import { MasterSelect } from "@/src/features/master-data/master-select";
-import type { MasterKind } from "@/src/features/master-data/master-domain";
+const inputClass = "mt-1.5 h-11 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm text-primary outline-none transition placeholder:text-slate-400 focus:border-accent focus:ring-4 focus:ring-ring/15";
 
 export function BOMMasterForm({
   initial,
@@ -30,65 +25,8 @@ export function BOMMasterForm({
   const [form, setForm] = useState(initial ?? blankMaster());
   const [errors, setErrors] = useState<FieldErrors>({});
   const [saving, setSaving] = useState(false);
-  const input = (
-    key:
-      | "code"
-      | "name"
-      | "unit"
-      | "usageType"
-      | "company"
-      | "process"
-      | "category"
-      | "brand"
-      | "department",
-    label: string,
-    required = false,
-  ) =>
-    ["unit", "process", "category", "brand", "department"].includes(key) ? (
-      <MasterSelect
-        key={key}
-        kind={
-          (
-            {
-              unit: "units",
-              process: "processes",
-              category: "categories",
-              brand: "brands",
-              department: "departments",
-            } as Record<string, MasterKind>
-          )[key]
-        }
-        label={`${label}${required ? " *" : ""}`}
-        value={form[key]}
-        reference={form.masterRefs?.[key]}
-        onChange={(value) => setForm({ ...form, [key]: value })}
-      />
-    ) : (
-      <div className="grid gap-2" key={key}>
-        <Label htmlFor={`bom-master-${key}`}>
-          {label}
-          {required && " *"}
-        </Label>
-        <Input
-          className="h-11 rounded-xl bg-card"
-          placeholder={key === "code" ? "เช่น FG-1002" : key === "name" ? "ระบุชื่อรายการหลัก" : key === "usageType" ? "ระบุประเภทการใช้งาน" : undefined}
-          id={`bom-master-${key}`}
-          required={required}
-          value={form[key]}
-          aria-invalid={!!errors[key]}
-          aria-describedby={errors[key] ? `bom-master-error-${key}` : undefined}
-          onChange={(e) => setForm({ ...form, [key]: e.target.value })}
-        />
-        {errors[key] && (
-          <p id={`bom-master-error-${key}`} className="text-xs text-danger">
-            {errors[key]}
-          </p>
-        )}
-      </div>
-    );
   return (
     <form
-      className="space-y-5"
       onSubmit={async (e) => {
         e.preventDefault();
         if (saving) return;
@@ -110,60 +48,43 @@ export function BOMMasterForm({
         } finally { setSaving(false); }
       }}
     >
-      <div className="grid gap-5 px-1 sm:grid-cols-2">
-          {input("code", "รหัสสินค้า/วัตถุดิบ", true)}
-          {input("name", "ชื่อสินค้า/วัตถุดิบ", true)}
-          <div>
-            <SelectField
-              label="ประเภทสินค้า *"
-              value={form.type}
-              onChange={(type) =>
-                setForm({ ...form, type: type as Master["type"] })
-              }
-              options={Object.entries(productTypes).filter(([value]) => value !== "RAW_MATERIAL").map(([value, label]) => ({
-                value,
-                label,
-              }))}
-            />
-            {errors.type && (
-              <p className="mt-2 text-xs text-danger">{errors.type}</p>
-            )}
-          </div>
-          {input("unit", "หน่วยหลัก", true)}
-          <div className="sm:col-span-2">{input("usageType", "ประเภทการใช้งาน")}</div>
-        <div className="grid gap-2 sm:col-span-2">
-          <Label htmlFor="bom-master-notes">หมายเหตุ</Label>
-          <Textarea
-            className="h-24 resize-none rounded-xl"
-            placeholder="รายละเอียดเพิ่มเติมของรายการหลัก"
-            id="bom-master-notes"
-            value={form.notes}
-            onChange={(e) => setForm({ ...form, notes: e.target.value })}
-          />
-        </div>
-      </div>
-      <SectionCard
-        title="ข้อมูลเพิ่มเติม"
-        subtitle="ไม่บังคับ · ใช้สำหรับค้นหาและกรองรายการในโมดูล BOM"
-      >
-        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-          {input("company", "บริษัท")}
-          {input("process", "กระบวนการผลิต")}
-          {input("category", "หมวดสินค้า")}
-          {input("brand", "แบรนด์")}
-          {input("department", "ฝ่าย / แผนก")}
-        </div>
-      </SectionCard>
       {!!Object.keys(errors).length && (
-        <p role="alert" className="text-danger">
-          {errors.form ?? Object.values(errors)[0]}
-        </p>
+        <div role="alert" className="mx-6 mt-5 whitespace-pre-line rounded-xl border border-rose-200 bg-rose-50 p-3 text-sm text-rose-800">
+          {errors.form ?? Object.values(errors).join("\n")}
+        </div>
       )}
-      <div className="sticky -bottom-5 flex justify-end gap-2 border-t bg-background py-4">
-        <Button variant="outline" type="button" disabled={saving} onClick={onClose}>
-          ยกเลิก
-        </Button>
-        <Button type="submit" className="factory-itech-button-primary" disabled={saving}>{saving ? "กำลังบันทึก..." : "บันทึกข้อมูล"}</Button>
+      <div className="grid gap-5 p-6 sm:grid-cols-2">
+        <label className="block text-sm font-medium text-primary">
+          รหัสสินค้า / วัตถุดิบ <span className="text-rose-500">*</span>
+          <input className={inputClass} aria-invalid={Boolean(errors.code)} value={form.code} onChange={(e) => setForm({ ...form, code: e.target.value })} placeholder="เช่น FG-1002" />
+        </label>
+        <label className="block text-sm font-medium text-primary">
+          ชื่อรายการ <span className="text-rose-500">*</span>
+          <input className={inputClass} aria-invalid={Boolean(errors.name)} value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} placeholder="ระบุชื่อรายการหลัก" />
+        </label>
+        <label className="block text-sm font-medium text-primary">
+          ประเภท <span className="text-rose-500">*</span>
+          <select className={inputClass} value={form.type} onChange={(e) => setForm({ ...form, type: e.target.value as Master["type"] })}>
+            {Object.entries(productTypes).filter(([value]) => value !== "RAW_MATERIAL").map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+          </select>
+        </label>
+        <div className="[&_button]:mt-1.5 [&_button]:h-11 [&_button]:rounded-xl [&_button]:border-slate-200 [&_button]:bg-white">
+          <MasterSelect kind="units" label="หน่วยหลักสินค้า / สต็อก *" value={form.unit} reference={form.masterRefs?.unit} optional={false} onChange={(unit) => setForm({ ...form, unit })} />
+        </div>
+        <label className="block text-sm font-medium text-primary sm:col-span-2">
+          ประเภทการใช้งาน
+          <input className={inputClass} value={form.usageType} onChange={(e) => setForm({ ...form, usageType: e.target.value })} placeholder="เช่น บรรจุ Packing - FF" />
+        </label>
+        <label className="block text-sm font-medium text-primary sm:col-span-2">
+          หมายเหตุ
+          <textarea className={`${inputClass} h-24 resize-none py-3`} value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })} placeholder="รายละเอียดเพิ่มเติมของรายการหลัก" />
+        </label>
+      </div>
+      <div className="flex justify-end gap-3 border-t border-slate-100 bg-slate-50/70 px-6 py-4">
+        <button type="button" disabled={saving} onClick={onClose} className="rounded-xl border border-slate-200 bg-white px-5 py-2.5 text-sm font-semibold text-slate-600 hover:bg-slate-50 disabled:opacity-50">ยกเลิก</button>
+        <button type="submit" disabled={saving} className="rounded-xl bg-primary px-5 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-primary-hover disabled:cursor-not-allowed disabled:opacity-40">
+          {saving ? "กำลังบันทึก..." : initial ? "บันทึกการแก้ไข" : "สร้างรายการหลัก"}
+        </button>
       </div>
     </form>
   );
