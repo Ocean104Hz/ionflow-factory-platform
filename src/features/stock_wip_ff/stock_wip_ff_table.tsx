@@ -9,15 +9,9 @@ import { CalendarDays, Trash2 } from "lucide-react";
 import { Button } from "@/src/components/ui/button";
 import { Input } from "@/src/components/ui/input";
 import {
-  Table,
-  TableBody,
-  TableCaption,
-  TableCell,
-  TableFooter,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/src/components/ui/table";
+  FactoryDataTable,
+  type Column,
+} from "@/src/components/factory/patterns";
 
 import {
   isValidStockWipQuantity,
@@ -117,7 +111,7 @@ function StockWipQuantityInput({
         onChange(row.item.code_new, column.field, event.currentTarget.value)
       }
       className={
-        "h-8 min-w-24 rounded-none border-0 bg-transparent text-right " +
+        "h-8 w-full min-w-0 rounded-none border-0 bg-transparent text-right " +
         "text-sm font-medium tabular-nums shadow-none hover:bg-muted/40 " +
         "disabled:opacity-100! " +
         "focus-visible:border-0 focus-visible:bg-accent/60 focus-visible:ring-0 " +
@@ -183,6 +177,15 @@ export interface StockWipTableProps {
   disabled?: boolean;
 }
 
+type StockWipDisplayRow =
+  | { kind: "item"; row: StockWipRow }
+  | { kind: "empty" }
+  | { kind: "total" };
+
+function stockWipDisplayRowKey(entry: StockWipDisplayRow): string {
+  return entry.kind === "item" ? `item:${entry.row.item.code_new}` : entry.kind;
+}
+
 export function StockWipTable({
   rows,
   totalRows,
@@ -196,23 +199,213 @@ export function StockWipTable({
   const transferColumns: readonly QuantityColumn[] = supportsBioTransfer
     ? [...TRANSFER_COLUMNS, BIO_COLUMN]
     : TRANSFER_COLUMNS;
-
-  const quantityColumns: readonly QuantityColumn[] = [
-    OPENING_COLUMN,
-    RECEIVED_COLUMN,
-    ...ISSUE_COLUMNS,
-    ...transferColumns,
-    CLOSING_COLUMN,
-  ];
-
   const onViewDetail = onViewMonthly ?? onViewDaily;
   const detailLabel = onViewMonthly ? "รายเดือน" : "รายวัน";
-  const totalColumns =
-    4 + quantityColumns.length + (onViewDetail ? 1 : 0) + (onDelete ? 1 : 0);
-  const widthClass = supportsBioTransfer ? "min-w-[1700px]" : "min-w-[1580px]";
-  const deleteWidthClass = supportsBioTransfer
-    ? "min-w-[1820px]"
-    : "min-w-[1700px]";
+  const minWidth = onDelete
+    ? (supportsBioTransfer ? 1820 : 1700)
+    : (supportsBioTransfer ? 1700 : 1580);
+
+  // FactoryDataTable currently has no footer slot. ST is a display-only
+  // row in its body, never a stock item, draft row or action target.
+  const displayRows: StockWipDisplayRow[] = rows.map((row) => ({
+    kind: "item",
+    row,
+  }));
+  if (rows.length === 0 && totalRows.length > 0) {
+    displayRows.push({ kind: "empty" });
+  }
+  if (totalRows.length > 0) {
+    displayRows.push({ kind: "total" });
+  }
+
+  const quantityColumn = (
+    column: QuantityColumn,
+    groupLabel?: string,
+  ): Column<StockWipDisplayRow> => {
+    const closing = column.field === "closing_balance";
+    return {
+      key: column.field,
+      label: column.label,
+      groupLabel,
+      numeric: true,
+      width: closing ? 128 : 120,
+      minWidth: 96,
+      fitInputValue: true,
+      headerClassName: closing ? "border-l" : undefined,
+      cellProps: (entry) => ({
+        className:
+          entry.kind === "total"
+            ? `font-semibold ${closing ? "border-l" : ""}`
+            : `p-1.5 ${closing ? "border-l" : ""}`,
+      }),
+      render: (entry) => {
+        if (entry.kind === "item") {
+          return (
+            <StockWipQuantityInput
+              row={entry.row}
+              column={column}
+              onChange={onChange}
+              disabled={disabled}
+            />
+          );
+        }
+        if (entry.kind !== "total") return null;
+        const total = sumStockWipColumn(totalRows, column.field);
+        return total === null ? (
+          <span
+            className="text-xs text-destructive"
+            title="มีข้อมูลตัวเลขไม่ถูกต้องในคอลัมน์นี้"
+          >
+            ตรวจสอบข้อมูล
+          </span>
+        ) : (
+          total
+        );
+      },
+    };
+  };
+
+  const columns: Column<StockWipDisplayRow>[] = [
+    {
+      key: "no",
+      label: "No.",
+      width: 65,
+      minWidth: 48,
+      hideable: false,
+      headerClassName: "text-center",
+      cellProps: (entry, visibleColumns) => {
+        if (entry.kind === "total") {
+          return {
+            // History mode permits hiding the optional identity columns.
+            // Span only the visible identity cells, never a quantity cell.
+            colSpan: visibleColumns.filter(({ key }) =>
+              ["no", "code_new", "code_old", "name"].includes(key),
+            ).length,
+            rowHeader: true,
+            className: "text-center font-semibold text-inherit",
+          };
+        }
+        if (entry.kind === "empty") {
+          return {
+            colSpan: visibleColumns.length,
+            className: "px-4 py-12 text-center",
+          };
+        }
+        return {
+          className: "text-center tabular-nums text-muted-foreground",
+        };
+      },
+      render: (entry) => {
+        if (entry.kind === "total") return "ST";
+        if (entry.kind === "empty") {
+          return (
+            <>
+              <p className="font-medium text-foreground">ไม่พบรายการสินค้า</p>
+              <p className="mt-1 text-sm text-muted-foreground">
+                ลองเปลี่ยนช่วงเวลาหรือคำค้นหาในตัวกรอง
+              </p>
+            </>
+          );
+        }
+        return entry.row.item.no;
+      },
+    },
+    {
+      key: "code_new",
+      label: "New",
+      groupLabel: "Code",
+      width: 144,
+      minWidth: 96,
+      hideable: false,
+      headerClassName: "text-center",
+      cellProps: () => ({ className: "font-semibold text-foreground" }),
+      render: (entry) =>
+        entry.kind === "item" ? entry.row.item.code_new : null,
+    },
+    {
+      key: "code_old",
+      label: "Old",
+      groupLabel: "Code",
+      width: 120,
+      minWidth: 96,
+      headerClassName: "text-center",
+      cellProps: () => ({ className: "font-semibold text-foreground" }),
+      render: (entry) =>
+        entry.kind === "item" ? (entry.row.item.code_old ?? "—") : null,
+    },
+    {
+      key: "name",
+      label: "รายการ",
+      width: 208,
+      minWidth: 120,
+      textOverflow: "wrap",
+      cellProps: () => ({
+        className:
+          "max-w-60 whitespace-normal font-medium leading-relaxed text-foreground",
+      }),
+      render: (entry) =>
+        entry.kind === "item" ? entry.row.item.name : null,
+    },
+    quantityColumn(OPENING_COLUMN),
+    quantityColumn(RECEIVED_COLUMN),
+    ...ISSUE_COLUMNS.map((column) => quantityColumn(column, "จ่าย (-)")),
+    ...transferColumns.map((column) => quantityColumn(column, "โอน (-)")),
+    quantityColumn(CLOSING_COLUMN),
+  ];
+
+  if (onViewDetail) {
+    columns.push({
+      key: "detail",
+      label: detailLabel,
+      width: 144,
+      minWidth: 120,
+      headerClassName: "text-center",
+      cellProps: () => ({ className: "text-center" }),
+      render: (entry) => {
+        if (entry.kind !== "item") return null;
+        return (
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            onClick={() => onViewDetail(entry.row)}
+            aria-label={`ดูข้อมูล${detailLabel}ของ ${entry.row.item.name}`}
+          >
+            <CalendarDays className="size-4" aria-hidden="true" />
+            ดู{detailLabel}
+          </Button>
+        );
+      },
+    });
+  }
+  if (onDelete) {
+    columns.push({
+      key: "actions",
+      label: "จัดการ",
+      width: 96,
+      minWidth: 80,
+      hideable: false,
+      headerClassName: "text-center",
+      cellProps: () => ({ className: "text-center" }),
+      render: (entry) => {
+        if (entry.kind !== "item") return null;
+        return (
+          <RowActionMenu>
+            <RowActionItem
+              type="button"
+              disabled={disabled}
+              onClick={() => onDelete(entry.row)}
+              aria-label={`ลบรายการ ${entry.row.item.code_new} ${entry.row.item.name}`}
+              className="w-full justify-start text-destructive"
+            >
+              <Trash2 className="size-4" aria-hidden="true" />
+              ลบ
+            </RowActionItem>
+          </RowActionMenu>
+        );
+      },
+    });
+  }
 
   return (
     <section aria-label="ตาราง Stock WIP" className="min-w-0 space-y-3">
@@ -223,7 +416,9 @@ export function StockWipTable({
           </h2>
           <p className="text-sm text-muted-foreground">
             ข้อมูลสินค้า {rows.length.toLocaleString("th-TH")} รายการ ·
-            แก้ตัวเลขได้และบันทึกผ่านหน้าหลัก
+            {disabled
+              ? " แสดงข้อมูลอย่างเดียว"
+              : " แก้ตัวเลขได้และบันทึกผ่านหน้าหลัก"}
           </p>
         </div>
         <p className="text-xs text-muted-foreground">
@@ -231,226 +426,24 @@ export function StockWipTable({
         </p>
       </div>
 
-      <div className="min-w-0 rounded-lg border bg-card">
-        <Table className={onDelete ? deleteWidthClass : widthClass}>
-          <TableHeader className="bg-muted/60">
-            <TableRow className="hover:bg-transparent">
-              <TableHead rowSpan={2} scope="col" className="w-14 text-center">
-                No.
-              </TableHead>
-              <TableHead colSpan={2} scope="colgroup" className="text-center">
-                Code
-              </TableHead>
-              <TableHead rowSpan={2} scope="col" className="min-w-52">
-                รายการ
-              </TableHead>
-              <TableHead
-                rowSpan={2}
-                scope="col"
-                className="min-w-28 text-right"
-              >
-                ยอดยกมา
-              </TableHead>
-              <TableHead
-                rowSpan={2}
-                scope="col"
-                className="min-w-28 text-right"
-              >
-                รับเข้า (+)
-              </TableHead>
-              <TableHead
-                colSpan={ISSUE_COLUMNS.length}
-                scope="colgroup"
-                className="border-l text-center"
-              >
-                จ่าย (-)
-              </TableHead>
-              <TableHead
-                colSpan={transferColumns.length}
-                scope="colgroup"
-                className="border-l text-center"
-              >
-                โอน (-)
-              </TableHead>
-              <TableHead
-                rowSpan={2}
-                scope="col"
-                className="min-w-32 border-l text-right"
-              >
-                ยอดคงเหลือ
-              </TableHead>
-              {onViewDetail && (
-                <TableHead rowSpan={2} scope="col" className="w-28 text-center">
-                  {detailLabel}
-                </TableHead>
-              )}
-              {onDelete && (
-                <TableHead rowSpan={2} scope="col" className="w-24 text-center">
-                  จัดการ
-                </TableHead>
-              )}
-            </TableRow>
-            <TableRow className="hover:bg-transparent">
-              <TableHead scope="col" className="min-w-32 text-center">
-                New
-              </TableHead>
-              <TableHead scope="col" className="min-w-28 text-center">
-                Old
-              </TableHead>
-              {ISSUE_COLUMNS.map((column, index) => (
-                <TableHead
-                  key={column.field}
-                  scope="col"
-                  className={`min-w-28 text-right ${index === 0 ? "border-l" : ""}`}
-                >
-                  {column.label}
-                </TableHead>
-              ))}
-              {transferColumns.map((column, index) => (
-                <TableHead
-                  key={column.field}
-                  scope="col"
-                  className={`min-w-28 text-right ${index === 0 ? "border-l" : ""}`}
-                >
-                  {column.label}
-                </TableHead>
-              ))}
-            </TableRow>
-          </TableHeader>
+      <FactoryDataTable
+        columns={columns}
+        rows={displayRows}
+        rowKey={stockWipDisplayRowKey}
+        rowClassName={(entry) =>
+          entry.kind === "total"
+            ? "border-t bg-white font-semibold text-black hover:bg-white"
+            : ""
+        }
+        minWidth={minWidth}
+        variant="history"
+        emptyMessage="ไม่พบรายการสินค้า"
+      />
 
-          <TableBody>
-            {rows.length === 0 ? (
-              <TableRow>
-                <TableCell
-                  colSpan={totalColumns}
-                  className="px-4 py-12 text-center"
-                >
-                  <p className="font-medium text-foreground">
-                    ไม่พบรายการสินค้า
-                  </p>
-                  <p className="mt-1 text-sm text-muted-foreground">
-                    ลองเปลี่ยนช่วงเวลาหรือคำค้นหาในตัวกรอง
-                  </p>
-                </TableCell>
-              </TableRow>
-            ) : (
-              rows.map((row) => (
-                <TableRow key={row.item.code_new}>
-                  <TableCell className="text-center text-muted-foreground tabular-nums">
-                    {row.item.no}
-                  </TableCell>
-                  <TableCell className="font-semibold text-foreground">
-                    {row.item.code_new}
-                  </TableCell>
-                  <TableCell className="font-semibold text-foreground">
-                    {row.item.code_old ?? "—"}
-                  </TableCell>
-                  <TableCell className="max-w-60 whitespace-normal font-medium leading-relaxed text-foreground">
-                    {row.item.name}
-                  </TableCell>
-                  {quantityColumns.map((column) => (
-                    <TableCell
-                      key={column.field}
-                      className={`p-1.5 ${
-                        column.field === "closing_balance" ||
-                        column.field === "used_for_production" ||
-                        column.field === "transfer_kan_1"
-                          ? "border-l"
-                          : ""
-                      }`}
-                    >
-                      <StockWipQuantityInput
-                        row={row}
-                        column={column}
-                        onChange={onChange}
-                        disabled={disabled}
-                      />
-                    </TableCell>
-                  ))}
-                  {onViewDetail && (
-                    <TableCell className="text-center">
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="outline"
-                        onClick={() => onViewDetail(row)}
-                        aria-label={`ดูข้อมูล${detailLabel}ของ ${row.item.name}`}
-                      >
-                        <CalendarDays className="size-4" aria-hidden="true" />
-                        ดู{detailLabel}
-                      </Button>
-                    </TableCell>
-                  )}
-                  {onDelete && (
-                    <TableCell className="text-center">
-                      <RowActionMenu>
-                        <RowActionItem
-                          type="button"
-                          disabled={disabled}
-                          onClick={() => onDelete(row)}
-                          aria-label={`ลบรายการ ${row.item.code_new} ${row.item.name}`}
-                          className="w-full justify-start text-destructive"
-                        >
-                          <Trash2 className="size-4" aria-hidden="true" />
-                          ลบ
-                        </RowActionItem>
-                      </RowActionMenu>
-                    </TableCell>
-                  )}
-                </TableRow>
-              ))
-            )}
-          </TableBody>
-
-          {totalRows.length > 0 && (
-            <TableFooter className="bg-white text-black ">
-              <TableRow className="hover:bg-transparent">
-                <TableHead
-                  scope="row"
-                  colSpan={4}
-                  className="text-center font-semibold text-inherit"
-                >
-                  ST
-                </TableHead>
-                {quantityColumns.map((column) => {
-                  const total = sumStockWipColumn(totalRows, column.field);
-                  return (
-                    <TableCell
-                      key={column.field}
-                      className={`text-right font-semibold tabular-nums ${
-                        column.field === "closing_balance" ||
-                        column.field === "used_for_production" ||
-                        column.field === "transfer_kan_1"
-                          ? "border-l"
-                          : ""
-                      }`}
-                    >
-                      {total === null ? (
-                        <span
-                          className="text-xs text-destructive"
-                          title="มีข้อมูลตัวเลขไม่ถูกต้องในคอลัมน์นี้"
-                        >
-                          ตรวจสอบข้อมูล
-                        </span>
-                      ) : (
-                        total
-                      )}
-                    </TableCell>
-                  );
-                })}
-                {onViewDetail && <TableCell />}
-                {onDelete && <TableCell />}
-              </TableRow>
-            </TableFooter>
-          )}
-
-          <TableCaption className="px-3 pb-3 text-left text-xs leading-relaxed">
-            ข้อมูลตามงวดที่เลือก · ไม่คำนวณยอดคงเหลืออัตโนมัติ ·
-            ช่องว่างไม่เท่ากับ 0 · ช่อง BIO จะแสดงเฉพาะชีตที่มีคอลัมน์นี้
-          </TableCaption>
-        </Table>
-      </div>
-
+      <p className="px-3 text-xs leading-relaxed text-muted-foreground">
+        ข้อมูลตามงวดที่เลือก · ไม่คำนวณยอดคงเหลืออัตโนมัติ ·
+        ช่องว่างไม่เท่ากับ 0 · ช่อง BIO จะแสดงเฉพาะชีตที่มีคอลัมน์นี้
+      </p>
       <p
         id="stock-wip-table-quantity-help"
         className="text-xs leading-relaxed text-muted-foreground"

@@ -2,12 +2,13 @@
 
 import { useEffect, useRef, useState } from "react";
 
+import { Button } from "@/src/components/ui/button";
+
 import {
   OrganicLoadStatus,
   useOrganicDocuments,
 } from "../organic-documents/use-organic-documents";
 
-import { Button } from "@/src/components/ui/button";
 import {
   canApplyNumberDate,
   type NumberReservation,
@@ -34,12 +35,16 @@ import {
   calculateWipClosingBalance,
   formatWipDate,
   isValidWipDate,
+  readWipDocumentMasterItems,
+  readWipRegistryMasterItems,
   validateWipSheet,
   WIP_MASTER_ITEMS,
-  WIP_QUANTITY_FIELDS,
   wipSavedDateKey,
   type WipErrors,
   type WipItemId,
+  type WipMasterItem,
+  type WipRegisteredMasterItem,
+  type WipReceivingIssuingRow,
   type WipReceivingIssuingSheet,
 } from "./wip_receiving_issuing_domain";
 
@@ -62,7 +67,7 @@ type StockOpeningBalance = Readonly<{
   wip_item_id: WipItemId;
   wip_name: string;
   code_new: string;
-  unit: (typeof WIP_MASTER_ITEMS)[number]["unit"];
+  unit: WipMasterItem["unit"];
   status: "CALCULATED" | "OPENING_REQUIRED";
   opening_balance: string | null;
 }>;
@@ -74,6 +79,8 @@ type StockOpening =
       openingDate: string;
       documentExists: boolean;
       source: "APPROVED_PREVIEW" | "LEDGER";
+      // Only LEDGER responses carry a confirmed, date-effective registry.
+      registry: readonly WipRegisteredMasterItem[] | null;
       balances: readonly StockOpeningBalance[];
     }
   | {
@@ -160,17 +167,44 @@ function readDocumentOpening(
     documentDate < openingDate ||
     typeof source.document_exists !== "boolean" ||
     (source.source !== "APPROVED_PREVIEW" && source.source !== "LEDGER") ||
-    !Array.isArray(source.balances) ||
-    source.balances.length !== WIP_MASTER_ITEMS.length
+    !Array.isArray(source.balances)
   ) {
     return invalidStockResponse();
   }
 
+  // The registered master items, not the number of form rows, identify
+  // the products effective on this date. Legacy placeholders are accepted
+  // only as historical reference balances, not as new document rows.
+  let registry: WipRegisteredMasterItem[] | null = null;
+  if (source.source === "LEDGER") {
+    try {
+      if (!Array.isArray(source.registry)) return invalidStockResponse();
+      registry = readWipRegistryMasterItems(source.registry, documentDate);
+      if (
+        !registry.length ||
+        registry.length !== source.registry.length ||
+        registry.some((item) => item.opening_date < openingDate)
+      ) {
+        return invalidStockResponse();
+      }
+    } catch {
+      return invalidStockResponse();
+    }
+  } else if (source.registry !== null) {
+    return invalidStockResponse();
+  }
+
+  const registeredById = new Map<string, WipRegisteredMasterItem>(
+    registry?.map((item) => [item.id, item]),
+  );
   const balances = new Map<WipItemId, StockOpeningBalance>();
   const codes = new Set<string>();
   for (const row of source.balances as unknown[]) {
-    if (!isRecord(row)) return invalidStockResponse();
-    const item = WIP_MASTER_ITEMS.find(
+    if (!isRecord(row) || typeof row.wip_item_id !== "string") {
+      return invalidStockResponse();
+    }
+    const registered = registeredById.get(row.wip_item_id);
+    const item = registered ?? WIP_MASTER_ITEMS.find(
       (master) => master.id === row.wip_item_id,
     );
     const { code_new, status, opening_balance } = row;
@@ -182,7 +216,23 @@ function readDocumentOpening(
       typeof code_new !== "string" ||
       !code_new ||
       code_new !== code_new.trim() ||
-      codes.has(code_new)
+      codes.has(code_new.toUpperCase())
+    ) {
+      return invalidStockResponse();
+    }
+    if (registered) {
+      if (
+        code_new !== registered.code_new ||
+        row.stock_item_id !== registered.stock_item_id ||
+        row.item_opening_date !== registered.opening_date ||
+        status !== "CALCULATED"
+      ) {
+        return invalidStockResponse();
+      }
+    } else if (
+      row.stock_item_id !== null ||
+      row.item_opening_date !== null ||
+      (source.source === "LEDGER" && status !== "OPENING_REQUIRED")
     ) {
       return invalidStockResponse();
     }
@@ -193,7 +243,7 @@ function readDocumentOpening(
     } else {
       return invalidStockResponse();
     }
-    codes.add(code_new);
+    codes.add(code_new.toUpperCase());
     balances.set(item.id, {
       wip_item_id: item.id,
       wip_name: item.name,
@@ -203,15 +253,23 @@ function readDocumentOpening(
       opening_balance,
     });
   }
+
+  if (registry !== null) {
+    if (registry.some((item) => !balances.has(item.id))) {
+      return invalidStockResponse();
+    }
+  } else if (WIP_MASTER_ITEMS.some((item) => !balances.has(item.id))) {
+    // Preserve the existing approved bootstrap preview for historical edits.
+    return invalidStockResponse();
+  }
   return {
     status: "READY",
     documentDate,
     openingDate,
     documentExists: source.document_exists,
     source: source.source,
-    balances: WIP_MASTER_ITEMS.map(
-      (item) => balances.get(item.id) ?? invalidStockResponse(),
-    ),
+    registry,
+    balances: [...balances.values()],
   };
 }
 
@@ -237,12 +295,20 @@ async function loadWipStockOpening(
   return readDocumentOpening(payload, documentDate);
 }
 
-// Use Bangkok's calendar date when the user creates a new document.
-function createNewWipSheet(): WipReceivingIssuingSheet {
+// A new document starts with no products until the DB registry is loaded.
+// The old eight-row factory remains available to historical server callers.
+function emptyRegistryDraft(documentDate = ""): WipReceivingIssuingSheet {
   return {
     ...blankWipSheet(),
-    document_date: wipSavedDateKey(new Date().toISOString()),
+    document_date: documentDate,
+    master_items: [],
+    rows: [],
   };
+}
+
+// Use Bangkok's calendar date when the user creates a new document.
+function createNewWipSheet(): WipReceivingIssuingSheet {
+  return emptyRegistryDraft(wipSavedDateKey(new Date().toISOString()));
 }
 
 function requestStockOpening(
@@ -274,7 +340,73 @@ function initializeWipDraft(sheet: WipReceivingIssuingSheet): WipDraftState {
   );
 }
 
-/** Apply only authoritative opening quantities, never the movement or remark fields. */
+const MOVEMENT_FIELDS = [
+  "received",
+  "issued_for_production",
+  "issued_as_product",
+  "transferred_out",
+] as const;
+
+function hasEnteredMovement(row: WipReceivingIssuingRow): boolean {
+  return MOVEMENT_FIELDS.some((field) => row[field].trim() !== "") ||
+    row.remark.trim() !== "";
+}
+
+function hasNonzeroMovement(row: WipReceivingIssuingRow): boolean {
+  return MOVEMENT_FIELDS.some((field) => /[1-9]/.test(row[field]));
+}
+
+function sameRegisteredIdentity(
+  previous: WipRegisteredMasterItem | undefined,
+  next: WipRegisteredMasterItem,
+): boolean {
+  return previous !== undefined &&
+    previous.id === next.id &&
+    previous.stock_item_id === next.stock_item_id &&
+    previous.code_new === next.code_new &&
+    previous.unit === next.unit &&
+    previous.opening_date === next.opening_date &&
+    previous.ledger_line_no === next.ledger_line_no;
+}
+
+/** A new document uses the registry for its date, never a hardcoded list. */
+function reconcileNewRegistryRows(
+  draft: WipReceivingIssuingSheet,
+  registry: readonly WipRegisteredMasterItem[],
+  balances: ReadonlyMap<WipItemId, StockOpeningBalance>,
+): WipReceivingIssuingSheet | null {
+  const previousRows = new Map(draft.rows.map((row) => [row.item_id, row]));
+  const previousItems = new Map(draft.master_items?.map((item) => [item.id, item]));
+  const nextItems = new Map(registry.map((item) => [item.id, item]));
+
+  // Changing the document date may remove an item that did not exist then.
+  // Do not silently discard quantities or remarks, or reinterpret a unit.
+  if (draft.rows.some((row) => {
+    const next = nextItems.get(row.item_id);
+    return hasEnteredMovement(row) &&
+      (!next || !sameRegisteredIdentity(previousItems.get(row.item_id), next));
+  })) {
+    return null;
+  }
+
+  const rows = registry.map((item): WipReceivingIssuingRow => {
+    const previous = sameRegisteredIdentity(previousItems.get(item.id), item)
+      ? previousRows.get(item.id)
+      : undefined;
+    return {
+      item_id: item.id,
+      opening_balance: balances.get(item.id)?.opening_balance ?? "",
+      received: previous?.received ?? "",
+      issued_for_production: previous?.issued_for_production ?? "",
+      issued_as_product: previous?.issued_as_product ?? "",
+      transferred_out: previous?.transferred_out ?? "",
+      remark: previous?.remark ?? "",
+    };
+  });
+  return { ...draft, master_items: registry, rows };
+}
+
+/** Apply confirmed daily openings; keep historic item identities unchanged. */
 function applyDocumentOpening(
   state: WipDraftState,
   opening: StockOpening,
@@ -289,12 +421,24 @@ function applyDocumentOpening(
   const byItem = new Map(
     opening.balances.map((balance) => [balance.wip_item_id, balance]),
   );
-  const rows = before.rows.map((row) => {
-    const balance = byItem.get(row.item_id);
-    if (!balance) return row; // Preserve unmapped historical rows.
-    return { ...row, opening_balance: balance.opening_balance ?? "" };
-  });
-  const draft = { ...before, rows };
+  let draft: WipReceivingIssuingSheet;
+  if (!before.id) {
+    // A preview may initialize a historical document on its first save,
+    // but it is not a confirmed registry for a new document.
+    if (opening.registry === null) return state;
+    const reconciled = reconcileNewRegistryRows(before, opening.registry, byItem);
+    if (reconciled === null) return state;
+    draft = reconciled;
+  } else {
+    draft = {
+      ...before,
+      rows: before.rows.map((row) => {
+        const balance = byItem.get(row.item_id);
+        if (!balance) return row;
+        return { ...row, opening_balance: balance.opening_balance ?? "" };
+      }),
+    };
+  }
   // Automatic opening on a new, otherwise untouched sheet is not a user edit.
   const cleanNew = !before.id && JSON.stringify(before) === state.baseline;
   return {
@@ -302,6 +446,20 @@ function applyDocumentOpening(
     draft,
     baseline: cleanNew ? JSON.stringify(draft) : state.baseline,
   };
+}
+
+function matchesRegistry(
+  sheet: WipReceivingIssuingSheet,
+  registry: readonly WipRegisteredMasterItem[],
+): boolean {
+  try {
+    return JSON.stringify(readWipDocumentMasterItems(sheet.master_items)) ===
+      JSON.stringify(registry) &&
+      sheet.rows.length === registry.length &&
+      registry.every((item, index) => sheet.rows[index]?.item_id === item.id);
+  } catch {
+    return false;
+  }
 }
 
 /** Ignore late responses belonging to an older date or document. */
@@ -333,7 +491,9 @@ function changeWipDraft(
   // waiting for a new one. Preserve movements, remarks and historical identities.
   const activeIds = new Set<WipItemId>(WIP_MASTER_ITEMS.map((item) => item.id));
   const rows = nextSheet.rows.map((row) =>
-    activeIds.has(row.item_id) ? { ...row, opening_balance: "" } : row,
+    !nextSheet.id || nextSheet.master_items !== undefined || activeIds.has(row.item_id)
+      ? { ...row, opening_balance: "" }
+      : row,
   );
   return requestStockOpening(
     {
@@ -408,6 +568,12 @@ function stockOpeningErrors(state: WipDraftState): WipErrors {
     };
   }
   const errors: WipErrors = {};
+  if (!draft.id && opening.registry === null) {
+    errors.stock = "ยังไม่มีทะเบียน WIP ที่ยืนยันแล้วในฐานข้อมูล กรุณาตรวจสอบ Stock WIP FF ก่อนสร้างใบใหม่";
+  } else if (!draft.id && opening.registry !== null &&
+    !matchesRegistry(draft, opening.registry)) {
+    errors.rows = "ทะเบียน WIP ของวันที่เลือกไม่ตรงกับฉบับร่าง กรุณาตรวจสอบรายการที่กรอกค้างไว้แล้วโหลดยอดใหม่ หรือกลับไปวันที่เดิม";
+  }
   if (!draft.id && opening.documentExists) {
     errors.document_date =
       "วันที่นี้มีใบรับ-จ่าย WIP แล้ว กรุณาเปิดแก้ไขจากประวัติ";
@@ -417,17 +583,19 @@ function stockOpeningErrors(state: WipDraftState): WipErrors {
   );
   draft.rows.forEach((row, index) => {
     const balance = byItem.get(row.item_id);
-    if (!balance) return;
-    if (balance.opening_balance === null) {
-      if (row.opening_balance.trim() !== "") {
+    if (!balance || balance.opening_balance === null) {
+      // Legacy rows may have no live identity; preserve their historical
+      // layout but never permit a nonzero unregistered movement.
+      const requiresOpening = balance !== undefined ||
+        draft.master_items !== undefined ||
+        WIP_MASTER_ITEMS.some((item) => item.id === row.item_id);
+      if (requiresOpening && row.opening_balance.trim() !== "") {
         errors[`rows.${index}.opening_balance`] =
-          "ยังไม่ได้ยืนยันยอดตั้งต้นของรายการนี้";
+          "ยังไม่ได้ยืนยันยอดตั้งต้นของรายการนี้ในวันที่เอกสาร";
       }
-      for (const field of WIP_QUANTITY_FIELDS) {
-        if (field !== "opening_balance" && /[1-9]/.test(row[field])) {
-          errors[`rows.${index}.${field}`] =
-            "กรุณายืนยันยอดตั้งต้นก่อนบันทึกรับ-จ่ายรายการนี้";
-        }
+      if (hasNonzeroMovement(row)) {
+        errors[`rows.${index}.item_id`] =
+          "ยังไม่สามารถรับ-จ่ายรายการ WIP นี้ในวันที่เอกสารได้";
       }
       return;
     }
@@ -459,7 +627,7 @@ export function WipReceivingIssuingWorkspace() {
   );
   const { records, busy, loading, loadError } = documents;
   const [documentState, setDocumentState] = useState<WipDraftState>(() =>
-    initializeWipDraft(blankWipSheet()),
+    initializeWipDraft(emptyRegistryDraft()),
   );
   const {
     draft,
@@ -520,41 +688,22 @@ export function WipReceivingIssuingWorkspace() {
     return () => controller.abort();
   }, [stockRequest]);
 
-  function reloadStockReference() {
-    if (busy || operationLock.current || stockReference.status === "loading")
-      return;
-    setDocumentState((previous) =>
-      requestStockOpening(
-        previous,
-        !previous.draft.id || previous.request?.applyOpening === true,
-      ),
-    );
-  }
-
-  function useSelectedStockOpening() {
-    if (
-      busy ||
-      operationLock.current ||
-      stockReference.status !== "ready" ||
-      stockReference.opening.status !== "READY"
-    )
-      return;
-    const opening = stockReference.opening;
-    setDocumentState((previous) => {
-      if (
-        previous.stock.status !== "ready" ||
-        previous.stock.opening !== opening
-      )
-        return previous;
-      return applyDocumentOpening(previous, opening);
-    });
-    setErrors({});
-    setMessage("");
-  }
-
   /* ---------------- derived state ---------------- */
 
   const waitingForOpening = stockReference.status === "loading";
+  const openingIssues = stockOpeningErrors(documentState);
+  const openingMessage = waitingForOpening
+    ? "กำลังโหลดทะเบียน WIP และยอดยกมาตามวันที่เอกสาร..."
+    : stockReference.status === "error"
+      ? stockReference.message
+      : openingIssues.stock ?? openingIssues.rows ?? openingIssues.document_date ??
+        (stockReference.status === "ready" && stockReference.opening.status === "READY"
+          ? draft.id
+            ? `เอกสารเดิม ${draft.rows.length} รายการ · ตรวจสอบยอด Stock WIP FF ณ วันที่ ${formatWipDate(draft.document_date)}`
+            : `ทะเบียนและยอดยกมาจาก Stock WIP FF ณ วันที่ ${formatWipDate(draft.document_date)} · ${draft.rows.length} รายการ`
+          : "กรุณาเลือกวันที่เอกสารเพื่อโหลดทะเบียนและยอดยกมา");
+  const hasOpeningIssue = stockReference.status === "error" ||
+    Boolean(openingIssues.stock || openingIssues.rows || openingIssues.document_date);
 
   const hasUnsavedChanges = JSON.stringify(draft) !== baseline;
 
@@ -588,6 +737,15 @@ export function WipReceivingIssuingWorkspace() {
     requestOpenSheet(createNewWipSheet());
   }
 
+  function reloadStockOpening() {
+    if (busy || operationLock.current || loading || loadError || waitingForOpening ||
+      !isValidWipDate(draft.document_date)) return;
+    // Explicit refresh preserves entered movements and updates daily openings.
+    // For new documents the item set is also reconciled against the registry.
+    setDocumentState((previous) => requestStockOpening(previous, true));
+    setErrors({});
+  }
+
   /* ---------------- save ---------------- */
 
   async function handleSave() {
@@ -599,8 +757,13 @@ export function WipReceivingIssuingWorkspace() {
       waitingForOpening
     )
       return;
+    const expectedMasterItems = !draft.id &&
+      stockReference.status === "ready" &&
+      stockReference.opening.status === "READY"
+      ? stockReference.opening.registry ?? undefined
+      : undefined;
     const validationErrors = {
-      ...validateWipSheet(draft),
+      ...validateWipSheet(draft, expectedMasterItems),
       ...stockOpeningErrors(documentState),
     };
 
@@ -773,139 +936,24 @@ export function WipReceivingIssuingWorkspace() {
               </div>
             )}
 
-            {/* Date-specific opening; never label a snapshot as live stock. */}
-            <section
-              aria-label="ยอดยกมา Stock WIP ตามวันที่เอกสาร"
-              className="min-w-0 space-y-3 rounded-lg border bg-card p-4"
-            >
-              <div className="flex flex-wrap items-start justify-between gap-3">
-                <div className="space-y-1">
-                  <h2 className="font-semibold text-foreground">
-                    ยอดยกมา Stock WIP
-                  </h2>
-                  <p className="text-sm text-muted-foreground">
-                    ใช้ยอดก่อนเริ่มวันที่เอกสาร
-                    ไม่รวมรายการรับ-จ่ายของใบวันเดียวกัน
-                  </p>
-                </div>
-                <div className="flex flex-wrap items-center gap-2">
-                  <Button
-                    type="button"
-                    variant="outline"
-                    disabled={
-                      busy ||
-                      waitingForOpening ||
-                      !isValidWipDate(draft.document_date)
-                    }
-                    onClick={reloadStockReference}
-                  >
-                    โหลดข้อมูลใหม่
-                  </Button>
-                  {stockReference.status === "ready" &&
-                    stockReference.opening.status === "READY" && (
-                      <Button
-                        type="button"
-                        variant="outline"
-                        disabled={busy}
-                        onClick={useSelectedStockOpening}
-                      >
-                        ใช้ยอดยกมาตามวันที่
-                      </Button>
-                    )}
-                </div>
-              </div>
-
-              {stockReference.status === "idle" && (
-                <p className="text-sm text-muted-foreground">
-                  กรุณาเลือกวันที่เอกสารเพื่อโหลดยอดยกมา
-                </p>
-              )}
-              {stockReference.status === "loading" && (
-                <p role="status" className="text-sm text-muted-foreground">
-                  กำลังโหลดยอดยกมา Stock WIP ตามวันที่เอกสาร…
-                </p>
-              )}
-              {stockReference.status === "error" && (
-                <p role="alert" className="text-sm text-danger">
-                  {stockReference.message} ยังไม่สามารถยืนยันยอดเพื่อบันทึกได้
-                </p>
-              )}
-              {stockReference.status === "ready" &&
-                stockReference.opening.status === "SETUP_REQUIRED" && (
-                  <p role="alert" className="text-sm text-danger">
-                    ยังไม่สามารถยืนยันยอดตั้งต้นจากฐานข้อมูลได้
-                    กรุณาโหลดข้อมูลใหม่หรือติดต่อผู้ดูแลระบบ ระบบจะไม่ใช้ยอด
-                    Excel แทนยอดสต๊อกจริง และยังไม่อนุญาตให้บันทึกใบรับ-จ่าย
-                  </p>
-                )}
-              {stockReference.status === "ready" &&
-                stockReference.opening.status === "NOT_STARTED" && (
-                  <p role="alert" className="text-sm text-danger">
-                    วันที่เอกสารอยู่ก่อนวันเริ่มนับสต๊อก{" "}
-                    {formatWipDate(stockReference.opening.openingDate)}
-                    ไม่สามารถบันทึกหรือแก้ไขเอกสารก่อนวันเริ่มนับได้
-                  </p>
-                )}
-              {stockReference.status === "ready" &&
-                stockReference.opening.status === "READY" && (
-                  <div className="space-y-1">
-                    {stockReference.opening.source === "APPROVED_PREVIEW" && (
-                      <p role="status" className="text-sm text-warning">
-                        ยอดตั้งต้นที่ยืนยันจากเอกสารเดิม
-                        ระบบจะสร้างยอดตั้งต้นและบันทึก Stock
-                        อัตโนมัติเมื่อบันทึกใบรับ-จ่ายสำเร็จครั้งแรก
-                      </p>
-                    )}
-                    {stockReference.opening.source === "LEDGER" && (
-                      <p
-                        role="status"
-                        className="text-sm font-medium text-foreground"
-                      >
-                        ยอดจากรายการเคลื่อนไหว Stock WIP ในฐานข้อมูล
-                      </p>
-                    )}
-                    <p role="status" className="text-sm text-muted-foreground">
-                      ยอดยกมาวันที่{" "}
-                      {formatWipDate(stockReference.opening.documentDate)} ·
-                      ยืนยันแล้ว{" "}
-                      {
-                        stockReference.opening.balances.filter(
-                          (balance) => balance.status === "CALCULATED",
-                        ).length
-                      }
-                      /{stockReference.opening.balances.length} รายการ
-                    </p>
-                    {stockReference.opening.balances.some(
-                      (balance) => balance.status === "OPENING_REQUIRED",
-                    ) && (
-                      <p className="text-sm text-warning">
-                        ยังไม่ยืนยันยอดตั้งต้น:{" "}
-                        {stockReference.opening.balances
-                          .filter(
-                            (balance) => balance.status === "OPENING_REQUIRED",
-                          )
-                          .map((balance) => balance.wip_name)
-                          .join(", ")}
-                        {
-                          " · ไม่ถือเป็นยอดศูนย์และยังบันทึกรับ-จ่ายรายการเหล่านี้ไม่ได้"
-                        }
-                      </p>
-                    )}
-                    {!draft.id && stockReference.opening.documentExists && (
-                      <p role="alert" className="text-sm text-danger">
-                        วันที่นี้มีเอกสารแล้ว
-                        กรุณาเปิดแก้ไขจากประวัติแทนการสร้างใบซ้ำ
-                      </p>
-                    )}
-                  </div>
-                )}
-              <p className="text-xs text-muted-foreground">
-                ใบใหม่และการเปลี่ยนวันที่จะโหลดยอดตามวันที่โดยอัตโนมัติ
-                เมื่อเปิดใบเดิม สามารถกดใช้ยอดยกมาตามวันที่เพื่อปรับเฉพาะยอดยกมา
-                ระบบจะไม่เปลี่ยนข้อมูลรับ-จ่ายหรือหมายเหตุ และจะปรับ Stock
-                เมื่อบันทึกสำเร็จเท่านั้น
+            {/* Registry and date-specific opening status. */}
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p
+                role={hasOpeningIssue ? "alert" : "status"}
+                className={hasOpeningIssue ? "text-xs text-danger" : "text-xs text-muted-foreground"}
+              >
+                {openingMessage}
               </p>
-            </section>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={reloadStockOpening}
+                disabled={busy || loading || Boolean(loadError) || waitingForOpening || !isValidWipDate(draft.document_date)}
+              >
+                {waitingForOpening ? "กำลังโหลดยอด..." : "โหลดยอดยกมาตามวันที่"}
+              </Button>
+            </div>
 
             {/* Form Component */}
 

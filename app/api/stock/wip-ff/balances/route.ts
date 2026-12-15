@@ -9,6 +9,7 @@ import { readCurrentFactoryUser } from "@/src/server/auth/server-auth.ts";
 import { BackendError } from "@/src/server/database/config.ts";
 import {
   isValidWipDate,
+  readWipRegistryMasterItems,
   wipSavedDateKey,
 } from "@/src/features/wip_receiving_issuing/wip_receiving_issuing_domain.ts";
 import { readConfiguredWipStockOpening } from "@/src/server/organic-documents.ts";
@@ -16,11 +17,14 @@ import { getWipStockMappingCandidates } from "@/src/server/stock/wip-stock-mappi
 import {
   calculateWipStockProjection,
   readWipStockDailyMovements,
+  readWipStockDocumentOpeningProjection,
   readWipStockLedgerProjection,
   readWipStockOpeningPreview,
   readWipStockSetup,
   type WipStockProjection,
 } from "@/src/server/stock/wip-stock-service.ts";
+
+import type { WipRegistryItem } from "@/src/server/stock/wip-stock-registry.ts";
 
 import { withStockWriteTransaction } from "../../_lib/stock-write-database.ts";
 
@@ -30,14 +34,7 @@ const moduleKey = "stock_wip_ff";
 const LIVE_STOCK_ERROR_MESSAGE =
   "ไม่สามารถอ่านยอดสต๊อก WIP สะสมได้ กรุณาโหลดใหม่หรือแจ้งผู้ดูแลระบบ";
 
-/** Calendar arithmetic on a validated ISO date, without a local-time shift. */
-function previousWipDate(value: string): string {
-  const date = new Date(`${value}T00:00:00.000Z`);
-  date.setUTCDate(date.getUTCDate() - 1);
-  return date.toISOString().slice(0, 10);
-}
-
-/** Keep the current closing balance separate from the selected day's opening. */
+/** Keep the current closing balance separate from the balance before the organic document. */
 async function readLiveWipStock(asOfDate: string, documentDate: string) {
   try {
     return await withStockWriteTransaction(async (db) => {
@@ -67,24 +64,49 @@ async function readLiveWipStock(asOfDate: string, documentDate: string) {
         document_date: documentDate,
         opening_date: opening.opening_date,
         balances: null,
+        registry: null,
+        same_day_registry_movements: null,
       } as const;
 
-      const codeById = new Map(
+      // The configured service supplies the live DB registry. Only the
+      // pre-activation preview may still need legacy report code hints.
+      if (
+        configuredOpening &&
+        (!configuredOpening.registry?.length ||
+          !Array.isArray(configuredOpening.registry_initial_movements))
+      ) {
+        throw new Error("WIP_STOCK_INVALID_REGISTRY");
+      }
+      const previewCodes = new Map(
         getWipStockMappingCandidates([]).map((item) =>
           [item.wip_item_id, item.suggested_code] as const,
         ),
       );
 
-      function withReportCodes(projection: WipStockProjection) {
+      function withReportCodes(
+        projection: WipStockProjection,
+        registeredOnly = false,
+      ) {
         const usedCodes = new Set<string>();
-        const balances = projection.balances.map((balance) => {
-          const code = codeById.get(balance.wip_item_id);
-          if (!code || usedCodes.has(code)) {
-            throw new Error("WIP_STOCK_PROJECTION_CODE_INVALID");
-          }
-          usedCodes.add(code);
-          return { ...balance, code_new: code };
-        });
+        const balances = projection.balances
+          .filter((balance) => !registeredOnly ||
+            balance.status !== "OPENING_REQUIRED" ||
+            balance.stock_item_id !== undefined,
+          )
+          .map((balance) => {
+            const code = balance.code_new ?? (!configuredOpening
+              ? previewCodes.get(balance.wip_item_id)
+              : undefined);
+            if (
+              !code || code !== code.trim() || usedCodes.has(code.toUpperCase()) ||
+              (registeredOnly &&
+                (balance.status !== "CALCULATED" || !balance.stock_item_id))
+            ) {
+              throw new Error("WIP_STOCK_PROJECTION_CODE_INVALID");
+            }
+            usedCodes.add(code.toUpperCase());
+            return { ...balance, code_new: code };
+          });
         return { ...projection, balances };
       }
 
@@ -100,7 +122,7 @@ async function readLiveWipStock(asOfDate: string, documentDate: string) {
         ? {
             status: "READY" as const,
             as_of_date: asOfDate,
-            projection: withReportCodes(currentProjection),
+            projection: withReportCodes(currentProjection, true),
           }
         : configuredOpening ? liveNotStarted : liveSetupRequired;
 
@@ -118,28 +140,55 @@ async function readLiveWipStock(asOfDate: string, documentDate: string) {
         (entry) => entry.document_date === documentDate,
       );
 
-      // The first day starts at the approved opening, with no earlier movement.
-      // All later days exclude their own movements, even when editing a document.
-      let before: WipStockProjection;
-      if (documentDate === opening.opening_date) {
-        before = calculateWipStockProjection(
-          { ...opening, through_date: documentDate },
-          [],
-        );
-      } else {
-        const throughDate = previousWipDate(documentDate);
-        const input = { ...opening, through_date: throughDate };
-        if (configuredOpening) {
-          before = currentProjection && throughDate === asOfDate
-            ? currentProjection
-            : await readWipStockLedgerProjection(db, input);
-        } else {
-          // Preview only. The first organic write revalidates this source,
-          // creates OPENING, and posts the ledger in one transaction.
-          before = calculateWipStockProjection(
-            input,
-            documents.filter((entry) => entry.document_date <= throughDate),
-          );
+      // The balance for the receiving form is BEFORE the organic document,
+      // not necessarily the start of the day. Include already posted registry
+      // movements on documentDate, but never that day's organic document.
+      // The service verifies the full ledger before excluding the document.
+      const input = { ...opening, through_date: documentDate };
+      const before = withReportCodes(
+        configuredOpening
+          ? await readWipStockDocumentOpeningProjection(db, input)
+          : calculateWipStockProjection(
+              input,
+              documents.filter((entry) => entry.document_date < documentDate),
+            ),
+      );
+
+      // These are separate, already posted quantities, NOT input defaults
+      // for received/issued/transferred fields. The same read-only transaction
+      // verified them when reading the configured opening. Preserve all eight
+      // fields, the item identity, and the exact date for the client.
+      const sameDayRegistryMovements = configuredOpening
+        ? configuredOpening.registry_initial_movements?.filter(
+            (entry) => entry.date === documentDate,
+          ) ?? []
+        : null;
+
+      // Keep the old balances array for the transitional client, including
+      // unconfirmed legacy placeholders. New forms use only this DB registry
+      // (not the original opening quantities stored in the registry entries).
+      const registry: readonly WipRegistryItem[] | null = configuredOpening
+        ? (configuredOpening.registry ?? []).filter(
+            (item) => item.opening_date <= documentDate,
+          )
+        : null;
+      if (registry !== null) {
+        const master = readWipRegistryMasterItems(registry, documentDate);
+        const byId = new Map(before.balances.map((balance) => [balance.wip_item_id, balance]));
+        if (!master.length || master.length !== registry.length ||
+            master.some((item) => {
+              const balance = byId.get(item.id);
+              return !balance || balance.status !== "CALCULATED" ||
+                balance.closing_balance === null ||
+                balance.stock_item_id !== item.stock_item_id ||
+                balance.code_new !== item.code_new ||
+                balance.wip_name !== item.name || balance.unit !== item.unit ||
+                balance.opening_date !== item.opening_date;
+            }) || before.balances.some((balance) =>
+              balance.status === "CALCULATED" &&
+              !master.some((item) => item.id === balance.wip_item_id),
+            )) {
+          throw new Error("WIP_STOCK_DOCUMENT_REGISTRY_MISMATCH");
         }
       }
 
@@ -149,12 +198,17 @@ async function readLiveWipStock(asOfDate: string, documentDate: string) {
         opening_date: opening.opening_date,
         document_exists: documentExists,
         source: configuredOpening ? "LEDGER" as const : "APPROVED_PREVIEW" as const,
-        balances: withReportCodes(before).balances.map((balance) => ({
+        registry,
+        opening_balance_basis: "BEFORE_ORGANIC_DOCUMENT" as const,
+        same_day_registry_movements: sameDayRegistryMovements,
+        balances: before.balances.map((balance) => ({
           wip_item_id: balance.wip_item_id,
           wip_name: balance.wip_name,
           code_new: balance.code_new,
           unit: balance.unit,
           status: balance.status,
+          stock_item_id: balance.stock_item_id ?? null,
+          item_opening_date: balance.opening_date ?? null,
           opening_balance: balance.closing_balance,
         })),
       };
@@ -175,6 +229,8 @@ async function readLiveWipStock(asOfDate: string, documentDate: string) {
         status: "UNAVAILABLE",
         document_date: documentDate,
         balances: null,
+        registry: null,
+        same_day_registry_movements: null,
         message,
       },
     } as const;

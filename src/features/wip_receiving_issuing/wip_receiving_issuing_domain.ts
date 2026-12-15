@@ -2,7 +2,8 @@ import { formatThaiDate } from "../../lib/date/thai-date.ts";
 
 /**
  * ข้อมูลและกฎพื้นฐานสำหรับบันทึกการรับ-จ่าย WIP รายวัน
- * หนึ่งวันมีหนึ่งเอกสาร และหนึ่งเอกสารมี WIP 8 รายการสำหรับใบใหม่
+ * หนึ่งวันมีหนึ่งเอกสาร ใบใหม่ที่เชื่อมทะเบียนใช้รายการ ณ วันที่เอกสาร
+ * คงรูปแบบเดิมไว้ระหว่างเปลี่ยนระบบและสำหรับเอกสารย้อนหลัง
  */
 
 export const WIP_FORM_CODE = "FR-P2-14/Rev.00";
@@ -39,7 +40,7 @@ export const WIP_PREVIOUS_MASTER_ITEMS = [
   { id: "wip-13", name: "มาคา", unit: "ลิตร" },
 ] as const satisfies readonly WipMasterItem[];
 
-/** Active item order for new documents. */
+/** Compatibility layout only; dynamic documents use the database registry. */
 export const WIP_MASTER_ITEMS = [
   ...WIP_PREVIOUS_MASTER_ITEMS,
   { id: "wip-14", name: "ผงอะมิโน", unit: "กก." },
@@ -49,7 +50,22 @@ type WipKnownMasterItem =
   | (typeof WIP_MASTER_ITEMS)[number]
   | (typeof WIP_LEGACY_MASTER_ITEMS)[number];
 
-export type WipItemId = WipKnownMasterItem["id"];
+export type WipLegacyItemId = WipKnownMasterItem["id"];
+export type WipItemId = WipLegacyItemId | `wip-db-${string}`;
+
+export type WipSheetMasterItem = WipMasterItem & {
+  readonly id: WipItemId;
+};
+
+/** A frozen identity/name/unit from the registry, not a mutable stock balance. */
+export type WipRegisteredMasterItem = WipSheetMasterItem & {
+  readonly name: string;
+  readonly stock_item_id: string;
+  readonly code_new: string;
+  readonly code_old: string | null;
+  readonly opening_date: string;
+  readonly ledger_line_no: number;
+};
 export type WipSheetLayout = "current" | "previous" | "legacy";
 
 export const WIP_QUANTITY_FIELDS = [
@@ -76,6 +92,9 @@ export interface WipReceivingIssuingSheet {
   prepared_by: string;
   checked_by: string;
   rows: WipReceivingIssuingRow[];
+  // Absent on historical documents. The server must validate against the
+  // authoritative registry, or the stored document for historical edits.
+  master_items?: readonly WipRegisteredMasterItem[];
   created_at: string;
   updated_at: string;
 }
@@ -94,35 +113,198 @@ export const emptyWipFilters: WipHistoryFilters = {
   to: "",
 };
 
-/** Existing documents retain their original item layout. */
+/* ---------------- registry / document layout ---------------- */
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function isDatabaseItemId(value: unknown): value is string {
+  return (
+    typeof value === "string" &&
+    /^[1-9]\d{0,18}$/.test(value) &&
+    (value.length < 19 || value <= "9223372036854775807")
+  );
+}
+
+function isRegistryItemId(
+  value: unknown,
+  stockItemId: string,
+): value is WipItemId {
+  return (
+    WIP_MASTER_ITEMS.some((item) => item.id === value) ||
+    value === `wip-db-${stockItemId}`
+  );
+}
+
+function isRegistryText(value: unknown, max: number): value is string {
+  return (
+    typeof value === "string" &&
+    value.length > 0 &&
+    value.length <= max &&
+    value === value.trim() &&
+    !value.includes("\0") &&
+    !/[\r\n\t]/.test(value)
+  );
+}
+
+function readRegisteredMasterItem(value: unknown): WipRegisteredMasterItem {
+  if (!isRecord(value)) throw new Error("WIP_REGISTRY_INVALID_ITEM");
+  const {
+    id, stock_item_id, code_new, code_old, name, unit, opening_date, ledger_line_no,
+  } = value;
+  if (
+    !isDatabaseItemId(stock_item_id) ||
+    !isRegistryItemId(id, stock_item_id) ||
+    !isRegistryText(code_new, 100) ||
+    (code_old !== null && !isRegistryText(code_old, 100)) ||
+    !isRegistryText(name, 300) ||
+    (unit !== "ลิตร" && unit !== "กก.") ||
+    typeof opening_date !== "string" ||
+    opening_date < "0001-01-01" ||
+    !isValidWipDate(opening_date) ||
+    typeof ledger_line_no !== "number" ||
+    !Number.isSafeInteger(ledger_line_no) ||
+    ledger_line_no < 1 ||
+    ledger_line_no > 2147483647
+  ) {
+    throw new Error("WIP_REGISTRY_INVALID_ITEM");
+  }
+  return {
+    id, stock_item_id, code_new, code_old, name, unit, opening_date, ledger_line_no,
+  };
+}
+
+/** Parse saved metadata; reject duplicates and unstable ordering. */
+export function readWipDocumentMasterItems(
+  value: unknown,
+): WipRegisteredMasterItem[] {
+  if (!Array.isArray(value)) throw new Error("WIP_REGISTRY_INVALID_LAYOUT");
+  const items = (value as unknown[]).map(readRegisteredMasterItem);
+  const ids = new Set<string>();
+  const stockIds = new Set<string>();
+  const codes = new Set<string>();
+  let previousLineNo = 0;
+  for (const item of items) {
+    const code = item.code_new.toUpperCase();
+    if (
+      ids.has(item.id) ||
+      stockIds.has(item.stock_item_id) ||
+      codes.has(code) ||
+      item.ledger_line_no <= previousLineNo
+    ) {
+      throw new Error("WIP_REGISTRY_DUPLICATE_OR_UNORDERED_ITEM");
+    }
+    ids.add(item.id);
+    stockIds.add(item.stock_item_id);
+    codes.add(code);
+    previousLineNo = item.ledger_line_no;
+  }
+  return items;
+}
+
+/**
+ * Accept the existing GET ?view=REGISTRY contract. Only items already opened
+ * on the selected date belong to a new daily document. Never copy the
+ * registry's original opening quantity into a later document's daily opening.
+ */
+export function readWipRegistryMasterItems(
+  value: unknown,
+  documentDate: string,
+): WipRegisteredMasterItem[] {
+  if (!isValidWipDate(documentDate) || !Array.isArray(value)) {
+    throw new Error("WIP_REGISTRY_INVALID_RESPONSE");
+  }
+  const items = (value as unknown[]).map((entry) => {
+    if (!isRecord(entry)) throw new Error("WIP_REGISTRY_INVALID_ITEM");
+    return readRegisteredMasterItem({
+      id: entry.wip_item_id,
+      stock_item_id: entry.stock_item_id,
+      code_new: entry.code_new,
+      code_old: entry.code_old,
+      name: entry.name,
+      unit: entry.unit,
+      opening_date: entry.opening_date,
+      ledger_line_no: entry.ledger_line_no,
+    });
+  });
+  items.sort((left, right) => left.ledger_line_no - right.ledger_line_no);
+  // Validate every item, including those whose opening is in the future.
+  return readWipDocumentMasterItems(items).filter(
+    (item) => item.opening_date <= documentDate,
+  );
+}
+
+function hasSameRowOrder(
+  rows: readonly WipReceivingIssuingRow[],
+  items: readonly WipSheetMasterItem[],
+): boolean {
+  return rows.length === items.length && items.every(
+    (item, index) => rows[index]?.item_id === item.id,
+  );
+}
+
+function sameRegistryItems(left: unknown, right: unknown): boolean {
+  try {
+    return JSON.stringify(readWipDocumentMasterItems(left)) ===
+      JSON.stringify(readWipDocumentMasterItems(right));
+  } catch {
+    return false;
+  }
+}
+
+/** Existing documents retain their original identities, not today's list. */
 export function getWipSheetMasterItems(
-  sheet: Pick<WipReceivingIssuingSheet, "id" | "rows">,
-): readonly WipKnownMasterItem[] {
+  sheet: Pick<WipReceivingIssuingSheet, "id" | "rows" | "master_items">,
+): readonly WipSheetMasterItem[] {
+  if (sheet.master_items !== undefined) {
+    try {
+      return readWipDocumentMasterItems(sheet.master_items);
+    } catch {
+      return [];
+    }
+  }
   if (sheet.id) {
-    if (sheet.rows.length === WIP_LEGACY_MASTER_ITEMS.length) {
+    if (hasSameRowOrder(sheet.rows, WIP_LEGACY_MASTER_ITEMS)) {
       return WIP_LEGACY_MASTER_ITEMS;
     }
-    if (sheet.rows.length === WIP_PREVIOUS_MASTER_ITEMS.length) {
+    if (hasSameRowOrder(sheet.rows, WIP_PREVIOUS_MASTER_ITEMS)) {
       return WIP_PREVIOUS_MASTER_ITEMS;
     }
   }
   return WIP_MASTER_ITEMS;
 }
 
-export function getWipItemDisplayName(itemId: WipItemId): string {
+export function getWipItemDisplayName(
+  itemId: WipItemId,
+  items: readonly WipSheetMasterItem[] = [],
+): string {
   const item =
+    items.find((entry) => entry.id === itemId) ??
     WIP_MASTER_ITEMS.find((entry) => entry.id === itemId) ??
     WIP_LEGACY_MASTER_ITEMS.find((entry) => entry.id === itemId);
   return item?.name ?? "ไม่พบรายการ WIP";
 }
 
-export function getUnconfirmedWipItems(): WipItemId[] {
-  return WIP_MASTER_ITEMS.filter((item): boolean => item.name === null).map(
-    (item) => item.id,
-  );
+export function getUnconfirmedWipItems(
+  items: readonly WipSheetMasterItem[] = WIP_MASTER_ITEMS,
+): WipItemId[] {
+  return items.filter((item) => item.name === null).map((item) => item.id);
 }
 
-/** การสร้างวันใหม่ไม่คัดลอกยอดยกมาจากวันก่อน */
+function blankWipRow(itemId: WipItemId): WipReceivingIssuingRow {
+  return {
+    item_id: itemId,
+    opening_balance: "",
+    received: "",
+    issued_for_production: "",
+    issued_as_product: "",
+    transferred_out: "",
+    remark: "",
+  };
+}
+
+/** Compatibility factory for existing callers; no automatic balance copying. */
 export function blankWipSheet(
   layout: WipSheetLayout = "current",
 ): WipReceivingIssuingSheet {
@@ -138,17 +320,23 @@ export function blankWipSheet(
     document_date: "",
     prepared_by: "",
     checked_by: "",
-    rows: items.map((item) => ({
-      item_id: item.id,
-      opening_balance: "",
-      received: "",
-      issued_for_production: "",
-      issued_as_product: "",
-      transferred_out: "",
-      remark: "",
-    })),
+    rows: items.map((item) => blankWipRow(item.id)),
     created_at: "",
     updated_at: "",
+  };
+}
+
+/** New dynamic draft; the balances API must supply the daily opening later. */
+export function blankWipSheetFromRegistry(
+  registry: unknown,
+  documentDate: string,
+): WipReceivingIssuingSheet {
+  const items = readWipRegistryMasterItems(registry, documentDate);
+  return {
+    ...blankWipSheet(),
+    document_date: documentDate,
+    master_items: items,
+    rows: items.map((item) => blankWipRow(item.id)),
   };
 }
 
@@ -167,9 +355,7 @@ export function isValidWipDate(value: string): boolean {
 }
 
 export function formatWipDate(value: string): string {
-  return isValidWipDate(value)
-    ? formatThaiDate(value)
-    : "";
+  return isValidWipDate(value) ? formatThaiDate(value) : "";
 }
 
 export function wipSavedDateKey(value: string): string {
@@ -277,7 +463,10 @@ export function calculateWipClosingBalance(
 
 /* ---------------- validation ---------------- */
 
-export function validateWipSheet(sheet: WipReceivingIssuingSheet): WipErrors {
+export function validateWipSheet(
+  sheet: WipReceivingIssuingSheet,
+  expectedMasterItems?: readonly WipRegisteredMasterItem[],
+): WipErrors {
   const errors: WipErrors = {};
 
   if (!isValidWipDate(sheet.document_date)) {
@@ -285,6 +474,26 @@ export function validateWipSheet(sheet: WipReceivingIssuingSheet): WipErrors {
   }
 
   const masterItems = getWipSheetMasterItems(sheet);
+  const dynamic = sheet.master_items !== undefined;
+  if (dynamic) {
+    try {
+      const registered = readWipDocumentMasterItems(sheet.master_items);
+      if (
+        registered.length === 0 ||
+        registered.some((item) => item.opening_date > sheet.document_date)
+      ) {
+        errors.rows = "ไม่พบรายการ WIP ที่เปิดใช้งานในวันที่เอกสาร";
+      }
+    } catch {
+      errors.rows = "ข้อมูลทะเบียน WIP ไม่ถูกต้อง";
+    }
+  }
+  if (
+    expectedMasterItems !== undefined &&
+    !sameRegistryItems(sheet.master_items, expectedMasterItems)
+  ) {
+    errors.rows = "รายการ WIP ไม่ตรงกับทะเบียนที่ระบบยืนยัน กรุณาโหลดใหม่";
+  }
 
   if (sheet.rows.length !== masterItems.length) {
     errors.rows = `รายการ WIP ต้องตรงกับแบบฟอร์ม ${masterItems.length} แถว`;
@@ -299,17 +508,30 @@ export function validateWipSheet(sheet: WipReceivingIssuingSheet): WipErrors {
     }
 
     WIP_QUANTITY_FIELDS.forEach((field) => {
-      if (!isValidWipQuantity(row[field])) {
+      if (typeof row[field] !== "string" || !isValidWipQuantity(row[field])) {
         errors[`rows.${index}.${field}`] =
           "กรุณากรอกจำนวนที่ไม่ติดลบให้ถูกต้อง";
       }
     });
 
-    const remaining = calculateWipClosingBalance(row);
+    if (
+      dynamic &&
+      typeof row.opening_balance === "string" &&
+      !row.opening_balance.trim()
+    ) {
+      errors[`rows.${index}.opening_balance`] = "กรุณาโหลดยอดยกมาจากฐานข้อมูล";
+    }
+    if (typeof row.remark !== "string") {
+      errors[`rows.${index}.remark`] = "หมายเหตุไม่ถูกต้อง";
+    }
+    const remaining = WIP_QUANTITY_FIELDS.every(
+      (field) => typeof row[field] === "string",
+    )
+      ? calculateWipClosingBalance(row)
+      : null;
 
     if (remaining?.startsWith("-")) {
-      errors[`rows.${index}.closing_balance`] =
-        "จำนวนจ่ายรวมต้องไม่มากกว่ายอดยกมารวมกับยอดรับ";
+      errors[`rows.${index}.closing_balance`] = "ยอดคงเหลือติดลบ";
     }
   });
 
@@ -323,11 +545,21 @@ export function saveWipSheet(
   draft: WipReceivingIssuingSheet,
   newId: string,
   savedAt: string,
+  // New dynamic saves require server-provided authoritative metadata. For
+  // edits the caller may pass the validated metadata from the stored sheet.
+  expectedMasterItems?: readonly WipRegisteredMasterItem[],
 ): {
   saved: WipReceivingIssuingSheet;
   records: WipReceivingIssuingSheet[];
 } {
-  if (Object.keys(validateWipSheet(draft)).length > 0) {
+  if (
+    draft.master_items !== undefined &&
+    !draft.id &&
+    expectedMasterItems === undefined
+  ) {
+    throw new Error("กรุณาตรวจสอบทะเบียน WIP จากฐานข้อมูลก่อนบันทึก");
+  }
+  if (Object.keys(validateWipSheet(draft, expectedMasterItems)).length > 0) {
     throw new Error("กรุณาแก้ไขข้อมูลที่แจ้งก่อนบันทึก");
   }
 
@@ -349,7 +581,9 @@ export function saveWipSheet(
     (oldSheet.rows.length !== draft.rows.length ||
       oldSheet.rows.some(
         (row, index) => row.item_id !== draft.rows[index]?.item_id,
-      ))
+      ) ||
+      ((oldSheet.master_items !== undefined || draft.master_items !== undefined) &&
+        !sameRegistryItems(oldSheet.master_items, draft.master_items)))
   ) {
     throw new Error("ไม่สามารถเปลี่ยนรายการ WIP ของเอกสารเดิมได้");
   }
@@ -369,6 +603,9 @@ export function saveWipSheet(
 
   const saved: WipReceivingIssuingSheet = structuredClone({
     ...draft,
+    ...(draft.master_items === undefined
+      ? {}
+      : { master_items: readWipDocumentMasterItems(draft.master_items) }),
     id: draft.id || newId,
     prepared_by: draft.prepared_by.trim(),
     checked_by: draft.checked_by.trim(),
@@ -437,16 +674,19 @@ export function filterWipSheets(
       return true;
     }
 
+    const masterItems = getWipSheetMasterItems(sheet);
     const searchableValues = [
       sheet.id,
       sheet.doc_no ?? "",
       sheet.document_date,
       sheet.prepared_by,
       sheet.checked_by,
-      ...sheet.rows.flatMap((row) => [
-        getWipItemDisplayName(row.item_id),
-        row.remark,
-      ]),
+      ...sheet.rows.flatMap((row) => {
+        const master = masterItems.find((item) => item.id === row.item_id);
+        const code = master && "code_new" in master &&
+          typeof master.code_new === "string" ? master.code_new : "";
+        return [getWipItemDisplayName(row.item_id, masterItems), code, row.remark];
+      }),
     ];
 
     return searchableValues.some((value) =>
