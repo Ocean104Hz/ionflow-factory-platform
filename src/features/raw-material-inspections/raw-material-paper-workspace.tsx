@@ -10,7 +10,8 @@ import { Input } from "@/src/components/ui/input";
 import { Button } from "@/src/components/ui/button";
 import ThaiBuddhistDatePicker from "@/src/components/ui/thai-buddhist-date-picker";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/src/components/ui/select";
-import { blankPaperRows, isPaperResult, paperChecks, paperResults, updatePaperRow, buildPaperInput, rowsFromPaper, paperStatus, validatePaperInput, type PaperInput, type PaperRecord, type PaperField, type PaperCheck, type PaperResult, type PaperRow } from "./paper-domain";
+import { useUnitMaster } from "@/src/features/master-data/use-unit-master";
+import { paperUnitNames, validatePaperUnitSelection, blankPaperRows, isPaperResult, paperChecks, paperResults, updatePaperRow, buildPaperInput, rowsFromPaper, paperStatus, validatePaperInput, type PaperInput, type PaperRecord, type PaperField, type PaperCheck, type PaperResult, type PaperRow } from "./paper-domain";
 import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from "@/src/components/ui/table";
 import { AlertDialog, AlertDialogContent, AlertDialogHeader, AlertDialogTitle, AlertDialogDescription, AlertDialogFooter, AlertDialogCancel, AlertDialogAction } from "@/src/components/ui/alert-dialog";
 import { formatThaiDate, todayInBangkok } from "@/src/lib/date/thai-date";
@@ -174,6 +175,8 @@ function ResultPicker({ label, value, onChange, disabled }: { label: string; val
 }
 
 export function RawMaterialPaperWorkspace({ children }: { children: ReactNode }) {
+  const { unitLoad, activeUnits, reloadUnits } = useUnitMaster();
+  const unitNames = paperUnitNames(activeUnits);
   const [initialDate, setInitialDate] = useState(() => todayInBangkok());
   const [date, setDate] = useState(initialDate);
   const [number, setNumber] = useState("");
@@ -209,15 +212,18 @@ export function RawMaterialPaperWorkspace({ children }: { children: ReactNode })
       .catch((e: unknown) => { if (!controller.signal.aborted) setLoadError(e instanceof Error ? e.message : "โหลดข้อมูลไม่สำเร็จ"); });
     return () => controller.abort();
   }, []);
-  function reset() { const today = todayInBangkok(); setInitialDate(today); setDate(today); setNumber(""); setReservation(null); setNumberDialogOpen(false); setRows(blankPaperRows()); setEditing(null); setViewOnly(false); setError(""); }
-  function open(record: PaperRecord, readOnly: boolean) { setDate(record.date); setNumber(record.number); setReservation(null); setNumberDialogOpen(false); setRows(rowsFromPaper(record)); setEditing(record); setViewOnly(readOnly); setError(""); setNotice(""); setTab("form"); }
+  function reset() { reloadUnits(); const today = todayInBangkok(); setInitialDate(today); setDate(today); setNumber(""); setReservation(null); setNumberDialogOpen(false); setRows(blankPaperRows()); setEditing(null); setViewOnly(false); setError(""); }
+  function open(record: PaperRecord, readOnly: boolean) { reloadUnits(); setDate(record.date); setNumber(record.number); setReservation(null); setNumberDialogOpen(false); setRows(rowsFromPaper(record)); setEditing(record); setViewOnly(readOnly); setError(""); setNotice(""); setTab("form"); }
   function requestOpen(record: PaperRecord, readOnly: boolean) { if (dirty) setPending({ kind: "open", record, readOnly }); else open(record, readOnly); }
   async function save() {
     if (lock.current || viewOnly || !loaded) return;
     setError(""); setNotice("");
     if (!editing && !numberMatchesDraft(reservation, number, date, reservation?.warehouseCode ?? "")) { setError("กรุณาจองเลขเอกสารใหม่ให้ตรงกับวันที่ก่อนบันทึก"); return; }
     let input: PaperInput;
-    try { input = buildPaperInput(date, number, rows); } catch (e) { setError(e instanceof Error ? e.message : "ข้อมูลไม่ถูกต้อง"); return; }
+    try {
+      input = buildPaperInput(date, number, rows);
+      validatePaperUnitSelection(input, editing, unitLoad.status === "ready" ? unitNames : null);
+    } catch (e) { setError(e instanceof Error ? e.message : "ข้อมูลไม่ถูกต้อง"); return; }
     lock.current = true; setBusy(true);
     try {
       const saved = verifiedRecord(await readResponse<PaperRecord>(await writePaper(editing ? "PUT" : "POST", { ...input, version: editing?.version, ...(!editing ? { numberReservationId: reservation?.id } : {}) }, editing?.id)));
@@ -254,6 +260,33 @@ export function RawMaterialPaperWorkspace({ children }: { children: ReactNode })
     return (
       <TableCell className="nan-qc-inspection-cell">
         <Input disabled={disabled} maxLength={key === "note" ? 1000 : key === "unit" ? 50 : key === "quantity" ? 19 : 100} aria-label={`${label} แถว ${index + 1}`} value={row[key]} onChange={(event) => change(index, key, event.target.value)} inputMode={key === "quantity" ? "decimal" : undefined} className="nan-qc-inspection-control w-full min-w-0 rounded-lg border-[#d1d5db] bg-white px-2 text-sm shadow-none focus-visible:border-[#9ec23a] focus-visible:ring-[#9ec23a]/30" />
+      </TableCell>
+    );
+  }
+
+  function unitCell(row: PaperRow, index: number) {
+    const current = unitNames.includes(row.unit);
+    const selected = current ? `unit:${row.unit}` : row.unit ? "__existing" : "__none";
+    const unavailable = unitLoad.status !== "ready";
+    const placeholder = unitLoad.status === "loading" ? "กำลังโหลด" : unitLoad.status === "error" ? "โหลดไม่สำเร็จ" : "เลือก";
+    return (
+      <TableCell className="nan-qc-inspection-cell">
+        <Select disabled={disabled || unavailable} value={selected} onValueChange={(next) => {
+          if (next === "__none") change(index, "unit", "");
+          else {
+            const name = unitNames.find((name) => `unit:${name}` === next);
+            if (name !== undefined) change(index, "unit", name);
+          }
+        }}>
+          <SelectTrigger size="sm" aria-label={`หน่วย แถว ${index + 1}`} title={unitLoad.status === "error" ? unitLoad.message : row.unit || placeholder} className="nan-qc-inspection-control w-full min-w-0 rounded-lg border-[#d1d5db] bg-white px-2 text-sm shadow-none focus-visible:border-[#9ec23a] focus-visible:ring-[#9ec23a]/30">
+            <SelectValue>{row.unit || placeholder}</SelectValue>
+          </SelectTrigger>
+          <SelectContent position="popper" align="start" className="min-w-36 rounded-lg border-[#e2e8f0] bg-white text-[#172033] shadow-lg">
+            {row.unit && !current && <SelectItem value="__existing" disabled>{row.unit} (ค่าเดิม)</SelectItem>}
+            {unitNames.map((name) => <SelectItem key={name} value={`unit:${name}`}>{name}</SelectItem>)}
+            <SelectItem value="__none">ล้างหน่วย</SelectItem>
+          </SelectContent>
+        </Select>
       </TableCell>
     );
   }
@@ -311,6 +344,7 @@ export function RawMaterialPaperWorkspace({ children }: { children: ReactNode })
           </div>
         </Panel>
         <Panel title="รายการตรวจสอบ" icon={<ClipboardList className="size-5" />}>
+          {!viewOnly && unitLoad.status === "error" && <div role="alert" className="mb-2 flex flex-wrap items-center gap-2 text-xs text-red-800"><span>{unitLoad.message}</span><Button type="button" variant="outline" size="sm" disabled={busy} onClick={reloadUnits}>โหลดหน่วยนับใหม่</Button></div>}
           <div className="nan-qc-inspection-grid max-w-full overflow-x-auto rounded-xl border border-[#e2e8f0]" role="region" aria-label="ตารางตรวจสอบวัตถุดิบ เลื่อนแนวนอนได้" tabIndex={0}>
             <Table className="nan-qc-inspection-table w-full table-fixed text-sm">
               <colgroup>
@@ -336,7 +370,7 @@ export function RawMaterialPaperWorkspace({ children }: { children: ReactNode })
                     {textCell(row, index, "materialCode", "รหัสวัตถุดิบ")}
                     {textCell(row, index, "supplierCode", "รหัส Supplier")}
                     {textCell(row, index, "quantity", "จำนวน")}
-                    {textCell(row, index, "unit", "หน่วย")}
+                    {unitCell(row, index)}
                     {paperChecks.map(({ key, label }) => (
                       <TableCell key={key} className="nan-qc-inspection-cell">
                         <ResultPicker disabled={disabled} label={`${label} แถว ${index + 1}`} value={row[key]} onChange={(value) => change(index, key, value)} />

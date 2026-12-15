@@ -7,9 +7,27 @@ const base="src/features/raw-material-inspections/";
 const transpile=source=>ts.transpileModule(source,{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.ESNext}}).outputText;
 const dataUrl=js=>`data:text/javascript;base64,${Buffer.from(js).toString("base64")}`;
 const domainUrl=dataUrl(transpile(read(`${base}paper-domain.ts`)));
-const {blankPaperRows,paperChecks,paperResults,updatePaperRow,buildPaperInput,validatePaperInput,validatePaperIdentity,rowsFromPaper,paperStatus}=await import(domainUrl);
+const {blankPaperRows,paperChecks,paperResults,updatePaperRow,buildPaperInput,validatePaperInput,validatePaperIdentity,rowsFromPaper,paperStatus,paperUnitNames,validatePaperUnitSelection}=await import(domainUrl);
 const example=()=>({materialCode:"RM9101",supplierCode:"SR9101",quantity:"135.25",unit:"kg",weight:"pass",contamination:"acceptable",physical:"pass",color:"fail",note:"Example"});
 const document=(lines=[{...example(),lineNo:1}])=>({date:"2026-10-27",number:"QA-0001",lines});
+test("QC master unit selection preserves historical names and rejects unavailable new names",()=>{
+ const units=paperUnitNames([{name:"กิโลกรัม",active:true},{name:"กิโลกรัม",active:true},{name:"ถัง",active:false},{name:"x".repeat(51),active:true},{name:"x".repeat(50),active:true}]);
+ assert.deepEqual(units,["กิโลกรัม","x".repeat(50)]);
+ const next=document([{...example(),lineNo:1,unit:"กิโลกรัม"}]);
+ const previous={...document(),id:"id",version:"1"};
+ assert.doesNotThrow(()=>validatePaperUnitSelection(next,null,units));
+ assert.doesNotThrow(()=>validatePaperUnitSelection(previous,previous,units));
+ assert.doesNotThrow(()=>validatePaperUnitSelection(previous,previous,null));
+ assert.throws(()=>validatePaperUnitSelection(previous,null,units));
+ assert.throws(()=>validatePaperUnitSelection(next,previous,null));
+ assert.throws(()=>validatePaperUnitSelection(document([{...example(),lineNo:2}]),previous,units));
+ assert.throws(()=>validatePaperUnitSelection(document([{...example(),lineNo:1,unit:"ถัง"}]),previous,units));
+});
+test("QC master unit control is connected to paper rows and save validation",()=>{
+ const ui=read(`${base}raw-material-paper-workspace.tsx`);
+ for(const token of ["useUnitMaster()","paperUnitNames(activeUnits)",'change(index, "unit", name)',"{unitCell(row, index)}","validatePaperUnitSelection(input, editing",'unitLoad.status !== "ready"']) assert.ok(ui.includes(token),token);
+ assert.doesNotMatch(ui,/textCell\(row, index, "unit"/);
+});
 test("ten independent rows, three distinct symbols, four paper checks",()=>{
  const rows=blankPaperRows();assert.equal(rows.length,10);assert.equal(new Set(rows).size,10);assert.deepEqual(paperChecks.map(c=>c.key),["weight","contamination","physical","color"]);assert.deepEqual(paperResults.map(r=>[r.value,r.symbol]),[["pass","/"],["acceptable","O"],["fail","X"]]);
  const changed=updatePaperRow(rows,2,"weight","acceptable");assert.equal(changed[2].weight,"acceptable");assert.equal(rows[2].weight,"");assert.equal(changed[3],rows[3]);
