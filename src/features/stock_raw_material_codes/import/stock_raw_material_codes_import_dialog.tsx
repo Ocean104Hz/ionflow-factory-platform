@@ -1,5 +1,7 @@
 "use client";
 
+import { Badge } from "@/src/components/ui/badge";
+
 import { useId, useRef, useState } from "react";
 
 import { FileSpreadsheet, Loader2, CheckCircle2, Search } from "lucide-react";
@@ -316,17 +318,18 @@ function ImportActionStatus({
 }) {
   const className =
     action === "insert"
-      ? "bg-emerald-500/10 text-emerald-700 dark:text-emerald-400"
+      ? "bg-success/10 text-success"
       : action === "update"
-        ? "bg-amber-500/10 text-amber-700 dark:text-amber-400"
+        ? "bg-warning/10 text-warning"
         : "bg-muted text-muted-foreground";
 
   return (
-    <span
-      className={`inline-flex whitespace-nowrap rounded-md px-2 py-1 text-xs font-medium ${className}`}
+    <Badge
+      variant="outline"
+      className={`inline-flex whitespace-nowrap rounded-md border-0 px-2 py-1 text-xs font-medium ${className}`}
     >
       {STOCK_RAW_MATERIAL_CODES_ACTION_LABELS[action]}
-    </span>
+    </Badge>
   );
 }
 
@@ -347,7 +350,7 @@ function PreviewValue({
     <div className="space-y-1 whitespace-pre-wrap wrap-break-word">
       <p className="text-xs text-muted-foreground">เดิม: {previous}</p>
 
-      <p className="font-medium text-amber-700 dark:text-amber-400">
+      <p className="font-medium text-warning">
         ใหม่: {value}
       </p>
     </div>
@@ -546,12 +549,12 @@ export function StockRawMaterialCodesImportDialog({
         {
           label: "เพิ่มใหม่",
           value: preview.summary.insert_count,
-          color: "text-emerald-600 dark:text-emerald-400",
+          color: "text-success",
         },
         {
           label: "อัปเดตข้อมูล",
           value: preview.summary.update_count,
-          color: "text-amber-600 dark:text-amber-400",
+          color: "text-warning",
         },
         {
           label: "ไม่เปลี่ยนแปลง",
@@ -561,7 +564,7 @@ export function StockRawMaterialCodesImportDialog({
         {
           label: "คำเตือน",
           value: preview.summary.warning_count,
-          color: "text-amber-600 dark:text-amber-400",
+          color: "text-warning",
         },
         {
           label: "ข้อผิดพลาด",
@@ -583,6 +586,7 @@ export function StockRawMaterialCodesImportDialog({
       }}
     >
       <DialogContent
+        className="factory-itech-theme factory-stock-material-theme"
         variant="preview"
         showCloseButton={busy === null}
         onEscapeKeyDown={(event) => {
@@ -654,7 +658,7 @@ export function StockRawMaterialCodesImportDialog({
               ) : (
                 <FileSpreadsheet
                   aria-hidden="true"
-                  className="size-8 text-emerald-600 dark:text-emerald-400"
+                  className="size-8 text-success"
                 />
               )}
 
@@ -725,7 +729,7 @@ export function StockRawMaterialCodesImportDialog({
                   aria-hidden="true"
                   className={`mt-0.5 size-5 shrink-0 ${
                     preview.can_confirm
-                      ? "text-emerald-600"
+                      ? "text-success"
                       : "text-muted-foreground"
                   }`}
                 />
@@ -779,7 +783,7 @@ export function StockRawMaterialCodesImportDialog({
                         className={
                           issue.severity === "error"
                             ? "text-sm text-destructive"
-                            : "text-sm text-amber-700 dark:text-amber-400"
+                            : "text-sm text-warning"
                         }
                       >
                         {issue.sheet_name && (
@@ -797,7 +801,7 @@ export function StockRawMaterialCodesImportDialog({
 
               {/* Preview table */}
 
-              <section className="min-w-0 overflow-hidden rounded-lg border border-border bg-card">
+              <section className="min-w-0 overflow-hidden rounded-lg border border-border bg-card factory-table" data-variant="history">
                 <div className="space-y-3 p-4">
                   <div>
                     <h3 className="font-semibold">รายการก่อนนำเข้า</h3>
@@ -841,7 +845,7 @@ export function StockRawMaterialCodesImportDialog({
                     "aria-label": "รายการวัตถุดิบก่อนนำเข้า",
                   }}
                 >
-                  <TableHeader className="bg-muted/40">
+                  <TableHeader variant="history">
                     <TableRow>
                       <TableHead className="w-16 text-center">ลำดับ</TableHead>
 

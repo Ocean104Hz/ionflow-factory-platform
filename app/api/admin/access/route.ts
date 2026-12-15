@@ -41,7 +41,7 @@ function ids(value: unknown): readonly string[] {
     value.length > 200 ||
     !value.every((item) => typeof item === "string" && /^\d+$/.test(item))
   )
-    throw new FactoryAuthError("INVALID_REQUEST", 400);
+    throw new FactoryAuthError("INVALID_ROLE_IDS", 400);
   return [...new Set(value)];
 }
 
@@ -80,8 +80,10 @@ export async function POST(request: NextRequest) {
       if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))
         throw new FactoryAuthError("INVALID_REQUEST", 400);
       const identity = await findFirebaseUserByEmail(email);
-      if (identity.disabled || !identity.emailVerified)
-        throw new FactoryAuthError("INVALID_REQUEST", 400);
+      if (identity.disabled)
+        throw new FactoryAuthError("IDENTITY_USER_DISABLED", 400);
+      if (!identity.emailVerified)
+        throw new FactoryAuthError("IDENTITY_EMAIL_NOT_VERIFIED", 400);
       if (
         body.firebaseUid !== undefined &&
         body.firebaseUid !== "" &&

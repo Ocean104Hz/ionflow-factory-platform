@@ -1138,12 +1138,14 @@ export function SelectField({
   onChange,
   options,
   disabled = false,
+  selectContentClassName,
 }: {
   label: string;
   value: string;
   onChange: (value: string) => void;
   options: { value: string; label: string }[];
   disabled?: boolean;
+  selectContentClassName?: string;
 }) {
   const id = useId();
   return (
@@ -1157,7 +1159,7 @@ export function SelectField({
         >
           <SelectValue />
         </SelectTrigger>
-        <SelectContent>
+        <SelectContent className={selectContentClassName}>
           {options.map((o) => (
             <SelectItem key={o.value} value={o.value}>
               {o.label}

@@ -15,7 +15,13 @@ export class FactoryAuthError extends Error {
     | "INVALID_REQUEST"
     | "INVALID_CREDENTIALS"
     | "ACCESS_DENIED"
-    | "AUTH_UNAVAILABLE";
+    | "AUTH_UNAVAILABLE"
+    | "IDENTITY_USER_NOT_FOUND"
+    | "IDENTITY_EMAIL_NOT_VERIFIED"
+    | "IDENTITY_USER_DISABLED"
+    | "IDENTITY_LOOKUP_FORBIDDEN"
+    | "IDENTITY_LOOKUP_UNAVAILABLE"
+    | "INVALID_ROLE_IDS";
   readonly status: 400 | 401 | 403 | 503;
 
   constructor(

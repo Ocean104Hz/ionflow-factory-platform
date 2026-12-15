@@ -1,6 +1,6 @@
 "use client";
 import { useState } from "react";
-import { Plus, Pencil, Star, Trash2 } from "lucide-react";
+import { Plus, Pencil, Star, Trash2, Box, CheckCircle2, XCircle, Eye, FilePlus2, ChevronDown, X } from "lucide-react";
 import { Button } from "@/src/components/ui/button";
 import { ConfirmDialog } from "@/src/components/factory/confirm-dialog";
 import {
@@ -30,7 +30,114 @@ export const formulaTone = (status: Formula["status"]) =>
       ? ("warning" as const)
       : ("neutral" as const);
 
-export function BOMMasterDetail({
+type BOMMasterDetailProps = {
+  master: Master;
+  onEdit: () => void;
+  onNewFormula: () => void;
+  onViewFormula: (id: string) => void;
+  onEditFormula: (id: string) => void;
+  onDeleted: () => void;
+};
+
+export function BOMMasterDetail(props: BOMMasterDetailProps) {
+  // Preserve the existing stock-only screen; stock movement parity is a separate task.
+  if (!canHaveFormula(props.master)) return <BOMStockFallback {...props} />;
+  return <BOMManufacturedFormulaList {...props} />;
+}
+
+const formulaActionClass = "flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-white text-primary transition hover:border-primary hover:bg-primary/5 focus-visible:outline-2 focus-visible:outline-primary disabled:cursor-not-allowed disabled:opacity-50";
+
+function BOMManufacturedFormulaList({ master, onNewFormula, onViewFormula, onEditFormula }: BOMMasterDetailProps) {
+  const { state, setDefault, removeFormula } = useBOM();
+  const [showAll, setShowAll] = useState(false);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const formulas = state.formulas.filter((formula) => formula.masterId === master.id);
+  const visibleFormulas = showAll ? formulas : formulas.slice(0, 5);
+  const defaultFormula = formulas.find((formula) => formula.id === master.defaultFormulaId);
+
+  async function run(action: () => Promise<unknown>) {
+    if (busy) return;
+    setBusy(true);
+    setError("");
+    try {
+      await action();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "ทำรายการไม่ได้");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const columns: Column<Formula>[] = [
+    {
+      key: "code", label: "รหัสสูตร", width: 180,
+      render: (formula) => <div className="font-bold text-primary">{formula.code}{master.defaultFormulaId === formula.id ? <span className="ml-2 inline-flex rounded-full bg-emerald-600 px-2 py-0.5 text-[10px] font-bold text-white">ค่าเริ่มต้น</span> : null}</div>,
+    },
+    { key: "version", label: "เวอร์ชัน", width: 180, render: (formula) => formula.version },
+    { key: "name", label: "ใช้สำหรับการผลิต", width: 256, render: (formula) => formula.name },
+    { key: "date", label: "วันที่เริ่มใช้", width: 180, render: (formula) => <div className="whitespace-nowrap text-slate-500">{formatThaiDate(formula.effectiveDate) || "-"}</div> },
+    {
+      key: "status", label: "สถานะ", width: 180,
+      render: (formula) => {
+        const tone = formula.status === "ACTIVE" ? "border-emerald-200 bg-emerald-50 text-emerald-700" : formula.status === "DRAFT" ? "border-amber-200 bg-amber-50 text-amber-700" : "border-rose-200 bg-rose-50 text-rose-700";
+        return <span className={`inline-flex whitespace-nowrap rounded-full border px-2.5 py-1 text-xs font-semibold ${tone}`}>{formulaStatuses[formula.status]}</span>;
+      },
+    },
+    {
+      key: "actions", label: "การทำงาน", width: 200, hideable: false,
+      render: (formula) => {
+        const isDefault = master.defaultFormulaId === formula.id;
+        const defaultLabel = isDefault ? "ยกเลิกค่าเริ่มต้น" : "ตั้งเป็นค่าเริ่มต้น";
+        return <div className="flex justify-end gap-2">
+          <button type="button" disabled={busy || (!isDefault && formula.status !== "ACTIVE")} onClick={() => void run(() => setDefault(master.id, isDefault ? null : formula.id))} className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border transition disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-primary ${isDefault ? "border-amber-200 bg-amber-50 text-amber-700 hover:bg-amber-100" : "border-emerald-200 bg-white text-emerald-700 hover:bg-emerald-50"}`} aria-label={`${defaultLabel} ${formula.code}`} title={defaultLabel}>{isDefault ? <XCircle className="h-3.5 w-3.5" /> : <CheckCircle2 className="h-3.5 w-3.5" />}</button>
+          <button type="button" disabled={busy} onClick={() => onViewFormula(formula.id)} className={formulaActionClass} aria-label={`ดูรายละเอียดสูตร ${formula.code}`} title="ดูรายละเอียด"><Eye className="h-3.5 w-3.5" /></button>
+          <button type="button" disabled={busy} onClick={() => onEditFormula(formula.id)} className={formulaActionClass} aria-label={`แก้ไขสูตร ${formula.code}`} title="แก้ไขสูตร"><Pencil className="h-3.5 w-3.5" /></button>
+          <ConfirmDialog live title="ยืนยันการลบสูตรการผลิต" description={`ต้องการลบสูตร ${formula.code} · ${formula.version} ใช่หรือไม่?`} trigger={<button type="button" disabled={busy || isDefault} className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-rose-200 bg-white text-rose-600 transition hover:bg-rose-50 focus-visible:outline-2 focus-visible:outline-rose-600 disabled:cursor-not-allowed disabled:opacity-50" aria-label={`ลบสูตร ${formula.code}`} title={isDefault ? "กรุณายกเลิกค่าเริ่มต้นก่อนลบ" : "ลบสูตร"}><Trash2 className="h-3.5 w-3.5" /></button>} onConfirm={() => void run(() => removeFormula(formula.id))} />
+        </div>;
+      },
+    },
+  ];
+
+  return (
+    <div className="grid min-w-0 items-stretch gap-4 xl:grid-cols-[280px_minmax(0,1fr)]">
+      <aside className="min-w-0 rounded-2xl border border-slate-200 bg-white p-5">
+        <div className="flex items-start justify-between"><span className="flex h-12 w-12 items-center justify-center rounded-2xl bg-emerald-100 text-emerald-700"><Box className="h-6 w-6" /></span></div>
+        <p className="mt-4 text-xs font-semibold uppercase tracking-wider text-slate-400">สูตรของสินค้า</p>
+        <h3 className="mt-1 break-words text-lg font-black text-primary">{master.name}</h3>
+        <div className="mt-4 space-y-2.5 text-sm">
+          {[
+            ["รหัสสินค้า", master.code],
+            ["ประเภท", productTypes[master.type]],
+            ["ประเภทการใช้งาน", master.usageType || "-"],
+            ["หน่วยหลัก", master.unit],
+            ["จำนวนสูตร", `${formulas.length} สูตร`],
+            ["สูตรค่าเริ่มต้น", defaultFormula?.code || "ยังไม่กำหนด"],
+            ["ผู้แก้ไขล่าสุด", master.updatedBy || "-"],
+          ].map(([label, value]) => <div key={label} className="grid grid-cols-[104px_minmax(0,1fr)] gap-2"><span className="text-slate-400">{label}</span><span className="min-w-0 break-words font-medium text-slate-700">{value}</span></div>)}
+        </div>
+      </aside>
+      <section className="min-w-0 overflow-hidden rounded-2xl border border-slate-200 bg-white">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 px-5 py-4">
+          <div><h3 className="font-bold text-primary">สูตรการผลิตภายใต้รายการนี้</h3><p className="mt-1 text-xs text-slate-500">{formulas.length} สูตร</p></div>
+          <div className="flex flex-wrap gap-2">
+            <BOMExcelActions masterId={master.id} onImported={() => setError("")} />
+            <button type="button" disabled={busy} onClick={onNewFormula} className="inline-flex items-center gap-2 rounded-xl bg-primary/20 px-3.5 py-2 text-sm font-bold text-primary hover:bg-primary/30 disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-primary"><Plus className="h-4 w-4" /> เพิ่มสูตรใหม่</button>
+          </div>
+        </div>
+        {error ? <div role="alert" className="flex items-center justify-between gap-3 border-b border-rose-100 bg-rose-50 px-5 py-3 text-xs font-semibold text-rose-700"><span>{error}</span><button type="button" onClick={() => setError("")} aria-label="ปิดข้อผิดพลาด"><X className="h-4 w-4" /></button></div> : null}
+        {formulas.length ? (
+          <div className="min-w-0 [&>.factory-table]:rounded-none [&>.factory-table]:border-0 [&>.factory-table]:shadow-none [&>.factory-table>div:first-child]:border-slate-100 [&>.factory-table>div:first-child]:bg-white [&>.factory-table>div:first-child]:px-4 [&>.factory-table>div:first-child]:py-3 [&>.factory-table>div:first-child_button]:rounded-xl [&>.factory-table>div:first-child_button]:shadow-none [&_[data-slot=table-container]]:max-h-[24.375rem] [&_[data-slot=table-container]]:overflow-auto [&_thead]:sticky [&_thead]:top-0 [&_thead]:z-10 [&_tbody_tr]:h-16 [&_tbody_tr]:bg-white! [&_tbody_tr:hover]:bg-slate-50! [&_tbody_tr[data-state=selected]]:bg-emerald-50! [&_tbody_tr[data-state=selected]]:shadow-[inset_4px_0_0_#10b981] [&_td]:py-3 [&_td]:text-sm [&_th[data-column-key=actions]]:text-right">
+            <FactoryDataTable variant="history" columns={columns} rows={visibleFormulas} rowKey={(formula) => formula.id} rowState={(formula) => formula.id === master.defaultFormulaId ? "selected" : undefined} minWidth={1176} />
+          </div>
+        ) : <div className="flex flex-col items-center px-5 py-12 text-center"><span className="flex h-14 w-14 items-center justify-center rounded-2xl bg-amber-50 text-amber-600"><FilePlus2 className="h-6 w-6" /></span><h4 className="mt-4 font-bold text-primary">รายการนี้ยังไม่มีสูตร</h4><p className="mt-1 text-sm text-slate-500">เพิ่มสูตรแรกเพื่อกำหนดส่วนประกอบการผลิต</p></div>}
+        {formulas.length > 5 ? <button type="button" onClick={() => setShowAll((current) => !current)} className="flex w-full items-center justify-center gap-2 border-t border-slate-100 py-3 text-sm font-semibold text-primary hover:bg-slate-50">{showAll ? "ย่อเหลือ 5 สูตร" : `ดูสูตรทั้งหมด ${formulas.length} สูตร`}<ChevronDown className={`h-4 w-4 transition ${showAll ? "rotate-180" : ""}`} /></button> : <div className="border-t border-slate-100 py-3 text-center text-xs text-slate-400">แสดงทั้งหมด {formulas.length} สูตร</div>}
+      </section>
+    </div>
+  );
+}
+
+function BOMStockFallback({
   master,
   onEdit,
   onNewFormula,

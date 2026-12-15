@@ -25,6 +25,7 @@ export function RowActionMenu({
   containsDialog = false,
   triggerId,
   appearance = "default",
+  contentClassName,
 }: {
   children: ReactNode;
   label?: string;
@@ -32,6 +33,7 @@ export function RowActionMenu({
   containsDialog?: boolean;
   triggerId?: string;
   appearance?: "default" | "itech";
+  contentClassName?: string;
 }) {
   const [keepMounted, setKeepMounted] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
@@ -116,9 +118,12 @@ export function RowActionMenu({
           }
         }}
         className={
-          isItech
-            ? "factory-itech-action-menu data-[state=closed]:hidden"
-            : "min-w-40 data-[state=closed]:hidden"
+          [
+            isItech
+              ? "factory-itech-action-menu data-[state=closed]:hidden"
+              : "min-w-40 data-[state=closed]:hidden",
+            contentClassName,
+          ].filter(Boolean).join(" ")
         }
       >
         {children}

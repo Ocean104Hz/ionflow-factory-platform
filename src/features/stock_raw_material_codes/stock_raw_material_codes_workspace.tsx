@@ -291,6 +291,7 @@ function StockRawMaterialCodeDeleteDialog({
       }}
     >
       <AlertDialogContent
+        className="factory-itech-theme factory-stock-material-theme"
         onEscapeKeyDown={(event) => {
           if (pendingRef.current) {
             event.preventDefault();
@@ -436,7 +437,7 @@ export function StockRawMaterialCodesWorkspace() {
     {
       label: COPY.active,
       value: activeCount,
-      className: "text-emerald-600 dark:text-emerald-400",
+      className: "text-success",
     },
     {
       label: COPY.inactive,
@@ -561,7 +562,7 @@ export function StockRawMaterialCodesWorkspace() {
   /* ---------------- Render ---------------- */
 
   return (
-    <div className="min-w-0 space-y-6">
+    <div className="min-w-0 space-y-6 factory-itech-theme factory-stock-material-theme">
       <PageHeader
         title={COPY.title}
         description={COPY.description}
@@ -608,7 +609,7 @@ export function StockRawMaterialCodesWorkspace() {
       {notice && (
         <div
           role="status"
-          className="rounded-lg border border-emerald-500/30 bg-emerald-500/5 p-4 text-sm text-emerald-700 dark:text-emerald-400"
+          className="rounded-lg border border-success/30 bg-success/5 p-4 text-sm text-success"
         >
           {notice}
         </div>
@@ -650,7 +651,8 @@ export function StockRawMaterialCodesWorkspace() {
 
       <section
         aria-busy={loading}
-        className="min-w-0 overflow-hidden rounded-xl border border-border bg-card"
+        className="min-w-0 overflow-hidden rounded-xl border border-border bg-card factory-table"
+        data-variant="history"
       >
         <div className="space-y-1 p-4 sm:p-5">
           <h2 className="font-semibold">รายการรหัสวัตถุดิบ</h2>

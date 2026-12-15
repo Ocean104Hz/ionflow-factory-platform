@@ -993,7 +993,7 @@ function PreviewQuantity({ quantity }: { quantity: PreviewQuantityTotal }) {
     <>
       <span className="tabular-nums">{formatPreviewQuantity(quantity)}</span>
       {quantity.textCount > 0 && (
-        <span className="block text-xs font-normal text-amber-700 dark:text-amber-400">
+        <span className="block text-xs font-normal text-warning">
           ไม่รวมข้อความ/ค่าที่อ่านเป็นตัวเลขไม่ได้{" "}
           {quantity.textCount.toLocaleString("th-TH")} ช่อง
         </span>
@@ -1072,7 +1072,7 @@ function SheetQuantityPreview({
                 "aria-label": "ตารางสรุปรับจ่ายรายวัน",
               }}
             >
-              <TableHeader className="sticky top-0 z-10 bg-background">
+              <TableHeader variant="history" className="sticky top-0 z-10">
                 <TableRow>
                   <TableHead>วันที่</TableHead>
                   {CUSTOMER_MATERIALS_DAILY_FIELDS.map((field) => (
@@ -1104,7 +1104,7 @@ function SheetQuantityPreview({
                         วันที่ {day}
                       </Button>
                       {outsidePeriod && (
-                        <p className="mt-1 text-xs text-amber-700 dark:text-amber-400">
+                        <p className="mt-1 text-xs text-warning">
                           ช่องนอกเดือน
                         </p>
                       )}
@@ -1145,7 +1145,7 @@ function SheetQuantityPreview({
                   {activeDay.entries.length.toLocaleString("th-TH")} รายการ
                 </p>
                 {activeDay.outsidePeriod && (
-                  <p className="text-xs text-amber-700 dark:text-amber-400">
+                  <p className="text-xs text-warning">
                     แสดงช่องนอกเดือนตามข้อมูลต้นฉบับ
                   </p>
                 )}
@@ -1159,7 +1159,7 @@ function SheetQuantityPreview({
                   "aria-label": "รายละเอียดวัสดุรายวัน",
                 }}
               >
-                <TableHeader className="sticky top-0 z-10 bg-background">
+                <TableHeader variant="history" className="sticky top-0 z-10">
                   <TableRow>
                     <TableHead>แถว Excel</TableHead>
                     <TableHead>รหัสสินค้า</TableHead>
@@ -1269,7 +1269,7 @@ function ImportUnitPlanPanel({
           "aria-label": "รายการตรวจสอบหน่วยนับจาก Excel",
         }}
       >
-        <TableHeader className="sticky top-0 z-10 bg-background">
+        <TableHeader variant="history" className="sticky top-0 z-10">
           <TableRow>
             <TableHead>หน่วยนับจาก Excel</TableHead>
             <TableHead>ชื่อใน Master</TableHead>
@@ -1291,8 +1291,8 @@ function ImportUnitPlanPanel({
                 <span
                   className={
                     entry.action === "reuse"
-                      ? "font-medium text-emerald-700 dark:text-emerald-400"
-                      : "font-medium text-amber-700 dark:text-amber-400"
+                      ? "font-medium text-success"
+                      : "font-medium text-warning"
                   }
                 >
                   {entry.action === "reuse"
@@ -1532,7 +1532,7 @@ function ImportPreviewPanel({
         {(unassignedCount > 0 || groupIssueCount > 0) && (
           <div
             role="status"
-            className="space-y-1 text-xs text-amber-700 dark:text-amber-400"
+            className="space-y-1 text-xs text-warning"
           >
             {unassignedCount > 0 && (
               <p>
@@ -1583,7 +1583,7 @@ function ImportPreviewPanel({
           "aria-label": "ตารางรายการวัสดุจาก Excel",
         }}
       >
-        <TableHeader className="sticky top-0 z-10 bg-background">
+        <TableHeader variant="history" className="sticky top-0 z-10">
           <TableRow>
             <TableHead className="min-w-64">รายละเอียด</TableHead>
             <TableHead>หน่วยนับ</TableHead>
@@ -1690,7 +1690,7 @@ function ImportPreviewPanel({
         <span
           className={
             canConfirm
-              ? "font-medium text-emerald-700 dark:text-emerald-400"
+              ? "font-medium text-success"
               : "font-medium text-destructive"
           }
         >
@@ -1699,7 +1699,7 @@ function ImportPreviewPanel({
         <span
           className={
             preview.summary.warning_count > 0
-              ? "text-amber-700 dark:text-amber-400"
+              ? "text-warning"
               : "text-muted-foreground"
           }
         >
@@ -1803,7 +1803,7 @@ function ImportPreviewPanel({
                 >
                   <AlertCircle
                     aria-hidden="true"
-                    className={`mt-0.5 size-4 shrink-0 ${issue.severity === "error" ? "text-destructive" : "text-amber-600 dark:text-amber-400"}`}
+                    className={`mt-0.5 size-4 shrink-0 ${issue.severity === "error" ? "text-destructive" : "text-warning"}`}
                   />
                   <div className="min-w-0 wrap-break-word">
                     <p>{issue.message}</p>
@@ -2014,8 +2014,8 @@ function ImportDialogSession(props: StockCustomerMaterialsImportDialogProps) {
         variant={preview ? "preview" : "default"}
         className={
           preview
-            ? "h-auto max-h-[calc(100dvh-1rem)] sm:h-auto sm:max-h-[92dvh] sm:max-w-6xl"
-            : undefined
+            ? "h-auto max-h-[calc(100dvh-1rem)] sm:h-auto sm:max-h-[92dvh] sm:max-w-6xl factory-itech-theme factory-stock-material-theme"
+            : "factory-itech-theme factory-stock-material-theme"
         }
         showCloseButton={busy === null}
         onDragOver={(event) => event.preventDefault()}
@@ -2031,7 +2031,7 @@ function ImportDialogSession(props: StockCustomerMaterialsImportDialogProps) {
           <DialogTitle className="flex items-center gap-2">
             <FileSpreadsheet
               aria-hidden="true"
-              className="size-5 text-emerald-600 dark:text-emerald-400"
+              className="size-5 text-success"
             />
             นำเข้า Excel
           </DialogTitle>
@@ -2103,7 +2103,7 @@ function ImportDialogSession(props: StockCustomerMaterialsImportDialogProps) {
             <div
               role="status"
               aria-live="polite"
-              className="flex items-start gap-3 rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-emerald-800 dark:border-emerald-900 dark:bg-emerald-950/40 dark:text-emerald-300"
+              className="flex items-start gap-3 rounded-lg border border-success/30 bg-success/5 p-3 text-success"
             >
               <CheckCircle2
                 aria-hidden="true"

@@ -295,6 +295,7 @@ export function StockProductsDailyForm({
     >
       <DialogContent
         className="
+          factory-itech-theme factory-stock-material-theme
           max-h-[calc(100dvh-2rem)]
           w-[calc(100vw-2rem)]
           max-w-none
@@ -382,6 +383,7 @@ export function StockProductsDailyForm({
 
           <section className="space-y-3 rounded-xl border border-border bg-card p-4">
             <SelectField
+              selectContentClassName="factory-itech-theme"
               label="วันที่รับ-จ่ายสินค้า *"
               value={draft.date}
               options={dateOptions}
