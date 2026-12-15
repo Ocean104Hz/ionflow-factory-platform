@@ -57,7 +57,9 @@ function moduleKeys(value: unknown): readonly string[] {
   return [...new Set(value)];
 }
 
-export async function GET() {
+export async function GET(request: NextRequest) {
+  if (process.env.NODE_ENV !== "production" && process.env.TEST_CUTOVER === "1")
+    return (await import("@/src/server/factories/legacy-rehearsal.ts")).rehearsalResponse(request, "access");
   try {
     await requireAdmin();
     return NextResponse.json(
@@ -70,6 +72,8 @@ export async function GET() {
 }
 
 export async function POST(request: NextRequest) {
+  if (process.env.NODE_ENV !== "production" && process.env.TEST_CUTOVER === "1")
+    return (await import("@/src/server/factories/legacy-rehearsal.ts")).rehearsalResponse(request, "access");
   try {
     assertTrustedAuthRequest(request);
     assertCsrf(request);

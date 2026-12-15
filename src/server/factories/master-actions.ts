@@ -1,3 +1,4 @@
+import { resolveWarehouse } from "./master-reference.ts";
 import { installTransactionContext } from "../database/transaction-context.ts";
 import "server-only";
 import { randomUUID } from "node:crypto";
@@ -19,7 +20,15 @@ export const masterPreviewEnabled = () =>
   /^preview-[a-f0-9]{32}$/.test(process.env.FACTORY_PREVIEW_CLUSTER ?? "") &&
   !!process.env.MASTER_WRITER_PASSWORD &&
   !!process.env.MASTER_REFERENCE_PASSWORD;
-type Action = "create" | "edit" | "history" | "pr.options" | "pr.validate";
+type Action =
+  | "create"
+  | "edit"
+  | "history"
+  | "pr.options"
+  | "pr.validate"
+  | "pr.snapshot"
+  | "sandbox-pr"
+  | "sandbox-po";
 const bad = (message = "ข้อมูลไม่ถูกต้อง"): never => {
   throw new ManagementError(400, message);
 };
@@ -182,10 +191,11 @@ async function change(
 
 async function references(
   db: Client,
-  f: string,
+  scope: FactoryContext,
   action: Action,
   body: unknown,
 ) {
+  const f = scope.factoryId;
   if (action === "pr.options") {
     const { search } = fields(body, ["search"]);
     if (typeof search !== "string" || search.length > 100) return bad();
@@ -199,15 +209,13 @@ async function references(
   }
   const { factoryId, id } = fields(body, ["factoryId", "id"]);
   if (factoryId !== f || !validId(id)) return bad();
-  const {
-    rows: [r],
-  } = await db.query<{ id: string; code: string; name: string }>(
-    `SELECT id,code,name FROM factory_scoped_masters
- WHERE factory_id=$1 AND id=$2 AND kind='warehouses' AND active`,
-    [f, id],
+  const r = await resolveWarehouse(
+    db,
+    scope,
+    id,
+    action === "sandbox-po" || action === "sandbox-pr" ? action : "selection",
   );
-  if (!r)
-    throw new ManagementError(404, "คลังนี้ไม่พร้อมใช้งาน กรุณาเลือกใหม่");
+  if (action !== "pr.validate") return r;
   return {
     factoryId: f,
     kind: "warehouses",
@@ -229,7 +237,16 @@ export async function masterAction(
 ) {
   if (
     !masterPreviewEnabled() ||
-    !["create", "edit", "history", "pr.options", "pr.validate"].includes(action)
+    ![
+      "create",
+      "edit",
+      "history",
+      "pr.options",
+      "pr.validate",
+      "pr.snapshot",
+      "sandbox-pr",
+      "sandbox-po",
+    ].includes(action)
   )
     missing();
   const uid = await verifiedUid();
@@ -240,7 +257,18 @@ export async function masterAction(
     (action === "edit") !== (id !== undefined)
   )
     return bad();
-  const use = action === "pr.options" || action === "pr.validate";
+  const sandbox = action === "sandbox-pr" || action === "sandbox-po";
+  if (
+    sandbox &&
+    (process.env.NODE_ENV !== "test" || process.env.TEST_CUTOVER !== "1")
+  )
+    missing();
+  const moduleKey = action === "sandbox-po" ? "purchase_orders" : "pr";
+  const use =
+    sandbox ||
+    action === "pr.options" ||
+    action === "pr.validate" ||
+    action === "pr.snapshot";
   const write = action === "create" || action === "edit";
   const role = use ? "preview_reference" : "preview_master";
   const op = use ? "site_warehouse_master.use" : "site_warehouse_master.manage";
@@ -304,20 +332,32 @@ export async function masterAction(
       db,
     );
     const scope = use
-      ? await guard.requireScopedFactoryModule(factory, "pr")
+      ? await guard.requireScopedFactoryModule(factory, moduleKey)
       : await guard.requireScopedFactoryRole(factory, "factory_admin");
     const allowed = await db.query(
       use
-        ? `SELECT 1 FROM factory_modules WHERE factory_id=$1 AND module_key='pr' AND is_enabled`
+        ? `SELECT 1 FROM factory_modules WHERE factory_id=$1 AND module_key=$2 AND is_enabled`
         : `SELECT 1 FROM user_factory_roles fr JOIN app_roles r ON r.id=fr.role_id
  WHERE fr.factory_id=$1 AND fr.user_id=$2 AND r.is_system AND r.is_active AND r.code='factory_admin'`,
-      use ? [scope.factoryId] : [scope.factoryId, scope.userId],
+      use ? [scope.factoryId, moduleKey] : [scope.factoryId, scope.userId],
     );
     if (allowed.rowCount !== 1) denied();
+    if (
+      process.env.TEST_CUTOVER === "1" &&
+      (
+        await db.query(
+          "SELECT FROM foliar_fertilizer.rehearsal_state WHERE singleton AND phase='scoped'",
+        )
+      ).rowCount !== 1
+    )
+      throw new ManagementError(503, "ยังไม่เปิดทะเบียน");
     await installTransactionContext(db, scope);
-    await db.query("SELECT set_config('ionflow.operation',$1,true)", [op]);
+    await db.query(
+      "SELECT set_config('ionflow.operation',$1,true),set_config('ionflow.consumer',$2,true)",
+      [op, use ? moduleKey : ""],
+    );
     const result = use
-      ? await references(db, scope.factoryId, action, body)
+      ? await references(db, scope, action, body)
       : write
         ? await change(db, scope, id, body)
         : (

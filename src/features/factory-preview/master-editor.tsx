@@ -31,12 +31,14 @@ import { Switch } from "@/src/components/ui/switch";
 import { readFactoryCsrfToken } from "@/src/components/factory/use-settings-postgres";
 import type { MasterResult } from "@/src/server/factories/master-pilot";
 
+import { useScopedRequest } from "./scoped-provider";
 async function request<T>(
+  send: ReturnType<typeof useScopedRequest>,
   factory: string,
   path = "",
   init?: RequestInit,
 ): Promise<T> {
-  const response = await fetch(
+  const response = await send(
     "/api/factory-workspace/" + factory + "/masters" + path,
     { cache: "no-store", ...init },
   );
@@ -54,13 +56,16 @@ type EventRow = {
   time: string;
 };
 export function MasterHistory({ factoryId }: { factoryId: string }) {
+  const send = useScopedRequest();
   const [open, setOpen] = useState(false);
   const [events, setEvents] = useState<EventRow[]>();
   const [error, setError] = useState(false);
   useEffect(() => {
     if (!open) return;
     const controller = new AbortController();
-    request<EventRow[]>(factoryId, "/history", { signal: controller.signal })
+    request<EventRow[]>(send, factoryId, "/history", {
+      signal: controller.signal,
+    })
       .then((rows) => {
         if (!controller.signal.aborted) setEvents(rows);
       })
@@ -68,7 +73,7 @@ export function MasterHistory({ factoryId }: { factoryId: string }) {
         if (!controller.signal.aborted) setError(true);
       });
     return () => controller.abort();
-  }, [factoryId, open]);
+  }, [factoryId, open, send]);
   return (
     <>
       <Button
@@ -142,6 +147,7 @@ export function MasterEditor({
   close: () => void;
   saved: (rows: MasterResult[]) => void;
 }) {
+  const send = useScopedRequest();
   const [name, setName] = useState(row?.name ?? "");
   const [code, setCode] = useState(row?.code ?? "");
   const [active, setActive] = useState(row?.active ?? true);
@@ -156,23 +162,28 @@ export function MasterEditor({
     setError("");
     let committed = false;
     try {
-      await request(factoryId, row ? "/" + encodeURIComponent(row.id) : "", {
-        method: row ? "PATCH" : "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "x-csrf-token": await readFactoryCsrfToken(),
+      await request(
+        send,
+        factoryId,
+        row ? "/" + encodeURIComponent(row.id) : "",
+        {
+          method: row ? "PATCH" : "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "x-csrf-token": await readFactoryCsrfToken(),
+          },
+          body: JSON.stringify({
+            name,
+            active,
+            parentId,
+            ...(row
+              ? { revision: row.revision }
+              : { kind: warehouses ? "warehouses" : "sites", code }),
+          }),
         },
-        body: JSON.stringify({
-          name,
-          active,
-          parentId,
-          ...(row
-            ? { revision: row.revision }
-            : { kind: warehouses ? "warehouses" : "sites", code }),
-        }),
-      });
+      );
       committed = true;
-      saved(await request<MasterResult[]>(factoryId));
+      saved(await request<MasterResult[]>(send, factoryId));
     } catch (e) {
       const message = e instanceof Error ? e.message : "บันทึกไม่สำเร็จ";
       setError(committed ? "บันทึกแล้ว กรุณาโหลดใหม่" : message);

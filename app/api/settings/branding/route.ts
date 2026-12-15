@@ -11,7 +11,9 @@ function failure(error: unknown) {
   return NextResponse.json({ ok: false, message: "โหลดหรือบันทึกหน้าตาโรงงานไม่สำเร็จ" }, { status: 503, headers });
 }
 
-export async function GET() {
+export async function GET(request: NextRequest) {
+  if (process.env.NODE_ENV !== "production" && process.env.TEST_CUTOVER === "1")
+    return (await import("@/src/server/factories/legacy-rehearsal.ts")).rehearsalResponse(request, "branding");
   try {
     const result = await getFactoryDatabasePool().query("SELECT payload, version::text FROM foliar_fertilizer.factory_branding WHERE id");
     const row = result.rows[0];
@@ -33,6 +35,8 @@ function validImage(value: unknown) {
 }
 
 export async function POST(request: NextRequest) {
+  if (process.env.NODE_ENV !== "production" && process.env.TEST_CUTOVER === "1")
+    return (await import("@/src/server/factories/legacy-rehearsal.ts")).rehearsalResponse(request, "branding");
   try {
     assertTrustedAuthRequest(request, 1_501_000);
     assertCsrf(request);

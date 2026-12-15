@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { masterPreviewEnabled } from "./master-actions.ts";
 import "server-only";
 import { selectMasters, type MasterResult } from "./master-pilot.ts";
@@ -15,7 +16,13 @@ export type FactoryOption = {
   companyId: string;
   roles: readonly string[];
 };
+export function workspaceView(uid: string, factory: string) {
+  return createHash("sha256")
+    .update(JSON.stringify([uid, factory]))
+    .digest("hex");
+}
 export type PreviewData = {
+  viewKey?: string;
   displayName: string;
   factories: FactoryOption[];
   current?: string;
@@ -136,7 +143,15 @@ export async function loadPreview(
         )
       : undefined;
     // This operation is separate from business module availability. No role is supplied by the client.
+    const serving =
+      process.env.TEST_CUTOVER !== "1" ||
+      (
+        await db.query(
+          "SELECT FROM foliar_fertilizer.rehearsal_state WHERE singleton AND phase='scoped'",
+        )
+      ).rowCount === 1;
     const canReadMasters =
+      serving &&
       !!current &&
       authorized.some(
         (row) =>
@@ -214,13 +229,16 @@ export async function loadPreview(
       state: "ready",
       data: {
         displayName: user.display_name,
+        ...(current ? { viewKey: workspaceView(uid, current) } : {}),
         factories,
         current,
         ...(canReadMasters ? { canReadMasters: true } : {}),
         ...(masterPreviewEnabled() && canReadMasters
           ? { canManageMasters: true }
           : {}),
-        ...(masterPreviewEnabled() && modules?.some((m) => m.key === "pr")
+        ...(serving &&
+        masterPreviewEnabled() &&
+        modules?.some((m) => m.key === "pr")
           ? { canUseWarehouse: true }
           : {}),
         ...(masters ? { masters } : {}),

@@ -1,3 +1,4 @@
+import { FactoryAuthError } from "@/src/server/auth/auth-service";
 import { NextResponse, type NextRequest } from "next/server";
 import {
   assertCsrf,
@@ -11,7 +12,7 @@ import {
   masterAction,
   masterPreviewEnabled,
 } from "@/src/server/factories/master-actions";
-import { loadPreview } from "@/src/server/factories/preview";
+import { loadPreview, workspaceView } from "@/src/server/factories/preview";
 const headers = { "Cache-Control": "private, no-store" };
 async function handle(
   request: NextRequest,
@@ -38,9 +39,15 @@ async function handle(
       }
     }
     const session = request.cookies.get(SESSION_COOKIE)?.value;
-    const verify = async () =>
-      session ? (await verifyFirebaseSessionCookie(session)).uid : null;
     const { factoryId, path } = await params;
+    const verify = async () => {
+      if (!session) return null;
+      const { uid } = await verifyFirebaseSessionCookie(session);
+      const view = request.headers.get("x-workspace-view");
+      if (view !== null && view !== workspaceView(uid, factoryId))
+        throw new FactoryAuthError("ACCESS_DENIED", 403);
+      return uid;
+    };
     const [resource, id] = path;
     let data: unknown;
     const get = request.method === "GET";
@@ -84,7 +91,7 @@ async function handle(
       data = await masterAction(
         verify,
         factoryId,
-        q.has("id") ? "pr.validate" : "pr.options",
+        q.has("id") ? "pr.snapshot" : "pr.options",
         q.size ? Object.fromEntries(q) : { search: "" },
       );
     } else throw new ManagementError(404, "ไม่พบหน้า");

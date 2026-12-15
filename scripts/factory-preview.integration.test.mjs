@@ -10,6 +10,10 @@ import { loadPreview } from "../src/server/factories/preview.ts";
 const dir = process.env.REGISTRY_TEST_PGDATA;
 const password = process.env.REGISTRY_TEST_PASSWORD;
 const cluster = process.env.FACTORY_PREVIEW_CLUSTER;
+const cutover =
+  process.env.TEST_CUTOVER === "1"
+    ? await import("./factory-cutover.cases.mjs")
+    : null;
 const actions =
   process.env.TEST_MASTER_ACTIONS === "1"
     ? await import("./factory-master-actions.cases.mjs")
@@ -71,6 +75,7 @@ before(async () => {
   await owner.query("CREATE SCHEMA foliar_fertilizer");
   for (const migration of [
     "0001_foliar_fertilizer_access",
+    ...(cutover ? ["0002_factory_settings"] : []),
     "0030_company_factory_foundation",
     "0031_factory_membership",
     "0032_factory_management",
@@ -114,8 +119,11 @@ before(async () => {
   process.env.FACTORY_PREVIEW_PASSWORD = pass;
   process.env.FACTORY_PREVIEW = "enabled";
   if (management) await management.setup(owner);
-  if (masters) await masters.setup(owner, a, b);
+  if (cutover)
+    await (await import("./factory-management.cases.mjs")).setup(owner);
+  else if (masters) await masters.setup(owner, a, b);
   if (actions) await actions.setup(owner);
+  if (cutover) await cutover.setup(owner, a, b);
 });
 after(async () => {
   await owner?.end();
@@ -193,8 +201,17 @@ test("real database failure returns no fallback", async () => {
     await owner.query("ALTER TABLE fixture_offline RENAME TO factories");
   }
 });
-masters?.cases(() => ({ owner, a, b, hidden }));
-actions?.cases(() => ({ owner, a, b, hidden }));
+if (cutover)
+  cutover.cases(() => ({
+    owner,
+    a,
+    b,
+    config: { ...config, database: "factory_preview" },
+  }));
+else {
+  masters?.cases(() => ({ owner, a, b, hidden }));
+  actions?.cases(() => ({ owner, a, b, hidden }));
+}
 management?.cases(() => owner);
 if (management)
   (await import("./factory-modules.cases.mjs")).moduleCases(() => owner);
@@ -321,6 +338,6 @@ if (process.env.PREVIEW_BROWSER === "1")
     );
     if (management) assert.ok(modulesVerified, "Missing module readback");
     if (readbackError) throw readbackError;
-    if (management || actions)
+    if (management || (actions && !cutover))
       assert.ok(verified, "Missing PostgreSQL readback");
   });

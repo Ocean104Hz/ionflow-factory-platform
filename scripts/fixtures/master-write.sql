@@ -12,7 +12,7 @@ GRANT SELECT(id,firebase_uid,is_active) ON app_users TO preview_master,preview_r
 GRANT SELECT,INSERT(factory_id,id,kind,code,payload,source_ref,version,updated_at),UPDATE(payload,revision)
  ON factory_scoped_masters TO preview_master;
 GRANT SELECT,INSERT(actor_user_id,factory_id,master_id,kind,action,before_data,after_data) ON factory_master_audit TO preview_master;
-GRANT SELECT(factory_id,id,kind,code,name,active) ON factory_scoped_masters TO preview_reference;
+GRANT SELECT(factory_id,id,kind,code,name,active,parent_id,revision) ON factory_scoped_masters TO preview_reference;
 
 CREATE FUNCTION preview_master_access(target uuid) RETURNS boolean LANGUAGE sql STABLE SECURITY INVOKER
  SET search_path=pg_catalog AS $$
@@ -33,10 +33,10 @@ CREATE POLICY preview_audit ON factory_master_audit FOR INSERT TO preview_master
  preview_master_access(factory_id) AND actor_user_id::text=current_setting('ionflow.user_id',true));
 CREATE POLICY preview_history ON factory_master_audit FOR SELECT TO preview_master USING(preview_master_access(factory_id));
 CREATE POLICY preview_pr_use ON factory_scoped_masters FOR SELECT TO preview_reference USING(
- current_setting('ionflow.operation',true)='site_warehouse_master.use' AND kind='warehouses' AND active
+ current_setting('ionflow.operation',true)='site_warehouse_master.use' AND ((kind='warehouses' AND active) OR (kind='sites' AND id=current_setting('ionflow.parent_site',true)))
  AND fixture_visible(factory_id) AND EXISTS (
  SELECT FROM user_factory_roles fr JOIN app_roles r ON r.id=fr.role_id AND r.is_active
- JOIN app_role_modules rm ON rm.role_id=r.id AND rm.module_key='pr'
+ JOIN app_role_modules rm ON rm.role_id=r.id AND rm.module_key=current_setting('ionflow.consumer',true) AND rm.module_key IN ('pr','purchase_orders')
  JOIN app_modules m ON m.module_key=rm.module_key AND m.is_active
  JOIN factory_modules fm ON fm.factory_id=fr.factory_id AND fm.module_key=m.module_key AND fm.is_enabled
  WHERE fr.factory_id=factory_scoped_masters.factory_id AND fr.user_id::text=current_setting('ionflow.user_id',true)));

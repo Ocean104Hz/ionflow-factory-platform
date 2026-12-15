@@ -20,6 +20,9 @@ assert.ok(
     /^preview-\w{6}$/.test(path.basename(temp)),
 );
 const token = crypto.randomUUID();
+const cutover = process.env.TEST_CUTOVER === "1";
+const legacyToken = crypto.randomUUID(),
+  adminToken = crypto.randomUUID();
 // NextRequest normalizes the loopback origin to localhost.
 const base = "http://localhost:59783";
 let browser, app, server, page;
@@ -61,6 +64,16 @@ async function check() {
     "src/server/auth/auth-boundary.ts",
     "src/server/auth/access-repository.ts",
     "src/server/database/config.ts",
+    ...(cutover
+      ? [
+          "app/api/settings/masters",
+          "app/api/settings/branding",
+          "app/api/admin/access",
+          "src/server/factory-masters.ts",
+          "src/server/settings-postgres.ts",
+          "src/server/auth/server-auth.ts",
+        ]
+      : []),
   ]) {
     await cp(file, path.join(temp, file), { recursive: true });
   }
@@ -75,12 +88,22 @@ async function check() {
     `
     import "server-only";
     import { FactoryAuthError } from "./auth-service";
-    export async function verifyFirebaseSessionCookie(value:string) {
+    export async function findFirebaseUserByEmail(){throw Error("Identity write forbidden")}
+export async function sendFirebasePasswordSetupEmail(){throw Error("Password reset forbidden")}
+export async function verifyFirebaseSessionCookie(value:string) {
+if(process.env.NODE_ENV==="development"&&process.env.TEST_CUTOVER==="1"){
+if(value===process.env.REHEARSAL_LEGACY_TOKEN)return {uid:"bob"};
+if(value===process.env.REHEARSAL_ADMIN_TOKEN)return {uid:"eve"};
+}
       if (process.env.NODE_ENV !== "development" || value !== process.env.PREVIEW_TEST_SESSION) throw new FactoryAuthError("INVALID_CREDENTIALS",401);
       return {uid:"alice"};
     }`,
   );
   process.env.PREVIEW_TEST_SESSION = token;
+  if (cutover) {
+    process.env.REHEARSAL_LEGACY_TOKEN = legacyToken;
+    process.env.REHEARSAL_ADMIN_TOKEN = adminToken;
+  }
   process.env.NEXT_TELEMETRY_DISABLED = "1";
   process.env.FACTORY_DB_ENABLED = "false";
   app = next({
@@ -318,7 +341,24 @@ async function check() {
       visible,
     });
   }
-  if (actions) {
+  if (cutover) {
+    const { verifyCutover } = await import("./factory-cutover.browser.mjs");
+    await verifyCutover({
+      page,
+      context,
+      base,
+      token,
+      adminToken,
+      legacyToken,
+      a,
+      b,
+      signal,
+      capture,
+      denied,
+      fit,
+      visible,
+    });
+  } else if (actions) {
     const { verifyActions } = await import(
       "./factory-master-actions.browser.mjs"
     );

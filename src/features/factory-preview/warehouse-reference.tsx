@@ -12,17 +12,15 @@ import {
 } from "@/src/components/ui/select";
 
 type Option = { id: string; code: string; name: string };
-export type WarehouseSnapshot = Option & {
-  factoryId: string;
-  kind: "warehouses";
-  value: string;
-};
+import type { WarehouseSnapshot } from "@/src/server/factories/master-reference";
+import { useScopedRequest } from "./scoped-provider";
 async function lookup<T>(
+  send: ReturnType<typeof useScopedRequest>,
   factoryId: string,
   params: Record<string, string>,
   signal: AbortSignal,
 ): Promise<T> {
-  const response = await fetch(
+  const response = await send(
     "/api/factory-workspace/" +
       factoryId +
       "/pr-warehouses?" +
@@ -41,6 +39,7 @@ export function PrWarehouseSelector({
   factoryId: string;
   onReference: (snapshot?: WarehouseSnapshot) => void;
 }) {
+  const send = useScopedRequest();
   const inputId = useId();
   const [retry, setRetry] = useState(0);
   const [query, setQuery] = useState("");
@@ -53,7 +52,7 @@ export function PrWarehouseSelector({
   useEffect(() => {
     const controller = new AbortController();
     const timer = setTimeout(() => {
-      lookup<Option[]>(factoryId, { search: query }, controller.signal)
+      lookup<Option[]>(send, factoryId, { search: query }, controller.signal)
         .then((rows) => {
           if (!controller.signal.aborted) setOptions(rows);
         })
@@ -67,7 +66,7 @@ export function PrWarehouseSelector({
       controller.abort();
       check.current?.abort();
     };
-  }, [factoryId, query, retry]);
+  }, [factoryId, query, retry, send]);
   function select(next: string) {
     check.current?.abort();
     setId(next);
@@ -83,6 +82,7 @@ export function PrWarehouseSelector({
     setError("");
     try {
       const row = await lookup<WarehouseSnapshot>(
+        send,
         factoryId,
         { factoryId, id },
         controller.signal,
@@ -175,6 +175,9 @@ export function WarehouseReference({ factoryId }: { factoryId: string }) {
           ข้อมูลอ้างอิงจากเซิร์ฟเวอร์ · {snapshot.code} · {snapshot.name}
           <br />
           ID {snapshot.id} · โรงงาน {snapshot.factoryId}
+          <br />
+          รุ่น {snapshot.revision} · สถานที่ {snapshot.site?.name ?? "ไม่ระบุ"}
+          {snapshot.site && !snapshot.site.active && " (ปิดใช้งาน)"}
         </p>
       )}
     </section>

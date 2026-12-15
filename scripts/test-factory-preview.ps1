@@ -1,4 +1,6 @@
-param([switch]$Browser, [switch]$Interactive, [switch]$Management, [switch]$MasterPilot, [switch]$MasterWorkspace, [switch]$MasterActions)
+param([switch]$Browser, [switch]$Interactive, [switch]$Management, [switch]$MasterPilot, [switch]$MasterWorkspace, [switch]$MasterActions, [switch]$Cutover)
+$env:TEST_CUTOVER=if ($Cutover) {'1'} else {'0'}
+if ($Cutover) { $MasterActions=$true }
 $env:TEST_MASTER_ACTIONS=if ($MasterActions) {'1'} else {'0'}
 if ($MasterActions) { $MasterWorkspace=$true }
 if ($MasterWorkspace -and ($Management -or $MasterPilot)) { throw 'Use one test selector' }

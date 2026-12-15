@@ -1,5 +1,6 @@
 "use client";
 
+import { ScopedProvider } from "./scoped-provider";
 import { WarehouseReference } from "./warehouse-reference";
 import { MasterDirectory } from "./master-directory";
 import { useEffect, useState } from "react";
@@ -299,49 +300,58 @@ export function Preview({ data }: { data: PreviewData }) {
                 </Button>
               )}
             </aside>
-            {data.masters ? (
-              <MasterDirectory
-                key={current.id}
-                factoryId={current.id}
-                manage={data.canManageMasters}
-                factory={current.name}
-                rows={data.masters}
-              />
-            ) : (
-              <Card className="min-w-0 gap-4 p-6 sm:p-8">
-                <Badge variant="secondary">พื้นที่ทดลอง</Badge>
-                <h1 className="text-2xl font-bold [overflow-wrap:anywhere]">
-                  {current.name}
-                </h1>
-                <dl className="grid grid-cols-[auto_1fr] gap-x-5 gap-y-3 text-sm [overflow-wrap:anywhere]">
-                  <dt>บริษัท</dt>
-                  <dd>{current.company}</dd>
-                  <dt>รหัสโรงงาน</dt>
-                  <dd>{current.code}</dd>
-                  <dt>บทบาท</dt>
-                  <dd>{current.roles.join(", ")}</dd>
-                </dl>
-                {data.canUseWarehouse && (
-                  <WarehouseReference factoryId={current.id} key={current.id} />
-                )}
-                <p className="mt-3 flex items-center gap-2 border-t pt-5 text-sm text-muted-foreground">
-                  <LockKeyhole className="size-4 shrink-0" aria-hidden />
-                  โมดูลธุรกิจยังไม่เปิดใช้งาน
-                </p>
-                <ul className="grid gap-2">
-                  {data.modules?.map((m) => (
-                    <li
-                      key={m.key}
-                      data-readiness={m.readiness}
-                      className="flex flex-wrap items-center justify-between gap-2 rounded-lg border p-3 text-sm"
-                    >
-                      <span>{m.name}</span>
-                      <Badge variant="secondary">รอ Data Isolation</Badge>
-                    </li>
-                  ))}
-                </ul>
-              </Card>
-            )}
+            <ScopedProvider
+              key={data.viewKey}
+              view={data.viewKey!}
+              factory={current.id}
+            >
+              {data.masters ? (
+                <MasterDirectory
+                  key={current.id}
+                  factoryId={current.id}
+                  manage={data.canManageMasters}
+                  factory={current.name}
+                  rows={data.masters}
+                />
+              ) : (
+                <Card className="min-w-0 gap-4 p-6 sm:p-8">
+                  <Badge variant="secondary">พื้นที่ทดลอง</Badge>
+                  <h1 className="text-2xl font-bold [overflow-wrap:anywhere]">
+                    {current.name}
+                  </h1>
+                  <dl className="grid grid-cols-[auto_1fr] gap-x-5 gap-y-3 text-sm [overflow-wrap:anywhere]">
+                    <dt>บริษัท</dt>
+                    <dd>{current.company}</dd>
+                    <dt>รหัสโรงงาน</dt>
+                    <dd>{current.code}</dd>
+                    <dt>บทบาท</dt>
+                    <dd>{current.roles.join(", ")}</dd>
+                  </dl>
+                  {data.canUseWarehouse && (
+                    <WarehouseReference
+                      factoryId={current.id}
+                      key={current.id}
+                    />
+                  )}
+                  <p className="mt-3 flex items-center gap-2 border-t pt-5 text-sm text-muted-foreground">
+                    <LockKeyhole className="size-4 shrink-0" aria-hidden />
+                    โมดูลธุรกิจยังไม่เปิดใช้งาน
+                  </p>
+                  <ul className="grid gap-2">
+                    {data.modules?.map((m) => (
+                      <li
+                        key={m.key}
+                        data-readiness={m.readiness}
+                        className="flex flex-wrap items-center justify-between gap-2 rounded-lg border p-3 text-sm"
+                      >
+                        <span>{m.name}</span>
+                        <Badge variant="secondary">รอ Data Isolation</Badge>
+                      </li>
+                    ))}
+                  </ul>
+                </Card>
+              )}
+            </ScopedProvider>
           </div>
         ) : (
           <Selection factories={data.factories} enter={enter} />

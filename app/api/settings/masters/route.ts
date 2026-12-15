@@ -21,7 +21,9 @@ function settingsFailure(error: unknown) {
   );
 }
 
-export async function GET() {
+export async function GET(request: NextRequest) {
+  if (process.env.NODE_ENV !== "production" && process.env.TEST_CUTOVER === "1")
+    return (await import("@/src/server/factories/legacy-rehearsal.ts")).rehearsalResponse(request, "masters");
   try {
     await requireUser();
     const [data, personnel] = await Promise.all([readFactoryMasters(), readFactoryPersonnel()]);
@@ -32,6 +34,8 @@ export async function GET() {
 }
 
 export async function POST(request: NextRequest) {
+  if (process.env.NODE_ENV !== "production" && process.env.TEST_CUTOVER === "1")
+    return (await import("@/src/server/factories/legacy-rehearsal.ts")).rehearsalResponse(request, "masters");
   try {
     assertTrustedAuthRequest(request);
     assertCsrf(request);
