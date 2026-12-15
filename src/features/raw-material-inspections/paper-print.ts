@@ -15,28 +15,28 @@ export function buildPaperPrintHtml(record: PaperRecord, factoryName: string): s
 @page{size:228.6mm 139.7mm;margin:9mm 24.3mm}
 *{box-sizing:border-box}
 body{font-family:"TH Sarabun New","Sarabun",Tahoma,Arial,sans-serif;color:#000;background:#fff;margin:0;font-size:9pt;line-height:1.2}
-.sheet{width:180mm;max-width:100%;margin:0 auto;border:0.2mm solid #000}
-.heading{text-align:center;padding:1.5mm 2mm 1mm;border-bottom:0.2mm dotted #000}
+.sheet{width:180mm;max-width:100%;margin:0 auto;border:0.35px solid #000}
+.heading{text-align:center;padding:1.5mm 2mm 1mm;border-bottom:0.35px dotted #000}
 .heading p,.heading h1{margin:0;font-size:10pt;font-weight:600;line-height:1.45;overflow-wrap:anywhere}
 .metadata{display:grid;grid-template-columns:1fr 1fr;gap:3mm;align-items:center;min-height:8mm;padding:1mm 1mm 1mm 3mm}
 .metadata span{display:flex;align-items:baseline;gap:1mm;min-width:0}
-.metadata b{flex:1;border-bottom:0.2mm dotted #000;font-weight:400;overflow-wrap:anywhere}
+.metadata b{flex:1;border-bottom:0.35px dotted #000;font-weight:400;overflow-wrap:anywhere}
 table{width:100%;border-collapse:collapse;table-layout:fixed;font-size:8pt}
-th,td{border:0.2mm solid #000;text-align:center;padding:0.5mm 0.6mm;vertical-align:middle;overflow-wrap:anywhere;white-space:pre-wrap}
+th,td{border:0.35px solid #000;text-align:center;padding:0.5mm 0.6mm;vertical-align:middle;overflow-wrap:anywhere;white-space:pre-wrap}
 th{background:#fff;font-weight:600;height:6mm}
 tr{break-inside:avoid}
 td{height:5mm;border-top-style:dotted;border-bottom-style:dotted}
 td:first-child{font-weight:600}
 tr>*:first-child{border-left:0}
 tr>*:last-child{border-right:0}
-thead tr:nth-child(2)>*:first-child{border-left:0.2mm solid #000}
-thead tr:nth-child(2)>*:last-child{border-right:0.2mm solid #000}
+thead tr:nth-child(2)>*:first-child{border-left:0.35px solid #000}
+thead tr:nth-child(2)>*:last-child{border-right:0.35px solid #000}
 tbody tr:first-child td{border-top-style:solid}
 tbody tr:last-child td{border-bottom-style:solid}
 .legend{display:grid;grid-template-columns:repeat(3,1fr);text-align:center;padding:2.5mm 2mm 0;gap:1mm}
 .signatures{display:grid;grid-template-columns:1fr 1fr;gap:15mm;padding:4mm 6mm 0}
 .signature{display:flex;gap:1mm;align-items:baseline;white-space:nowrap}
-.signature i{flex:1;border-bottom:0.2mm dotted #000;min-width:12mm}
+.signature i{flex:1;border-bottom:0.35px dotted #000;min-width:12mm}
 .form-code{text-align:right;font-size:7.5pt;padding:1mm 0.5mm 0}
 .footer{break-inside:avoid}
 .screen-note{font-size:8pt;text-align:center;margin:2mm 0;color:#444}
