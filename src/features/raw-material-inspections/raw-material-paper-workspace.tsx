@@ -11,7 +11,7 @@ import { Button } from "@/src/components/ui/button";
 import ThaiBuddhistDatePicker from "@/src/components/ui/thai-buddhist-date-picker";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/src/components/ui/select";
 import { useUnitMaster } from "@/src/features/master-data/use-unit-master";
-import { paperUnitNames, validatePaperUnitSelection, blankPaperRows, isPaperResult, paperChecks, paperResults, updatePaperRow, buildPaperInput, rowsFromPaper, paperStatus, validatePaperInput, type PaperInput, type PaperRecord, type PaperField, type PaperCheck, type PaperResult, type PaperRow } from "./paper-domain";
+import { paperUnitNames, validatePaperUnitSelection, blankPaperRows, isPaperResult, paperChecks, paperResults, updatePaperRow, buildPaperInput, rowsFromPaper, validatePaperInput, type PaperInput, type PaperRecord, type PaperField, type PaperResult, type PaperRow } from "./paper-domain";
 import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from "@/src/components/ui/table";
 import { AlertDialog, AlertDialogContent, AlertDialogHeader, AlertDialogTitle, AlertDialogDescription, AlertDialogFooter, AlertDialogCancel, AlertDialogAction } from "@/src/components/ui/alert-dialog";
 import { formatThaiDate, todayInBangkok } from "@/src/lib/date/thai-date";
@@ -49,13 +49,6 @@ function filterPaperHistory(records: PaperRecord[], search: string, from: string
   return records.filter(record => (!from || record.date >= from) && (!to || record.date <= to) &&
     [record.number, record.date, formatThaiDate(record.date), ...record.lines.flatMap(line => [line.materialCode, line.supplierCode, line.note])].some(value => value.toLowerCase().includes(query)))
     .sort((a, b) => b.date.localeCompare(a.date) || b.number.localeCompare(a.number, undefined, { numeric: true }) || a.id.localeCompare(b.id));
-}
-function countPaperResults(record: PaperRecord, key: PaperCheck) {
-  return {
-    pass: record.lines.filter(line => line[key] === "pass").length,
-    acceptable: record.lines.filter(line => line[key] === "acceptable").length,
-    fail: record.lines.filter(line => line[key] === "fail").length
-  };
 }
 function paperHistoryExportRows(records: PaperRecord[]): string[][] {
   return [["เอกสารเลขที่", "วันที่", "ลำดับ", "รหัสวัตถุดิบ", "รหัส Supplier", "จำนวน", "หน่วย", ...paperChecks.map(check => check.label), "หมายเหตุ"],
@@ -115,14 +108,6 @@ function downloadPaperHistory(records: PaperRecord[]) {
   window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-function HistoryResult({ record, check }: { record: PaperRecord; check: PaperCheck }) {
-  const counts = countPaperResults(record, check);
-  return <div className="flex flex-wrap justify-center gap-1" aria-label={`ผ่าน ${counts.pass}, ยอมรับได้ ${counts.acceptable}, ไม่ผ่าน ${counts.fail}`}>
-    {counts.pass > 0 && <span className="nan-qc-count nan-qc-pass">✓ {counts.pass}/{record.lines.length}</span>}
-    {counts.acceptable > 0 && <span className="nan-qc-count nan-qc-acceptable">O {counts.acceptable}/{record.lines.length}</span>}
-    {counts.fail > 0 && <span className="nan-qc-count nan-qc-fail">X {counts.fail}/{record.lines.length}</span>}
-  </div>;
-}
 function HistoryPrintDialog({ record, onClose }: { record: PaperRecord; onClose: () => void }) {
   const { branding } = useBranding();
   const frame = useRef<HTMLIFrameElement>(null);
@@ -436,17 +421,14 @@ export function RawMaterialPaperWorkspace({ children }: { children: ReactNode })
             onClear={()=>{setSearch("");setFromDate("");setToDate("");setPage(1);setSelectedIds([]);}}
           />
           {selectedRecords.length > 0 && <div className="flex flex-wrap items-center justify-between gap-2 text-xs"><span>เลือก {selectedRecords.length} เอกสาร</span><div className="flex gap-2"><Button size="sm" type="button" variant="outline" onClick={() => exportRecords(selectedRecords)}><FileSpreadsheet />นำออก Excel</Button><Button type="button" size="sm" variant="ghost" onClick={() => setSelectedIds([])}>ล้างการเลือก</Button></div></div>}
-          <FactoryDataTable variant="history" rows={visibleRecords} rowKey={record=>record.id} rowState={record=>selectedIds.includes(record.id)?"selected":undefined} minWidth={1500} state={!loaded&&!loadError?"loading":"normal"} emptyMessage={loadError?"โหลดข้อมูลไม่สำเร็จ":"ไม่พบเอกสาร"} columns={[{key:"select",label:"เลือก",width:64,header:(<Checkbox aria-label="เลือกเอกสารทั้งหมดในหน้านี้" disabled={!visibleRecords.length || busy} checked={allVisibleSelected ? true : someVisibleSelected ? "indeterminate" : false} onCheckedChange={value => setSelectedIds(previous => value === true ? [...new Set([...previous, ...visibleRecords.map(record => record.id)])] : previous.filter(id => !visibleRecords.some(record => record.id === id)))} className="rounded-sm border-white bg-white text-[#173b63]" />),textOverflow:"wrap",render:(record)=>(<><Checkbox aria-label={`เลือกเอกสาร ${record.number}`} checked={selectedIds.includes(record.id)} disabled={busy} onCheckedChange={value => setSelectedIds(previous => value === true ? [...new Set([...previous, record.id])] : previous.filter(id => id !== record.id))} className="rounded-sm" /></>)},
+          <FactoryDataTable variant="history" rows={visibleRecords} rowKey={record=>record.id} rowState={record=>selectedIds.includes(record.id)?"selected":undefined} minWidth={1000} state={!loaded&&!loadError?"loading":"normal"} emptyMessage={loadError?"โหลดข้อมูลไม่สำเร็จ":"ไม่พบเอกสาร"} columns={[{key:"select",label:"เลือก",width:64,header:(<Checkbox aria-label="เลือกเอกสารทั้งหมดในหน้านี้" disabled={!visibleRecords.length || busy} checked={allVisibleSelected ? true : someVisibleSelected ? "indeterminate" : false} onCheckedChange={value => setSelectedIds(previous => value === true ? [...new Set([...previous, ...visibleRecords.map(record => record.id)])] : previous.filter(id => !visibleRecords.some(record => record.id === id)))} className="rounded-sm border-white bg-white text-[#173b63]" />),textOverflow:"wrap",render:(record)=>(<><Checkbox aria-label={`เลือกเอกสาร ${record.number}`} checked={selectedIds.includes(record.id)} disabled={busy} onCheckedChange={value => setSelectedIds(previous => value === true ? [...new Set([...previous, record.id])] : previous.filter(id => id !== record.id))} className="rounded-sm" /></>)},
 {key:"number",label:"#",width:64,textOverflow:"wrap",render:(record)=>(<>{(currentPage - 1) * pageSize + visibleRecords.indexOf(record) + 1}</>)},
 {key:"document_no",label:"เลขที่เอกสาร",width:160,textOverflow:"wrap",render:(record)=>(<><Button type="button" variant="ghost" className="h-auto px-0 py-0 text-[#173b63] hover:underline" disabled={busy} onClick={() => requestOpen(record, true)}>{record.number}</Button></>)},
 {key:"date",label:"วันที่",width:130,textOverflow:"wrap",render:(record)=>(<>{formatThaiDate(record.date)}</>)},
 {key:"material_code",label:"รหัสวัตถุดิบ",width:160,textOverflow:"wrap",render:(record)=>(<>{[...new Set(record.lines.map(line => line.materialCode))].join(", ")}</>)},
 {key:"supplier_code",label:"รหัส Supplier",width:160,textOverflow:"wrap",render:(record)=>(<>{[...new Set(record.lines.map(line => line.supplierCode))].join(", ")}</>)},
 {key:"line_count",label:"จำนวนรายการ",width:120,textOverflow:"wrap",render:(record)=>(<>{record.lines.length}</>)},
-...paperChecks.map(check => ({key:check.key,label:check.label,width:120,textOverflow:"wrap" as const,render:(record:PaperRecord)=><HistoryResult record={record} check={check.key} />})),
-{key:"result",label:"ผลตรวจ",width:130,textOverflow:"wrap",render:(record)=>(<><span className={`nan-qc-count ${paperStatus(record.lines) === "ไม่ผ่าน" ? "nan-qc-fail" : paperStatus(record.lines) === "ยอมรับได้" ? "nan-qc-acceptable" : "nan-qc-pass"}`}>{paperStatus(record.lines)}</span></>)},
 {key:"actions",label:"จัดการ",width:140,render:(record)=><DocumentHistoryActions label={`จัดการ ${record.number}`} disabled={busy} onView={()=>requestOpen(record,true)} onPrint={()=>setPrintRecord(record)} onEdit={()=>requestOpen(record,false)} onExport={()=>exportRecords([record])} onDelete={()=>setPending({kind:"archive",record})} />}]} pagination={<Pagination page={currentPage} pageSize={pageSize} total={filtered.length} onChange={setPage} />} />
-          <div className="flex flex-wrap gap-4 text-xs text-[#64748b]"><span>✓ ผ่าน</span><span>O ยอมรับได้</span><span>X ไม่ผ่าน</span><span>ตัวเลข = จำนวนผลตรวจประเภทนั้น / จำนวนรายการ</span></div>
         </div>}
       </section>}
       {printRecord && <HistoryPrintDialog key={printRecord.id} record={printRecord} onClose={() => setPrintRecord(null)} />}
