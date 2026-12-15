@@ -115,7 +115,7 @@ function HistoryPrintDialog({ record, onClose }: { record: PaperRecord; onClose:
   const [printError, setPrintError] = useState("");
   const html = buildPaperPrintHtml(record, branding.factoryName);
   return <Dialog open onOpenChange={open => { if (!open) onClose(); }}>
-    <DialogContent variant="preview"><DialogHeader className="pr-8"><DialogTitle>ตัวอย่างก่อนพิมพ์ {record.number}</DialogTitle><DialogDescription>A5 แนวนอน · ข้อมูลจากเอกสารที่บันทึกแล้ว</DialogDescription></DialogHeader>
+    <DialogContent variant="preview"><DialogHeader className="pr-8"><DialogTitle>ตัวอย่างก่อนพิมพ์ {record.number}</DialogTitle><DialogDescription>กระดาษต่อเนื่อง 9 × 5.5 นิ้ว · ข้อมูลจากเอกสารที่บันทึกแล้ว</DialogDescription></DialogHeader>
       <iframe ref={frame} title="ตัวอย่างก่อนพิมพ์" className="min-h-0 w-full flex-1 rounded-md border bg-white" sandbox="allow-same-origin allow-modals" srcDoc={html} onLoad={() => setLoadedHtml(html)} />
       {printError && <p role="alert" className="text-danger">{printError}</p>}
       <DialogFooter><Button type="button" variant="outline" onClick={onClose}>ปิด</Button><Button type="button" disabled={loadedHtml !== html} onClick={() => { try { const target = frame.current?.contentWindow; if (!target) throw new Error("ยังไม่พร้อม"); target.focus(); target.print(); } catch { setPrintError("ไม่สามารถเปิดหน้าต่างพิมพ์ได้"); } }}><Printer />พิมพ์ / บันทึก PDF</Button></DialogFooter>

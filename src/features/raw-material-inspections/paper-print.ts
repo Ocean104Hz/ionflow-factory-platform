@@ -8,5 +8,57 @@ export function buildPaperPrintHtml(record: PaperRecord, factoryName: string): s
     const fields=r?[r.materialCode,r.supplierCode,r.quantity,r.unit,...paperChecks.map(c=>paperResults.find(x=>x.value===r[c.key])?.symbol??""),r.note]:Array<string>(9).fill("");
     return `<tr><td>${i+1}</td>${fields.map(value=>`<td>${escape(value)}</td>`).join("")}</tr>`;
   }).join("");
-  return `<!doctype html><html lang="th"><head><meta charset="utf-8"><title>ใบตรวจสอบคุณภาพวัตถุดิบ</title><style>@page{size:A5 landscape;margin:7mm}*{box-sizing:border-box}body{font-family:Arial,Tahoma,sans-serif;color:#111;margin:0;font-size:10px}h1,h2{text-align:center;margin:4px 0;font-size:12px}header{display:flex;justify-content:space-between;margin:8px 0}table{width:100%;border-collapse:collapse;table-layout:fixed}th,td{border:1px solid #777;padding:3px;text-align:center;overflow-wrap:anywhere}td{height:20px}th{background:#eee}tr{break-inside:avoid}footer{display:flex;justify-content:space-between;margin-top:14px}.legend{margin:8px 0;text-align:center}</style></head><body><h1>${escape(factoryName)}</h1><h2>ใบตรวจสอบคุณภาพวัตถุดิบ</h2><header><span>วันที่ ${escape(formatThaiDate(record.date))}</span><span>เอกสารเลขที่ ${escape(record.number)}</span></header><table><colgroup><col style="width:5%"><col style="width:13%"><col style="width:13%"><col style="width:8%"><col style="width:7%"><col span="4" style="width:8%"><col style="width:22%"></colgroup><thead><tr><th rowspan="2">ลำดับ</th><th rowspan="2">รหัสวัตถุดิบ</th><th rowspan="2">รหัส Supplier</th><th rowspan="2">จำนวน</th><th rowspan="2">หน่วย</th><th colspan="4">การตรวจสอบคุณภาพ</th><th rowspan="2">หมายเหตุ</th></tr><tr>${paperChecks.map(c=>`<th>${c.label}</th>`).join("")}</tr></thead><tbody>${rows}</tbody></table><div class="legend">/ = ผ่าน &nbsp;&nbsp; O = ยอมรับได้ &nbsp;&nbsp; X = ไม่ผ่าน</div><footer><span>ผู้ตรวจสอบคุณภาพ ................................</span><span>รับทราบโดย ................................</span></footer><p>ยังไม่เปิดใช้งานระบบลงนามอิเล็กทรอนิกส์</p></body></html>`;
+  const siteName = factoryName === "Ionflow Factory" ? "โรงงานกาญจนบุรี 2" : factoryName;
+  return `<!doctype html>
+<html lang="th"><head><meta charset="utf-8"><title>ใบตรวจสอบคุณภาพวัตถุดิบ</title>
+<style>
+@page{size:228.6mm 139.7mm;margin:9mm 24.3mm}
+*{box-sizing:border-box}
+body{font-family:"TH Sarabun New","Sarabun",Tahoma,Arial,sans-serif;color:#000;background:#fff;margin:0;font-size:9pt;line-height:1.2}
+.sheet{width:180mm;max-width:100%;margin:0 auto;border:0.2mm solid #000}
+.heading{text-align:center;padding:1.5mm 2mm 1mm;border-bottom:0.2mm dotted #000}
+.heading p,.heading h1{margin:0;font-size:10pt;font-weight:600;line-height:1.45;overflow-wrap:anywhere}
+.metadata{display:grid;grid-template-columns:1fr 1fr;gap:3mm;align-items:center;min-height:8mm;padding:1mm 1mm 1mm 3mm}
+.metadata span{display:flex;align-items:baseline;gap:1mm;min-width:0}
+.metadata b{flex:1;border-bottom:0.2mm dotted #000;font-weight:400;overflow-wrap:anywhere}
+table{width:100%;border-collapse:collapse;table-layout:fixed;font-size:8pt}
+th,td{border:0.2mm solid #000;text-align:center;padding:0.5mm 0.6mm;vertical-align:middle;overflow-wrap:anywhere;white-space:pre-wrap}
+th{background:#fff;font-weight:600;height:6mm}
+tr{break-inside:avoid}
+td{height:5mm;border-top-style:dotted;border-bottom-style:dotted}
+td:first-child{font-weight:600}
+tr>*:first-child{border-left:0}
+tr>*:last-child{border-right:0}
+thead tr:nth-child(2)>*:first-child{border-left:0.2mm solid #000}
+thead tr:nth-child(2)>*:last-child{border-right:0.2mm solid #000}
+tbody tr:first-child td{border-top-style:solid}
+tbody tr:last-child td{border-bottom-style:solid}
+.legend{display:grid;grid-template-columns:repeat(3,1fr);text-align:center;padding:2.5mm 2mm 0;gap:1mm}
+.signatures{display:grid;grid-template-columns:1fr 1fr;gap:15mm;padding:4mm 6mm 0}
+.signature{display:flex;gap:1mm;align-items:baseline;white-space:nowrap}
+.signature i{flex:1;border-bottom:0.2mm dotted #000;min-width:12mm}
+.form-code{text-align:right;font-size:7.5pt;padding:1mm 0.5mm 0}
+.footer{break-inside:avoid}
+.screen-note{font-size:8pt;text-align:center;margin:2mm 0;color:#444}
+@media screen{body{padding:12mm 4mm}.sheet{min-width:0}}
+@media print{.screen-note{display:none}}
+</style></head><body>
+<main class="sheet">
+  <div class="heading">
+    <p>บริษัท ไอออนิค จำกัด</p>
+    <p>${escape(siteName)}</p>
+    <h1>ใบตรวจรับวัตถุดิบ/รับเข้าวัตถุดิบ</h1>
+  </div>
+  <header class="metadata"><span>เอกสารเลขที่ <b>${escape(record.number)}</b></span><span>วันที่ <b>${escape(formatThaiDate(record.date))}</b></span></header>
+  <table><colgroup><col style="width:7%"><col style="width:15.5%"><col style="width:11%"><col style="width:15%"><col style="width:8%"><col span="4" style="width:8.125%"><col style="width:11%"></colgroup>
+    <thead><tr><th rowspan="2">ลำดับ</th><th rowspan="2">รหัสวัตถุดิบ</th><th rowspan="2">รหัส Supplier</th><th rowspan="2">จำนวน</th><th rowspan="2">หน่วย</th><th colspan="4">การตรวจสอบคุณภาพ</th><th rowspan="2">หมายเหตุ</th></tr><tr>${paperChecks.map(c=>`<th>${c.label}</th>`).join("")}</tr></thead>
+    <tbody>${rows}</tbody>
+  </table>
+  <footer class="footer">
+    <div class="legend"><span>/ &nbsp; = &nbsp; ผ่าน</span><span>O &nbsp; = &nbsp; ยอมรับได้</span><span>X &nbsp; = &nbsp; ไม่ผ่าน</span></div>
+    <div class="signatures"><span class="signature">ผู้รับ <i></i></span><span class="signature">ผู้ตรวจสอบ <i></i></span></div>
+    <div class="form-code">FR-P2-03/Rev.02</div>
+  </footer>
+</main>
+</body></html>`;
 }

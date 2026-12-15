@@ -55,5 +55,10 @@ test("approved form is default URL, real save, old history and controlled inputs
 test("print includes every approved field, symbol and escaped notes without scripts",async()=>{
  const dateUrl=dataUrl('export const formatThaiDate=x=>x;');
  const print=await import(dataUrl(transpile(read(`${base}paper-print.ts`)).replace(/from ["']\.\/paper-domain["']/,`from "${domainUrl}"`).replace(/from ["']@\/src\/lib\/date\/thai-date["']/,`from "${dateUrl}"`)));
- const record={...validatePaperInput(document([{...example(),lineNo:3,note:"<script>alert(1)</script>"}])),id:"id",version:"1"};const html=print.buildPaperPrintHtml(record,"Factory & Co");for(const token of ["A5 landscape","QA-0001","RM9101","SR9101","135.25","kg","น้ำหนัก","สิ่งปนเปื้อน","กายภาพ","สี","ผู้ตรวจสอบคุณภาพ","รับทราบโดย","&lt;script&gt;","Factory &amp; Co"])assert.ok(html.includes(token),token);assert.doesNotMatch(html,/<script>/);assert.equal((html.match(/<tbody>[\s\S]*<\/tbody>/)?.[0].match(/<tr>/g)??[]).length,10);
+ const record={...validatePaperInput(document([{...example(),lineNo:3,note:"<script>alert(1)</script>"}])),id:"id",version:"1"};const html=print.buildPaperPrintHtml(record,"Factory & Co");for(const token of ["@page{size:228.6mm 139.7mm;margin:9mm 24.3mm}",".sheet{width:180mm;","QA-0001","RM9101","SR9101","135.25","kg","น้ำหนัก","สิ่งปนเปื้อน","กายภาพ","สี","ผู้รับ","ผู้ตรวจสอบ","FR-P2-03/Rev.02","ใบตรวจรับวัตถุดิบ/รับเข้าวัตถุดิบ","บริษัท ไอออนิค จำกัด","&lt;script&gt;","Factory &amp; Co"])assert.ok(html.includes(token),token);assert.doesNotMatch(html,/<script>/);assert.equal((html.match(/<tbody>[\s\S]*<\/tbody>/)?.[0].match(/<tr>/g)??[]).length,10);
+ assert.match(html, /class="sheet"/);
+ assert.match(html, /border-bottom-style:dotted/);
+ assert.match(html, /<tr><td>3<\/td><td>RM9101<\/td>/);
+ assert.match(html, /<td>\/<\/td><td>O<\/td><td>\/<\/td><td>X<\/td>/);
+ assert.ok(print.buildPaperPrintHtml(record,"Ionflow Factory").includes("โรงงานกาญจนบุรี 2"));
 });
