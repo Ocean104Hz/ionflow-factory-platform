@@ -34,8 +34,17 @@ const moduleKey = "stock_wip_ff";
 const LIVE_STOCK_ERROR_MESSAGE =
   "ไม่สามารถอ่านยอดสต๊อก WIP สะสมได้ กรุณาโหลดใหม่หรือแจ้งผู้ดูแลระบบ";
 
-/** Keep the current closing balance separate from the balance before the organic document. */
-async function readLiveWipStock(asOfDate: string, documentDate: string) {
+type DocumentOpeningRequest =
+  | Readonly<{ mode: "legacy"; date: string }>
+  | Readonly<{ mode: "create"; date: string }>
+  | Readonly<{ mode: "edit"; date: string; documentId: string }>;
+
+/** Current closing balance and selected document opening are separate views. */
+async function readLiveWipStock(
+  asOfDate: string,
+  selection: DocumentOpeningRequest,
+) {
+  const documentDate = selection.date;
   try {
     return await withStockWriteTransaction(async (db) => {
       await db.query(
@@ -130,28 +139,69 @@ async function readLiveWipStock(asOfDate: string, documentDate: string) {
         return { live_stock: liveStock, document_opening: documentNotStarted };
       }
 
+      // Explicit document-aware requests require the persisted opening.
+      // Keep the legacy pre-activation preview for existing callers only.
+      if (!configuredOpening && selection.mode !== "legacy") {
+        return {
+          live_stock: liveStock,
+          document_opening: {
+            status: "UNAVAILABLE" as const,
+            document_date: documentDate,
+            balances: null,
+            registry: null,
+            same_day_registry_movements: null,
+            message: "ยังไม่ยืนยันยอดตั้งต้น WIP ในฐานข้อมูล",
+          },
+        };
+      }
+
       // Source documents provide existence checks, including zero-movement
       // documents. After activation, their amounts do not feed the balance.
-      const documents = await readWipStockDailyMovements(db, {
-        ...opening,
-        through_date: documentDate,
-      });
-      const documentExists = documents.some(
+      const input = { ...opening, through_date: documentDate };
+      const documents = await readWipStockDailyMovements(db, input);
+      const sameDayDocuments = documents.filter(
         (entry) => entry.document_date === documentDate,
       );
+      const documentExists = sameDayDocuments.length > 0;
+      if (
+        selection.mode === "edit" &&
+        !sameDayDocuments.some((entry) => entry.document_id === selection.documentId)
+      ) {
+        throw new FactoryAuthError("INVALID_REQUEST", 400);
+      }
+      if (selection.mode === "legacy" && sameDayDocuments.length > 1) {
+        // Do not guess which document an older client wants to edit.
+        return {
+          live_stock: liveStock,
+          document_opening: {
+            status: "UNAVAILABLE" as const,
+            document_date: documentDate,
+            balances: null,
+            registry: null,
+            same_day_registry_movements: null,
+            message: "วันที่นี้มีหลายเอกสาร กรุณาใช้หน้ารับ-จ่าย WIP ฉบับล่าสุด",
+          },
+        };
+      }
 
-      // The balance for the receiving form is BEFORE the organic document,
-      // not necessarily the start of the day. Include already posted registry
-      // movements on documentDate, but never that day's organic document.
-      // The service verifies the full ledger before excluding the document.
-      const input = { ...opening, through_date: documentDate };
+      // A NEW document is appended after all existing documents for its date.
+      // An EDIT reads only the verified prefix before the selected document.
+      // The legacy request retains the old pre-document balance on single days.
       const before = withReportCodes(
-        configuredOpening
-          ? await readWipStockDocumentOpeningProjection(db, input)
-          : calculateWipStockProjection(
+        !configuredOpening
+          ? calculateWipStockProjection(
               input,
               documents.filter((entry) => entry.document_date < documentDate),
-            ),
+            )
+          : selection.mode === "create"
+            ? documentDate === asOfDate && currentProjection
+              ? currentProjection
+              : await readWipStockLedgerProjection(db, input)
+            : await readWipStockDocumentOpeningProjection(
+                db,
+                input,
+                selection.mode === "edit" ? selection.documentId : undefined,
+              ),
       );
 
       // These are separate, already posted quantities, NOT input defaults
@@ -197,9 +247,16 @@ async function readLiveWipStock(asOfDate: string, documentDate: string) {
         document_date: documentDate,
         opening_date: opening.opening_date,
         document_exists: documentExists,
+        // New client metadata is additive; the legacy response is unchanged.
+        ...(selection.mode === "legacy" ? {} : {
+          mode: selection.mode,
+          document_count: sameDayDocuments.length,
+          document_id: selection.mode === "edit" ? selection.documentId : null,
+        }),
         source: configuredOpening ? "LEDGER" as const : "APPROVED_PREVIEW" as const,
-        registry,
-        opening_balance_basis: "BEFORE_ORGANIC_DOCUMENT" as const,
+        opening_balance_basis: selection.mode === "create"
+          ? "AFTER_EXISTING_DOCUMENTS" as const
+          : "BEFORE_ORGANIC_DOCUMENT" as const,
         same_day_registry_movements: sameDayRegistryMovements,
         balances: before.balances.map((balance) => ({
           wip_item_id: balance.wip_item_id,
@@ -211,10 +268,12 @@ async function readLiveWipStock(asOfDate: string, documentDate: string) {
           item_opening_date: balance.opening_date ?? null,
           opening_balance: balance.closing_balance,
         })),
+        registry,
       };
       return { live_stock: liveStock, document_opening: documentOpening };
     });
-  } catch {
+  } catch (error) {
+    if (error instanceof FactoryAuthError) throw error;
     // Never disguise a failed preview or ledger read as zero or an Excel balance.
     console.error("WIP_STOCK_PROJECTION_READ_FAILED");
     const message = LIVE_STOCK_ERROR_MESSAGE;
@@ -237,15 +296,28 @@ async function readLiveWipStock(asOfDate: string, documentDate: string) {
   }
 }
 
-/** No query parameters is the original contract; document_date is optional. */
-function readDocumentDate(request: NextRequest, today: string): string {
+/** Legacy clients may still omit mode and document_date. New requests are strict. */
+function readDocumentOpeningRequest(
+  request: NextRequest,
+  today: string,
+): DocumentOpeningRequest {
   const params = request.nextUrl.searchParams;
-  if (params.size === 0) return today;
+  if (params.size === 0) return { mode: "legacy", date: today };
   const date = params.get("document_date");
-  if (params.size !== 1 || date === null || !isValidWipDate(date)) {
+  if (date === null || !isValidWipDate(date)) {
     throw new FactoryAuthError("INVALID_REQUEST", 400);
   }
-  return date;
+  const mode = params.get("mode");
+  if (params.size === 1 && mode === null) return { mode: "legacy", date };
+  if (params.size === 2 && mode === "create") return { mode, date };
+  const documentId = params.get("document_id");
+  if (
+    params.size === 3 && mode === "edit" && documentId !== null &&
+    /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(documentId)
+  ) {
+    return { mode, date, documentId: documentId.toLowerCase() };
+  }
+  throw new FactoryAuthError("INVALID_REQUEST", 400);
 }
 
 /** Preserve legacy reference data independently from ledger and form balances. */
@@ -258,7 +330,7 @@ export async function GET(request: NextRequest) {
     requireFactoryModule(user, moduleKey);
 
     const asOfDate = wipSavedDateKey(new Date().toISOString());
-    const documentDate = readDocumentDate(request, asOfDate);
+    const selection = readDocumentOpeningRequest(request, asOfDate);
 
     const setup = await withStockWriteTransaction(async (db) => {
       await db.query(
@@ -267,7 +339,7 @@ export async function GET(request: NextRequest) {
       return readWipStockSetup(db);
     });
 
-    const live = await readLiveWipStock(asOfDate, documentDate);
+    const live = await readLiveWipStock(asOfDate, selection);
     return NextResponse.json({ ok: true, ...setup, ...live }, { headers });
   } catch (error) {
     if (error instanceof FactoryAuthError) {

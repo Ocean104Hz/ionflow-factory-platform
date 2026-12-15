@@ -2,7 +2,8 @@ import { formatThaiDate } from "../../lib/date/thai-date.ts";
 
 /**
  * ข้อมูลและกฎพื้นฐานสำหรับบันทึกการรับ-จ่าย WIP รายวัน
- * หนึ่งวันมีหนึ่งเอกสาร ใบใหม่ที่เชื่อมทะเบียนใช้รายการ ณ วันที่เอกสาร
+ * Multiple documents may share a date; new forms use the date-effective registry.
+ * The locked server transaction owns document order and authoritative openings.
  * คงรูปแบบเดิมไว้ระหว่างเปลี่ยนระบบและสำหรับเอกสารย้อนหลัง
  */
 
@@ -68,6 +69,8 @@ export type WipRegisteredMasterItem = WipSheetMasterItem & {
 };
 export type WipSheetLayout = "current" | "previous" | "legacy";
 
+// Existing form, paper and server templates still use these required fields.
+// Keep this compatibility list until all callers support the expanded fields.
 export const WIP_QUANTITY_FIELDS = [
   "opening_balance",
   "received",
@@ -76,11 +79,57 @@ export const WIP_QUANTITY_FIELDS = [
   "transferred_out",
 ] as const;
 
+/** Field names match the Stock WIP FF movement contract. */
+export const WIP_TRANSFER_FIELDS = [
+  "transfer_kan_1",
+  "transfer_kan_3",
+  "transfer_ico",
+  "transfer_bio",
+] as const;
+
+export const WIP_ADDITIONAL_ISSUE_FIELDS = [
+  ...WIP_TRANSFER_FIELDS,
+  "other_issues",
+] as const;
+
+/** Full list for calculation, validation and upgraded callers. */
+export const WIP_ALL_QUANTITY_FIELDS = [
+  ...WIP_QUANTITY_FIELDS,
+  ...WIP_ADDITIONAL_ISSUE_FIELDS,
+] as const;
+
 export type WipQuantityField = (typeof WIP_QUANTITY_FIELDS)[number];
 export type WipRowField = WipQuantityField | "remark";
+export type WipTransferField = (typeof WIP_TRANSFER_FIELDS)[number];
+export type WipAdditionalIssueField =
+  (typeof WIP_ADDITIONAL_ISSUE_FIELDS)[number];
+export type WipAdditionalIssueValues = Record<WipAdditionalIssueField, string>;
+export type WipAllQuantityField = (typeof WIP_ALL_QUANTITY_FIELDS)[number];
+export type WipAllRowField = WipAllQuantityField | "remark";
 
-export interface WipReceivingIssuingRow extends Record<WipRowField, string> {
+export interface WipReceivingIssuingRow
+  extends Record<WipRowField, string>, Partial<WipAdditionalIssueValues> {
   item_id: WipItemId;
+}
+
+/** Explicit opt-in for the expanded row format after its callers are updated. */
+export function blankWipAdditionalIssues(): WipAdditionalIssueValues {
+  return {
+    transfer_kan_1: "",
+    transfer_kan_3: "",
+    transfer_ico: "",
+    transfer_bio: "",
+    other_issues: "",
+  };
+}
+
+/** Missing optional fields belong to older documents, not to any destination. */
+export function getWipQuantityValue(
+  row: WipReceivingIssuingRow,
+  field: WipAllQuantityField,
+): string {
+  const value = row[field];
+  return typeof value === "string" ? value : "";
 }
 
 /** รูปแบบวันที่และเวลาใช้ string เหมือน Domain ของ Lab */
@@ -293,6 +342,8 @@ export function getUnconfirmedWipItems(
 }
 
 function blankWipRow(itemId: WipItemId): WipReceivingIssuingRow {
+  // The existing server parser derives its required keys from this template.
+  // Do not add optional issue keys here until that parser accepts older rows.
   return {
     item_id: itemId,
     opening_balance: "",
@@ -350,7 +401,8 @@ export function isValidWipDate(value: string): boolean {
   const date = new Date(`${value}T00:00:00Z`);
 
   return (
-    Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value
+    Number.isFinite(date.getTime()) &&
+    date.toISOString().slice(0, 10) === value
   );
 }
 
@@ -390,7 +442,9 @@ type DecimalParts = {
 };
 
 /** ช่องว่างมีค่าเป็น 0, รับเลขจำนวนบวกและทศนิยมตามที่ผู้ใช้กรอก */
-function parseWipQuantity(value: string): DecimalParts | null {
+function parseWipQuantity(value: unknown): DecimalParts | null {
+  if (typeof value !== "string") return null;
+
   const text = value.trim();
 
   if (!text) {
@@ -413,6 +467,37 @@ export function isValidWipQuantity(value: string): boolean {
   return parseWipQuantity(value) !== null;
 }
 
+function parseWipRowQuantity(
+  row: WipReceivingIssuingRow,
+  field: WipAllQuantityField,
+): DecimalParts | null {
+  const value = row[field];
+  // Only the new optional keys may be absent. Null and invalid values fail.
+  if (
+    value === undefined &&
+    WIP_ADDITIONAL_ISSUE_FIELDS.some((additional) => additional === field)
+  ) {
+    return parseWipQuantity("");
+  }
+  return parseWipQuantity(value);
+}
+
+function hasPositiveWipQuantity(
+  row: WipReceivingIssuingRow,
+  field: WipAllQuantityField,
+): boolean {
+  const amount = parseWipRowQuantity(row, field);
+  return amount !== null && amount.units > BigInt(0);
+}
+
+/** An unknown historical transfer must not be counted again as a split one. */
+export function hasMixedWipTransfers(row: WipReceivingIssuingRow): boolean {
+  return (
+    hasPositiveWipQuantity(row, "transferred_out") &&
+    WIP_TRANSFER_FIELDS.some((field) => hasPositiveWipQuantity(row, field))
+  );
+}
+
 function decimalToString(units: bigint, decimalPlaces: number): string {
   const negative = units < BigInt(0);
   const digits = (negative ? -units : units)
@@ -430,17 +515,18 @@ function decimalToString(units: bigint, decimalPlaces: number): string {
 }
 
 /**
- * คงเหลือ = ยอดยกมา + รับ - ผลิต - สินค้า - โอน
+ * คงเหลือ = ยอดยกมา + รับ - ผลิต - สินค้า - โอน - จ่ายอื่นๆ
+ * ยอดโอนเก่าหรือยอดโอนแยกปลายทางต้องไม่ถูกหักซ้ำในแถวเดียวกัน
  * ใช้ bigint เพื่อคำนวณทศนิยมตรงค่า โดยไม่เกิด floating point error
  */
 export function calculateWipClosingBalance(
   row: WipReceivingIssuingRow,
 ): string | null {
-  const amounts = WIP_QUANTITY_FIELDS.map((field) =>
-    parseWipQuantity(row[field]),
+  const amounts = WIP_ALL_QUANTITY_FIELDS.map((field) =>
+    parseWipRowQuantity(row, field),
   );
 
-  if (amounts.some((amount) => amount === null)) {
+  if (amounts.some((amount) => amount === null) || hasMixedWipTransfers(row)) {
     return null;
   }
 
@@ -456,7 +542,8 @@ export function calculateWipClosingBalance(
       amount.units * BigInt(10) ** BigInt(decimalPlaces - amount.decimalPlaces),
   );
 
-  const remaining = values[0] + values[1] - values[2] - values[3] - values[4];
+  const totalIssued = values.slice(2).reduce((sum, value) => sum + value, BigInt(0));
+  const remaining = values[0] + values[1] - totalIssued;
 
   return decimalToString(remaining, decimalPlaces);
 }
@@ -507,12 +594,28 @@ export function validateWipSheet(
       return;
     }
 
-    WIP_QUANTITY_FIELDS.forEach((field) => {
-      if (typeof row[field] !== "string" || !isValidWipQuantity(row[field])) {
+    WIP_ALL_QUANTITY_FIELDS.forEach((field) => {
+      if (parseWipRowQuantity(row, field) === null) {
         errors[`rows.${index}.${field}`] =
           "กรุณากรอกจำนวนที่ไม่ติดลบให้ถูกต้อง";
       }
     });
+
+    if (hasMixedWipTransfers(row)) {
+      errors[`rows.${index}.transferred_out`] =
+        "ไม่สามารถใช้ยอดโอนเดิมร่วมกับยอดโอนแยกปลายทางในแถวเดียวกันได้";
+    }
+
+    // An upgraded new document must not use the undifferentiated transfer.
+    // Legacy-shaped requests keep their existing behavior during this step.
+    if (
+      !sheet.id &&
+      WIP_ADDITIONAL_ISSUE_FIELDS.some((field) => row[field] !== undefined) &&
+      hasPositiveWipQuantity(row, "transferred_out")
+    ) {
+      errors[`rows.${index}.transferred_out`] =
+        "เอกสารใหม่กรุณาระบุยอดโอนตามปลายทาง";
+    }
 
     if (
       dynamic &&
@@ -524,11 +627,7 @@ export function validateWipSheet(
     if (typeof row.remark !== "string") {
       errors[`rows.${index}.remark`] = "หมายเหตุไม่ถูกต้อง";
     }
-    const remaining = WIP_QUANTITY_FIELDS.every(
-      (field) => typeof row[field] === "string",
-    )
-      ? calculateWipClosingBalance(row)
-      : null;
+    const remaining = calculateWipClosingBalance(row);
 
     if (remaining?.startsWith("-")) {
       errors[`rows.${index}.closing_balance`] = "ยอดคงเหลือติดลบ";
@@ -539,6 +638,19 @@ export function validateWipSheet(
 }
 
 /* ---------------- save/delete ---------------- */
+
+function trimWipAdditionalIssues(
+  row: WipReceivingIssuingRow,
+): Partial<WipAdditionalIssueValues> {
+  const values: Partial<WipAdditionalIssueValues> = {};
+  for (const field of WIP_ADDITIONAL_ISSUE_FIELDS) {
+    const value = row[field];
+    if (typeof value === "string") {
+      values[field] = value.trim();
+    }
+  }
+  return values;
+}
 
 export function saveWipSheet(
   records: readonly WipReceivingIssuingSheet[],
@@ -592,14 +704,9 @@ export function saveWipSheet(
     throw new Error("รหัสเอกสารซ้ำ กรุณาลองใหม่");
   }
 
-  if (
-    records.some(
-      (sheet) =>
-        sheet.document_date === draft.document_date && sheet.id !== draft.id,
-    )
-  ) {
-    throw new Error("มีแบบบันทึกรับ-จ่าย WIP สำหรับวันที่นี้อยู่แล้ว");
-  }
+  // Multiple WIP documents may share a document_date. Identity is the
+  // document ID, not the date. The server must validate document numbers,
+  // ordered openings and the full ledger under its transaction lock.
 
   const saved: WipReceivingIssuingSheet = structuredClone({
     ...draft,
@@ -613,6 +720,7 @@ export function saveWipSheet(
     updated_at: savedAt,
     rows: draft.rows.map((row) => ({
       ...row,
+      ...trimWipAdditionalIssues(row),
       opening_balance: row.opening_balance.trim(),
       received: row.received.trim(),
       issued_for_production: row.issued_for_production.trim(),
