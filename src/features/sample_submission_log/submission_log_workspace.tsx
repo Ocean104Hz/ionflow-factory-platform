@@ -29,6 +29,7 @@ import {
 import { SubmissionLogSections } from "./submission_log_form";
 import { SubmissionLogHistory } from "./submission_log_history";
 import { SubmissionLogDetail } from "./submission_log_detail";
+import { SubmissionLogPrintRequest } from "./submission_log_print";
 
 // NAN_SAMPLE_LOG_DEFAULT_DATES_V6
 const subscribeToHydration = () => () => {};
@@ -70,8 +71,8 @@ function SubmissionLogWorkspaceContent() {
 
   const [view, setView] = useState<{
     id: string;
-    print: boolean;
   } | null>(null);
+  const [printRow, setPrintRow] = useState<SubmissionLog | null>(null);
 
   const summary = useRef<HTMLDivElement>(null);
 
@@ -273,8 +274,8 @@ function SubmissionLogWorkspaceContent() {
             <SubmissionLogHistory
               records={records}
               onEdit={request}
-              onView={(r) => setView({ id: r.id, print: false })}
-              onPrint={(r) => setView({ id: r.id, print: true })}
+              onView={(r) => setView({ id: r.id })}
+              onPrint={(r) => setPrintRow((current) => current ?? r)}
               onDelete={async (r) => {
                 try {
                   await remove(r.id);
@@ -340,9 +341,18 @@ function SubmissionLogWorkspaceContent() {
 
       <SubmissionLogDetail
         row={records.find((r) => r.id === view?.id) ?? null}
-        print={view?.print ?? false}
         onClose={() => setView(null)}
       />
+      {printRow && (
+        <SubmissionLogPrintRequest
+          key={printRow.id}
+          row={printRow}
+          onFinish={(error) => {
+            setPrintRow(null);
+            if (error) setMessage(error);
+          }}
+        />
+      )}
     </div>
   );
 }
