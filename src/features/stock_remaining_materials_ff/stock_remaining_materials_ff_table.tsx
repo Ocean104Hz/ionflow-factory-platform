@@ -249,7 +249,7 @@ export function StockRemainingMaterialsFfTable({
 
       <div className="min-w-0 rounded-lg border bg-card">
         <Table className="min-w-[3000px]">
-          <TableHeader className="bg-muted/60">
+          <TableHeader variant="history">
             <TableRow className="hover:bg-transparent">
               <TableHead rowSpan={2} scope="col" className="w-14 text-center">
                 No.

@@ -66,8 +66,18 @@ export async function verifyFirebaseSessionCookie(
 export async function findFirebaseUserByEmail(email: string) {
   try {
     return await getAuth(firebaseApp()).getUserByEmail(email);
-  } catch {
-    throw new FactoryAuthError("INVALID_REQUEST", 400);
+  } catch (error: unknown) {
+    const code =
+      typeof error === "object" && error !== null && "code" in error
+        ? error.code
+        : undefined;
+    if (code === "auth/user-not-found")
+      throw new FactoryAuthError("IDENTITY_USER_NOT_FOUND", 400);
+    if (code === "auth/invalid-email")
+      throw new FactoryAuthError("INVALID_REQUEST", 400);
+    if (code === "auth/insufficient-permission")
+      throw new FactoryAuthError("IDENTITY_LOOKUP_FORBIDDEN", 503);
+    throw new FactoryAuthError("IDENTITY_LOOKUP_UNAVAILABLE", 503);
   }
 }
 

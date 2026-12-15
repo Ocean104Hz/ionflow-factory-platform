@@ -91,7 +91,7 @@ export function CustomerMaterialsDetail({
         if (!open) onClose();
       }}
     >
-      <DialogContent className="max-h-[calc(100dvh-2rem)] w-[calc(100vw-2rem)] max-w-none overflow-y-auto sm:max-w-3xl lg:max-w-5xl">
+      <DialogContent className="max-h-[calc(100dvh-2rem)] w-[calc(100vw-2rem)] max-w-none overflow-y-auto sm:max-w-3xl lg:max-w-5xl factory-itech-theme factory-stock-material-theme">
         <div className="space-y-1 pr-6">
           <DialogTitle>รายละเอียดวัสดุคงเหลือลูกค้า</DialogTitle>
           <DialogDescription>
@@ -237,7 +237,7 @@ export function CustomerMaterialsDetail({
             )}
             <div className="overflow-x-auto rounded-lg border border-border">
               <Table className="min-w-165 text-xs">
-                <TableHeader className="bg-muted/30">
+                <TableHeader variant="history">
                   <TableRow>
                     <TableHead className="min-w-36">
                       {isCarryover ? "ช่องวันที่ตาม Excel" : "วันที่"}

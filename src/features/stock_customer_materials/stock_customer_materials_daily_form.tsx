@@ -182,7 +182,7 @@ export function CustomerMaterialsDailyForm({
         }
       }}
     >
-      <DialogContent className="max-h-[calc(100dvh-2rem)] w-[calc(100vw-2rem)] max-w-none overflow-y-auto sm:max-w-2xl lg:max-w-3xl">
+      <DialogContent className="max-h-[calc(100dvh-2rem)] w-[calc(100vw-2rem)] max-w-none overflow-y-auto sm:max-w-2xl lg:max-w-3xl factory-itech-theme factory-stock-material-theme">
         <div className="space-y-1 pr-6">
           <DialogTitle>บันทึกรับ-จ่ายวัสดุรายวัน</DialogTitle>
           <DialogDescription>
@@ -233,7 +233,7 @@ export function CustomerMaterialsDailyForm({
                 disabled={pendingDay !== null}
                 aria-invalid={Boolean(errors.day)}
                 aria-describedby={errors.day ? `${formId}-day-error` : undefined}
-                className="h-10 w-full min-w-0 rounded-md border border-input bg-background px-3 text-sm shadow-xs outline-none focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-50"
+                className="h-10 w-full min-w-0 rounded-md border border-input bg-surface px-3 text-sm shadow-xs outline-none focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-50"
                 onChange={(event) => handleDayChange(event.currentTarget.value)}
               >
                 <option value="" disabled>เลือกวันที่</option>

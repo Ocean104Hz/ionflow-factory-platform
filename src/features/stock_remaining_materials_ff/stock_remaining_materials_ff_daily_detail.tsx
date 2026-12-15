@@ -353,7 +353,7 @@ export function StockRemainingMaterialsFfDailyDetail({
 
         <div className="min-w-0 rounded-md border">
           <Table className="min-w-290">
-            <TableHeader className="bg-muted/60">
+            <TableHeader variant="history">
               <TableRow className="hover:bg-transparent">
                 <TableHead
                   rowSpan={2}

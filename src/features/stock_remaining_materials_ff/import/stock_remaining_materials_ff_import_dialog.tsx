@@ -689,7 +689,7 @@ function DailyDetail({
   return (
     <DialogContent
       variant="preview"
-      className="h-auto max-h-[calc(100dvh-1rem)] sm:h-auto sm:max-h-[85dvh] sm:max-w-5xl"
+      className="h-auto max-h-[calc(100dvh-1rem)] sm:h-auto sm:max-h-[85dvh] sm:max-w-5xl factory-itech-theme factory-stock-material-theme"
     >
       <DialogHeader className="pr-8">
         <DialogTitle>รายละเอียดรับ-จ่ายรายวัน</DialogTitle>
@@ -705,7 +705,7 @@ function DailyDetail({
           </p>
         ) : (
           <Table className="min-w-4xl">
-            <TableHeader>
+            <TableHeader variant="history">
               <TableRow>
                 <TableHead>วันที่ (ค.ศ.)</TableHead>
                 {STOCK_MATERIAL_FF_DAILY_FIELDS.map((field) => (
@@ -797,7 +797,7 @@ function SheetRows({ sheet }: { sheet: ImportSheet }) {
       </p>
       <div className="min-w-0 rounded-lg border">
         <Table>
-          <TableHeader>
+          <TableHeader variant="history">
             <TableRow>
               <TableHead>แถว Excel</TableHead>
               <TableHead>ลำดับ</TableHead>
@@ -1062,8 +1062,8 @@ function ImportDialogSession({
         variant={preview ? "preview" : "default"}
         className={
           preview
-            ? "h-auto max-h-[calc(100dvh-1rem)] sm:h-auto sm:max-h-[92dvh] sm:max-w-6xl"
-            : "flex max-h-[calc(100dvh-1rem)] flex-col overflow-hidden"
+            ? "h-auto max-h-[calc(100dvh-1rem)] sm:h-auto sm:max-h-[92dvh] sm:max-w-6xl factory-itech-theme factory-stock-material-theme"
+            : "flex max-h-[calc(100dvh-1rem)] flex-col overflow-hidden factory-itech-theme factory-stock-material-theme"
         }
         showCloseButton={busy === null}
         onEscapeKeyDown={(event) => {

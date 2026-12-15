@@ -104,7 +104,7 @@ export function CustomerMaterialsCountForm({
         }
       }}
     >
-      <DialogContent className="max-h-[calc(100dvh-2rem)] w-[calc(100vw-2rem)] max-w-none overflow-y-auto sm:max-w-2xl lg:max-w-3xl">
+      <DialogContent className="max-h-[calc(100dvh-2rem)] w-[calc(100vw-2rem)] max-w-none overflow-y-auto sm:max-w-2xl lg:max-w-3xl factory-itech-theme factory-stock-material-theme">
         <div className="space-y-1 pr-6">
           <DialogTitle>บันทึกตรวจนับวัสดุ</DialogTitle>
           <DialogDescription>

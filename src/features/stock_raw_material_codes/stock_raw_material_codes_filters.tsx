@@ -103,6 +103,7 @@ export function StockRawMaterialCodesFilters({
       {/* Material category */}
 
       <SelectField
+        selectContentClassName="factory-itech-theme"
         label={COPY.category}
         value={category}
         options={categoryOptions}
@@ -113,6 +114,7 @@ export function StockRawMaterialCodesFilters({
       {/* Material status */}
 
       <SelectField
+        selectContentClassName="factory-itech-theme"
         label={COPY.status}
         value={status}
         options={STATUS_OPTIONS}
