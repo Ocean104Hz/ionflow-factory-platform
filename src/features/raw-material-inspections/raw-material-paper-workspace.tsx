@@ -5,7 +5,7 @@ import { FactoryDataTable } from "@/src/components/factory/patterns";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { DocumentNumberGeneratorDialog } from "@/src/components/factory/document-number-generator";
 import { canApplyNumberDate, numberMatchesDraft, type NumberReservation } from "@/src/lib/document-number/contract";
-import { ClipboardList, FileText, Users, Clock, Lock, Info, Save, Printer, FileSpreadsheet } from "lucide-react";
+import { ClipboardList, FileText, Users, Clock, Lock, Info, Save, FileSpreadsheet } from "lucide-react";
 import { Input } from "@/src/components/ui/input";
 import { Button } from "@/src/components/ui/button";
 import ThaiBuddhistDatePicker from "@/src/components/ui/thai-buddhist-date-picker";
@@ -16,12 +16,9 @@ import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from "@
 import { AlertDialog, AlertDialogContent, AlertDialogHeader, AlertDialogTitle, AlertDialogDescription, AlertDialogFooter, AlertDialogCancel, AlertDialogAction } from "@/src/components/ui/alert-dialog";
 import { formatThaiDate, todayInBangkok } from "@/src/lib/date/thai-date";
 
-import { PaperPrintPreview } from "./paper-print-preview";
+import { PaperPrintDialog, PaperPrintPreview } from "./paper-print-preview";
 import { Checkbox } from "@/src/components/ui/checkbox";
 
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "@/src/components/ui/dialog";
-import { useBranding } from "@/src/components/factory/branding-provider";
-import { buildPaperPrintHtml } from "./paper-print";
 import { PageHeader,
   DocumentViewActions, HistoryFilterBar, Pagination } from "@/src/components/factory/patterns";
 
@@ -109,17 +106,7 @@ function downloadPaperHistory(records: PaperRecord[]) {
 }
 
 function HistoryPrintDialog({ record, onClose }: { record: PaperRecord; onClose: () => void }) {
-  const { branding } = useBranding();
-  const frame = useRef<HTMLIFrameElement>(null);
-  const [loadedHtml, setLoadedHtml] = useState("");
-  const [printError, setPrintError] = useState("");
-  const html = buildPaperPrintHtml(record, branding.factoryName);
-  return <Dialog open onOpenChange={open => { if (!open) onClose(); }}>
-    <DialogContent variant="preview"><DialogHeader className="pr-8"><DialogTitle>ตัวอย่างก่อนพิมพ์ {record.number}</DialogTitle><DialogDescription>กระดาษต่อเนื่อง 9 × 5.5 นิ้ว · ข้อมูลจากเอกสารที่บันทึกแล้ว</DialogDescription></DialogHeader>
-      <iframe ref={frame} title="ตัวอย่างก่อนพิมพ์" className="min-h-0 w-full flex-1 rounded-md border bg-white" sandbox="allow-same-origin allow-modals" srcDoc={html} onLoad={() => setLoadedHtml(html)} />
-      {printError && <p role="alert" className="text-danger">{printError}</p>}
-      <DialogFooter><Button type="button" variant="outline" onClick={onClose}>ปิด</Button><Button type="button" disabled={loadedHtml !== html} onClick={() => { try { const target = frame.current?.contentWindow; if (!target) throw new Error("ยังไม่พร้อม"); target.focus(); target.print(); } catch { setPrintError("ไม่สามารถเปิดหน้าต่างพิมพ์ได้"); } }}><Printer />พิมพ์ / บันทึก PDF</Button></DialogFooter>
-    </DialogContent></Dialog>;
+  return <PaperPrintDialog record={record} open onOpenChange={open => { if (!open) onClose(); }} title={`ตัวอย่างก่อนพิมพ์ ${record.number}`}/>;
 }
 
 function Panel({ title, icon, children }: { title: string; icon: ReactNode; children: ReactNode }) {
