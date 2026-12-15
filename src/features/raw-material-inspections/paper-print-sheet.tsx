@@ -2,12 +2,12 @@ import type { Ref } from "react";
 import { paperChecks, paperResults, type PaperRecord } from "./paper-domain";
 import { formatThaiDate } from "@/src/lib/date/thai-date";
 
-// Chromium may snap fractional CSS borders to a full device pixel. Draw
-// each edge once at 1px and scale it to a half CSS pixel instead.
+// Keep every rule inside its own layout box. Scaling a 200% box can
+// fragment the frame across printed pages, even when it looks fine on screen.
 export const paperPrintStyles = `
 .qc-print-sheet,.qc-print-sheet *{box-sizing:border-box}
 .qc-print-sheet{position:relative;width:180mm;flex:none;margin:0 auto;color:#000;background:#fff;font-family:"TH Sarabun New","Sarabun",Tahoma,Arial,sans-serif;font-size:9pt;line-height:1.2;font-weight:400;text-align:left}
-.qc-print-sheet::before{content:"";position:absolute;inset:0 auto auto 0;width:200%;height:200%;border:1px solid #000;transform:scale(.5);transform-origin:top left;pointer-events:none;z-index:1}
+.qc-print-sheet > .sheet-frame{position:absolute;top:.25px;left:.25px;width:calc(100% - .5px);height:calc(100% - .5px);overflow:visible;pointer-events:none;z-index:1}
 .qc-print-sheet .heading{text-align:center;padding:1.5mm 2mm 1mm;position:relative}
 .qc-print-sheet .heading p,.qc-print-sheet .heading h1{margin:0;font-size:10pt;font-weight:600;line-height:1.45;overflow-wrap:anywhere}
 .qc-print-sheet .metadata{display:grid;grid-template-columns:1fr 1fr;gap:3mm;align-items:center;min-height:8mm;padding:1mm 1mm 1mm 3mm}
@@ -19,17 +19,18 @@ export const paperPrintStyles = `
 .qc-print-sheet tr{break-inside:avoid}
 .qc-print-sheet td{height:5mm}
 .qc-print-sheet td:first-child{font-weight:600}
-.qc-print-sheet th::before,.qc-print-sheet td::before{content:"";position:absolute;top:0;left:0;width:200%;height:200%;border-top:1px solid #000;border-right:1px solid #000;transform:scale(.5);transform-origin:top left;pointer-events:none}
+.qc-print-sheet th::before,.qc-print-sheet td::before{content:"";position:absolute;top:0;left:0;width:100%;height:1px;border-top:1px solid #000;transform:scaleY(.5);transform-origin:top left;pointer-events:none}
+.qc-print-sheet th::after,.qc-print-sheet td::after{content:"";position:absolute;top:0;right:0;width:1px;height:100%;border-right:1px solid #000;transform:scaleX(.5);transform-origin:top right;pointer-events:none}
 .qc-print-sheet tbody tr+tr td::before{border-top-style:dotted}
-.qc-print-sheet thead tr:first-child th:last-child::before,.qc-print-sheet tbody td:last-child::before{border-right:0}
-.qc-print-sheet .heading::after,.qc-print-sheet .metadata b::after,.qc-print-sheet .signature i::after{content:"";position:absolute;bottom:0;left:0;width:200%;border-bottom:1px dotted #000;transform:scale(.5);transform-origin:bottom left;pointer-events:none}
+.qc-print-sheet thead tr:first-child th:last-child::after,.qc-print-sheet tbody td:last-child::after{content:none}
+.qc-print-sheet .heading::after,.qc-print-sheet .metadata b::after,.qc-print-sheet .signature i::after{content:"";position:absolute;bottom:0;left:0;width:100%;height:1px;border-bottom:1px dotted #000;transform:scaleY(.5);transform-origin:bottom left;pointer-events:none}
 .qc-print-sheet .legend{display:grid;grid-template-columns:repeat(3,1fr);text-align:center;padding:2.5mm 2mm 0;gap:1mm}
 .qc-print-sheet .signatures{display:grid;grid-template-columns:1fr 1fr;gap:15mm;padding:4mm 6mm 0}
 .qc-print-sheet .signature{display:flex;gap:1mm;align-items:baseline;white-space:nowrap}
 .qc-print-sheet .signature i{position:relative;flex:1;min-width:12mm;height:1px}
 .qc-print-sheet .form-code{text-align:right;font-size:7.5pt;padding:1mm 0.5mm 0}
 .qc-print-sheet .footer{position:relative;break-inside:avoid}
-.qc-print-sheet .footer::before{content:"";position:absolute;top:0;left:0;width:200%;border-top:1px solid #000;transform:scale(.5);transform-origin:top left;pointer-events:none}
+.qc-print-sheet .footer::before{content:"";position:absolute;top:0;left:0;width:100%;height:1px;border-top:1px solid #000;transform:scaleY(.5);transform-origin:top left;pointer-events:none}
 `;
 
 export const paperPrintPageStyle = `@page{size:228.6mm 139.7mm;margin:9mm 24.3mm}
@@ -49,6 +50,9 @@ export function PaperPrintSheet({ record, factoryName, contentRef }: {
   });
   return (
     <div ref={contentRef} className="qc-print-sheet" lang="th">
+      <svg className="sheet-frame" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg">
+        <rect x="0" y="0" width="100%" height="100%" fill="none" stroke="#000" strokeWidth={0.5} />
+      </svg>
       <div className="heading">
         <p>บริษัท ไอออนิค จำกัด</p>
         <p>{siteName}</p>

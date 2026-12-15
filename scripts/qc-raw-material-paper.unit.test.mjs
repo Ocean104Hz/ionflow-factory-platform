@@ -70,10 +70,14 @@ test("print includes every approved field, symbol and escaped notes without scri
  assert.ok(renderToStaticMarkup(createElement(print.PaperPrintSheet,{record,factoryName:"Ionflow Factory"})).includes("โรงงานกาญจนบุรี 2"));
  assert.ok(print.paperPrintPageStyle.includes("@page{size:228.6mm 139.7mm;margin:9mm 24.3mm}"));
  assert.match(print.paperPrintStyles,/width:180mm/);
- assert.match(print.paperPrintStyles,/transform:scale\(\.5\)/);
+ assert.match(print.paperPrintStyles,/transform:scaleX\(\.5\)/);
+ assert.match(print.paperPrintStyles,/transform:scaleY\(\.5\)/);
+ assert.doesNotMatch(print.paperPrintStyles,/(?:width|height):200%/);
+ assert.match(html, /<svg class="sheet-frame"/);
+ assert.match(html, /stroke-width="0\.5"/);
  assert.match(print.paperPrintStyles,/border-top-style:dotted/);
  const preview=read(`${base}paper-print-preview.tsx`),workspace=read(`${base}raw-material-paper-workspace.tsx`);
  assert.match(preview,/useReactToPrint\(/);assert.match(preview,/contentRef,\s*pageStyle: paperPrintPageStyle/);assert.match(preview,/ignoreGlobalStyles: true/);
- assert.match(preview,/<PaperPrintSheet /);assert.match(workspace,/<PaperPrintDialog record=\{record\}/);
+ assert.match(preview,/<PaperPrintSheet /);assert.match(workspace,/<PaperPrintRequest key=\{printRecord.id\} record=\{printRecord\}/);
  assert.doesNotMatch(preview,/srcDoc|contentWindow\.print/);assert.doesNotMatch(workspace,/buildPaperPrintHtml/);
 });

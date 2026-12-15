@@ -16,7 +16,7 @@ import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from "@
 import { AlertDialog, AlertDialogContent, AlertDialogHeader, AlertDialogTitle, AlertDialogDescription, AlertDialogFooter, AlertDialogCancel, AlertDialogAction } from "@/src/components/ui/alert-dialog";
 import { formatThaiDate, todayInBangkok } from "@/src/lib/date/thai-date";
 
-import { PaperPrintDialog, PaperPrintPreview } from "./paper-print-preview";
+import { PaperPrintRequest, PaperPrintPreview } from "./paper-print-preview";
 import { Checkbox } from "@/src/components/ui/checkbox";
 
 import { PageHeader,
@@ -103,10 +103,6 @@ function downloadPaperHistory(records: PaperRecord[]) {
   link.click();
   link.remove();
   window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-}
-
-function HistoryPrintDialog({ record, onClose }: { record: PaperRecord; onClose: () => void }) {
-  return <PaperPrintDialog record={record} open onOpenChange={open => { if (!open) onClose(); }} title={`ตัวอย่างก่อนพิมพ์ ${record.number}`}/>;
 }
 
 function Panel({ title, icon, children }: { title: string; icon: ReactNode; children: ReactNode }) {
@@ -415,10 +411,10 @@ export function RawMaterialPaperWorkspace({ children }: { children: ReactNode })
 {key:"material_code",label:"รหัสวัตถุดิบ",width:160,textOverflow:"wrap",render:(record)=>(<>{[...new Set(record.lines.map(line => line.materialCode))].join(", ")}</>)},
 {key:"supplier_code",label:"รหัส Supplier",width:160,textOverflow:"wrap",render:(record)=>(<>{[...new Set(record.lines.map(line => line.supplierCode))].join(", ")}</>)},
 {key:"line_count",label:"จำนวนรายการ",width:120,textOverflow:"wrap",render:(record)=>(<>{record.lines.length}</>)},
-{key:"actions",label:"จัดการ",width:140,render:(record)=><DocumentHistoryActions label={`จัดการ ${record.number}`} disabled={busy} onView={()=>requestOpen(record,true)} onPrint={()=>setPrintRecord(record)} onEdit={()=>requestOpen(record,false)} onExport={()=>exportRecords([record])} onDelete={()=>setPending({kind:"archive",record})} />}]} pagination={<Pagination page={currentPage} pageSize={pageSize} total={filtered.length} onChange={setPage} />} />
+{key:"actions",label:"จัดการ",width:140,render:(record)=><DocumentHistoryActions label={`จัดการ ${record.number}`} disabled={busy || printRecord !== null} onView={()=>requestOpen(record,true)} onPrint={()=>{setError("");setPrintRecord(previous=>previous ?? record);}} onEdit={()=>requestOpen(record,false)} onExport={()=>exportRecords([record])} onDelete={()=>setPending({kind:"archive",record})} />}]} pagination={<Pagination page={currentPage} pageSize={pageSize} total={filtered.length} onChange={setPage} />} />
         </div>}
       </section>}
-      {printRecord && <HistoryPrintDialog key={printRecord.id} record={printRecord} onClose={() => setPrintRecord(null)} />}
+      {printRecord && <PaperPrintRequest key={printRecord.id} record={printRecord} onFinish={message => { setPrintRecord(null); if (message) setError(message); }} />}
       {legacyMounted && <div hidden={tab !== "history" || historyKind !== "legacy"}>{children}</div>}
       <AlertDialog open={pending !== null} onOpenChange={open => { if (!open) setPending(null); }}><AlertDialogContent><AlertDialogHeader><AlertDialogTitle>{pending?.kind === "archive" ? "ยกเลิกเอกสาร?" : "แทนที่ข้อมูลที่ยังไม่บันทึก?"}</AlertDialogTitle><AlertDialogDescription>{pending?.kind === "archive" ? "เอกสารจะถูกซ่อนจากประวัติ แต่ข้อมูลและประวัติการเปลี่ยนแปลงจะยังอยู่ในฐานข้อมูล" : "ข้อมูลในฟอร์มปัจจุบันที่ยังไม่ได้บันทึกจะถูกแทนที่"}</AlertDialogDescription></AlertDialogHeader><AlertDialogFooter><AlertDialogCancel>ยกเลิก</AlertDialogCancel><AlertDialogAction onClick={confirm}>ยืนยัน</AlertDialogAction></AlertDialogFooter></AlertDialogContent></AlertDialog>
     </div>
