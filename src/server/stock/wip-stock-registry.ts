@@ -1,5 +1,9 @@
 import "server-only";
 
+import {
+  WIP_ADDITIONAL_ISSUE_FIELDS,
+  WIP_QUANTITY_FIELDS,
+} from "../../features/wip_receiving_issuing/wip_receiving_issuing_domain.ts";
 import type { ReadOnlyQueries, WriteQueries } from "../database/database.ts";
 
 /**
@@ -407,11 +411,27 @@ async function insertWipStockRegistryItem(
        WHERE d.kind = 'wip_receiving_issuing' AND d.deleted_at IS NULL
          AND r.row_data ->> 'item_id' = $1`, [legacy.id],
     );
+    // Keep the organic field contract separate from the eight registry fields.
+    // Opening balances are not movements. Only new fields may be absent in
+    // historical documents; an explicit invalid value must still be rejected.
+    const movementFields = [
+      ...WIP_QUANTITY_FIELDS.filter((field) => field !== "opening_balance"),
+      ...WIP_ADDITIONAL_ISSUE_FIELDS,
+    ];
     for (const movement of movements) {
       if (!isRecord(movement.row_data)) return corrupt();
-      for (const field of ["received", "issued_for_production", "issued_as_product", "transferred_out"]) {
+      for (const field of movementFields) {
+        if (
+          WIP_ADDITIONAL_ISSUE_FIELDS.some((additional) => additional === field) &&
+          !Object.hasOwn(movement.row_data, field)
+        ) {
+          continue;
+        }
         const value = movement.row_data[field];
-        if (typeof value !== "string" || (value.trim() !== "" && canonicalAmount(value.trim()) !== "0")) {
+        if (
+          typeof value !== "string" ||
+          (value.trim() !== "" && canonicalAmount(value.trim()) !== "0")
+        ) {
           return conflict("WIP_REGISTRY_EXISTING_MOVEMENTS_REQUIRE_REVIEW");
         }
       }
