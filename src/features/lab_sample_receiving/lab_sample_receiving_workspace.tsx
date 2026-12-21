@@ -31,6 +31,7 @@ import {
 import { LabSampleReceivingForm } from "./lab_sample_receiving_form";
 import { LabSampleReceivingHistory } from "./lab_sample_receiving_history";
 import { LabSampleReceivingDetail } from "./lab_sample_receiving_detail";
+import { LabSampleReceivingPrint } from "./lab_sample_receiving_print";
 
 /* ---------------- types ---------------- */
 
@@ -38,7 +39,6 @@ type TabKey = "form" | "history";
 
 type ActiveView = {
   id: string;
-  print: boolean;
 };
 
 /* ---------------- initial state ---------------- */
@@ -78,6 +78,7 @@ export function LabSampleReceivingWorkspace() {
 
   const [activeView, setActiveView] =
     useState<ActiveView | null>(null);
+  const [printSheet, setPrintSheet] = useState<LabSampleReceivingSheet | null>(null);
 
   const errorSummaryRef = useRef<HTMLDivElement>(null);
 
@@ -175,19 +176,13 @@ export function LabSampleReceivingWorkspace() {
   /* ---------------- view ---------------- */
 
   function handleView(sheet: LabSampleReceivingSheet) {
-    setActiveView({
-      id: sheet.id,
-      print: false,
-    });
+    setActiveView({ id: sheet.id });
   }
 
   /* ---------------- print ---------------- */
 
   function handlePrint(sheet: LabSampleReceivingSheet) {
-    setActiveView({
-      id: sheet.id,
-      print: true,
-    });
+    setPrintSheet(current => current ?? sheet);
   }
 
   /* ---------------- delete ---------------- */
@@ -416,15 +411,22 @@ export function LabSampleReceivingWorkspace() {
         </AlertDialogContent>
       </AlertDialog>
 
-      {/* View / Print Modal */}
-
       <LabSampleReceivingDetail
         sheet={activeSheet}
-        print={activeView?.print ?? false}
         onClose={() => setActiveView(null)}
         onEdit={handleEdit}
         onPrint={handlePrint}
       />
+      {printSheet && (
+        <LabSampleReceivingPrint
+          key={printSheet.id}
+          sheet={printSheet}
+          onFinish={(error) => {
+            setPrintSheet(null);
+            if (error) setMessage(error);
+          }}
+        />
+      )}
     </div>
   );
 }
