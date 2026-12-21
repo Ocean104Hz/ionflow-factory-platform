@@ -1794,28 +1794,6 @@ export function StockWipWorkspace() {
     setPendingFilters(null);
   }
 
-  // The live creation form is a separate view of this workspace, not a modal.
-  // Keep the existing draft, filter, save and refresh state while it is open.
-  if (registryOpen) {
-    return (
-      <StockWipRegistryCreateForm
-        open={registryOpen}
-        onOpenChange={(open) => {
-          if (!open && !saveLock.current) setRegistryOpen(false);
-          else if (open) openRegistryForm();
-        }}
-        onCreate={handleRegistryCreate}
-        onCreateWithMovements={handleRegistryCreate}
-        existingCodes={registry?.items.map((item) => item.code_new) ?? []}
-        earliestOpeningDate={earliestOpeningDate}
-        disabled={
-          isBusy || isRefreshingReport || reloadRequired || !registry
-        }
-        submitDisabled={!registry?.canCreate}
-      />
-    );
-  }
-
   return (
     <div className="min-w-0 space-y-5">
       <PageHeader
@@ -2112,6 +2090,24 @@ export function StockWipWorkspace() {
             />
           )}
         </>
+      )}
+
+      {registryOpen && (
+        <StockWipRegistryCreateForm
+          open={registryOpen}
+          onOpenChange={(open) => {
+            if (!open && !saveLock.current) setRegistryOpen(false);
+            else if (open) openRegistryForm();
+          }}
+          onCreate={handleRegistryCreate}
+          onCreateWithMovements={handleRegistryCreate}
+          existingCodes={registry?.items.map((item) => item.code_new) ?? []}
+          earliestOpeningDate={earliestOpeningDate}
+          disabled={
+            isBusy || isRefreshingReport || reloadRequired || !registry
+          }
+          submitDisabled={!registry?.canCreate}
+        />
       )}
 
       <StockWipFfImportDialog

@@ -1569,7 +1569,48 @@ async function readWipPeriodRemarks(
      ORDER BY document_date, payload->>'created_at', id`,
     [projection.opening_date, projection.through_date],
   );
-  return collectWipPeriodRemarks(documents, projection);
+  const remarks = collectWipPeriodRemarks(documents, projection);
+  if (remarks === null) return null;
+
+  const registry = await readWipStockRegistry(db);
+  const movements = await readWipRegistryInitialMovements(db, registry);
+
+  const items = new Map<string, (typeof projection.balances)[number]>(
+    projection.balances.map((balance) => [balance.wip_item_id, balance]),
+  );
+  const documentIds = new Set(remarks.map((entry) => entry.document_id));
+  for (const entry of movements) {
+    if (
+      !entry.remark ||
+      entry.date < projection.opening_date ||
+      entry.date > projection.through_date
+    )
+      continue;
+    const item = items.get(entry.wip_item_id);
+    if (
+      !item ||
+      item.status !== "CALCULATED" ||
+      item.stock_item_id !== entry.stock_item_id ||
+      !item.opening_date ||
+      entry.date < item.opening_date
+    )
+      return null;
+    // Stable report identity for an audit row, not a stock movement document.
+    const documentId = `wip-registry-remark:${entry.stock_item_id}:${entry.date}`;
+    if (documentIds.has(documentId)) return null;
+    documentIds.add(documentId);
+    remarks.push({
+      wip_item_id: entry.wip_item_id,
+      document_id: documentId,
+      document_date: entry.date,
+      remark: entry.remark,
+    });
+  }
+  return remarks.sort(
+    (left, right) =>
+      left.document_date.localeCompare(right.document_date) ||
+      left.wip_item_id.localeCompare(right.wip_item_id),
+  );
 }
 
 /* ---------------- Read-only historical + live report ---------------- */

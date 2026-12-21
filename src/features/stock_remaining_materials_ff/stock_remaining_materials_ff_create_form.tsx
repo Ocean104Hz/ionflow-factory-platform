@@ -63,7 +63,10 @@ function resolveCreatePeriod(
   period: StockRemainingMaterialsFfCreateFormProps["period"],
 ): StockMaterialResolvedReportPeriod | null {
   if ("report_year_be" in period) {
-    return resolveStockMaterialReportPeriod(period.report_year_be, period.sheet_name);
+    return resolveStockMaterialReportPeriod(
+      period.report_year_be,
+      period.sheet_name,
+    );
   }
   const source = STOCK_MATERIAL_FF_SOURCE_SHEETS.find(
     (entry) => entry.year_be === period.year_be && entry.month === period.month,
@@ -93,10 +96,15 @@ type DailyGroup = {
 
 const DAILY_GROUPS: readonly DailyGroup[] = [
   {
-    label: "รับเข้า (+) / มูลค่า",
+    label: "รับเข้า (+)",
     columns: [
       { field: "purchased_quantity", label: "รับซื้อ" },
       { field: "transfer_received_quantity", label: "รับโอน" },
+    ],
+  },
+  {
+    label: "มูลค่า",
+    columns: [
       { field: "unit_price", label: "ราคาต่อชิ้น" },
       { field: "received_value", label: "รวมราคา" },
     ],
@@ -148,16 +156,21 @@ function CreateFormSession({
   const [unitSelection, setUnitSelection] = useState("");
   const [unitError, setUnitError] = useState("");
   const { unitLoad, selectableUnits, reloadUnits } = useUnitMaster();
-  const selectedUnit = unitLoad.status === "ready"
-    ? selectableUnits.find((unit) => `${MASTER_UNIT_PREFIX}${unit.id}` === unitSelection)
-    : undefined;
+  const selectedUnit =
+    unitLoad.status === "ready"
+      ? selectableUnits.find(
+          (unit) => `${MASTER_UNIT_PREFIX}${unit.id}` === unitSelection,
+        )
+      : undefined;
   const unitHintId = `${formId}-unit-hint`;
   const unitErrorId = `${formId}-unit-error`;
 
-  const periodLabel = period.kind === "CARRYOVER"
-    ? `${period.label} (ปีรายงาน พ.ศ. ${period.report_year_be})`
-    : period.label;
-  const fieldId = (field: CreateTextField | "unit"): string => `${formId}-${field}`;
+  const periodLabel =
+    period.kind === "CARRYOVER"
+      ? `${period.label} (ปีรายงาน พ.ศ. ${period.report_year_be})`
+      : period.label;
+  const fieldId = (field: CreateTextField | "unit"): string =>
+    `${formId}-${field}`;
   const nameErrorId = `${formId}-name-error`;
   const dailyNumberHelpId = `${formId}-daily-number-help`;
   const dailyFieldId = (
@@ -303,8 +316,7 @@ function CreateFormSession({
       }
       if (
         invalidDailyDates.some(
-          (row) =>
-            row.date !== "" && !allowedDates.has(row.date),
+          (row) => row.date !== "" && !allowedDates.has(row.date),
         )
       ) {
         problems.push("กรุณาเลือกวันที่ภายในเดือนที่เลือก");
@@ -348,8 +360,8 @@ function CreateFormSession({
         }
       }}
     >
-      <DialogContent className="flex h-[min(90dvh,900px)] max-h-[calc(100dvh-1rem)] w-[calc(100vw-1rem)] max-w-none flex-col gap-0 overflow-hidden p-0 sm:w-[calc(100vw-2rem)] sm:max-w-4xl factory-itech-theme factory-stock-material-theme">
-        <div className="min-w-0 shrink-0 space-y-1 border-b border-border bg-background px-4 py-4 pr-12 sm:px-6">
+      <DialogContent className="flex h-dvh max-h-dvh w-screen max-w-none flex-col gap-0 overflow-hidden rounded-none bg-background p-0 sm:h-[calc(100dvh-2rem)] sm:max-h-[calc(100dvh-2rem)] sm:w-[calc(100vw-2rem)] sm:max-w-none sm:rounded-xl lg:w-[calc(100vw-3rem)] 2xl:w-[calc(100vw-4rem)] factory-itech-theme factory-stock-material-theme">
+        <div className="min-w-0 shrink-0 space-y-1 border-b border-border px-4 py-4 pr-12 sm:px-6 sm:pr-12">
           <div className="flex items-center gap-2">
             <PackagePlus
               className="size-5 shrink-0 text-primary"
@@ -369,10 +381,10 @@ function CreateFormSession({
           onSubmit={handleSubmit}
           className="flex min-h-0 flex-1 flex-col overflow-hidden"
         >
-          <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-4 py-4 sm:px-6 sm:py-5">
+          <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-4 py-4 sm:px-6">
             <section
               aria-labelledby={`${formId}-material-heading`}
-              className="min-w-0 space-y-4 rounded-xl border border-border bg-card p-4 sm:p-5"
+              className="min-w-0 space-y-4 bg-card p-4 sm:p-6"
             >
               <div className="flex items-center gap-2">
                 <span
@@ -419,7 +431,7 @@ function CreateFormSession({
                   />
                 </div>
 
-                <div className="min-w-0 space-y-2 sm:col-span-2">
+                <div className="min-w-0 space-y-2">
                   <Label htmlFor={fieldId("name")}>
                     ชื่อบรรจุภัณฑ์ / รายการวัสดุ
                     <span className="ml-1 text-destructive" aria-hidden="true">
@@ -470,7 +482,11 @@ function CreateFormSession({
                     required
                     aria-invalid={Boolean(unitError)}
                     aria-describedby={`${unitHintId}${unitError ? ` ${unitErrorId}` : ""}`}
-                    disabled={disabled || unitLoad.status !== "ready" || selectableUnits.length === 0}
+                    disabled={
+                      disabled ||
+                      unitLoad.status !== "ready" ||
+                      selectableUnits.length === 0
+                    }
                     className="h-10 w-full min-w-0 rounded-md border border-input bg-surface px-3 text-sm shadow-xs outline-none focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/50 disabled:opacity-50"
                   >
                     <option value="" disabled>
@@ -479,25 +495,31 @@ function CreateFormSession({
                         : "กรุณาเลือกหน่วยนับ"}
                     </option>
                     {selectableUnits.map((unit) => (
-                      <option key={unit.id} value={`${MASTER_UNIT_PREFIX}${unit.id}`}>
+                      <option
+                        key={unit.id}
+                        value={`${MASTER_UNIT_PREFIX}${unit.id}`}
+                      >
                         {unit.name}
                       </option>
                     ))}
                   </select>
-                  <p id={unitHintId} className="text-xs text-muted-foreground">
-                    เลือกจาก Master หน่วยนับส่วนกลาง ไม่สร้างหน่วยใหม่จากฟอร์มนี้
-                  </p>
                   {unitLoad.status === "error" && (
                     <p role="alert" className="text-xs text-destructive">
                       {unitLoad.message}
                     </p>
                   )}
-                  {unitLoad.status === "ready" && selectableUnits.length === 0 && (
-                    <p role="status" className="text-xs text-muted-foreground">
-                      ไม่พบหน่วยนับที่เลือกได้ กรุณาตรวจสอบข้อมูลตั้งค่า
-                    </p>
-                  )}
-                  {unitLoad.status !== "loading" && (
+                  {unitLoad.status === "ready" &&
+                    selectableUnits.length === 0 && (
+                      <p
+                        role="status"
+                        className="text-xs text-muted-foreground"
+                      >
+                        ไม่พบหน่วยนับที่เลือกได้ กรุณาตรวจสอบข้อมูลตั้งค่า
+                      </p>
+                    )}
+                  {(unitLoad.status === "error" ||
+                    (unitLoad.status === "ready" &&
+                      selectableUnits.length === 0)) && (
                     <Button
                       type="button"
                       variant="outline"
@@ -514,13 +536,17 @@ function CreateFormSession({
                     </Button>
                   )}
                   {unitError && (
-                    <p id={unitErrorId} role="alert" className="text-xs text-destructive">
+                    <p
+                      id={unitErrorId}
+                      role="alert"
+                      className="text-xs text-destructive"
+                    >
                       {unitError}
                     </p>
                   )}
                 </div>
 
-                <div className="min-w-0 space-y-2">
+                <div className="min-w-0 space-y-2 sm:col-span-2">
                   <Label htmlFor={fieldId("safety_stock")}>Safety-Stock</Label>
                   <Input
                     id={fieldId("safety_stock")}
@@ -554,7 +580,7 @@ function CreateFormSession({
 
             <section
               aria-labelledby={`${formId}-daily-heading`}
-              className="min-w-0 space-y-4 rounded-xl border border-border bg-card p-4 sm:p-5"
+              className="min-w-0 space-y-4 bg-card p-4 sm:p-6"
             >
               <div className="flex flex-wrap items-start justify-between gap-3">
                 <div className="space-y-1">
@@ -572,13 +598,6 @@ function CreateFormSession({
                       รายละเอียดรับ-จ่ายรายวัน
                     </h3>
                   </div>
-                  <p
-                    id={dailyNumberHelpId}
-                    className="text-xs leading-relaxed text-muted-foreground"
-                  >
-                    เพิ่มได้หลายวันที่ในเดือนที่เลือก วันละหนึ่งรายการ
-                    ยอดรายวันจะไม่คำนวณเปลี่ยนยอดสรุปรายเดือน
-                  </p>
                 </div>
                 <Button
                   type="button"
@@ -599,14 +618,13 @@ function CreateFormSession({
                     row.date !== "" && duplicateDates.has(row.date);
                   const badDate =
                     (row.date === "" && hasValues) ||
-                    (row.date !== "" &&
-                      !allowedDates.has(row.date)) ||
+                    (row.date !== "" && !allowedDates.has(row.date)) ||
                     duplicate;
 
                   return (
                     <div
                       key={row.id}
-                      className="min-w-0 space-y-4 rounded-lg border border-border bg-muted/15 p-3 sm:p-4"
+                      className="min-w-0 space-y-4 border-t border-border pt-4"
                     >
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <h4 className="text-sm font-semibold text-foreground">
@@ -625,8 +643,8 @@ function CreateFormSession({
                         </Button>
                       </div>
 
-                      <div className="grid min-w-0 gap-3 rounded-lg border border-border bg-card p-3 sm:grid-cols-[minmax(0,19rem)_1fr] sm:items-center">
-                        <div className="min-w-0 space-y-2">
+                      <div className="grid min-w-0 gap-4 sm:grid-cols-2 lg:grid-cols-6">
+                        <div className="min-w-0 space-y-2 sm:col-span-2 lg:col-span-2">
                           <Label htmlFor={dailyDateId(row.id)}>
                             วันที่ทำรายการ
                           </Label>
@@ -662,24 +680,29 @@ function CreateFormSession({
                             </p>
                           )}
                         </div>
-                        <p className="text-xs leading-relaxed text-muted-foreground">
-                          {periodLabel} · {firstDate} ถึง {lastDate} ·
-                          หากยังไม่มีรายการรับ-จ่าย สามารถเว้นช่องนี้ทั้งหมดได้
-                        </p>
-                      </div>
-
-                      <div className="grid min-w-0 gap-3 md:grid-cols-2">
                         {DAILY_GROUPS.map((group) => (
                           <div
                             key={group.label}
                             role="group"
                             aria-label={`${group.label} รายการที่ ${index + 1}`}
-                            className="min-w-0 space-y-3 rounded-lg border border-border bg-card p-3 sm:p-4"
+                            className={
+                              group.columns.length === 4
+                                ? "min-w-0 space-y-3 sm:col-span-2 lg:col-span-6"
+                                : "contents"
+                            }
                           >
-                            <h5 className="text-sm font-semibold text-foreground">
-                              {group.label}
-                            </h5>
-                            <div className="grid min-w-0 gap-3 sm:grid-cols-2">
+                            {group.columns.length === 4 && (
+                              <h5 className="text-sm font-semibold text-foreground">
+                                {group.label}
+                              </h5>
+                            )}
+                            <div
+                              className={
+                                group.columns.length === 4
+                                  ? "grid min-w-0 gap-3 sm:grid-cols-2 lg:grid-cols-4"
+                                  : "contents"
+                              }
+                            >
                               {group.columns.map((column) => {
                                 const value = row.values[column.field];
                                 const invalid =
@@ -688,7 +711,16 @@ function CreateFormSession({
                                 return (
                                   <div
                                     key={column.field}
-                                    className="min-w-0 space-y-1.5"
+                                    className={
+                                      column.field === "purchased_quantity" ||
+                                      column.field ===
+                                        "transfer_received_quantity"
+                                        ? "min-w-0 space-y-2 lg:col-span-2"
+                                        : column.field === "unit_price" ||
+                                            column.field === "received_value"
+                                          ? "min-w-0 space-y-2 lg:col-span-3"
+                                          : "min-w-0 space-y-2"
+                                    }
                                   >
                                     <Label
                                       htmlFor={dailyFieldId(
@@ -696,7 +728,11 @@ function CreateFormSession({
                                         column.field,
                                       )}
                                     >
-                                      {column.label}
+                                      {column.field === "purchased_quantity" ||
+                                      column.field ===
+                                        "transfer_received_quantity"
+                                        ? `${column.label} (+)`
+                                        : column.label}
                                     </Label>
                                     <Input
                                       id={dailyFieldId(row.id, column.field)}
@@ -767,7 +803,7 @@ function CreateFormSession({
               </div>
             </section>
           </div>
-          <div className="shrink-0 border-t border-border bg-background px-4 py-3 shadow-sm sm:px-6">
+          <div className="shrink-0 border-t border-border bg-background px-4 py-3 sm:px-6">
             {submitError && (
               <p
                 role="alert"
