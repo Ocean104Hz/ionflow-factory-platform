@@ -14,6 +14,7 @@ import {
 import { warehouseRequest } from "@/src/features/inventory/warehouse-client";
 import { formatThaiDate } from "@/src/lib/date/thai-date";
 import type { SavedReceivingDocument } from "./receiving-mock-store";
+import { ReceivingPrint } from "./receiving-print";
 
 export function ReceivingHistory({
   onOpen,
@@ -27,6 +28,8 @@ export function ReceivingHistory({
 
   const [pending, setPending] = useState<SavedReceivingDocument | null>(null);
   const [report, setReport] = useState<SavedReceivingDocument | null>(null);
+  const [printDocument, setPrintDocument] = useState<SavedReceivingDocument | null>(null);
+  const [printError, setPrintError] = useState("");
   const [deleting, setDeleting] = useState<SavedReceivingDocument | null>(null);
   const [deleteBusy, setDeleteBusy] = useState(false);
   const [deleteError, setDeleteError] = useState("");
@@ -161,6 +164,7 @@ export function ReceivingHistory({
         <DocumentHistoryActions
           label={`จัดการ ${row.header.documentNo}`}
           onView={() => setReport(row)}
+          onPrint={() => { setPrintError(""); setPrintDocument(current => current ?? row); }}
           onEdit={() => setPending(row)}
           onDelete={() => {
             if (deleteLock.current) return;
@@ -225,6 +229,8 @@ export function ReceivingHistory({
         }}
       />
 
+      {printError && <p role="alert" className="text-destructive">{printError}</p>}
+      {printDocument && <ReceivingPrint document={printDocument} onFinish={error => { setPrintDocument(null); setPrintError(error ?? ""); }} />}
       {deleteError && <p role="alert" className="text-destructive">{deleteError}</p>}
       {deleteBusy && <p role="status" className="text-muted-foreground">กำลังลบเอกสาร...</p>}
       <ConfirmDialog
