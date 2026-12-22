@@ -30,13 +30,10 @@ import {
   type QcProductWeightCheckDocument,
 } from "./qc_product_weight_check_domain";
 
-import { QcProductWeightCheckPaper } from "./qc_product_weight_check_paper";
-
 /* ---------------- types ---------------- */
 
 type Props = {
   document: QcProductWeightCheckDocument | null;
-  print: boolean;
   onClose: () => void;
   onEdit: (document: QcProductWeightCheckDocument) => void;
   onPrint: (document: QcProductWeightCheckDocument) => void;
@@ -72,7 +69,6 @@ function displayDateTime(value: string): string {
 
 export function QcProductWeightCheckDetail({
   document,
-  print,
   onClose,
   onEdit,
   onPrint,
@@ -86,36 +82,23 @@ export function QcProductWeightCheckDetail({
         }
       }}
     >
-      <DialogContent className={`${print ? "" : "factory-itech-theme "}flex max-h-[94dvh] w-[96vw] min-w-0 flex-col gap-4 overflow-hidden p-4 sm:max-w-6xl sm:p-6`}>
+      <DialogContent className="factory-itech-theme flex max-h-[94dvh] w-[96vw] min-w-0 flex-col gap-4 overflow-hidden p-4 sm:max-w-6xl sm:p-6">
         {/* Header */}
 
         <DialogHeader className="shrink-0 pr-8">
           <DialogTitle>
-            {print
-              ? "พรีวิวใบบันทึก QC น้ำหนักผลิตภัณฑ์"
-              : "รายละเอียดการตรวจเช็ค QC น้ำหนักผลิตภัณฑ์"}
+            รายละเอียดการตรวจเช็ค QC น้ำหนักผลิตภัณฑ์
           </DialogTitle>
 
           <DialogDescription>
-            {print
-              ? "พรีวิวกระดาษ A4 แนวนอน ยังไม่ได้สั่งพิมพ์จริง"
-              : "แสดงรายละเอียดเอกสาร QC แบบอ่านอย่างเดียว"}
+            แสดงรายละเอียดเอกสาร QC แบบอ่านอย่างเดียว
           </DialogDescription>
         </DialogHeader>
 
         {/* Content */}
 
         <div className="min-h-0 min-w-0 overflow-auto rounded-lg border bg-muted/20 p-3">
-          {document &&
-            (print ? (
-              /* Paper Preview */
-
-              <div className="mx-auto w-max">
-                <QcProductWeightCheckPaper document={document} />
-              </div>
-            ) : (
-              /* Document Detail */
-
+          {document && (
               <div className="min-w-0 space-y-4">
                 {/* Document Information */}
 
@@ -281,13 +264,13 @@ export function QcProductWeightCheckDetail({
                   </InfoGrid>
                 </SectionCard>
               </div>
-            ))}
+            )}
         </div>
 
         {/* Actions */}
 
         <DialogFooter className="shrink-0">
-          {document && !print && (
+          {document && (
             <>
               <Button
                 type="button"
@@ -304,13 +287,13 @@ export function QcProductWeightCheckDetail({
                 onClick={() => onPrint(document)}
               >
                 <Printer className="size-4" aria-hidden="true" />
-                พรีวิว A4
+                พิมพ์ / บันทึก PDF
               </Button>
             </>
           )}
 
           <Button type="button" onClick={onClose}>
-            {print ? "ปิดพรีวิว" : "ปิดรายละเอียด"}
+            ปิดรายละเอียด
           </Button>
         </DialogFooter>
       </DialogContent>

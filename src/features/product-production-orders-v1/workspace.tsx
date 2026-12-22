@@ -1,14 +1,12 @@
 "use client";
 
-import { useEffect, useId, useMemo, useRef, useState } from "react";
-import { AlertCircle, Eye, FileSpreadsheet, Link2, LockKeyhole, Pencil, Plus, Printer, Search, Trash2 } from "lucide-react";
+import { useId, useMemo, useRef, useState } from "react";
+import { AlertCircle, FileSpreadsheet, Link2, LockKeyhole, Plus, Printer, Search, Trash2 } from "lucide-react";
 import { Button } from "@/src/components/ui/button";
 import { DocumentNumberGeneratorDialog } from "@/src/components/factory/document-number-generator";
 import type { NumberReservation } from "@/src/lib/document-number/contract";
 import { DocumentEditBanner } from "@/src/components/factory/document-edit-banner";
-// import { Card, CardContent, CardHeader, CardTitle } from "@/src/components/ui/card";
-import { DropdownMenuItem } from "@/src/components/ui/dropdown-menu";
-import { RowActionMenu } from "@/src/components/factory/row-action-menu";
+import { DocumentHistoryActions } from "@/src/components/factory/row-action-menu";
 import ThaiBuddhistDatePicker from "@/src/components/ui/thai-buddhist-date-picker";
 import { formatThaiDate, todayInBangkok } from "@/src/lib/date/thai-date";
 import { Checkbox } from "@/src/components/ui/checkbox";
@@ -31,11 +29,22 @@ import {
   TableHeader,
   TableRow,
 } from "@/src/components/ui/table";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/src/components/ui/alert-dialog";
 import { Textarea } from "@/src/components/ui/textarea";
 import { PageHeader, DocumentViewActions, HistoryFilterBar, Pagination } from "@/src/components/factory/patterns";
 import { useBOM } from "../bom/bom-provider";
 import { productionRequest, useProductionV1Data } from "../production-flow/production-v1-client";
 import type { ProductionOrderV1 } from "./types";
+import { ProductionOrderPrint } from "./production-order-print";
 import { ProductionFormulaDocument } from "../production-flow/production-formula-sheet";
 import { MasterSelect } from "@/src/features/master-data/master-select";
 
@@ -82,6 +91,7 @@ const signerFields: Array<{ key: keyof Signers; label: string }> = [
   { key: "manager", label: "ผู้จัดการ" },
 ];
 
+
 const historyColumns = [
   "#",
   "เลขที่เอกสาร",
@@ -92,11 +102,6 @@ const historyColumns = [
   "ผลิตแล้ว (ตัน)",
   "ยอดค้าง (ตัน)",
   "วันที่ผลิต",
-  "หมายเหตุ",
-  "ผู้ออกใบสั่งผลิต",
-  "ฝ่ายตรวจคุณภาพ",
-  "ฝ่ายผลิต",
-  "ผู้จัดการ",
   "จัดการ",
 ];
 
@@ -186,10 +191,8 @@ export function ProductProductionOrdersV1Workspace() {
   const [deleteTarget, setDeleteTarget] = useState<ManagedProductionOrder | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState("");
-  const [printPreview, setPrintPreview] = useState(false);
-  const printContent = useRef<HTMLDivElement>(null);
-  const printFrame = useRef<HTMLIFrameElement | null>(null);
-  useEffect(() => () => { printFrame.current?.remove(); }, []);
+  const [printRecord, setPrintRecord] = useState<ManagedProductionOrder | null>(null);
+  const printBusy = useRef(false);
   const [amount, setAmount] = useState("");
   const [note, setNote] = useState("");
   const [rows, setRows] = useState<ProductionLine[]>([newLine()]);
@@ -271,29 +274,21 @@ export function ProductProductionOrdersV1Workspace() {
     finally { setDeleting(false); }
   }
 
-  function openOrderDetails(order: ManagedProductionOrder, printing = false) {
-    setPrintPreview(printing); setView(order);
+  function openOrderDetails(order: ManagedProductionOrder) {
+    setView(order);
   }
 
-  function printOrder() {
-    if (!printContent.current || !view) return;
-    printFrame.current?.remove();
-    const iframe = document.createElement("iframe");
-    iframe.title = "ใบสั่งผลิตสำหรับพิมพ์";
-    iframe.style.cssText = "position:fixed;width:1px;height:1px;opacity:0;pointer-events:none";
-    const clone = printContent.current.cloneNode(true);
-    iframe.onload = () => {
-      const target = iframe.contentDocument;
-      const targetWindow = iframe.contentWindow;
-      if (!target || !targetWindow) return;
-      const style = target.createElement("style");
-      style.textContent = "@page{size:A4 portrait;margin:12mm}body{font:11px/1.5 system-ui,sans-serif;color:#000}h1,h2{text-align:center}h1{font-size:20px}table{width:100%;border-collapse:collapse;margin:8px 0}th,td{padding:5px;border:1px solid #888;text-align:left;overflow-wrap:anywhere}thead{display:table-header-group}tr{break-inside:avoid}p,dd{overflow-wrap:anywhere}dt{font-weight:600}dl{display:grid;grid-template-columns:1fr 1fr;gap:8px}dd{margin:0 0 8px}article,section{margin:10px 0}";
-      target.head.append(style); target.body.replaceChildren(clone);
-      target.title = `ใบสั่งผลิต ${view.documentNumber}`;
-      targetWindow.focus(); targetWindow.print();
-    };
-    iframe.srcdoc = "<!doctype html><html lang='th'><head><meta charset='utf-8'></head><body></body></html>";
-    printFrame.current = iframe; document.body.append(iframe);
+  function printOrder(order: ManagedProductionOrder) {
+    if (printBusy.current) return;
+    printBusy.current = true;
+    setView(null);
+    setPrintRecord(order);
+  }
+
+  function finishPrint(error?: string) {
+    printBusy.current = false;
+    setPrintRecord(null);
+    if (error) setSaveError(error);
   }
 
   async function save() {
@@ -645,7 +640,7 @@ export function ProductProductionOrdersV1Workspace() {
               onPageSizeChange={(value) => { setPageSize(String(value)); setPage(1); }}
             />
             <div className="min-w-0 overflow-hidden rounded-xl border bg-card shadow-sm">
-              <Table className="min-w-[1780px] table-fixed text-foreground" containerProps={{ className: "rounded-lg border", role: "region", "aria-label": "ตารางประวัติใบสั่งผลิตสินค้า เลื่อนแนวนอนเพื่อดูข้อมูล", tabIndex: 0 }}>
+              <Table className="w-full min-w-275 table-fixed text-foreground" containerProps={{ className: "rounded-lg border", role: "region", "aria-label": "ตารางประวัติใบสั่งผลิตสินค้า เลื่อนแนวนอนเพื่อดูข้อมูล", tabIndex: 0 }}>
                 <TableHeader variant="history">
                   <TableRow className="border-0">
                     {historyColumns.map((label, index) => (
@@ -668,11 +663,11 @@ export function ProductProductionOrdersV1Workspace() {
                       actual.toFixed(3),
                       Math.max(0, Number(order.amount) - actual).toFixed(3),
                       order.rows.filter((row) => row.date).map((row) => formatThaiDate(row.date) || row.date).join(", ") || "—",
-                      order.note || "—",
-                      order.signers.preparedBy,
-                      order.signers.qaOfficer,
-                      order.signers.productionOfficer,
-                      order.signers.manager,
+                      // order.note || "—",
+                      // order.signers.preparedBy,
+                      // order.signers.qaOfficer,
+                      // order.signers.productionOfficer,
+                      // order.signers.manager,
                     ];
                     return (
                       <TableRow key={order.id} className="border-border/60 hover:bg-muted/40">
@@ -684,20 +679,25 @@ export function ProductProductionOrdersV1Workspace() {
                           </TableCell>
                         ))}
                         <TableCell className="px-4 py-3 text-center align-top text-sm">
-                          <RowActionMenu appearance="itech" label={`จัดการ ${order.documentNumber}`}>
-                            <DropdownMenuItem onSelect={() => openOrderDetails(order)}>
-                              <Eye aria-hidden="true" className="size-4 text-current" />ดูรายละเอียด
-                            </DropdownMenuItem>
-                            <DropdownMenuItem disabled={saving || deleting || prdBusy} onSelect={() => beginEdit(order)}>
-                              <Pencil aria-hidden="true" className="size-4 text-current" />แก้ไข
-                            </DropdownMenuItem>
-                            <DropdownMenuItem onSelect={() => openOrderDetails(order, true)}>
-                              <Printer aria-hidden="true" className="size-4 text-current" />พิมพ์เอกสาร
-                            </DropdownMenuItem>
-                            <DropdownMenuItem variant="destructive" disabled={saving || deleting || prdBusy} onSelect={() => { setDeleteError(""); setDeleteTarget(order); }}>
-                              <Trash2 aria-hidden="true" className="size-4 text-current" />ลบเอกสาร
-                            </DropdownMenuItem>
-                          </RowActionMenu>
+
+                          <DocumentHistoryActions
+                            label={`จัดการ ${order.documentNumber}`}
+                            onView={() => openOrderDetails(order)}
+                            onPrint={() => printOrder(order)}
+                            onEdit={
+                              saving || deleting || prdBusy
+                                ? undefined
+                                : () => beginEdit(order)
+                            }
+                            onDelete={
+                              saving || deleting || prdBusy
+                                ? undefined
+                                : () => {
+                                  setDeleteError("");
+                                  setDeleteTarget(order);
+                                }
+                            }
+                          />
                         </TableCell>
                       </TableRow>
                     );
@@ -723,11 +723,10 @@ export function ProductProductionOrdersV1Workspace() {
       </div>
       <Dialog open={view !== null} onOpenChange={(open) => { if (!open) setView(null); }}>
         <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-4xl">
-          <DialogHeader><DialogTitle>{printPreview ? "พิมพ์เอกสาร · " : ""}{view?.documentNumber}</DialogTitle>
+          <DialogHeader><DialogTitle>{view?.documentNumber}</DialogTitle>
             <DialogDescription>ใบสั่งผลิต V1 · {view?.location}</DialogDescription>
           </DialogHeader>
-          {view && <div ref={printContent} className="space-y-3">
-            {printPreview && <header className="text-center"><h1 className="text-lg font-semibold">ใบสั่งผลิตสินค้า {view.documentNumber}</h1><p>สถานที่: {view.location} · วันที่: {formatThaiDate(view.date) || view.date}</p></header>}
+          {view && <div className="space-y-3">
             <ProductionFormulaDocument sheet={view.sheet} thaiDates />
             {view.mixingReference && <p>อ้างอิงใบรายงานผสมปุ๋ยผง {view.mixingReference}</p>}
             {view.note && <p>หมายเหตุ {view.note}</p>}
@@ -744,35 +743,69 @@ export function ProductProductionOrdersV1Workspace() {
               </TableRow>)}</TableBody>
             </Table>
           </div>}
-          {printPreview && <DialogFooter><Button type="button" className="factory-itech-button-primary" onClick={printOrder}><Printer className="size-4" />พิมพ์เอกสาร</Button></DialogFooter>}
+          {view && <DialogFooter><Button type="button" className="factory-itech-button-primary" disabled={printRecord !== null} onClick={() => printOrder(view)}><Printer className="size-4" />พิมพ์เอกสาร</Button></DialogFooter>}
         </DialogContent>
       </Dialog>
 
-      <Dialog open={deleteTarget !== null} onOpenChange={(open) => { if (!open && !deleting) setDeleteTarget(null); }}>
-        <DialogContent className="gap-0 rounded-xl bg-card p-0 sm:max-w-md [&>button]:text-white">
-          <DialogHeader className="rounded-t-xl bg-[#173b63] px-5 py-4 text-left text-white">
-            <DialogTitle className="text-white">ยืนยันลบเอกสาร</DialogTitle>
-            <DialogDescription className="text-white/80">ใบสั่งผลิต {deleteTarget?.documentNumber}</DialogDescription>
-          </DialogHeader>
-          <div className="space-y-3 p-5 text-sm">
-            <p>ต้องการลบเอกสารนี้ออกจากรายการใช้งานหรือไม่? เลข PRD ที่เคยใช้แล้วจะไม่ถูกนำกลับมาใช้อีก</p>
-            <p className="text-muted-foreground">เอกสารที่มีรายงานการผลิตหรือใบรับยอดผลิตอ้างอิงอยู่จะไม่สามารถลบได้</p>
-            {deleteError && <p role="alert" className="text-destructive">{deleteError}</p>}
+      {printRecord && <ProductionOrderPrint order={printRecord} onFinish={finishPrint} />}
+
+      <AlertDialog
+        open={deleteTarget !== null}
+        onOpenChange={(open) => {
+          if (!open && !deleting) {
+            setDeleteTarget(null);
+          }
+        }}
+      >
+        <AlertDialogContent appearance="destructive">
+          <AlertDialogHeader>
+            <AlertDialogTitle>
+              ต้องการลบเอกสารนี้หรือไม่?
+            </AlertDialogTitle>
+
+            <AlertDialogDescription>
+              {`คุณกำลังจะลบเอกสารเลขที่ ${deleteTarget?.documentNumber ?? ""}`}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+
+          <div className="space-y-2 text-center text-sm text-muted-foreground">
+            <p>
+              เลข PRD ที่เคยใช้แล้วจะไม่ถูกนำกลับมาใช้อีก
+            </p>
+
+            <p>
+              เอกสารที่มีรายงานการผลิตหรือใบรับยอดผลิตอ้างอิงอยู่
+              จะไม่สามารถลบได้
+            </p>
+
+            {deleteError && (
+              <p role="alert" className="text-destructive">
+                {deleteError}
+              </p>
+            )}
           </div>
-          <DialogFooter className="border-t px-5 py-4">
-            <Button type="button" variant="outline" className="factory-itech-button-outline" disabled={deleting} onClick={() => setDeleteTarget(null)}>ยกเลิก</Button>
-            <Button type="button" variant="destructive" disabled={deleting} onClick={() => void confirmDelete()}>{deleting ? "กำลังลบ…" : "ลบเอกสาร"}</Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
 
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={deleting}>
+              ยกเลิก
+            </AlertDialogCancel>
 
-
-
-
+            <AlertDialogAction
+              variant="destructive"
+              disabled={deleting || saving}
+              onClick={(event) => {
+                event.preventDefault();
+                void confirmDelete();
+              }}
+            >
+              {deleting ? "กำลังลบ…" : "ลบเอกสาร"}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
       <DocumentNumberGeneratorDialog type="product_production_orders_v1" date={date} open={docNumberOpen} onOpenChange={setDocNumberOpen}
         onApply={(reservation) => { setPrdReservation({ ...reservation, docNo: reservation.documentNo }); setDocNumberOpen(false); }}
-        />
+      />
       <Dialog open={formulaOpen} onOpenChange={setFormulaOpen}>
         <DialogContent className="max-h-[85vh] gap-0 overflow-y-auto rounded-xl bg-card p-0 sm:max-w-5xl [&>button]:text-white [&>button]:opacity-100">
           <DialogHeader className="rounded-t-xl bg-[#173b63] px-5 py-4 text-left text-white">

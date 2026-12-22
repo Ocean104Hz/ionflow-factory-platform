@@ -203,7 +203,7 @@ export function NCReportWorkspace() {
                   request(r);
                 }}
                 onView={(r) => setViewId(r.id)}
-                onPrint={(r) => setPrintId(r.id)}
+                onPrint={(r) => setPrintId(current => current ?? r.id)}
                 onDelete={async (r) => {
                   if (localPreview) return;
 
@@ -285,7 +285,11 @@ export function NCReportWorkspace() {
         report={
           historyRecords.find((r) => r.id === printId) ?? null
         }
-        onClose={() => setPrintId(null)}
+        isSample={localPreview}
+        onClose={(error) => {
+          setPrintId(null);
+          if (error) setMessage(error);
+        }}
       />
     </div>
   );

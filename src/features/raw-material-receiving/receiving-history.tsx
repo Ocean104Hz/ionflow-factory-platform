@@ -1,11 +1,10 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import {
-  RowActionItem,
-  RowActionMenu,
-} from "@/src/components/factory/row-action-menu";
+import Image from "next/image";
+import { useEffect, useRef, useState } from "react";
 import { ConfirmDialog } from "@/src/components/factory/confirm-dialog";
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "@/src/components/ui/dialog";
+import { DocumentHistoryActions } from "@/src/components/factory/row-action-menu";
 import {
   FactoryDataTable,
   HistoryFilterBar,
@@ -15,6 +14,7 @@ import {
 import { warehouseRequest } from "@/src/features/inventory/warehouse-client";
 import { formatThaiDate } from "@/src/lib/date/thai-date";
 import type { SavedReceivingDocument } from "./receiving-mock-store";
+import { ReceivingPrint } from "./receiving-print";
 
 export function ReceivingHistory({
   onOpen,
@@ -26,6 +26,14 @@ export function ReceivingHistory({
     error?: string;
   }>({});
 
+  const [report, setReport] = useState<SavedReceivingDocument | null>(null);
+  const [printDocument, setPrintDocument] = useState<SavedReceivingDocument | null>(null);
+  const [printError, setPrintError] = useState("");
+  const [deleting, setDeleting] = useState<SavedReceivingDocument | null>(null);
+  const [deleteBusy, setDeleteBusy] = useState(false);
+  const [deleteError, setDeleteError] = useState("");
+  const deleteLock = useRef(false);
+  const deleteTrigger = useRef<HTMLButtonElement>(null);
   const [revision, setRevision] = useState(0);
   const [search, setSearch] = useState("");
   const [from, setFrom] = useState("");
@@ -64,6 +72,24 @@ export function ReceivingHistory({
   function refresh() {
     setResult({});
     setRevision((current) => current + 1);
+  }
+
+  async function confirmDelete() {
+    if (!deleting || deleteLock.current) return;
+    deleteLock.current = true;
+    setDeleteBusy(true);
+    setDeleteError("");
+    try {
+      await warehouseRequest<null>("receiving", { action: "delete", documentNo: deleting.header.documentNo, version: deleting.savedAt });
+      setDeleting(null);
+      refresh();
+    } catch (error: unknown) {
+      setDeleteError(error instanceof Error ? error.message : "ลบใบรับไม่สำเร็จ");
+      refresh();
+    } finally {
+      deleteLock.current = false;
+      setDeleteBusy(false);
+    }
   }
 
   const keyword = search.trim().toLowerCase();
@@ -134,24 +160,32 @@ export function ReceivingHistory({
       key: "action",
       label: "จัดการ",
       render: (row) => (
-        <RowActionMenu
-          containsDialog
+        <DocumentHistoryActions
           label={`จัดการ ${row.header.documentNo}`}
-        >
-          <ConfirmDialog
-            title="เปิดใบรับเดิมเพื่อแก้ไข?"
-            description="ข้อมูลที่ยังไม่บันทึกในแบบฟอร์มปัจจุบันจะถูกแทนที่"
-            onConfirm={() => onOpen(row)}
-            trigger={
-              <RowActionItem>
-                เปิดใบรับเพื่อแก้ไข
-              </RowActionItem>
-            }
-          />
-        </RowActionMenu>
+          onView={() => setReport(row)}
+          onPrint={() => { setPrintError(""); setPrintDocument(current => current ?? row); }}
+          onEdit={() => onOpen(row)}
+          onDelete={() => {
+            if (deleteLock.current) return;
+            setDeleteError("");
+            setDeleting(row);
+            deleteTrigger.current?.click();
+          }}
+        />
       ),
     },
   ];
+
+  const fields = report ? (() => {
+    const h = report.header;
+    return [
+      ["เลขที่ใบรับ", h.documentNo], ["วันที่รับเข้า", formatThaiDate(h.receiveDate)],
+      ["สถานที่", h.location], ["เลข PO", h.poNo], ["วันที่ PO", formatThaiDate(h.poDate)],
+      ["เลข PR", h.prNo], ["รหัสผู้จำหน่าย", h.supplierCode], ["ผู้จำหน่าย", h.supplierName],
+      ["รหัสคลัง", h.warehouseCode], ["เล่มที่", h.vendorBookNo], ["เลขที่เอกสารผู้จำหน่าย", h.vendorDocumentNo],
+      ["เลขเอกสาร QC", h.qcDocumentNumbers.join(", ")],
+    ];
+  })() : [];
 
   return (
     <div className="factory-itech-theme min-w-0 space-y-4">
@@ -194,6 +228,29 @@ export function ReceivingHistory({
         }}
       />
 
+      {printError && <p role="alert" className="text-destructive">{printError}</p>}
+      {printDocument && <ReceivingPrint document={printDocument} onFinish={error => { setPrintDocument(null); setPrintError(error ?? ""); }} />}
+      {deleteError && <p role="alert" className="text-destructive">{deleteError}</p>}
+      {deleteBusy && <p role="status" className="text-muted-foreground">กำลังลบเอกสาร...</p>}
+      <ConfirmDialog
+  variant="destructive"
+  title="ต้องการลบเอกสารนี้หรือไม่?"
+  description={`คุณกำลังจะลบเอกสารเลขที่ ${deleting?.header.documentNo ?? ""}\nการลบนี้จะนำเอกสารออกจากประวัติ`}
+  confirmLabel="ลบเอกสาร"
+  trigger={
+    <button
+      ref={deleteTrigger}
+      type="button"
+      className="hidden"
+      aria-hidden="true"
+      tabIndex={-1}
+    />
+  }
+  onConfirm={() => {
+    void confirmDelete();
+  }}
+  live
+/>
       {result.error && (
         <p role="alert" className="text-destructive">
           {result.error}
@@ -229,6 +286,45 @@ export function ReceivingHistory({
           ) : undefined
         }
       />
+      <Dialog open={report !== null} onOpenChange={(open) => { if (!open) setReport(null); }}>
+        <DialogContent variant="preview" className="factory-itech-theme">
+          <DialogHeader>
+            <DialogTitle>รายละเอียดใบรับวัตถุดิบและวัสดุ</DialogTitle>
+            <DialogDescription>{report?.header.documentNo}</DialogDescription>
+          </DialogHeader>
+          {report && <div className="min-h-0 flex-1 space-y-4 overflow-y-auto">
+        <section className="rounded-xl border bg-card p-4">
+          <dl className="grid gap-4 md:grid-cols-3">
+            {fields.map(([label, value]) => <div key={label}><dt className="text-sm text-muted-foreground">{label}</dt><dd className="wrap-break-word text-sm font-medium">{value || "-"}</dd></div>)}
+          </dl>
+        </section>
+        <section className="overflow-x-auto rounded-xl border bg-card p-4">
+          <table className="w-full min-w-195 text-sm">
+            <thead><tr className="border-b text-left">{["ลำดับ", "รหัสวัตถุดิบ", "รายการ", "จำนวน", "หน่วย", "ราคาต่อหน่วย", "วันที่แจ้งสั่ง"].map(label => <th key={label} className="p-2">{label}</th>)}</tr></thead>
+            <tbody>{report.items.map((item, index) => <tr key={item.id} className="border-b"><td className="p-2">{index + 1}</td><td className="p-2">{item.materialCode}</td><td className="p-2">{item.description}</td><td className="p-2">{item.quantity}</td><td className="p-2">{item.unit}</td><td className="p-2">{item.unitPrice}</td><td className="p-2">{formatThaiDate(item.orderNoticeDate) || "-"}</td></tr>)}</tbody>
+          </table>
+          <p className="mt-4 text-sm">จำนวนรวม: {report.quantityByUnit.map(item => item.quantity + " " + item.unit).join(", ") || "-"}</p>
+          <p className="mt-2 text-sm font-semibold">มูลค่ารวม: {report.amountTotal} บาท</p>
+          <p className="mt-4 whitespace-pre-wrap wrap-break-word text-sm">หมายเหตุ: {report.note || "-"}</p>
+        </section>
+        {report.attachments?.length ? <section className="space-y-3 rounded-xl border bg-card p-4">
+          <h3 className="text-sm font-semibold">รูปภาพประกอบ</h3>
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+            {report.attachments.map((image) => <a key={image.id} href={`/api/warehouse-receipt-images?documentNo=${encodeURIComponent(report.header.documentNo)}&imageId=${encodeURIComponent(image.id)}`} target="_blank" rel="noreferrer" className="block space-y-1">
+              <Image width={400} height={400} unoptimized src={`/api/warehouse-receipt-images?documentNo=${encodeURIComponent(report.header.documentNo)}&imageId=${encodeURIComponent(image.id)}`} alt={image.name} className="aspect-square w-full rounded-lg border object-cover" />
+              <span className="block truncate text-xs">{image.name}</span>
+            </a>)}
+          </div>
+        </section> : null}
+        <section className="grid gap-4 rounded-xl border bg-card p-4 md:grid-cols-4">
+          {[["ผู้จ่าย", report.signers.issuerName], ["ผู้อนุมัติ", report.signers.approverName], ["ผู้บันทึก", report.signers.recorderName], ["ผู้ตรวจรับ", report.signers.inspectorName]].map(([label, value]) => <div key={label}><p className="text-sm text-muted-foreground">{label}</p><p className="text-sm">{value || "-"}</p></div>)}
+        </section>
+          </div>}
+          <DialogFooter>
+            <button type="button" className="rounded-lg border bg-background px-3 py-2 text-sm" onClick={() => setReport(null)}>ปิด</button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

@@ -106,12 +106,7 @@ export function QcProductWeightCheckPaper({
           >
             {/* Document Number */}
 
-            <div className="flex items-start justify-between gap-4 text-[9px]">
-              <span>
-                เลขที่เอกสาร:{" "}
-                {displayText(document.doc_no)}
-              </span>
-
+            <div className="flex items-start justify-end gap-4 text-[9px]">
               <div className="text-right">
                 <p>
                   วันที่เอกสาร:{" "}
@@ -305,8 +300,8 @@ export function QcProductWeightCheckPaper({
 
                         {rowIndex > 0 &&
                           rowIndex %
-                            REPEAT_HEADER_EVERY ===
-                            0 && (
+                          REPEAT_HEADER_EVERY ===
+                          0 && (
                             <TableRow>
                               <TableCell
                                 className={

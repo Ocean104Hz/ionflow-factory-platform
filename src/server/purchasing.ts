@@ -106,6 +106,21 @@ async function snapshot(client: PoolClient, user: AuthenticatedFactoryUser) {
   };
 }
 
+export async function readApprovedReceivingPOs(user: AuthenticatedFactoryUser) {
+  requireFactoryModule(user, "raw_material_receiving");
+  const client = await getFactoryDatabasePool().connect();
+  try {
+    return activePO(await readRows(client)).filter(po => po.status === "approved").map(po => ({
+      id: po.id, po_no: po.po_no, po_date: po.po_date,
+      supplier_code_snapshot: po.supplier_code_snapshot, supplier_name_snapshot: po.supplier_name_snapshot,
+      request_ref_no: po.request_ref_no, warehouse_code: po.warehouse_code, status: po.status,
+      items: po.items.map(line => ({ id: line.id, material_code_snapshot: line.material_code_snapshot,
+        material_name_snapshot: line.material_name_snapshot, ordered_qty: line.ordered_qty,
+        unit: line.unit, unit_price: line.unit_price })),
+    }));
+  } finally { client.release(); }
+}
+
 export async function readPurchasing(user: AuthenticatedFactoryUser) {
   if (![prModule, poModule, "audit_log"].some((module) => user.modules.includes(module)))
     throw new FactoryAuthError("ACCESS_DENIED", 403);

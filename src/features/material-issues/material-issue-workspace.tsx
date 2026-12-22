@@ -24,6 +24,7 @@ import { MaterialIssueItems } from "./material-issue-items";
 import { MaterialIssueSigners } from "./material-issue-signers";
 import { MaterialIssueHistory } from "./material-issue-history";
 import { MaterialIssueDetailModal } from "./material-issue-detail-modal";
+import { MaterialIssuePrint } from "./material-issue-print";
 
 import {
     createEmptyMaterialIssueDraft,
@@ -180,6 +181,8 @@ export function MaterialIssueWorkspace() {
     const [baselineDocumentNo, setBaselineDocumentNo] = useState("");
 
     const [viewRecordId, setViewRecordId] = useState<string | null>(null);
+    const [printRecord, setPrintRecord] = useState<MaterialIssueRecord | null>(null);
+    const printLock = useRef(false);
     const [pendingAction, setPendingAction] = useState<PendingFormAction | null>(null);
 
     const [message, setMessage] = useState("");
@@ -612,6 +615,31 @@ export function MaterialIssueWorkspace() {
         }
     }
 
+    async function handlePrintRecord(record: MaterialIssueRecord): Promise<void> {
+        if (savingRef.current || printLock.current) return;
+        printLock.current = true;
+        savingRef.current = true;
+        setSaving(true);
+        clearMessages();
+        setViewRecordId(null);
+        try {
+            const latest = await fetchRecord(record.id);
+            setPrintRecord(latest);
+        } catch (error: unknown) {
+            printLock.current = false;
+            setError(error instanceof Error ? error.message : "โหลดเอกสารสำหรับพิมพ์ไม่สำเร็จ");
+        } finally {
+            savingRef.current = false;
+            setSaving(false);
+        }
+    }
+
+    function finishPrint(error?: string): void {
+        printLock.current = false;
+        setPrintRecord(null);
+        if (error) setError(error);
+    }
+
     async function handleDeleteRecord(
         record: MaterialIssueRecord,
     ): Promise<void> {
@@ -763,6 +791,7 @@ export function MaterialIssueWorkspace() {
                     <MaterialIssueHistory
                         records={records}
                         onView={handleViewRecord}
+                        onPrint={handlePrintRecord}
                         onEdit={handleEditRecord}
                         onDelete={handleDeleteRecord}
                     />
@@ -800,10 +829,13 @@ export function MaterialIssueWorkspace() {
                 </AlertDialogContent>
             </AlertDialog>
 
+            {printRecord && <MaterialIssuePrint record={printRecord} onFinish={finishPrint} />}
+
             {viewedRecord && (
                 <MaterialIssueDetailModal
                     key={viewedRecord.id}
                     record={viewedRecord}
+                    onPrint={handlePrintRecord}
                     onClose={() => setViewRecordId(null)}
                 />
             )}

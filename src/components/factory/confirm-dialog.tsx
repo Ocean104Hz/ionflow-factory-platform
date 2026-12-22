@@ -167,26 +167,41 @@ export function ConfirmDialog({
   trigger,
   onConfirm,
   live = false,
+  variant = "default",
+  confirmLabel,
 }: {
   title: string;
   description: string;
   trigger: ReactNode;
   onConfirm: () => void;
   live?: boolean;
+  variant?: "default" | "destructive";
+  confirmLabel?: string;
 }) {
+  const isDestructive = variant === "destructive";
+
   return (
     <AlertDialog>
-      <AlertDialogTrigger asChild>{trigger}</AlertDialogTrigger>
-      <AlertDialogContent className="bg-surface">
+      <AlertDialogTrigger asChild>
+        {trigger}
+      </AlertDialogTrigger>
+
+      <AlertDialogContent appearance={variant} className={isDestructive ? undefined : "bg-surface"}>
         <AlertDialogHeader>
           <AlertDialogTitle>{title}</AlertDialogTitle>
           <AlertDialogDescription>
-            {description}{!live && " · เปลี่ยนเฉพาะ demo state"}
+            {description}
+            {!live && " · เปลี่ยนเฉพาะ demo state"}
           </AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>
           <AlertDialogCancel>ยกเลิก</AlertDialogCancel>
-          <AlertDialogAction onClick={onConfirm}>ยืนยัน</AlertDialogAction>
+          <AlertDialogAction
+            variant={isDestructive ? "destructive" : "default"}
+            onClick={onConfirm}
+          >
+            {confirmLabel ?? (isDestructive ? "ลบเอกสาร" : "ยืนยัน")}
+          </AlertDialogAction>
         </AlertDialogFooter>
       </AlertDialogContent>
     </AlertDialog>

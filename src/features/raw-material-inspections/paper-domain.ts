@@ -84,6 +84,19 @@ export function buildPaperInput(date: string, number: string, rows: PaperRow[]):
   if (rows.length !== 10) throw new PaperValidationError("จำนวนแถวไม่ถูกต้อง");
   return validatePaperInput({ date, number, lines: rows.map((row,i) => ({...row,lineNo:i+1})).filter(row => [...textFields,...paperChecks.map(c=>c.key)].some(key => row[key].trim() !== "")) });
 }
+// Preserve the existing 50-character QC storage contract and historical names.
+export function paperUnitNames(units: readonly { name: string; active: boolean }[]): string[] {
+  return [...new Set(units.filter(unit => unit.active && unit.name.trim() === unit.name && unit.name.length > 0 && unit.name.length <= 50).map(unit => unit.name))];
+}
+
+export function validatePaperUnitSelection(input: PaperInput, previous: PaperRecord | null, unitNames: readonly string[] | null): void {
+  for (const line of input.lines) {
+    if (previous?.lines.some(saved => saved.lineNo === line.lineNo && saved.unit === line.unit)) continue;
+    if (unitNames === null) throw new PaperValidationError("กรุณาโหลดข้อมูลหน่วยนับจากตั้งค่าระบบก่อนบันทึก");
+    if (!unitNames.includes(line.unit)) throw new PaperValidationError(`แถว ${line.lineNo}: กรุณาเลือกหน่วยนับที่เปิดใช้งานจากตั้งค่าระบบ`);
+  }
+}
+
 export function rowsFromPaper(record: PaperRecord): PaperRow[] {
   const rows = blankPaperRows();
   for (const { lineNo, ...row } of record.lines) rows[lineNo-1] = row;

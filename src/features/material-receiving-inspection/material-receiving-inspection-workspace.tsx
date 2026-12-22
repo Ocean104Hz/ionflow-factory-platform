@@ -16,7 +16,7 @@ export function MaterialReceivingInspectionWorkspace() {
   const [baseline, setBaseline] = useState(() => JSON.stringify(blankInspection()));
   const [screen, setScreen] = useState<"history" | "form" | "detail">("history");
   const [detailId, setDetailId] = useState("");
-  const [pending, setPending] = useState<MaterialReceivingInspection | null>(null);
+  const [, setPending] = useState<MaterialReceivingInspection | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<MaterialReceivingInspection | null>(null);
   const [errors, setErrors] = useState<InspectionErrors>({});
   const [message, setMessage] = useState("");
@@ -76,7 +76,7 @@ export function MaterialReceivingInspectionWorkspace() {
         <div className="flex justify-end"><Button type="submit" disabled={disabled}>บันทึก</Button></div>
       </fieldset>
     </form>}
-    {screen === "detail" && (detail ? <MaterialReceivingInspectionForm draft={detail} errors={{}} readOnly onChange={() => {}} /> : <p role="status">ไม่พบเอกสาร</p>)}
+    {screen === "detail" && (detail ? <MaterialReceivingInspectionForm draft={detail} errors={{}} readOnly onChange={() => { }} /> : <p role="status">ไม่พบเอกสาร</p>)}
     {screen === "history" && <div className="min-w-0 space-y-4">
       <HistoryFilterBar title={`ประวัติ${INSPECTION_TITLE}`} filteredCount={filtered.length} totalCount={records.length}
         search={search} from={from} to={to} pageSize={pageSize} pageSizeOptions={[5, 10, 20, 50, 100]}
@@ -94,19 +94,43 @@ export function MaterialReceivingInspectionWorkspace() {
           { key: "pass", label: "ผ่าน", numeric: true, render: (row) => summarizeDocument(row).pass },
           { key: "fail", label: "ไม่ผ่าน", numeric: true, render: (row) => summarizeDocument(row).fail },
           { key: "inspector", label: "ผู้ตรวจรับ", render: (row) => row.inspector },
-          { key: "actions", label: "จัดการ", render: (row) => <DocumentHistoryActions disabled={disabled} label={`จัดการ ${row.doc_no}`}
-            onView={() => { setDetailId(row.id); setScreen("detail"); }} onEdit={() => requestOpen(row)} onDelete={() => setDeleteTarget(row)} /> },
+          {
+            key: "actions", label: "จัดการ", render: (row) => <DocumentHistoryActions disabled={disabled} label={`จัดการ ${row.doc_no}`}
+              onView={() => { setDetailId(row.id); setScreen("detail"); }} onEdit={() => requestOpen(row)} onDelete={() => setDeleteTarget(row)} />
+          },
         ]}
         pagination={<Pagination variant="history" page={currentPage} pageSize={pageSize} total={filtered.length} onChange={setPage} />} />
     </div>}
-    <AlertDialog open={pending !== null} onOpenChange={(value) => { if (!value) setPending(null); }}>
-      <AlertDialogContent><AlertDialogHeader><AlertDialogTitle>ละทิ้งข้อมูลที่ยังไม่บันทึก?</AlertDialogTitle><AlertDialogDescription>แบบฟอร์มเดิมที่ยังไม่บันทึกจะถูกแทนที่</AlertDialogDescription></AlertDialogHeader>
-        <AlertDialogFooter><AlertDialogCancel>ยกเลิก</AlertDialogCancel><AlertDialogAction onClick={() => { if (pending) open(pending); setPending(null); }}>ยืนยัน</AlertDialogAction></AlertDialogFooter>
-      </AlertDialogContent>
-    </AlertDialog>
-    <AlertDialog open={deleteTarget !== null} onOpenChange={(value) => { if (!value && !busy) setDeleteTarget(null); }}>
-      <AlertDialogContent><AlertDialogHeader><AlertDialogTitle>ลบเอกสาร {deleteTarget?.doc_no}?</AlertDialogTitle><AlertDialogDescription>นำเอกสารออกจากรายการและเก็บประวัติการลบ</AlertDialogDescription></AlertDialogHeader>
-        <AlertDialogFooter><AlertDialogCancel disabled={busy}>ยกเลิก</AlertDialogCancel><AlertDialogAction disabled={disabled} onClick={(event) => { event.preventDefault(); void deleteDocument(); }}>ยืนยันการลบ</AlertDialogAction></AlertDialogFooter>
+    <AlertDialog
+      open={deleteTarget !== null}
+      onOpenChange={(value) => {
+        if (!value && !busy) setDeleteTarget(null);
+      }}
+    >
+      <AlertDialogContent appearance="destructive">
+        <AlertDialogHeader>
+          <AlertDialogTitle>
+            ต้องการลบเอกสารนี้หรือไม่?
+          </AlertDialogTitle>
+          <AlertDialogDescription>
+            {`คุณกำลังจะลบเอกสารเลขที่ ${deleteTarget?.doc_no ?? ""}\nนำเอกสารออกจากรายการและเก็บประวัติการลบ`}
+          </AlertDialogDescription>
+        </AlertDialogHeader>
+        <AlertDialogFooter>
+          <AlertDialogCancel disabled={busy}>
+            ยกเลิก
+          </AlertDialogCancel>
+          <AlertDialogAction
+            variant="destructive"
+            disabled={disabled}
+            onClick={(event) => {
+              event.preventDefault();
+              void deleteDocument();
+            }}
+          >
+            ลบเอกสาร
+          </AlertDialogAction>
+        </AlertDialogFooter>
       </AlertDialogContent>
     </AlertDialog>
   </div>;

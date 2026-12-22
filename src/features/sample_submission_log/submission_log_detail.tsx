@@ -15,11 +15,9 @@ import type { SubmissionLog } from "./submission_log_domain";
 
 export function SubmissionLogDetail({
   row,
-  print,
   onClose,
 }: {
   row: SubmissionLog | null;
-  print: boolean;
   onClose: () => void;
 }) {
   return (
@@ -32,27 +30,15 @@ export function SubmissionLogDetail({
       <DialogContent className="flex max-h-[94dvh] w-[96vw] flex-col sm:max-w-6xl">
         <DialogHeader className="shrink-0 pr-8">
           <DialogTitle>
-            {print ? "พรีวิว A4 แนวตั้ง" : "รายละเอียดแบบบันทึกการส่งตัวอย่าง"}
+            รายละเอียดแบบบันทึกการส่งตัวอย่าง
           </DialogTitle>
           <DialogDescription>
             รายละเอียดแบบบันทึกที่บันทึกไว้
-            {print ? " · ไม่สร้าง PDF หรือสั่งพิมพ์จริง" : ""}
           </DialogDescription>
         </DialogHeader>
         <div className="min-h-0 overflow-auto rounded-lg border bg-muted/20 p-3">
           {row && (
-            <article
-              data-log-paper={print ? "portrait" : undefined}
-              className={
-                print
-                  ? "submission-log-paper mx-auto space-y-4 border bg-white p-[10mm] text-black **:data-[slot=card]:rounded-none **:data-[slot=card]:border-black **:data-[slot=card]:bg-white **:data-[slot=card]:text-black [&_p]:text-black [&_label]:text-black **:data-[slot=checkbox]:border-black **:data-[slot=radio-group-item]:border-black **:data-[state=checked]:text-black"
-                  : "min-w-0 space-y-4"
-              }
-              style={print ? { width: "210mm", minHeight: "297mm" } : undefined}
-            >
-              {print && (
-                <style>{`.submission-log-paper [data-slot=card] { overflow:visible; break-inside:auto; box-shadow:none; } .submission-log-paper h2 { break-after:avoid; } .submission-log-paper label { break-inside:avoid;background:white;border-color:black; } .submission-log-paper [data-slot=badge] { background:white;border-color:black;color:black; } .submission-log-paper [data-state=checked][data-slot=checkbox] { background:black;color:white; } .submission-log-paper [data-slot=radio-group-item] svg { fill:black; } @media print { @page { size:A4 portrait; margin:10mm; } .submission-log-paper { width:auto!important;min-height:0!important;border:0!important;padding:0!important; } }`}</style>
-              )}
+            <article className="min-w-0 space-y-4">
               <header className="space-y-2 border-b pb-3">
                 <h2 className="text-lg font-semibold">
                   แบบบันทึกการนำเข้าส่งตัวอย่าง
@@ -62,13 +48,13 @@ export function SubmissionLogDetail({
                 </p>
               </header>
               <SubmissionLogSections row={row} />
-              {!print && <SubmissionLogAttachments documentId={row.id} items={row.attachments ?? []} disabled />}
+              <SubmissionLogAttachments documentId={row.id} items={row.attachments ?? []} disabled />
             </article>
           )}
         </div>
         <DialogFooter className="shrink-0">
           <DialogClose asChild>
-            <Button>{print ? "ปิดพรีวิว" : "ปิดรายละเอียด"}</Button>
+            <Button>ปิดรายละเอียด</Button>
           </DialogClose>
         </DialogFooter>
       </DialogContent>

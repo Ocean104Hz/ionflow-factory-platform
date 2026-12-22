@@ -1,4 +1,5 @@
 import type { ReceivingHeaderValues } from "./receiving-header";
+import type { ReceivingImage } from "./receiving-image-contract";
 import {
   inboundNumberPreview,
   legacyInboundCounters,
@@ -25,6 +26,7 @@ export type SavedReceivingDocument = {
   amountTotal: string;
   quantityByUnit: { unit: string; quantity: string }[];
   savedAt: string;
+  attachments?: ReceivingImage[];
 };
 
 type DocumentState = {
