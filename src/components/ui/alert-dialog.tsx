@@ -47,9 +47,12 @@ function AlertDialogOverlay({
 function AlertDialogContent({
   className,
   size = "default",
+  appearance = "default",
+  children,
   ...props
 }: React.ComponentProps<typeof AlertDialogPrimitive.Content> & {
   size?: "default" | "sm";
+  appearance?: "default" | "destructive";
 }) {
   return (
     <AlertDialogPortal>
@@ -57,12 +60,24 @@ function AlertDialogContent({
       <AlertDialogPrimitive.Content
         data-slot="alert-dialog-content"
         data-size={size}
+        data-appearance={appearance}
         className={cn(
           "group/alert-dialog-content fixed top-[50%] left-[50%] z-50 grid w-full max-w-[calc(100%-2rem)] translate-x-[-50%] translate-y-[-50%] gap-4 rounded-lg border bg-background p-6 shadow-lg duration-200 data-[size=sm]:max-w-xs data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-95 data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95 data-[size=default]:sm:max-w-lg",
+          appearance === "destructive" && "gap-6 rounded-2xl border-gray-200 bg-white p-6 data-[size=default]:sm:max-w-[450px]",
           className,
         )}
         {...props}
-      />
+      >
+        {appearance === "destructive" && (
+          <div aria-hidden="true" className="mx-auto flex size-20 items-center justify-center rounded-full border border-red-100 bg-red-50">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" className="size-10 text-red-500">
+              <circle cx="12" cy="12" r="10" />
+              <path d="m9 9 6 6m0-6-6 6" />
+            </svg>
+          </div>
+        )}
+        {children}
+      </AlertDialogPrimitive.Content>
     </AlertDialogPortal>
   );
 }
@@ -76,6 +91,7 @@ function AlertDialogHeader({
       data-slot="alert-dialog-header"
       className={cn(
         "grid grid-rows-[auto_1fr] place-items-center gap-1.5 text-center has-data-[slot=alert-dialog-media]:grid-rows-[auto_auto_1fr] has-data-[slot=alert-dialog-media]:gap-x-6 sm:group-data-[size=default]/alert-dialog-content:place-items-start sm:group-data-[size=default]/alert-dialog-content:text-left sm:group-data-[size=default]/alert-dialog-content:has-data-[slot=alert-dialog-media]:grid-rows-[auto_1fr]",
+        "group-data-[appearance=destructive]/alert-dialog-content:gap-3 group-data-[appearance=destructive]/alert-dialog-content:!place-items-center group-data-[appearance=destructive]/alert-dialog-content:!text-center",
         className,
       )}
       {...props}
@@ -92,6 +108,7 @@ function AlertDialogFooter({
       data-slot="alert-dialog-footer"
       className={cn(
         "flex flex-col-reverse gap-2 group-data-[size=sm]/alert-dialog-content:grid group-data-[size=sm]/alert-dialog-content:grid-cols-2 sm:flex-row sm:justify-end",
+        "group-data-[appearance=destructive]/alert-dialog-content:!flex-row group-data-[appearance=destructive]/alert-dialog-content:!justify-center group-data-[appearance=destructive]/alert-dialog-content:gap-3",
         className,
       )}
       {...props}
@@ -108,6 +125,7 @@ function AlertDialogTitle({
       data-slot="alert-dialog-title"
       className={cn(
         "text-lg font-semibold sm:group-data-[size=default]/alert-dialog-content:group-has-data-[slot=alert-dialog-media]/alert-dialog-content:col-start-2",
+        "group-data-[appearance=destructive]/alert-dialog-content:text-xl group-data-[appearance=destructive]/alert-dialog-content:font-bold group-data-[appearance=destructive]/alert-dialog-content:text-gray-900",
         className,
       )}
       {...props}
@@ -122,7 +140,7 @@ function AlertDialogDescription({
   return (
     <AlertDialogPrimitive.Description
       data-slot="alert-dialog-description"
-      className={cn("text-sm text-muted-foreground", className)}
+      className={cn("text-sm text-muted-foreground", "group-data-[appearance=destructive]/alert-dialog-content:whitespace-pre-line group-data-[appearance=destructive]/alert-dialog-content:text-center group-data-[appearance=destructive]/alert-dialog-content:leading-relaxed group-data-[appearance=destructive]/alert-dialog-content:text-gray-600", className)}
       {...props}
     />
   );
@@ -155,7 +173,7 @@ function AlertDialogAction({
     <Button variant={variant} size={size} asChild>
       <AlertDialogPrimitive.Action
         data-slot="alert-dialog-action"
-        className={cn(className)}
+        className={cn("group-data-[appearance=destructive]/alert-dialog-content:h-10 group-data-[appearance=destructive]/alert-dialog-content:rounded-lg group-data-[appearance=destructive]/alert-dialog-content:bg-red-600 group-data-[appearance=destructive]/alert-dialog-content:px-5 group-data-[appearance=destructive]/alert-dialog-content:font-semibold group-data-[appearance=destructive]/alert-dialog-content:text-white group-data-[appearance=destructive]/alert-dialog-content:hover:bg-red-700", className)}
         {...props}
       />
     </Button>
@@ -173,7 +191,7 @@ function AlertDialogCancel({
     <Button variant={variant} size={size} asChild>
       <AlertDialogPrimitive.Cancel
         data-slot="alert-dialog-cancel"
-        className={cn(className)}
+        className={cn("group-data-[appearance=destructive]/alert-dialog-content:h-10 group-data-[appearance=destructive]/alert-dialog-content:rounded-lg group-data-[appearance=destructive]/alert-dialog-content:border-gray-300 group-data-[appearance=destructive]/alert-dialog-content:bg-white group-data-[appearance=destructive]/alert-dialog-content:px-5 group-data-[appearance=destructive]/alert-dialog-content:text-gray-700 group-data-[appearance=destructive]/alert-dialog-content:hover:bg-gray-50", className)}
         {...props}
       />
     </Button>

@@ -32,6 +32,7 @@ import {
 import { QcProductWeightCheckForm } from "./qc_product_weight_check_form";
 import { QcProductWeightCheckHistory } from "./qc_product_weight_check_history";
 import { QcProductWeightCheckDetail } from "./qc_product_weight_check_detail";
+import { QcProductWeightCheckPrint } from "./qc_product_weight_check_print";
 
 /* ---------------- types ---------------- */
 
@@ -39,7 +40,6 @@ type TabKey = "form" | "history";
 
 type ActiveView = {
   id: string;
-  print: boolean;
 };
 
 /* ---------------- constants ---------------- */
@@ -86,6 +86,7 @@ export function QcProductWeightCheckWorkspace() {
 
   const [activeView, setActiveView] =
     useState<ActiveView | null>(null);
+  const [printDocument, setPrintDocument] = useState<QcProductWeightCheckDocument | null>(null);
 
   const errorSummaryRef = useRef<HTMLDivElement>(null);
 
@@ -185,19 +186,15 @@ export function QcProductWeightCheckWorkspace() {
   ) {
     setActiveView({
       id: document.id,
-      print: false,
     });
   }
 
-  /* ---------------- print preview ---------------- */
+  /* ---------------- direct print ---------------- */
 
   function handlePrint(
     document: QcProductWeightCheckDocument,
   ) {
-    setActiveView({
-      id: document.id,
-      print: true,
-    });
+    setPrintDocument(current => current ?? document);
   }
 
   /* ---------------- delete document ---------------- */
@@ -394,15 +391,22 @@ export function QcProductWeightCheckWorkspace() {
         </AlertDialogContent>
       </AlertDialog>
 
-      {/* Detail / Print Preview */}
+      {/* Read-only detail and separate direct print request */}
 
       <QcProductWeightCheckDetail
         document={activeDocument}
-        print={activeView?.print ?? false}
         onClose={() => setActiveView(null)}
         onEdit={handleEdit}
         onPrint={handlePrint}
       />
+      {printDocument && <QcProductWeightCheckPrint
+        key={printDocument.id}
+        document={printDocument}
+        onFinish={error => {
+          setPrintDocument(null);
+          if (error) setMessage(error);
+        }}
+      />}
     </div>
   );
 }

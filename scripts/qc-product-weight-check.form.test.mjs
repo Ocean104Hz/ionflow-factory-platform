@@ -127,7 +127,8 @@ test("opt-in theme, form-first tabs and live document actions are preserved", ()
   assert.match(source.history, /paginateQcWeightDocuments\(/);
   assert.match(source.history, /<Pagination/);
   assert.match(source.detail, /factory-itech-theme/);
-  assert.match(source.detail, /<QcProductWeightCheckPaper document=\{document\}/);
+  assert.match(source.detail, /onClick=\{\(\) => onPrint\(document\)\}/);
+  assert.match(source.workspace, /<QcProductWeightCheckPrint[\s\S]*?document=\{printDocument\}/);
 });
 
 test("documents open directly without unsaved changes confirmation while delete confirmation is preserved", () => {

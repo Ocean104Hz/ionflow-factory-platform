@@ -41,7 +41,7 @@ type Props = {
   sheet: WipReceivingIssuingSheet | null;
   /** @deprecated Units are determined per item by the saved WIP layout. */
   unitName?: string;
-  print: boolean;
+  print?: boolean;
   onClose: () => void;
   onEdit: (sheet: WipReceivingIssuingSheet) => void;
   onPrint: (sheet: WipReceivingIssuingSheet) => void;
@@ -133,7 +133,7 @@ function displayQuantity(value: string): string {
 
 export function WipReceivingIssuingDetail({
   sheet,
-  print,
+  print = false,
   onClose,
   onEdit,
   onPrint,
@@ -317,7 +317,7 @@ export function WipReceivingIssuingDetail({
               {!print && (
                 <Button type="button" onClick={() => onPrint(sheet)}>
                   <Printer className="size-4" aria-hidden="true" />
-                  {labels.preview}
+                  พิมพ์เอกสาร
                 </Button>
               )}
             </>

@@ -1,66 +1,56 @@
 "use client";
-import { Button } from "@/src/components/ui/button";
-import {
-  Dialog,
-  DialogContent,
-  DialogHeader,
-  DialogTitle,
-  DialogDescription,
-  DialogFooter,
-  DialogClose,
-} from "@/src/components/ui/dialog";
-import { NCReportContent } from "./nc-report-detail";
+import { useCallback, useEffect, useRef } from "react";
+import { useReactToPrint } from "react-to-print";
+import { useBranding } from "@/src/components/factory/branding-provider";
+import { NCReportPrintSheet, ncPrintPageStyle } from "./nc-report-print-sheet";
 import type { NCReport } from "./nc-report-types";
 
-export function NCReportPrintPreview({
-  report,
-  onClose,
-}: {
-  report: NCReport | null;
-  onClose: () => void;
+type PrintFinish = (message?: string) => void;
+
+function NCPrintRequest({ report, onClose, isSample }: {
+  report: NCReport;
+  onClose: PrintFinish;
+  isSample: boolean;
 }) {
+  const { branding } = useBranding();
+  const contentRef = useRef<HTMLDivElement>(null);
+  const started = useRef(false);
+  const finished = useRef(false);
+  const finish = useCallback((message?: string) => {
+    if (finished.current) return;
+    finished.current = true;
+    onClose(message);
+  }, [onClose]);
+  const print = useReactToPrint({
+    contentRef,
+    pageStyle: ncPrintPageStyle,
+    ignoreGlobalStyles: true,
+    documentTitle: `${isSample ? "SAMPLE-" : ""}NC-${report.doc_no.replace(/[^a-zA-Z0-9_-]/g, "_")}`,
+    onAfterPrint: () => finish(),
+    onPrintError: () => finish("ไม่สามารถเปิดหน้าต่างพิมพ์ได้"),
+  });
+  useEffect(() => {
+    const frame = window.requestAnimationFrame(() => {
+      if (started.current) return;
+      started.current = true;
+      if (!contentRef.current) { finish("เอกสารยังไม่พร้อมพิมพ์"); return; }
+      try { print(); }
+      catch { finish("ไม่สามารถเปิดหน้าต่างพิมพ์ได้"); }
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [print, finish]);
   return (
-    <Dialog
-      open={!!report}
-      onOpenChange={(v) => {
-        if (!v) onClose();
-      }}
-    >
-      <DialogContent variant="preview" className="sm:max-w-7xl">
-        <DialogHeader className="shrink-0 pr-8">
-          <DialogTitle>พรีวิวพิมพ์ใบ NC</DialogTitle>
-          <DialogDescription>
-            A4 แนวนอน 297 × 210 มม. · Mock preview เท่านั้น
-            ยังไม่เปิดหน้าต่างพิมพ์หรือสร้าง PDF · ข้อความยาวต่อเนื่องได้
-          </DialogDescription>
-        </DialogHeader>
-        <div
-          className="min-h-0 flex-1 overflow-auto rounded-lg border bg-muted p-3"
-          role="region"
-          aria-label="เอกสาร NC A4 แนวนอน เลื่อนเพื่ออ่านทั้งหมด"
-          tabIndex={0}
-        >
-          <article
-            data-nc-print
-            className="mx-auto space-y-5 border bg-white p-[10mm] text-black shadow-sm [&_dt]:text-black [&_[data-slot=checkbox]]:border-black [&_[data-state=checked]]:bg-black [&_[data-state=checked]]:text-white"
-            style={{ width: "297mm", minHeight: "210mm" }}
-          >
-            <header className="space-y-2 border-b border-black pb-4 text-center">
-              <h2 className="text-xl font-semibold">ใบรายงานข้อบกพร่อง (NC)</h2>
-              <p className="text-sm">
-                รายละเอียดใบ NC
-              </p>
-              <p className="break-all text-sm">เลขที่เอกสาร {report?.doc_no}</p>
-            </header>
-            {report && <NCReportContent report={report} />}
-          </article>
-        </div>
-        <DialogFooter className="shrink-0">
-          <DialogClose asChild>
-            <Button>ปิดพรีวิว</Button>
-          </DialogClose>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
+    <div hidden>
+      <NCReportPrintSheet report={report} factoryName={branding.factoryName} logoDataUrl={branding.logoDataUrl} isSample={isSample} contentRef={contentRef} />
+    </div>
   );
+}
+
+// Retain the existing call site; there is no application preview dialog.
+export function NCReportPrintPreview({ report, onClose, isSample = false }: {
+  report: NCReport | null;
+  onClose: PrintFinish;
+  isSample?: boolean;
+}) {
+  return report ? <NCPrintRequest key={report.id} report={report} onClose={onClose} isSample={isSample} /> : null;
 }

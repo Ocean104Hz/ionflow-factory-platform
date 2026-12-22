@@ -244,7 +244,7 @@ test("pagination safely clamps after deleting the last row, including empty hist
   assert.equal(d.paginateNC(reduced, 2, 5).page, 1);
   assert.deepEqual(d.paginateNC([], 99, 5), { page: 1, rows: [] });
 });
-test("detail and A4 preview share every original field and all selected/unselected decisions", () => {
+test("NC print preserves every field and opens browser print directly", async () => {
   const fields = [
     ...d.headerFields,
     ...d.productFields,
@@ -270,13 +270,43 @@ test("detail and A4 preview share every original field and all selected/unselect
   ])
     assert.ok(content.includes(`${name}.map`), name);
   assert.match(content, /checked=\{report\.decisions\[k\]\}/);
-  assert.match(preview, /<NCReportContent report=\{report\}/);
-  assert.match(preview, /width: "297mm"/);
-  assert.match(preview, /minHeight: "210mm"/);
-  assert.doesNotMatch(
-    preview,
-    /dangerouslySetInnerHTML|height: "148mm"|overflow: "hidden"/,
-  );
+  const sheet = read(root + "nc-report-print-sheet.tsx");
+  const workspace = read(root + "nc-report-workspace.tsx");
+  assert.match(preview, /useReactToPrint\(/);
+  assert.match(preview, /ignoreGlobalStyles: true/);
+  assert.match(preview, /<div hidden>/);
+  assert.match(preview, /if \(started.current\) return/);
+  assert.match(preview, /onAfterPrint:/);
+  assert.match(preview, /onPrintError:/);
+  assert.doesNotMatch(preview, /<Dialog|srcDoc|contentWindow\.print/);
+  assert.match(workspace, /isSample=\{localPreview\}/);
+  assert.match(workspace, /setPrintId\(current => current \?\? r.id\)/);
+  for (const field of fields) assert.ok(sheet.includes(`report.${field}`), field);
+  assert.match(sheet, /ncDecisions.map/);
+  assert.doesNotMatch(sheet, /dangerouslySetInnerHTML|overflow:\s*hidden|(?:width|height):200%/);
+  const { createElement } = await import("react");
+  const { renderToStaticMarkup } = await import("react-dom/server");
+  const dateURL = url('export const formatThaiDate = value => value;');
+  const compiled = compile(sheet, "nc-report-print-sheet.tsx")
+    .replace(/from ["']react\/jsx-runtime["']/g, `from "${import.meta.resolve("react/jsx-runtime")}"`)
+    .replace(/from ["']\.\/nc-report-types["']/g, `from "${typesURL}"`)
+    .replace(/from ["']@\/src\/lib\/date\/thai-date["']/g, `from "${dateURL}"`);
+  const { NCReportPrintSheet, ncPrintPageStyle } = await import(url(compiled));
+  assert.match(ncPrintPageStyle, /@page\{size:228.6mm 139.7mm;margin:9mm 24.3mm\}/);
+  assert.match(ncPrintPageStyle, /width:180mm/);
+  const record = valid();
+  for (const field of fields) record[field] = `FIELD-${field}`;
+  record.problem_defect = "<script>alert(1)</script>";
+  record.decisions = { accept_concession: true, rework: false, return_back: true, reproduce: false, scrap: false };
+  const html = renderToStaticMarkup(createElement(NCReportPrintSheet, { report: record, factoryName: "Factory & Co", logoDataUrl: null }));
+  for (const field of fields.filter(k => k !== "problem_defect")) assert.ok(html.includes(`FIELD-${field}`), field);
+  for (const [, label] of t.ncDecisions) assert.ok(html.includes(label), label);
+  assert.equal((html.match(/>✓<\/span>/g) || []).length, 2);
+  assert.ok(html.includes("&lt;script&gt;"));
+  assert.ok(html.includes("Factory &amp; Co"));
+  assert.doesNotMatch(html, /<script>/);
+  assert.doesNotMatch(html, /ไม่ใช่เอกสารจริง/);
+  assert.match(renderToStaticMarkup(createElement(NCReportPrintSheet, { report: record, factoryName: "Factory", logoDataUrl: null, isSample: true })), /ไม่ใช่เอกสารจริง/);
   const r = valid();
   r.problem_defect = "ข้อความยาว <script>ไม่ใช่ HTML</script> ".repeat(200);
   assert.equal(

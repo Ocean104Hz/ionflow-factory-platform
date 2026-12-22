@@ -8,6 +8,7 @@ import { consumeNumber, DocumentNumberError } from "./document-number/service.ts
 import { inboundNumberPreview, isValidIsoDate, type InboundNumberPreview, type InboundReservation } from "../features/raw-material-receiving/document-number.ts";
 import { blankReceivingItem, blankReceivingSigners, calculateReceivingTotals, validateReceivingDraft, type ReceivingItem } from "../features/raw-material-receiving/receiving-domain.ts";
 import type { SavedReceivingDocument } from "../features/raw-material-receiving/receiving-mock-store.ts";
+import { listReceivingImages } from "./warehouse-receipt-images.ts";
 import type { ReceivingHeaderValues } from "../features/raw-material-receiving/receiving-header.tsx";
 import { blankRequisition, documentNumber, newMaterial, newWip, saveRequisition, type Requisition } from "../features/material-requisitions/material-requisition-domain.ts";
 
@@ -58,10 +59,12 @@ async function transaction<T>(work: (client: PoolClient) => Promise<T>, connect:
   } finally { client.release(broken); }
 }
 
-type ReceiptRow = { payload: SavedReceivingDocument | null; receive_date: string; token: string; expires_at: Date; reserved_by: string };
+type ReceiptRow = { payload: SavedReceivingDocument | null; receive_date: string; token: string; expires_at: Date; reserved_by: string; deleted_at: Date | null };
 type ReceiptDraft = Pick<SavedReceivingDocument, "header" | "items" | "note" | "signers">;
-const headerTemplate = { location: "", receiveDate: "", poDate: "", documentNo: "", poNo: "", supplierCode: "",
-  supplierName: "", prNo: "", warehouseCode: "", vendorBookNo: "", vendorDocumentNo: "" };
+const headerTemplate = {
+  location: "", receiveDate: "", poDate: "", documentNo: "", poNo: "", supplierCode: "",
+  supplierName: "", prNo: "", warehouseCode: "", vendorBookNo: "", vendorDocumentNo: ""
+};
 function parseReceipt(value: unknown, sharedNumber = false): ReceiptDraft {
   const data = object(value);
   const rawHeader = object(data.header);
@@ -106,10 +109,10 @@ export async function previewReceipt(user: AuthenticatedFactoryUser, date: unkno
 }
 export async function listReceipts(user: AuthenticatedFactoryUser, database: ReadDatabase = getFactoryDatabasePool()) {
   requireFactoryModule(user, "raw_material_receiving");
-  const { rows } = await database.query<{ payload: SavedReceivingDocument }>(
-    "SELECT payload FROM foliar_fertilizer.warehouse_receipts WHERE payload IS NOT NULL ORDER BY updated_at DESC, document_no",
+  const { rows } = await database.query<{ payload: SavedReceivingDocument; document_no: string }>(
+    "SELECT document_no,payload FROM foliar_fertilizer.warehouse_receipts WHERE payload IS NOT NULL AND deleted_at IS NULL ORDER BY updated_at DESC, document_no",
   );
-  return rows.map(row => row.payload);
+  return Promise.all(rows.map(async (row) => ({ ...row.payload, attachments: await listReceivingImages(database, row.document_no) })));
 }
 
 export async function reserveReceipt(user: AuthenticatedFactoryUser, date: unknown, expected: unknown, connect?: Connect) {
@@ -156,13 +159,14 @@ export async function saveReceipt(user: AuthenticatedFactoryUser, input: unknown
       await client.query(`INSERT INTO foliar_fertilizer.warehouse_receipts
         (document_no,period,sequence,receive_date,token,reserved_by,reserved_at,expires_at,payload,updated_at,updated_by)
         VALUES($1,$2,$3,$4,$5,$6,clock_timestamp(),clock_timestamp()+interval '24 hours',$7,$8,$6)`,
-      [documentNo, date.slice(0,7), sequence, date, numberReservationId, user.id, JSON.stringify(saved), at]);
+        [documentNo, date.slice(0, 7), sequence, date, numberReservationId, user.id, JSON.stringify(saved), at]);
       return saved;
     }
     const { rows: [stored] } = await client.query<ReceiptRow>(`
-      SELECT payload, receive_date::text, token, expires_at, reserved_by::text
+      SELECT payload, receive_date::text, token, expires_at, reserved_by::text, deleted_at
       FROM foliar_fertilizer.warehouse_receipts WHERE document_no=$1 FOR UPDATE`, [documentNo]);
     if (!stored || stored.receive_date !== date) throw invalid("กรุณายืนยันเลข INB สำหรับวันที่รับเข้านี้ก่อนบันทึก");
+    if (stored.deleted_at !== null) throw new WarehouseDocumentError(409, "เอกสารนี้ถูกลบแล้ว");
     const previous = stored.payload;
     if (command.version != null) {
       if (!previous || previous.savedAt !== command.version) throw stale();
@@ -183,6 +187,22 @@ export async function saveReceipt(user: AuthenticatedFactoryUser, input: unknown
   }, connect);
 }
 
+export async function deleteReceipt(user: AuthenticatedFactoryUser, input: unknown, connect?: Connect) {
+  requireFactoryModule(user, "raw_material_receiving");
+  const command = object(input);
+  const documentNo = command.documentNo;
+  const version = command.version;
+  if (typeof documentNo !== "string" || !documentNo.trim() || documentNo.length > 100 ||
+    typeof version !== "string" || !Number.isFinite(Date.parse(version))) throw invalid("เลขที่หรือรุ่นเอกสารไม่ถูกต้อง");
+  return transaction(async client => {
+    const { rows: [stored] } = await client.query<{ payload: SavedReceivingDocument | null; deleted_at: Date | null }>(
+      "SELECT payload, deleted_at FROM foliar_fertilizer.warehouse_receipts WHERE document_no=$1 FOR UPDATE", [documentNo]);
+    if (!stored || stored.deleted_at !== null || !stored.payload || stored.payload.savedAt !== version) throw stale();
+    await client.query("UPDATE foliar_fertilizer.warehouse_receipts SET deleted_at=clock_timestamp(), updated_by=$2 WHERE document_no=$1 AND deleted_at IS NULL", [documentNo, user.id]);
+    return null;
+  }, connect);
+}
+
 function parseRequisition(value: unknown): Requisition {
   const raw = object(value);
   const { material_details, wip_materials, ...template } = blankRequisition();
@@ -196,18 +216,27 @@ function parseRequisition(value: unknown): Requisition {
     wip_materials: list(raw.wip_materials, item => fields(newWip(""), item)),
   };
 }
-export async function listRequisitions(user: AuthenticatedFactoryUser, database: ReadDatabase = getFactoryDatabasePool()) {
+
+export async function listRequisitions(
+  user: AuthenticatedFactoryUser,
+  database: ReadDatabase = getFactoryDatabasePool()
+) {
   requireFactoryModule(user, "material_requisitions");
-  const { rows } = await database.query<{ payload: Requisition }>("SELECT payload FROM foliar_fertilizer.warehouse_requisitions WHERE deleted_at IS NULL ORDER BY updated_at DESC, id");
+
+  const { rows } = await database.query<{ payload: Requisition }>(
+    "SELECT payload FROM foliar_fertilizer.warehouse_requisitions WHERE deleted_at IS NULL ORDER BY updated_at DESC, id"
+  );
+
   return rows.map(row => row.payload);
 }
+
 export async function writeRequisition(user: AuthenticatedFactoryUser, input: unknown, connect?: Connect) {
   requireFactoryModule(user, "material_requisitions");
   const command = object(input);
   const draft = command.action === "save" ? parseRequisition(command.document) : null;
   const id = draft?.id ?? command.id;
   if ((command.action !== "save" && command.action !== "delete") || (id !== "" && !uuid(id)) || (!draft && !uuid(id)) ||
-      (id && typeof command.version !== "string")) throw invalid("รหัสหรือรุ่นเอกสารไม่ถูกต้อง");
+    (id && typeof command.version !== "string")) throw invalid("รหัสหรือรุ่นเอกสารไม่ถูกต้อง");
   return transaction(async client => {
     await client.query("SELECT pg_catalog.pg_advisory_xact_lock(20261125, pg_catalog.hashtext($1))", ["material_requisitions"]);
     const no = draft ? documentNumber(draft.doc_no) : null;

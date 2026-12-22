@@ -347,9 +347,11 @@ test(
   "detail keeps all fields and combines Lot/date for display",
   () => {
     assert.match(
-      source.detail,
+      read(`${feature}lab_sample_receiving_print.tsx`),
       /<LabSampleReceivingPaper sheet=\{sheet\}/,
     );
+    assert.match(source.detail, /onClick=\{\(\) => onPrint\(sheet\)\}/);
+    assert.match(source.workspace, /<LabSampleReceivingPrint/);
 
     if (
       source.detail.includes("const detailFields")
@@ -568,5 +570,5 @@ test("i-Lab reuses opt-in iTech theme, shared dates and existing actions", () =>
   assert.match(source.history, /<RowActionItem disabled title=/);
   assert.match(menu, /appearance = "default"/);
   assert.match(menu, /isItech \? "outline" : "ghost"/);
-  assert.match(source.detail, /\(print \? "" : "factory-itech-theme "\)/);
+  assert.match(source.detail, /"factory-itech-theme "/);
 });

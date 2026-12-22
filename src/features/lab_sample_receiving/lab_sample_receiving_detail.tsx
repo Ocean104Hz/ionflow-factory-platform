@@ -30,13 +30,10 @@ import {
   type LabSampleReceivingSheet,
 } from "./lab_sample_receiving_domain";
 
-import { LabSampleReceivingPaper } from "./lab_sample_receiving_paper";
-
 /* ---------------- types ---------------- */
 
 type Props = {
   sheet: LabSampleReceivingSheet | null;
-  print: boolean;
   onClose: () => void;
   onEdit: (sheet: LabSampleReceivingSheet) => void;
   onPrint: (sheet: LabSampleReceivingSheet) => void;
@@ -92,7 +89,6 @@ function displayLabel(field: LabSampleField): string {
 
 export function LabSampleReceivingDetail({
   sheet,
-  print,
   onClose,
   onEdit,
   onPrint,
@@ -109,9 +105,9 @@ export function LabSampleReceivingDetail({
       }}
     >
       <DialogContent
-        variant={print ? "preview" : "default"}
+        variant="default"
         className={
-          (print ? "" : "factory-itech-theme ") +
+          "factory-itech-theme " +
           "flex max-h-[94dvh] w-[96vw] max-w-none " +
           "flex-col gap-4 overflow-hidden p-4 " +
           "sm:max-w-350 sm:p-6"
@@ -121,17 +117,11 @@ export function LabSampleReceivingDetail({
 
         <DialogHeader className="shrink-0 pr-8">
           <DialogTitle>
-            {print
-              ? "ตัวอย่างก่อนพิมพ์ i-Lab"
-              : "รายละเอียดแบบบันทึกรับตัวอย่าง"}
+            รายละเอียดแบบบันทึกรับตัวอย่าง
           </DialogTitle>
 
           <DialogDescription>
-            {print
-              ? "พรีวิวเอกสาร A4 แนวนอน"
-              : "แสดงข้อมูลแบบอ่านอย่างเดียว"}
-            {" · "}
-            รายละเอียดเอกสารที่บันทึก
+            แสดงข้อมูลแบบอ่านอย่างเดียว · รายละเอียดเอกสารที่บันทึก
           </DialogDescription>
         </DialogHeader>
 
@@ -144,16 +134,7 @@ export function LabSampleReceivingDetail({
             "bg-muted/20 p-3"
           }
         >
-          {sheet &&
-            (print ? (
-              /* Print Preview */
-
-              <div className="min-w-max">
-                <LabSampleReceivingPaper sheet={sheet} />
-              </div>
-            ) : (
-              /* Read-only Detail */
-
+          {sheet && (
               <div className="space-y-5">
                 {/* Document Summary */}
 
@@ -225,7 +206,7 @@ export function LabSampleReceivingDetail({
                   </p>
                 )}
               </div>
-            ))}
+            )}
         </div>
 
         {/* Modal Footer */}
@@ -247,20 +228,18 @@ export function LabSampleReceivingDetail({
                 แก้ไข
               </Button>
 
-              {/* Print Preview */}
+              {/* Print */}
 
-              {!print && (
-                <Button
-                  type="button"
-                  onClick={() => onPrint(sheet)}
-                >
-                  <Printer
-                    className="size-4"
-                    aria-hidden="true"
-                  />
-                  พรีวิวก่อนพิมพ์
-                </Button>
-              )}
+              <Button
+                type="button"
+                onClick={() => onPrint(sheet)}
+              >
+                <Printer
+                  className="size-4"
+                  aria-hidden="true"
+                />
+                พิมพ์
+              </Button>
             </>
           )}
 

@@ -28,6 +28,7 @@ import type {
 type MaterialIssueDetailModalProps = {
   record: MaterialIssueRecord;
   onClose: () => void;
+  onPrint: (record: MaterialIssueRecord) => void;
 };
 
 type DetailFieldProps = {
@@ -55,6 +56,7 @@ function DetailField({
 export function MaterialIssueDetailModal({
   record,
   onClose,
+  onPrint,
 }: MaterialIssueDetailModalProps) {
   const titleId = useId();
 
@@ -327,9 +329,7 @@ export function MaterialIssueDetailModal({
         <div className="flex shrink-0 items-center justify-end gap-3 border-t px-5 py-4">
           <Button
             type="button"
-            onClick={() => {
-              window.alert("ยังไม่ได้พัฒนาระบบพิมพ์เอกสาร");
-            }}
+            onClick={() => onPrint(record)}
           >
             <Printer className="size-4" aria-hidden="true" />
             พิมพ์
