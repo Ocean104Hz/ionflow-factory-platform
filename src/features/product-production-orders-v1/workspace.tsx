@@ -1,14 +1,12 @@
 "use client";
 
 import { useEffect, useId, useMemo, useRef, useState } from "react";
-import { AlertCircle, Eye, FileSpreadsheet, Link2, LockKeyhole, Pencil, Plus, Printer, Search, Trash2 } from "lucide-react";
+import { AlertCircle, FileSpreadsheet, Link2, LockKeyhole, Plus, Printer, Search, Trash2 } from "lucide-react";
 import { Button } from "@/src/components/ui/button";
 import { DocumentNumberGeneratorDialog } from "@/src/components/factory/document-number-generator";
 import type { NumberReservation } from "@/src/lib/document-number/contract";
 import { DocumentEditBanner } from "@/src/components/factory/document-edit-banner";
-// import { Card, CardContent, CardHeader, CardTitle } from "@/src/components/ui/card";
-import { DropdownMenuItem } from "@/src/components/ui/dropdown-menu";
-import { RowActionMenu } from "@/src/components/factory/row-action-menu";
+import { DocumentHistoryActions } from "@/src/components/factory/row-action-menu";
 import ThaiBuddhistDatePicker from "@/src/components/ui/thai-buddhist-date-picker";
 import { formatThaiDate, todayInBangkok } from "@/src/lib/date/thai-date";
 import { Checkbox } from "@/src/components/ui/checkbox";
@@ -92,6 +90,7 @@ const signerFields: Array<{ key: keyof Signers; label: string }> = [
   { key: "manager", label: "ผู้จัดการ" },
 ];
 
+
 const historyColumns = [
   "#",
   "เลขที่เอกสาร",
@@ -102,11 +101,6 @@ const historyColumns = [
   "ผลิตแล้ว (ตัน)",
   "ยอดค้าง (ตัน)",
   "วันที่ผลิต",
-  "หมายเหตุ",
-  "ผู้ออกใบสั่งผลิต",
-  "ฝ่ายตรวจคุณภาพ",
-  "ฝ่ายผลิต",
-  "ผู้จัดการ",
   "จัดการ",
 ];
 
@@ -655,7 +649,7 @@ export function ProductProductionOrdersV1Workspace() {
               onPageSizeChange={(value) => { setPageSize(String(value)); setPage(1); }}
             />
             <div className="min-w-0 overflow-hidden rounded-xl border bg-card shadow-sm">
-              <Table className="min-w-[1780px] table-fixed text-foreground" containerProps={{ className: "rounded-lg border", role: "region", "aria-label": "ตารางประวัติใบสั่งผลิตสินค้า เลื่อนแนวนอนเพื่อดูข้อมูล", tabIndex: 0 }}>
+              <Table className="w-full min-w-275 table-fixed text-foreground" containerProps={{ className: "rounded-lg border", role: "region", "aria-label": "ตารางประวัติใบสั่งผลิตสินค้า เลื่อนแนวนอนเพื่อดูข้อมูล", tabIndex: 0 }}>
                 <TableHeader variant="history">
                   <TableRow className="border-0">
                     {historyColumns.map((label, index) => (
@@ -678,11 +672,11 @@ export function ProductProductionOrdersV1Workspace() {
                       actual.toFixed(3),
                       Math.max(0, Number(order.amount) - actual).toFixed(3),
                       order.rows.filter((row) => row.date).map((row) => formatThaiDate(row.date) || row.date).join(", ") || "—",
-                      order.note || "—",
-                      order.signers.preparedBy,
-                      order.signers.qaOfficer,
-                      order.signers.productionOfficer,
-                      order.signers.manager,
+                      // order.note || "—",
+                      // order.signers.preparedBy,
+                      // order.signers.qaOfficer,
+                      // order.signers.productionOfficer,
+                      // order.signers.manager,
                     ];
                     return (
                       <TableRow key={order.id} className="border-border/60 hover:bg-muted/40">
@@ -694,20 +688,25 @@ export function ProductProductionOrdersV1Workspace() {
                           </TableCell>
                         ))}
                         <TableCell className="px-4 py-3 text-center align-top text-sm">
-                          <RowActionMenu appearance="itech" label={`จัดการ ${order.documentNumber}`}>
-                            <DropdownMenuItem onSelect={() => openOrderDetails(order)}>
-                              <Eye aria-hidden="true" className="size-4 text-current" />ดูรายละเอียด
-                            </DropdownMenuItem>
-                            <DropdownMenuItem disabled={saving || deleting || prdBusy} onSelect={() => beginEdit(order)}>
-                              <Pencil aria-hidden="true" className="size-4 text-current" />แก้ไข
-                            </DropdownMenuItem>
-                            <DropdownMenuItem onSelect={() => openOrderDetails(order, true)}>
-                              <Printer aria-hidden="true" className="size-4 text-current" />พิมพ์เอกสาร
-                            </DropdownMenuItem>
-                            <DropdownMenuItem variant="destructive" disabled={saving || deleting || prdBusy} onSelect={() => { setDeleteError(""); setDeleteTarget(order); }}>
-                              <Trash2 aria-hidden="true" className="size-4 text-current" />ลบเอกสาร
-                            </DropdownMenuItem>
-                          </RowActionMenu>
+
+                          <DocumentHistoryActions
+                            label={`จัดการ ${order.documentNumber}`}
+                            onView={() => openOrderDetails(order)}
+                            onPrint={() => openOrderDetails(order, true)}
+                            onEdit={
+                              saving || deleting || prdBusy
+                                ? undefined
+                                : () => beginEdit(order)
+                            }
+                            onDelete={
+                              saving || deleting || prdBusy
+                                ? undefined
+                                : () => {
+                                  setDeleteError("");
+                                  setDeleteTarget(order);
+                                }
+                            }
+                          />
                         </TableCell>
                       </TableRow>
                     );
