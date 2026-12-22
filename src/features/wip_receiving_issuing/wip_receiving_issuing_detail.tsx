@@ -31,7 +31,6 @@ import {
   getWipItemDisplayName,
   type WipReceivingIssuingSheet,
 } from "./wip_receiving_issuing_domain";
-import { WipReceivingIssuingPaper } from "./wip_receiving_issuing_paper";
 
 /* ---------------- types ---------------- */
 
@@ -39,7 +38,6 @@ type Props = {
   sheet: WipReceivingIssuingSheet | null;
   /** @deprecated Units are determined per item by the WIP master list. */
   unitName?: string;
-  print: boolean;
   onClose: () => void;
   onEdit: (sheet: WipReceivingIssuingSheet) => void;
   onPrint: (sheet: WipReceivingIssuingSheet) => void;
@@ -49,9 +47,7 @@ type Props = {
 
 const labels = {
   detailTitle: "\u0e23\u0e32\u0e22\u0e25\u0e30\u0e40\u0e2d\u0e35\u0e22\u0e14\u0e40\u0e2d\u0e01\u0e2a\u0e32\u0e23\u0e23\u0e31\u0e1a-\u0e08\u0e48\u0e32\u0e22 WIP",
-  printTitle: "\u0e1e\u0e23\u0e35\u0e27\u0e34\u0e27\u0e40\u0e2d\u0e01\u0e2a\u0e32\u0e23 WIP",
   detailDescription: "\u0e41\u0e2a\u0e14\u0e07\u0e02\u0e49\u0e2d\u0e21\u0e39\u0e25\u0e41\u0e1a\u0e1a\u0e2d\u0e48\u0e32\u0e19\u0e2d\u0e22\u0e48\u0e32\u0e07\u0e40\u0e14\u0e35\u0e22\u0e27",
-  printDescription: "\u0e1e\u0e23\u0e35\u0e27\u0e34\u0e27\u0e40\u0e2d\u0e01\u0e2a\u0e32\u0e23\u0e01\u0e48\u0e2d\u0e19\u0e1e\u0e34\u0e21\u0e1e\u0e4c",
   mock: "เอกสารชุดอินทรีย์",
   document: "\u0e1a\u0e31\u0e19\u0e17\u0e36\u0e01\u0e01\u0e32\u0e23\u0e23\u0e31\u0e1a-\u0e08\u0e48\u0e32\u0e22 WIP",
   documentDate: "\u0e27\u0e31\u0e19\u0e17\u0e35\u0e48\u0e40\u0e2d\u0e01\u0e2a\u0e32\u0e23",
@@ -73,7 +69,6 @@ const labels = {
   closing: "\u0e04\u0e07\u0e40\u0e2b\u0e25\u0e37\u0e2d",
   remark: "\u0e2b\u0e21\u0e32\u0e22\u0e40\u0e2b\u0e15\u0e38",
   edit: "\u0e41\u0e01\u0e49\u0e44\u0e02",
-  preview: "\u0e1e\u0e23\u0e35\u0e27\u0e34\u0e27\u0e01\u0e48\u0e2d\u0e19\u0e1e\u0e34\u0e21\u0e1e\u0e4c",
   close: "\u0e1b\u0e34\u0e14",
 } as const;
 
@@ -110,7 +105,6 @@ function displayQuantity(value: string): string {
 
 export function WipReceivingIssuingDetail({
   sheet,
-  print,
   onClose,
   onEdit,
   onPrint,
@@ -124,23 +118,18 @@ export function WipReceivingIssuingDetail({
         }
       }}
     >
-      <DialogContent variant={print ? "preview" : "default"} className="factory-itech-theme flex max-h-[94dvh] w-[96vw] max-w-none flex-col gap-4 overflow-hidden p-4 sm:max-w-350 sm:p-6">
+      <DialogContent variant="default" className="factory-itech-theme flex max-h-[94dvh] w-[96vw] max-w-none flex-col gap-4 overflow-hidden p-4 sm:max-w-350 sm:p-6">
         <DialogHeader className="shrink-0 pr-8">
-          <DialogTitle>{print ? labels.printTitle : labels.detailTitle}</DialogTitle>
+          <DialogTitle>{labels.detailTitle}</DialogTitle>
           <DialogDescription>
-            {print ? labels.printDescription : labels.detailDescription}
+            {labels.detailDescription}
             {" \u00b7 "}
             {labels.mock}
           </DialogDescription>
         </DialogHeader>
 
         <div className="min-h-0 flex-1 overflow-auto rounded-lg border border-border bg-muted/20 p-3">
-          {sheet &&
-            (print ? (
-              <div className="min-w-max">
-                <WipReceivingIssuingPaper sheet={sheet} />
-              </div>
-            ) : (
+          {sheet && (
               <div className="space-y-5">
                 <section className="rounded-lg border border-border bg-surface p-4">
                   <div className="flex flex-wrap items-start justify-between gap-3">
@@ -260,7 +249,7 @@ export function WipReceivingIssuingDetail({
                   </div>
                 </section>
               </div>
-            ))}
+            )}
         </div>
 
         <DialogFooter className="shrink-0 gap-2">
@@ -270,12 +259,10 @@ export function WipReceivingIssuingDetail({
                 <Pencil className="size-4" aria-hidden="true" />
                 {labels.edit}
               </Button>
-              {!print && (
-                <Button type="button" onClick={() => onPrint(sheet)}>
-                  <Printer className="size-4" aria-hidden="true" />
-                  {labels.preview}
-                </Button>
-              )}
+              <Button type="button" onClick={() => onPrint(sheet)}>
+                <Printer className="size-4" aria-hidden="true" />
+                พิมพ์เอกสาร
+              </Button>
             </>
           )}
           <DialogClose asChild>

@@ -51,6 +51,7 @@ import {
 import { WipReceivingIssuingForm } from "./wip_receiving_issuing_form";
 import { WipReceivingIssuingHistory } from "./wip_receiving_issuing_history";
 import { WipReceivingIssuingDetail } from "./wip_receiving_issuing_detail";
+import { WipReceivingIssuingPrint } from "./wip_receiving_issuing_print";
 
 /* ---------------- types ---------------- */
 
@@ -60,7 +61,6 @@ type MessageKind = "success" | "error";
 
 type ActiveView = {
   id: string;
-  print: boolean;
 };
 
 type StockOpeningBalance = Readonly<{
@@ -653,6 +653,7 @@ export function WipReceivingIssuingWorkspace() {
     useState<WipReceivingIssuingSheet | null>(null);
 
   const [activeView, setActiveView] = useState<ActiveView | null>(null);
+  const [printSheet, setPrintSheet] = useState<WipReceivingIssuingSheet | null>(null);
 
   const errorSummaryRef = useRef<HTMLDivElement>(null);
   const operationLock = useRef(false);
@@ -821,17 +822,13 @@ export function WipReceivingIssuingWorkspace() {
   function handleView(sheet: WipReceivingIssuingSheet) {
     setActiveView({
       id: sheet.id,
-      print: false,
     });
   }
 
   /* ---------------- print ---------------- */
 
   function handlePrint(sheet: WipReceivingIssuingSheet) {
-    setActiveView({
-      id: sheet.id,
-      print: true,
-    });
+    setPrintSheet((current) => current ?? sheet);
   }
 
   /* ---------------- delete ---------------- */
@@ -1079,15 +1076,18 @@ export function WipReceivingIssuingWorkspace() {
         </AlertDialogContent>
       </AlertDialog>
 
-      {/* View / Print Modal */}
+      {/* View saved document */}
 
       <WipReceivingIssuingDetail
         sheet={activeSheet}
-        print={activeView?.print ?? false}
         onClose={() => setActiveView(null)}
         onEdit={handleEdit}
         onPrint={handlePrint}
       />
+      {printSheet && <WipReceivingIssuingPrint sheet={printSheet} onFinish={(error) => {
+        setPrintSheet(null);
+        if (error) { setMessageKind("error"); setMessage(error); }
+      }} />}
     </div>
   );
 }
