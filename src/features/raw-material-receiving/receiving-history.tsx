@@ -1,5 +1,6 @@
 "use client";
 
+import Image from "next/image";
 import { useEffect, useRef, useState } from "react";
 import { ConfirmDialog } from "@/src/components/factory/confirm-dialog";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "@/src/components/ui/dialog";
@@ -294,23 +295,23 @@ export function ReceivingHistory({
           {report && <div className="min-h-0 flex-1 space-y-4 overflow-y-auto">
         <section className="rounded-xl border bg-card p-4">
           <dl className="grid gap-4 md:grid-cols-3">
-            {fields.map(([label, value]) => <div key={label}><dt className="text-sm text-muted-foreground">{label}</dt><dd className="break-words text-sm font-medium">{value || "-"}</dd></div>)}
+            {fields.map(([label, value]) => <div key={label}><dt className="text-sm text-muted-foreground">{label}</dt><dd className="wrap-break-word text-sm font-medium">{value || "-"}</dd></div>)}
           </dl>
         </section>
         <section className="overflow-x-auto rounded-xl border bg-card p-4">
-          <table className="w-full min-w-[780px] text-sm">
+          <table className="w-full min-w-195 text-sm">
             <thead><tr className="border-b text-left">{["ลำดับ", "รหัสวัตถุดิบ", "รายการ", "จำนวน", "หน่วย", "ราคาต่อหน่วย", "วันที่แจ้งสั่ง"].map(label => <th key={label} className="p-2">{label}</th>)}</tr></thead>
             <tbody>{report.items.map((item, index) => <tr key={item.id} className="border-b"><td className="p-2">{index + 1}</td><td className="p-2">{item.materialCode}</td><td className="p-2">{item.description}</td><td className="p-2">{item.quantity}</td><td className="p-2">{item.unit}</td><td className="p-2">{item.unitPrice}</td><td className="p-2">{formatThaiDate(item.orderNoticeDate) || "-"}</td></tr>)}</tbody>
           </table>
           <p className="mt-4 text-sm">จำนวนรวม: {report.quantityByUnit.map(item => item.quantity + " " + item.unit).join(", ") || "-"}</p>
           <p className="mt-2 text-sm font-semibold">มูลค่ารวม: {report.amountTotal} บาท</p>
-          <p className="mt-4 whitespace-pre-wrap break-words text-sm">หมายเหตุ: {report.note || "-"}</p>
+          <p className="mt-4 whitespace-pre-wrap wrap-break-word text-sm">หมายเหตุ: {report.note || "-"}</p>
         </section>
         {report.attachments?.length ? <section className="space-y-3 rounded-xl border bg-card p-4">
           <h3 className="text-sm font-semibold">รูปภาพประกอบ</h3>
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
             {report.attachments.map((image) => <a key={image.id} href={`/api/warehouse-receipt-images?documentNo=${encodeURIComponent(report.header.documentNo)}&imageId=${encodeURIComponent(image.id)}`} target="_blank" rel="noreferrer" className="block space-y-1">
-              <img src={`/api/warehouse-receipt-images?documentNo=${encodeURIComponent(report.header.documentNo)}&imageId=${encodeURIComponent(image.id)}`} alt={image.name} className="aspect-square w-full rounded-lg border object-cover" />
+              <Image width={400} height={400} unoptimized src={`/api/warehouse-receipt-images?documentNo=${encodeURIComponent(report.header.documentNo)}&imageId=${encodeURIComponent(image.id)}`} alt={image.name} className="aspect-square w-full rounded-lg border object-cover" />
               <span className="block truncate text-xs">{image.name}</span>
             </a>)}
           </div>
