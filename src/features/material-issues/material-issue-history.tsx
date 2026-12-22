@@ -52,8 +52,8 @@ export function MaterialIssueHistory({
 
     const error =
         draft.dateFrom &&
-        draft.dateTo &&
-        draft.dateFrom > draft.dateTo
+            draft.dateTo &&
+            draft.dateFrom > draft.dateTo
             ? "วันที่เริ่มต้นต้องไม่มากกว่าวันที่สิ้นสุด"
             : "";
 
@@ -238,8 +238,10 @@ export function MaterialIssueHistory({
 
                                 {/* ลบเอกสาร */}
                                 <ConfirmDialog
-                                    title={`ลบ ${record.documentNo}?`}
-                                    description="เป็นการลบข้อมูลใบเบิกจ่ายวัสดุตัวอย่างเท่านั้น ไม่มีผลต่อฐานข้อมูลหรือสต็อกจริง"
+                                    variant="destructive"
+                                    title="ต้องการลบเอกสารนี้หรือไม่?"
+                                    description={`คุณกำลังจะลบเอกสารเลขที่ ${record.documentNo}`}
+                                    confirmLabel="ลบเอกสาร"
                                     trigger={
                                         <RowActionItem
                                             type="button"
