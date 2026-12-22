@@ -31,6 +31,16 @@ import {
   TableHeader,
   TableRow,
 } from "@/src/components/ui/table";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/src/components/ui/alert-dialog";
 import { Textarea } from "@/src/components/ui/textarea";
 import { PageHeader, DocumentViewActions, HistoryFilterBar, Pagination } from "@/src/components/factory/patterns";
 import { useBOM } from "../bom/bom-provider";
@@ -748,31 +758,63 @@ export function ProductProductionOrdersV1Workspace() {
         </DialogContent>
       </Dialog>
 
-      <Dialog open={deleteTarget !== null} onOpenChange={(open) => { if (!open && !deleting) setDeleteTarget(null); }}>
-        <DialogContent className="gap-0 rounded-xl bg-card p-0 sm:max-w-md [&>button]:text-white">
-          <DialogHeader className="rounded-t-xl bg-[#173b63] px-5 py-4 text-left text-white">
-            <DialogTitle className="text-white">ยืนยันลบเอกสาร</DialogTitle>
-            <DialogDescription className="text-white/80">ใบสั่งผลิต {deleteTarget?.documentNumber}</DialogDescription>
-          </DialogHeader>
-          <div className="space-y-3 p-5 text-sm">
-            <p>ต้องการลบเอกสารนี้ออกจากรายการใช้งานหรือไม่? เลข PRD ที่เคยใช้แล้วจะไม่ถูกนำกลับมาใช้อีก</p>
-            <p className="text-muted-foreground">เอกสารที่มีรายงานการผลิตหรือใบรับยอดผลิตอ้างอิงอยู่จะไม่สามารถลบได้</p>
-            {deleteError && <p role="alert" className="text-destructive">{deleteError}</p>}
+      <AlertDialog
+        open={deleteTarget !== null}
+        onOpenChange={(open) => {
+          if (!open && !deleting) {
+            setDeleteTarget(null);
+          }
+        }}
+      >
+        <AlertDialogContent appearance="destructive">
+          <AlertDialogHeader>
+            <AlertDialogTitle>
+              ต้องการลบเอกสารนี้หรือไม่?
+            </AlertDialogTitle>
+
+            <AlertDialogDescription>
+              {`คุณกำลังจะลบเอกสารเลขที่ ${deleteTarget?.documentNumber ?? ""}`}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+
+          <div className="space-y-2 text-center text-sm text-muted-foreground">
+            <p>
+              เลข PRD ที่เคยใช้แล้วจะไม่ถูกนำกลับมาใช้อีก
+            </p>
+
+            <p>
+              เอกสารที่มีรายงานการผลิตหรือใบรับยอดผลิตอ้างอิงอยู่
+              จะไม่สามารถลบได้
+            </p>
+
+            {deleteError && (
+              <p role="alert" className="text-destructive">
+                {deleteError}
+              </p>
+            )}
           </div>
-          <DialogFooter className="border-t px-5 py-4">
-            <Button type="button" variant="outline" className="factory-itech-button-outline" disabled={deleting} onClick={() => setDeleteTarget(null)}>ยกเลิก</Button>
-            <Button type="button" variant="destructive" disabled={deleting} onClick={() => void confirmDelete()}>{deleting ? "กำลังลบ…" : "ลบเอกสาร"}</Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
 
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={deleting}>
+              ยกเลิก
+            </AlertDialogCancel>
 
-
-
-
+            <AlertDialogAction
+              variant="destructive"
+              disabled={deleting || saving}
+              onClick={(event) => {
+                event.preventDefault();
+                void confirmDelete();
+              }}
+            >
+              {deleting ? "กำลังลบ…" : "ลบเอกสาร"}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
       <DocumentNumberGeneratorDialog type="product_production_orders_v1" date={date} open={docNumberOpen} onOpenChange={setDocNumberOpen}
         onApply={(reservation) => { setPrdReservation({ ...reservation, docNo: reservation.documentNo }); setDocNumberOpen(false); }}
-        />
+      />
       <Dialog open={formulaOpen} onOpenChange={setFormulaOpen}>
         <DialogContent className="max-h-[85vh] gap-0 overflow-y-auto rounded-xl bg-card p-0 sm:max-w-5xl [&>button]:text-white [&>button]:opacity-100">
           <DialogHeader className="rounded-t-xl bg-[#173b63] px-5 py-4 text-left text-white">
