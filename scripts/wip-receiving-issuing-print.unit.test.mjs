@@ -9,14 +9,43 @@ const { createElement } = require("react");
 const { renderToStaticMarkup } = require("react-dom/server");
 const base = new URL("../src/features/wip_receiving_issuing/", import.meta.url);
 const read = (name) => readFileSync(new URL(`wip_receiving_issuing_${name}.tsx`, base), "utf8");
+
 function compile(source, filename, dependencies = {}) {
-  const result = ts.transpileModule(source, { fileName: filename, reportDiagnostics: true,
-    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX } });
-  assert.deepEqual((result.diagnostics ?? []).filter(d => d.category === ts.DiagnosticCategory.Error), []);
-  const module = { exports: {} };
-  new Function("require", "module", "exports", result.outputText)(name => Object.hasOwn(dependencies, name) ? dependencies[name] : require(name), module, module.exports);
-  return module.exports;
+  const result = ts.transpileModule(source, {
+    fileName: filename,
+    reportDiagnostics: true,
+    compilerOptions: {
+      target: ts.ScriptTarget.ES2022,
+      module: ts.ModuleKind.CommonJS,
+      jsx: ts.JsxEmit.ReactJSX,
+    },
+  });
+
+  assert.deepEqual(
+    (result.diagnostics ?? []).filter(
+      d => d.category === ts.DiagnosticCategory.Error
+    ),
+    []
+  );
+
+  const compiledModule = { exports: {} };
+
+  new Function(
+    "require",
+    "module",
+    "exports",
+    result.outputText
+  )(
+    name => Object.hasOwn(dependencies, name)
+      ? dependencies[name]
+      : require(name),
+    compiledModule,
+    compiledModule.exports
+  );
+
+  return compiledModule.exports;
 }
+
 const domain = compile(readFileSync(new URL("wip_receiving_issuing_domain.ts", base), "utf8"), "domain.ts", {
   "../../lib/date/thai-date.ts": { formatThaiDate: value => value },
 });
@@ -26,9 +55,11 @@ function fixture(count) {
     id: `wip-db-${i + 100}`, stock_item_id: String(i + 100), code_new: `WIP-${i + 100}`, code_old: null,
     name: `Saved product ${i + 100}`, unit: i % 2 ? "กก." : "ลิตร", opening_date: "2026-12-01", ledger_line_no: i + 1,
   }));
-  return { id: "saved", doc_no: "WIP-202612001", document_date: "2026-12-22", prepared_by: "Prepared name", checked_by: "Checked name",
+  return {
+    id: "saved", doc_no: "WIP-202612001", document_date: "2026-12-22", prepared_by: "Prepared name", checked_by: "Checked name",
     created_at: "", updated_at: "", master_items,
-    rows: master_items.map((item, i) => ({ item_id: item.id, opening_balance: "10.25", received: "3.5", issued_for_production: "2", issued_as_product: "1", transferred_out: "0.25", remark: `remark-${i + 100}` })) };
+    rows: master_items.map((item, i) => ({ item_id: item.id, opening_balance: "10.25", received: "3.5", issued_for_production: "2", issued_as_product: "1", transferred_out: "0.25", remark: `remark-${i + 100}` }))
+  };
 }
 const render = sheet => renderToStaticMarkup(createElement(WipReceivingIssuingPaper, { sheet }));
 test("paper renders saved registry names, units, all quantities and signatures without mutation", () => {
@@ -46,12 +77,12 @@ test("12 saved products paginate into two pages without losing rows; 11 stay on 
   assert.equal((render(fixture(11)).match(/<article/g) ?? []).length, 1);
   assert.equal((html.match(/<tbody>/g) ?? []).length, 2);
 });
-test("history and detail use direct print, A4 landscape and isolated styles", () => {
+test("history and detail use direct print, A5 landscape and isolated styles", () => {
   assert.match(read("workspace"), /setPrintSheet\(\(current\) => current \?\? sheet\)/);
   assert.match(read("workspace"), /<WipReceivingIssuingPrint/);
   assert.match(read("detail"), /onPrint\(sheet\)/);
   assert.doesNotMatch(read("detail"), /WipReceivingIssuingPaper|variant=\{print/);
   assert.match(read("print"), /useReactToPrint/);
-  assert.match(read("print"), /size: A4 landscape/);
+  assert.match(read("print"), /size: A5 landscape/);
   assert.match(read("print"), /ignoreGlobalStyles: true/);
 });
