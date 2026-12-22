@@ -234,12 +234,24 @@ export function ReceivingHistory({
       {deleteError && <p role="alert" className="text-destructive">{deleteError}</p>}
       {deleteBusy && <p role="status" className="text-muted-foreground">กำลังลบเอกสาร...</p>}
       <ConfirmDialog
-        title="ยืนยันการลบเอกสาร"
-        description={`ต้องการลบใบรับเลขที่ ${deleting?.header.documentNo ?? ""} ใช่หรือไม่?`}
-        trigger={<button ref={deleteTrigger} type="button" className="hidden" aria-hidden="true" tabIndex={-1} />}
-        onConfirm={() => { void confirmDelete(); }}
-        live
-      />
+  variant="destructive"
+  title="ต้องการลบเอกสารนี้หรือไม่?"
+  description={`คุณกำลังจะลบเอกสารเลขที่ ${deleting?.header.documentNo ?? ""}\nการลบนี้จะนำเอกสารออกจากประวัติ`}
+  confirmLabel="ลบเอกสาร"
+  trigger={
+    <button
+      ref={deleteTrigger}
+      type="button"
+      className="hidden"
+      aria-hidden="true"
+      tabIndex={-1}
+    />
+  }
+  onConfirm={() => {
+    void confirmDelete();
+  }}
+  live
+/>
       {result.error && (
         <p role="alert" className="text-destructive">
           {result.error}
@@ -296,6 +308,15 @@ export function ReceivingHistory({
           <p className="mt-2 text-sm font-semibold">มูลค่ารวม: {report.amountTotal} บาท</p>
           <p className="mt-4 whitespace-pre-wrap break-words text-sm">หมายเหตุ: {report.note || "-"}</p>
         </section>
+        {report.attachments?.length ? <section className="space-y-3 rounded-xl border bg-card p-4">
+          <h3 className="text-sm font-semibold">รูปภาพประกอบ</h3>
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+            {report.attachments.map((image) => <a key={image.id} href={`/api/warehouse-receipt-images?documentNo=${encodeURIComponent(report.header.documentNo)}&imageId=${encodeURIComponent(image.id)}`} target="_blank" rel="noreferrer" className="block space-y-1">
+              <img src={`/api/warehouse-receipt-images?documentNo=${encodeURIComponent(report.header.documentNo)}&imageId=${encodeURIComponent(image.id)}`} alt={image.name} className="aspect-square w-full rounded-lg border object-cover" />
+              <span className="block truncate text-xs">{image.name}</span>
+            </a>)}
+          </div>
+        </section> : null}
         <section className="grid gap-4 rounded-xl border bg-card p-4 md:grid-cols-4">
           {[["ผู้จ่าย", report.signers.issuerName], ["ผู้อนุมัติ", report.signers.approverName], ["ผู้บันทึก", report.signers.recorderName], ["ผู้ตรวจรับ", report.signers.inspectorName]].map(([label, value]) => <div key={label}><p className="text-sm text-muted-foreground">{label}</p><p className="text-sm">{value || "-"}</p></div>)}
         </section>

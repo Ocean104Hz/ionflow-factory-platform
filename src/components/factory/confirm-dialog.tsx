@@ -167,26 +167,112 @@ export function ConfirmDialog({
   trigger,
   onConfirm,
   live = false,
+  variant = "default",
+  confirmLabel,
 }: {
   title: string;
   description: string;
   trigger: ReactNode;
   onConfirm: () => void;
   live?: boolean;
+  variant?: "default" | "destructive";
+  confirmLabel?: string;
 }) {
+  const isDestructive = variant === "destructive";
+
   return (
     <AlertDialog>
-      <AlertDialogTrigger asChild>{trigger}</AlertDialogTrigger>
-      <AlertDialogContent className="bg-surface">
-        <AlertDialogHeader>
-          <AlertDialogTitle>{title}</AlertDialogTitle>
-          <AlertDialogDescription>
-            {description}{!live && " · เปลี่ยนเฉพาะ demo state"}
+      <AlertDialogTrigger asChild>
+        {trigger}
+      </AlertDialogTrigger>
+
+      <AlertDialogContent
+        className={
+          isDestructive
+            ? "gap-6 rounded-2xl border border-gray-200 bg-white p-6 sm:max-w-[450px]"
+            : "bg-surface"
+        }
+      >
+        {isDestructive && (
+          <div
+            aria-hidden="true"
+            className="mx-auto flex size-20 items-center justify-center rounded-full border border-red-100 bg-red-50"
+          >
+            <svg
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth={2}
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              className="size-10 text-red-500"
+            >
+              <circle cx="12" cy="12" r="10" />
+              <path d="m9 9 6 6m0-6-6 6" />
+            </svg>
+          </div>
+        )}
+
+        <AlertDialogHeader
+          className={
+            isDestructive
+              ? "gap-3 sm:!place-items-center sm:!text-center"
+              : undefined
+          }
+        >
+          <AlertDialogTitle
+            className={
+              isDestructive
+                ? "text-xl font-bold text-gray-900"
+                : undefined
+            }
+          >
+            {title}
+          </AlertDialogTitle>
+
+          <AlertDialogDescription
+            className={
+              isDestructive
+                ? "whitespace-pre-line text-center text-sm leading-relaxed text-gray-600"
+                : undefined
+            }
+          >
+            {description}
+            {!live && " · เปลี่ยนเฉพาะ demo state"}
           </AlertDialogDescription>
         </AlertDialogHeader>
-        <AlertDialogFooter>
-          <AlertDialogCancel>ยกเลิก</AlertDialogCancel>
-          <AlertDialogAction onClick={onConfirm}>ยืนยัน</AlertDialogAction>
+
+        <AlertDialogFooter
+          className={
+            isDestructive
+              ? "!flex-row !justify-center gap-3"
+              : undefined
+          }
+        >
+          <AlertDialogCancel
+            className={
+              isDestructive
+                ? "h-10 rounded-lg border-gray-300 bg-white px-5 text-gray-700 hover:bg-gray-50"
+                : undefined
+            }
+          >
+            ยกเลิก
+          </AlertDialogCancel>
+
+          <AlertDialogAction
+            variant={
+              isDestructive ? "destructive" : "default"
+            }
+            className={
+              isDestructive
+                ? "h-10 rounded-lg bg-red-600 px-5 font-semibold text-white hover:bg-red-700"
+                : undefined
+            }
+            onClick={onConfirm}
+          >
+            {confirmLabel ??
+              (isDestructive ? "ลบเอกสาร" : "ยืนยัน")}
+          </AlertDialogAction>
         </AlertDialogFooter>
       </AlertDialogContent>
     </AlertDialog>

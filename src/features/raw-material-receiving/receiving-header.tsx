@@ -2,7 +2,7 @@
 
 // import { formatThaiDate } from "@/src/lib/date/thai-date";
 
-import { useRef, useState, type ComponentProps } from "react";
+import { useRef, useState, type ComponentProps, type ChangeEvent } from "react";
 import {
   FileSpreadsheet,
   // Link2,
@@ -11,6 +11,7 @@ import {
   Save,
   Search,
 } from "lucide-react";
+import Image from "next/image";
 import { Button } from "@/src/components/ui/button";
 import { Input } from "@/src/components/ui/input";
 import ThaiBuddhistDatePicker from "@/src/components/ui/thai-buddhist-date-picker";
@@ -32,6 +33,8 @@ import {
 } from "./receiving-domain";
 import type { SavedReceivingDocument } from "./receiving-mock-store";
 import { warehouseRequest } from "@/src/features/inventory/warehouse-client";
+import { readFactoryCsrfToken } from "@/src/components/factory/use-settings-postgres";
+import { MAX_RECEIVING_IMAGES, MAX_RECEIVING_IMAGE_BYTES, receivingImageLimit, type ReceivingImage, type ReceivingImageMime } from "./receiving-image-contract";
 import { ReceivingPoDialog, type ReceivingPO } from "./receiving-po-dialog";
 import { ReceivingItemsSection } from "./receiving-items";
 import { ReceivingSignersSection } from "./receiving-signers";
@@ -140,6 +143,9 @@ export function ReceivingHeaderWorkspace() {
   const [tab, setTab] = useState("history");
   const [version, setVersion] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const [attachments, setAttachments] = useState<ReceivingImage[]>([]);
+  const [pendingImages, setPendingImages] = useState<Map<string, File>>(new Map());
+  const [imageError, setImageError] = useState("");
   const isEditing = editingDocumentNo !== null;
 
   function clearSaveFeedback() {
@@ -187,6 +193,9 @@ export function ReceivingHeaderWorkspace() {
     setItems(opened.items);
     setSigners(opened.signers);
     setNote(opened.note);
+    setAttachments(opened.attachments ?? []);
+    setPendingImages(new Map());
+    setImageError("");
     nextRowId.current = Math.max(
       2,
       ...opened.items.map((item) =>
@@ -211,6 +220,9 @@ export function ReceivingHeaderWorkspace() {
     nextRowId.current = 2;
     setSigners(blankReceivingSigners());
     setNote("");
+    setAttachments([]);
+    setPendingImages(new Map());
+    setImageError("");
     setError("");
     setEditingDocumentNo(null);
     setVersion(null);
@@ -223,12 +235,16 @@ export function ReceivingHeaderWorkspace() {
   }
 
   function applyPO(po: ReceivingPO) {
-    setForm(previous => ({ ...previous, poNo: po.po_no, poDate: po.po_date,
+    setForm(previous => ({
+      ...previous, poNo: po.po_no, poDate: po.po_date,
       supplierCode: po.supplier_code_snapshot, supplierName: po.supplier_name_snapshot,
-      prNo: po.request_ref_no, warehouseCode: po.warehouse_code }));
-    setItems(po.items.map((line, index) => ({ ...blankReceivingItem(`row-${index + 1}`, po.po_date),
+      prNo: po.request_ref_no, warehouseCode: po.warehouse_code
+    }));
+    setItems(po.items.map((line, index) => ({
+      ...blankReceivingItem(`row-${index + 1}`, po.po_date),
       quantity: line.ordered_qty, unit: line.unit, description: line.material_name_snapshot,
-      materialCode: line.material_code_snapshot, unitPrice: line.unit_price })));
+      materialCode: line.material_code_snapshot, unitPrice: line.unit_price
+    })));
     nextRowId.current = po.items.length + 1;
     clearSaveFeedback();
     setError("");
@@ -248,6 +264,45 @@ export function ReceivingHeaderWorkspace() {
       blankReceivingItem(id, form.receiveDate),
     ]);
     clearSaveFeedback();
+  }
+
+  async function addImages(event: ChangeEvent<HTMLInputElement>) {
+    const files = Array.from(event.target.files ?? []);
+    event.target.value = "";
+    setImageError("");
+    const combined = [...attachments, ...Array.from(pendingImages, ([id, file]) => ({ id, name: file.name, mime: file.type as ReceivingImageMime, size: file.size }))];
+    const accepted: Array<[string, File]> = [];
+    for (const file of files) {
+      if (!["image/jpeg", "image/png", "image/webp"].includes(file.type)) { setImageError("รองรับเฉพาะไฟล์ JPG, PNG และ WebP"); return; }
+      if (file.size < 1 || file.size > MAX_RECEIVING_IMAGE_BYTES) { setImageError("รูปภาพแต่ละไฟล์ต้องมีขนาดไม่เกิน 5 MB"); return; }
+      accepted.push([crypto.randomUUID(), file]);
+    }
+    const next = [...combined, ...accepted.map(([id, file]) => ({ id, name: file.name, mime: file.type as ReceivingImageMime, size: file.size }))];
+    const issue = receivingImageLimit(next);
+    if (issue) { setImageError(issue); return; }
+    setPendingImages((previous) => new Map([...previous, ...accepted]));
+  }
+
+  async function syncImages(documentNo: string) {
+    const files = await Promise.all(Array.from(pendingImages, async ([id, file]) => {
+      const data = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onerror = () => reject(new Error("อ่านรูปภาพไม่สำเร็จ"));
+        reader.onload = () => {
+          const result = reader.result;
+          if (typeof result !== "string") { reject(new Error("อ่านรูปภาพไม่สำเร็จ")); return; }
+          resolve(result.slice(result.indexOf(",") + 1));
+        };
+        reader.readAsDataURL(file);
+      });
+      return { id, name: file.name, mime: file.type, data };
+    }));
+    const selection = [...attachments.map((image) => image.id), ...pendingImages.keys()];
+    const response = await fetch("/api/warehouse-receipt-images", { method: "POST", cache: "no-store", headers: { "Content-Type": "application/json", "x-csrf-token": await readFactoryCsrfToken() }, body: JSON.stringify({ action: "sync", documentNo, selection, files }) });
+    const result = await response.json().catch(() => null);
+    if (!response.ok || !result?.ok) throw new Error(result?.message ?? "บันทึกรูปภาพไม่สำเร็จ");
+    setAttachments(result.data as ReceivingImage[]);
+    setPendingImages(new Map());
   }
 
   async function saveDocument() {
@@ -276,17 +331,25 @@ export function ReceivingHeaderWorkspace() {
         action: "save", document: { header: form, items, note, signers }, version, token: reservation?.id, reservationId: reservation?.id,
       });
       setVersion(saved.savedAt);
-      setEditingDocumentNo(saved.header.documentNo);
-      setReservation(null);
+setEditingDocumentNo(saved.header.documentNo);
+setReservation(null);
+
+      await syncImages(saved.header.documentNo);
+      resetHeader();
+      setNotice("");
       setSaveError("");
       setSaveNotice(
         `บันทึกเอกสาร ${saved.header.documentNo} แล้ว (${saved.items.length} รายการ, ${saved.amountTotal} บาท)`,
       );
     } catch (cause) {
-      setSaveError(
-        cause instanceof Error ? cause.message : "บันทึกเอกสารไม่ได้",
-      );
-    }
+  setSaveError(
+    cause instanceof Error
+      ? cause.message
+      : "บันทึกเอกสารไม่ได้",
+  );
+} finally {
+  setSaving(false);
+}
   }
 
   // const thaiDate = formatThaiDate(form.receiveDate);
@@ -566,16 +629,47 @@ export function ReceivingHeaderWorkspace() {
               </div> */}
             </SectionCard>
 
-            {/* รูปภาพประกอบ */}
-            <SectionCard title="รูปภาพประกอบ" subtitle="ยังไม่เปิดบันทึกรูปภาพประกอบ">
-              <div className="rounded-xl border border-dashed border-border bg-surface p-6">
-                <Input
-                  type="file"
-                  accept="image/*"
-                  disabled
-                  multiple
-                  className="cursor-pointer"
-                />
+            <SectionCard title="รูปภาพประกอบ" subtitle="แนบภาพ JPG, PNG หรือ WebP ได้สูงสุด 5 รูป (รวมไม่เกิน 20 MB)">
+              <div className="space-y-3 rounded-xl border border-dashed border-border bg-surface p-4">
+                <Input type="file" accept="image/jpeg,image/png,image/webp" multiple disabled={saving || attachments.length + pendingImages.size >= MAX_RECEIVING_IMAGES} onChange={addImages} className="cursor-pointer" />
+                {imageError ? <p role="alert" className="text-sm text-destructive">{imageError}</p> : null}
+                {(attachments.length > 0 || pendingImages.size > 0) ? <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
+                  {attachments.map((image) => (
+                    <div key={image.id} className="space-y-1">
+                      <Image
+                        src={`/api/warehouse-receipt-images?documentNo=${encodeURIComponent(form.documentNo)}&imageId=${encodeURIComponent(image.id)}`}
+                        alt={image.name}
+                        width={300}
+                        height={300}
+                        unoptimized
+                        className="aspect-square w-full rounded-lg border object-cover"
+                      />
+
+                      <p className="truncate text-xs" title={image.name}>
+                        {image.name}
+                      </p>
+
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        disabled={saving}
+                        onClick={() =>
+                          setAttachments((previous) =>
+                            previous.filter((item) => item.id !== image.id),
+                          )
+                        }
+                      >
+                        นำออก
+                      </Button>
+                    </div>
+                  ))}
+                  {Array.from(pendingImages, ([id, file]) => <div key={id} className="space-y-1">
+                    <div className="flex aspect-square w-full items-center justify-center rounded-lg border bg-muted text-xs text-muted-foreground">รูปภาพที่เลือก</div>
+                    <p className="truncate text-xs" title={file.name}>{file.name}</p>
+                    <Button type="button" size="sm" variant="outline" disabled={saving} onClick={() => setPendingImages((previous) => { const next = new Map(previous); next.delete(id); return next; })}>นำออก</Button>
+                  </div>)}
+                </div> : <p className="text-sm text-muted-foreground">ยังไม่มีรูปภาพประกอบ</p>}
               </div>
             </SectionCard>
 
