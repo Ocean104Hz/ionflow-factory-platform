@@ -12,7 +12,11 @@ import {
 } from "@/src/server/auth/auth-http.ts";
 import { readCurrentFactoryUser } from "@/src/server/auth/server-auth.ts";
 import { BackendError } from "@/src/server/database/config.ts";
-import { wipSavedDateKey } from "@/src/features/wip_receiving_issuing/wip_receiving_issuing_domain.ts";
+import {
+  WIP_ADDITIONAL_ISSUE_FIELDS,
+  isValidWipDate,
+  wipSavedDateKey,
+} from "@/src/features/wip_receiving_issuing/wip_receiving_issuing_domain.ts";
 import { readConfiguredWipStockOpening } from "@/src/server/organic-documents.ts";
 import {
   createWipStockRegistryItem,
@@ -23,10 +27,12 @@ import {
   readWipStockRegistry,
   WIP_REGISTRY_DAILY_FIELDS,
   WipRegistryError,
+  type WipRegistryItem,
 } from "@/src/server/stock/wip-stock-registry.ts";
+import { getWipStockMappingCandidates } from "@/src/server/stock/wip-stock-mapping.ts";
 import {
   calculateWipRunningBalance,
-  readWipStockLedgerProjection,
+  createWipStockLedgerProjectionReader,
   verifyWipRegistryIntegratedStock,
   type WipStockDatabaseOpening,
   type WipStockProjection,
@@ -45,6 +51,7 @@ import {
   stockWipSupportsBioTransfer,
   validateStockWipSheet,
   type StockWipDailyEntry,
+  type StockWipMovementField,
   type StockWipMovementValues,
   type StockWipPeriod,
   type StockWipRow,
@@ -82,7 +89,7 @@ const registryWritesEnabled: boolean = true;
 //         item: WipRegistryCreateWithMovementsInput } (1-31 daily entries).
 // Both writes remain staged until the complete stock/document integration.
 // GET: { ok, sheet, revision, live_stock } for one MONTH or YEAR snapshot
-// plus the current and selected-period stock projections.
+// plus the current, selected-period, and read-only combined stock reports.
 // POST: { action: "save_sheet", period, expected_revision, changes, deleted_refs?, confirm_hard_delete? }.
 // A ref is the exact Code New in that period, never a cross-period master lookup.
 // Manual creation is MONTH-only. Excel import can create both YEAR and MONTH.
@@ -1219,7 +1226,10 @@ function withWipReportCodes(projection: WipStockProjection) {
   const usedCodes = new Set<string>();
   const stockIds = new Set<string>();
   const balances = projection.balances.flatMap((balance) => {
-    if (balance.status === "OPENING_REQUIRED" && balance.stock_item_id === undefined) {
+    if (
+      balance.status === "OPENING_REQUIRED" &&
+      balance.stock_item_id === undefined
+    ) {
       // The service preserves these for historical forms only. No confirmed
       // registry item exists, so it must not appear in the live stock report.
       return [];
@@ -1228,8 +1238,12 @@ function withWipReportCodes(projection: WipStockProjection) {
     const stockId = balance.stock_item_id;
     if (
       balance.status !== "CALCULATED" ||
-      !stockId || stockIds.has(stockId) || !balance.opening_date ||
-      !code || code !== code.trim() || usedCodes.has(code.toUpperCase())
+      !stockId ||
+      stockIds.has(stockId) ||
+      !balance.opening_date ||
+      !code ||
+      code !== code.trim() ||
+      usedCodes.has(code.toUpperCase())
     ) {
       throw new Error("WIP_STOCK_PROJECTION_CODE_INVALID");
     }
@@ -1274,10 +1288,15 @@ function subtractEarlierWipPeriod(
     // An item activated within this period has no balance before the period.
     // Its own verified opening is the first balance, not a receipt or zero.
     if (!earlier) {
-      if (balance.status !== "CALCULATED" || !balance.stock_item_id ||
-          !balance.opening_date || balance.opening_date < coverageStart ||
-          balance.opening_date > current.through_date ||
-          balance.opening_balance === null || balance.closing_balance === null) {
+      if (
+        balance.status !== "CALCULATED" ||
+        !balance.stock_item_id ||
+        !balance.opening_date ||
+        balance.opening_date < coverageStart ||
+        balance.opening_date > current.through_date ||
+        balance.opening_balance === null ||
+        balance.closing_balance === null
+      ) {
         throw new Error("WIP_STOCK_PERIOD_ITEM_MISMATCH");
       }
       return balance;
@@ -1294,8 +1313,8 @@ function subtractEarlierWipPeriod(
     ) {
       throw new Error("WIP_STOCK_PERIOD_ITEM_MISMATCH");
     }
-    // Subtract each source separately, not just the combined four-field
-    // total. A cumulative registry total must not leak into a later month.
+    // Subtract each source and its detailed categories separately. A
+    // cumulative movement from an earlier month must not enter this period.
     const difference = (amount: string, before: string) =>
       calculateWipRunningBalance(balance.wip_item_id, amount, [
         {
@@ -1327,16 +1346,19 @@ function subtractEarlierWipPeriod(
     const earlierRegistry = earlier.registry_movements;
     const currentOrganic = balance.organic_movements;
     const earlierOrganic = earlier.organic_movements;
+    const currentDetailed = balance.organic_detailed_movements;
+    const earlierDetailed = earlier.organic_detailed_movements;
     if (
       (currentRegistry === undefined) !== (earlierRegistry === undefined) ||
       (currentOrganic === undefined) !== (earlierOrganic === undefined) ||
-      (currentRegistry === undefined) !== (currentOrganic === undefined)
+      (currentRegistry === undefined) !== (currentOrganic === undefined) ||
+      (currentDetailed === undefined) !== (earlierDetailed === undefined) ||
+      (currentDetailed === undefined) !== (currentOrganic === undefined)
     ) {
       throw new Error("WIP_STOCK_PERIOD_MOVEMENT_SOURCE_MISMATCH");
     }
-    const registryMovements = currentRegistry && earlierRegistry
-      ? { ...currentRegistry }
-      : undefined;
+    const registryMovements =
+      currentRegistry && earlierRegistry ? { ...currentRegistry } : undefined;
     if (registryMovements && currentRegistry && earlierRegistry) {
       for (const field of WIP_REGISTRY_DAILY_FIELDS) {
         registryMovements[field] = difference(
@@ -1345,19 +1367,50 @@ function subtractEarlierWipPeriod(
         );
       }
     }
+    // The four original fields and the five new categories are all
+    // independent cumulative counters. Subtract them field by field, including
+    // the legacy unknown transfer, without assigning it to a destination.
+    const organicDetailedMovements =
+      currentDetailed && earlierDetailed
+        ? {
+            ...currentDetailed,
+            ...subtractMovements(currentDetailed, earlierDetailed),
+          }
+        : undefined;
+    if (organicDetailedMovements && currentDetailed && earlierDetailed) {
+      for (const field of WIP_ADDITIONAL_ISSUE_FIELDS) {
+        organicDetailedMovements[field] = difference(
+          currentDetailed[field],
+          earlierDetailed[field],
+        );
+      }
+    }
     return {
       ...balance,
       opening_balance: earlier.closing_balance,
       movements: subtractMovements(balance.movements, earlier.movements),
-      ...(registryMovements === undefined ? {} : {
-        registry_movements: registryMovements,
-      }),
-      ...(currentOrganic && earlierOrganic ? {
-        organic_movements: subtractMovements(currentOrganic, earlierOrganic),
-      } : {}),
+      ...(registryMovements === undefined
+        ? {}
+        : {
+            registry_movements: registryMovements,
+          }),
+      ...(currentOrganic && earlierOrganic
+        ? {
+            organic_movements: subtractMovements(
+              currentOrganic,
+              earlierOrganic,
+            ),
+          }
+        : {}),
+      ...(organicDetailedMovements === undefined
+        ? {}
+        : {
+            organic_detailed_movements: organicDetailedMovements,
+          }),
     };
   });
-  if (previousById.size !== 0) throw new Error("WIP_STOCK_PERIOD_ITEM_MISMATCH");
+  if (previousById.size !== 0)
+    throw new Error("WIP_STOCK_PERIOD_ITEM_MISMATCH");
   return {
     opening_date: coverageStart,
     through_date: current.through_date,
@@ -1411,6 +1464,829 @@ async function readWipPeriodStock(
   } as const;
 }
 
+type WipPeriodRemark = Readonly<{
+  wip_item_id: string;
+  document_id: string;
+  document_date: string;
+  remark: string;
+}>;
+
+/** Notes come from the same committed, non-deleted documents as the ledger.
+ * Invalid notes do not become a zero quantity or invalidate verified balances.
+ */
+function collectWipPeriodRemarks(
+  documents: readonly Record<string, unknown>[],
+  projection: WipStockProjection,
+): WipPeriodRemark[] | null {
+  if (documents.length !== projection.document_count) return null;
+  const items = new Map<string, (typeof projection.balances)[number]>(
+    projection.balances.map((balance) => [balance.wip_item_id, balance]),
+  );
+  const documentIds = new Set<string>();
+  const remarks: WipPeriodRemark[] = [];
+  const reject = (): never => {
+    throw new Error("WIP_STOCK_INVALID_REMARKS");
+  };
+  try {
+    for (const document of documents) {
+      const date = document.document_date;
+      const documentId = document.document_id;
+      if (
+        typeof date !== "string" ||
+        !isValidWipDate(date) ||
+        date < projection.opening_date ||
+        date > projection.through_date ||
+        typeof documentId !== "string" ||
+        !documentId ||
+        documentIds.has(documentId)
+      )
+        return null;
+      const payload = record(document.payload, reject);
+      if (
+        payload.id !== documentId ||
+        payload.document_date !== date ||
+        !Array.isArray(payload.rows)
+      )
+        return null;
+      // Multiple documents may share a date. Only the same document ID
+      // or the same item within one document is a duplicate.
+      documentIds.add(documentId);
+      const seen = new Set<string>();
+      for (const raw of payload.rows as unknown[]) {
+        const row = record(raw, reject);
+        if (typeof row.item_id !== "string" || seen.has(row.item_id))
+          return null;
+        seen.add(row.item_id);
+        // The projection already verified source layouts and identities.
+        // Only notes of confirmed items effective on this date belong here.
+        const item = items.get(row.item_id);
+        if (
+          !item ||
+          item.status !== "CALCULATED" ||
+          !item.stock_item_id ||
+          !item.opening_date ||
+          date < item.opening_date
+        )
+          continue;
+        if (typeof row.remark !== "string" || row.remark.length > 2000)
+          return null;
+        if (row.remark.trim() !== "") {
+          remarks.push({
+            wip_item_id: row.item_id,
+            document_id: documentId,
+            document_date: date,
+            remark: row.remark,
+          });
+        }
+      }
+    }
+  } catch {
+    return null;
+  }
+  // Stable sort retains the SQL creation order for notes belonging to the
+  // same item and date. Edits never change that posting order.
+  return remarks.sort(
+    (left, right) =>
+      left.document_date.localeCompare(right.document_date) ||
+      left.wip_item_id.localeCompare(right.wip_item_id),
+  );
+}
+
+/** Use the same repeatable-read snapshot and selected coverage as period_stock. */
+async function readWipPeriodRemarks(
+  db: StockWriteQueries,
+  projection: WipStockProjection,
+): Promise<WipPeriodRemark[] | null> {
+  const documents = await db.query(
+    `SELECT id::text AS document_id,
+            to_char(document_date, 'YYYY-MM-DD') AS document_date,
+            payload
+     FROM foliar_fertilizer.organic_documents
+     WHERE kind = 'wip_receiving_issuing'
+       AND deleted_at IS NULL
+       AND document_date >= $1::date
+       AND document_date <= $2::date
+     ORDER BY document_date, payload->>'created_at', id`,
+    [projection.opening_date, projection.through_date],
+  );
+  return collectWipPeriodRemarks(documents, projection);
+}
+
+/* ---------------- Read-only historical + live report ---------------- */
+
+type WipReportReviewReason =
+  | "OPENING_REQUIRED"
+  | "LEDGER_UNAVAILABLE"
+  | "PERIOD_NOT_STARTED"
+  | "NO_LIVE_ITEM"
+  | "AMBIGUOUS_CODE"
+  | "IDENTITY_MISMATCH"
+  | "HISTORY_MISSING"
+  | "HISTORY_DETAILS_MISSING"
+  | "HISTORY_DETAILS_MISMATCH"
+  | "HISTORY_OPENING_MISSING"
+  | "HISTORY_BALANCE_INVALID"
+  | "CUTOVER_BALANCE_MISMATCH"
+  | "ACTIVATION_GAP";
+
+type WipCombinedReportRow = Readonly<{
+  row: StockWipRow;
+  source: "EXCEL" | "LIVE" | "COMBINED" | "EXCEL_REFERENCE" | "LIVE_PARTIAL";
+  review_reason: WipReportReviewReason | null;
+  source_period_key: string | null;
+  wip_item_id: string | null;
+  unit: WipRegistryItem["unit"] | null;
+  historical_through: string | null;
+  live_from: string | null;
+  /** Already deducted; never assign these amounts to an invented destination. */
+  unallocated_transfer: string | null;
+  unallocated_bio: string | null;
+}>;
+
+type WipCombinedReport = Readonly<{
+  status:
+    | "READY"
+    | "REVIEW_REQUIRED"
+    | "SETUP_REQUIRED"
+    | "UNAVAILABLE"
+    | "FUTURE"
+    | "EMPTY";
+  period_key: string;
+  period_start: string;
+  as_of_date: string;
+  cutover_date: string | null;
+  supports_bio_transfer: boolean;
+  /** Do not present a complete ST when any row covers an incomplete period. */
+  totals_ready: boolean;
+  rows: readonly WipCombinedReportRow[];
+  remarks: readonly WipPeriodRemark[] | null;
+}>;
+
+class WipReportReview extends Error {
+  constructor(readonly reason: WipReportReviewReason) {
+    super(reason);
+    this.name = "WipReportReview";
+  }
+}
+
+type WipReportMovementTotals = Record<StockWipMovementField, string>;
+type WipReportBalance = WipStockProjection["balances"][number];
+
+function wipReportEnd(period: StockWipPeriod): string {
+  return period.view === "YEAR"
+    ? `${period.year_be - 543}-12-31`
+    : new Date(Date.UTC(period.year_be - 543, period.month, 0))
+        .toISOString()
+        .slice(0, 10);
+}
+
+/** Exact decimal arithmetic for derived reports only. Never modify source cells. */
+function sumWipReportAmounts(amounts: readonly string[]): string {
+  const parts = amounts.map((amount) => {
+    if (!isValidStockWipQuantity(amount)) {
+      throw new Error("WIP_REPORT_INVALID_AMOUNT");
+    }
+    const [whole, fraction = ""] = (amount.trim() || "0").split(".");
+    return { whole, fraction };
+  });
+  const scale = parts.reduce(
+    (max, part) => Math.max(max, part.fraction.length),
+    0,
+  );
+  const sum = parts.reduce(
+    (total, { whole, fraction }) =>
+      total + BigInt(whole + fraction.padEnd(scale, "0")),
+    BigInt(0),
+  );
+  const digits = sum.toString().padStart(scale + 1, "0");
+  if (scale === 0) return digits;
+  const fraction = digits.slice(-scale).replace(/0+$/, "");
+  return fraction
+    ? `${digits.slice(0, -scale)}.${fraction}`
+    : digits.slice(0, -scale);
+}
+
+function requiredWipReportAmount(value: string | null): string {
+  if (value === null || !value.trim() || !isValidStockWipQuantity(value)) {
+    throw new Error("WIP_REPORT_AMOUNT_REQUIRED");
+  }
+  return sumWipReportAmounts([value]);
+}
+
+function sumWipReportMovements(
+  entries: readonly StockWipMovementValues[],
+): WipReportMovementTotals {
+  const fields = STOCK_WIP_MOVEMENT_FIELDS.map(
+    (field) =>
+      [
+        field,
+        // A missing BIO column contributes no recorded Excel movement. The
+        // original null stays in the snapshot; the derived report retains its layout.
+        sumWipReportAmounts(entries.map((entry) => entry[field] ?? "")),
+      ] as const,
+  );
+  return Object.fromEntries(fields) as WipReportMovementTotals;
+}
+
+/** Validate the source's movement breakdown, without trusting or rewriting its closing cell. */
+function verifyWipReportDetails(
+  row: StockWipRow,
+  entries: readonly StockWipMovementValues[],
+): void {
+  const totals = sumWipReportMovements(entries);
+  for (const field of STOCK_WIP_MOVEMENT_FIELDS) {
+    if (totals[field] !== sumWipReportAmounts([row.summary[field] ?? ""])) {
+      throw new WipReportReview("HISTORY_DETAILS_MISMATCH");
+    }
+  }
+}
+
+function wipReportClosing(
+  id: WipReportBalance["wip_item_id"],
+  opening: string,
+  totals: WipReportMovementTotals,
+  unknownTransfer = "0",
+): string {
+  const outgoing = sumWipReportAmounts([
+    ...STOCK_WIP_MOVEMENT_FIELDS.filter((field) => field !== "received").map(
+      (field) => totals[field],
+    ),
+    unknownTransfer,
+  ]);
+  // Only arithmetic, not a posting: collapse outgoing quantities for this
+  // check so cumulative old transfers and split transfers can coexist.
+  return calculateWipRunningBalance(id, opening, [
+    {
+      received: totals.received,
+      issued_for_production: outgoing,
+      issued_as_product: "",
+      transferred_out: "",
+    },
+  ]);
+}
+
+function wipReportCode(code: string): string {
+  return code.trim().toUpperCase();
+}
+
+function wipReportRowsByCode(
+  rows: readonly StockWipRow[],
+): Map<string, StockWipRow[]> {
+  const result = new Map<string, StockWipRow[]>();
+  for (const row of rows) {
+    const key = wipReportCode(row.item.code_new);
+    const entries = result.get(key) ?? [];
+    entries.push(row);
+    result.set(key, entries);
+  }
+  return result;
+}
+
+/** Association for display only. Never reuse a per-period SNAPSHOT master ID. */
+function isWipReportIdentity(row: StockWipRow, item: WipRegistryItem): boolean {
+  if (row.item.code_new.trim() !== item.code_new) return false;
+  if (
+    row.item.code_old !== null &&
+    item.code_old !== null &&
+    row.item.code_old.trim() !== item.code_old.trim()
+  )
+    return false;
+  // The existing mapping module documents the eight confirmed report-code
+  // pairs. A long Excel name may differ from the abbreviated live name.
+  const mapped = getWipStockMappingCandidates([]).some(
+    (candidate) =>
+      candidate.wip_item_id === item.wip_item_id &&
+      candidate.suggested_code === item.code_new,
+  );
+  const normalize = (name: string) =>
+    name.normalize("NFC").trim().toLocaleLowerCase("th-TH");
+  return mapped || normalize(row.item.name) === normalize(item.name);
+}
+
+/** Select only the historical movements strictly BEFORE the approved cutover. */
+function readWipHistoricalPrefix(
+  sheet: StockWipSheet,
+  row: StockWipRow,
+  bridgeRows: readonly StockWipRow[],
+  item: WipRegistryItem,
+  balance: WipReportBalance,
+  cutover: string,
+): { opening: string; movements: WipReportMovementTotals } {
+  if (item.opening_date !== cutover)
+    throw new WipReportReview("ACTIVATION_GAP");
+  if (!isWipReportIdentity(row, item))
+    throw new WipReportReview("IDENTITY_MISMATCH");
+  if (!row.summary.opening_balance.trim())
+    throw new WipReportReview("HISTORY_OPENING_MISSING");
+  const opening = requiredWipReportAmount(row.summary.opening_balance);
+  const cutoverMonth = Number(cutover.slice(5, 7));
+  const cutoverMonthStart = `${cutover.slice(0, 7)}-01`;
+  const historicalEntries: StockWipMovementValues[] = [];
+  let expectedAtMonthStart = opening;
+  let monthRow: StockWipRow | undefined = row;
+
+  if (sheet.period.view === "YEAR") {
+    if (cutoverMonth > 1) {
+      const months = row.year_months;
+      if (
+        !months ||
+        months.length !== STOCK_WIP_MONTHS.length ||
+        STOCK_WIP_MONTHS.some(
+          (month) => !months.some((entry) => entry.month === month),
+        )
+      ) {
+        throw new WipReportReview("HISTORY_DETAILS_MISSING");
+      }
+      verifyWipReportDetails(
+        row,
+        months.map((entry) => entry.values),
+      );
+      historicalEntries.push(
+        ...months
+          .filter((entry) => entry.month < cutoverMonth)
+          .map((entry) => entry.values),
+      );
+      try {
+        expectedAtMonthStart = wipReportClosing(
+          balance.wip_item_id,
+          opening,
+          sumWipReportMovements(historicalEntries),
+        );
+      } catch {
+        throw new WipReportReview("HISTORY_BALANCE_INVALID");
+      }
+    }
+    if (cutover > cutoverMonthStart) {
+      const matching = bridgeRows.filter(
+        (entry) =>
+          wipReportCode(entry.item.code_new) === wipReportCode(item.code_new),
+      );
+      if (matching.length > 1) throw new WipReportReview("AMBIGUOUS_CODE");
+      monthRow = matching[0];
+      if (!monthRow) throw new WipReportReview("HISTORY_MISSING");
+      if (!isWipReportIdentity(monthRow, item))
+        throw new WipReportReview("IDENTITY_MISMATCH");
+      if (!monthRow.summary.opening_balance.trim())
+        throw new WipReportReview("HISTORY_OPENING_MISSING");
+      if (
+        requiredWipReportAmount(monthRow.summary.opening_balance) !==
+        expectedAtMonthStart
+      ) {
+        throw new WipReportReview("CUTOVER_BALANCE_MISMATCH");
+      }
+    }
+  }
+
+  // For the cutover month, check its full detail against its recorded
+  // movement summary, but add only days before cutover. Later Excel days
+  // (including duplicate live entries) must never enter the combined total.
+  if (cutover > cutoverMonthStart && monthRow) {
+    verifyWipReportDetails(
+      monthRow,
+      monthRow.daily.map((entry) => entry.values),
+    );
+    historicalEntries.push(
+      ...monthRow.daily
+        .filter((entry) => entry.date < cutover)
+        .map((entry) => entry.values),
+    );
+  }
+  const movements = sumWipReportMovements(historicalEntries);
+  let boundary: string;
+  try {
+    boundary = wipReportClosing(balance.wip_item_id, opening, movements);
+  } catch {
+    throw new WipReportReview("HISTORY_BALANCE_INVALID");
+  }
+  if (boundary !== requiredWipReportAmount(balance.opening_balance)) {
+    throw new WipReportReview("CUTOVER_BALANCE_MISMATCH");
+  }
+  return { opening, movements };
+}
+
+/** Read exact, disjoint live categories; compatibility totals are not extra issues. */
+function readWipReportLiveMovements(balance: WipReportBalance): {
+  totals: WipReportMovementTotals;
+  unknownTransfer: string;
+} {
+  const registry = balance.registry_movements;
+  const organic = balance.organic_detailed_movements;
+  if (!registry || !organic || !balance.organic_movements) {
+    throw new Error("WIP_REPORT_LIVE_DETAIL_REQUIRED");
+  }
+  const totals: WipReportMovementTotals = {
+    received: sumWipReportAmounts([
+      requiredWipReportAmount(registry.received),
+      requiredWipReportAmount(organic.received),
+    ]),
+    used_for_production: sumWipReportAmounts([
+      requiredWipReportAmount(registry.used_for_production),
+      requiredWipReportAmount(organic.issued_for_production),
+    ]),
+    used_for_packaging: sumWipReportAmounts([
+      requiredWipReportAmount(registry.used_for_packaging),
+      requiredWipReportAmount(organic.issued_as_product),
+    ]),
+    other_issues: sumWipReportAmounts([
+      requiredWipReportAmount(registry.other_issues),
+      requiredWipReportAmount(organic.other_issues),
+    ]),
+    transfer_kan_1: sumWipReportAmounts([
+      requiredWipReportAmount(registry.transfer_kan_1),
+      requiredWipReportAmount(organic.transfer_kan_1),
+    ]),
+    transfer_kan_3: sumWipReportAmounts([
+      requiredWipReportAmount(registry.transfer_kan_3),
+      requiredWipReportAmount(organic.transfer_kan_3),
+    ]),
+    transfer_ico: sumWipReportAmounts([
+      requiredWipReportAmount(registry.transfer_ico),
+      requiredWipReportAmount(organic.transfer_ico),
+    ]),
+    transfer_bio: sumWipReportAmounts([
+      requiredWipReportAmount(registry.transfer_bio),
+      requiredWipReportAmount(organic.transfer_bio),
+    ]),
+  };
+  const unknownTransfer = requiredWipReportAmount(organic.transferred_out);
+  const organicTotals = balance.organic_movements;
+  if (
+    requiredWipReportAmount(organic.received) !==
+      requiredWipReportAmount(organicTotals.received) ||
+    requiredWipReportAmount(organic.issued_for_production) !==
+      requiredWipReportAmount(organicTotals.issued_for_production) ||
+    sumWipReportAmounts([organic.issued_as_product, organic.other_issues]) !==
+      requiredWipReportAmount(organicTotals.issued_as_product) ||
+    sumWipReportAmounts([
+      unknownTransfer,
+      organic.transfer_kan_1,
+      organic.transfer_kan_3,
+      organic.transfer_ico,
+      organic.transfer_bio,
+    ]) !== requiredWipReportAmount(organicTotals.transferred_out)
+  ) {
+    throw new Error("WIP_REPORT_ORGANIC_TOTAL_MISMATCH");
+  }
+  if (
+    totals.received !== requiredWipReportAmount(balance.movements.received) ||
+    totals.used_for_production !==
+      requiredWipReportAmount(balance.movements.issued_for_production) ||
+    sumWipReportAmounts([totals.used_for_packaging, totals.other_issues]) !==
+      requiredWipReportAmount(balance.movements.issued_as_product) ||
+    sumWipReportAmounts([
+      totals.transfer_kan_1,
+      totals.transfer_kan_3,
+      totals.transfer_ico,
+      totals.transfer_bio,
+      unknownTransfer,
+    ]) !== requiredWipReportAmount(balance.movements.transferred_out) ||
+    wipReportClosing(
+      balance.wip_item_id,
+      requiredWipReportAmount(balance.opening_balance),
+      totals,
+      unknownTransfer,
+    ) !== requiredWipReportAmount(balance.closing_balance)
+  ) {
+    throw new Error("WIP_REPORT_LIVE_TOTAL_MISMATCH");
+  }
+  return { totals, unknownTransfer };
+}
+
+function wipReportExcelRow(
+  row: StockWipRow,
+  periodKey: string,
+  reason: WipReportReviewReason | null,
+): WipCombinedReportRow {
+  return {
+    row,
+    source: reason === null ? "EXCEL" : "EXCEL_REFERENCE",
+    review_reason: reason,
+    source_period_key: periodKey,
+    wip_item_id: null,
+    unit: null, // Excel snapshots have no verified unit.
+    historical_through: null, // A snapshot period is not a verified count date.
+    live_from: null,
+    unallocated_transfer: null,
+    unallocated_bio: null,
+  };
+}
+
+function wipCombinedReportBase(
+  sheet: StockWipSheet,
+  asOfDate: string,
+  cutover: string | null,
+) {
+  return {
+    period_key: stockWipPeriodKey(sheet.period),
+    period_start: periodDate(sheet.period),
+    as_of_date:
+      asOfDate < wipReportEnd(sheet.period)
+        ? asOfDate
+        : wipReportEnd(sheet.period),
+    cutover_date: cutover,
+    supports_bio_transfer: sheet.supports_bio_transfer,
+  };
+}
+
+function wipCombinedSnapshotReport(
+  sheet: StockWipSheet,
+  asOfDate: string,
+  cutover: string | null,
+  status: WipCombinedReport["status"],
+  reason: WipReportReviewReason | null,
+): WipCombinedReport {
+  const base = wipCombinedReportBase(sheet, asOfDate, cutover);
+  const rows =
+    status === "FUTURE"
+      ? []
+      : sheet.rows.map((row) =>
+          wipReportExcelRow(row, base.period_key, reason),
+        );
+  return {
+    ...base,
+    status: status === "READY" && rows.length === 0 ? "EMPTY" : status,
+    totals_ready: status === "READY" && rows.length > 0,
+    rows,
+    remarks: reason === null ? [] : null,
+  };
+}
+
+/** Merge only when the historical prefix reaches the confirmed live opening.
+ * Keep unmatched rows as explicitly labelled Excel references; never count
+ * those references or a partial live period as a complete ST.
+ */
+function buildWipCombinedReport(
+  sheet: StockWipSheet,
+  bridge: StockWipSheet | null,
+  projection: WipStockProjection,
+  registry: readonly WipRegistryItem[],
+  cutover: string,
+  remarks: readonly WipPeriodRemark[] | null,
+  asOfDate: string,
+): WipCombinedReport {
+  const base = wipCombinedReportBase(sheet, asOfDate, cutover);
+  const mixed = base.period_start < cutover;
+  const coverageStart = mixed ? cutover : base.period_start;
+  if (
+    projection.opening_date !== coverageStart ||
+    projection.through_date !== base.as_of_date
+  ) {
+    throw new Error("WIP_REPORT_INVALID_COVERAGE");
+  }
+  const history = wipReportRowsByCode(sheet.rows);
+  const bridgeHistory = wipReportRowsByCode(bridge?.rows ?? []);
+  const registryById = new Map(
+    registry.map((item) => [item.wip_item_id, item]),
+  );
+  const live = new Map<string, WipCombinedReportRow>();
+  for (const balance of projection.balances) {
+    const item = registryById.get(balance.wip_item_id);
+    if (
+      !item ||
+      balance.status !== "CALCULATED" ||
+      item.code_new !== balance.code_new ||
+      item.stock_item_id !== balance.stock_item_id ||
+      item.opening_date !== balance.opening_date ||
+      item.unit !== balance.unit ||
+      item.name !== balance.wip_name ||
+      item.opening_date > projection.through_date
+    ) {
+      throw new Error("WIP_REPORT_LIVE_IDENTITY_MISMATCH");
+    }
+    const key = wipReportCode(item.code_new);
+    if (live.has(key)) throw new Error("WIP_REPORT_DUPLICATE_LIVE_CODE");
+    const matches = history.get(key) ?? [];
+    const historical = matches.length === 1 ? matches[0] : undefined;
+    const { totals, unknownTransfer } = readWipReportLiveMovements(balance);
+    let opening = requiredWipReportAmount(balance.opening_balance);
+    let combined = totals;
+    let reason: WipReportReviewReason | null = null;
+    let merged = false;
+    if (matches.length > 1) {
+      reason = "AMBIGUOUS_CODE";
+    } else if (historical && !isWipReportIdentity(historical, item)) {
+      reason = "IDENTITY_MISMATCH";
+    } else if (mixed) {
+      if (historical) {
+        try {
+          const prefix = readWipHistoricalPrefix(
+            sheet,
+            historical,
+            bridge?.rows ?? [],
+            item,
+            balance,
+            cutover,
+          );
+          const nextTotals = sumWipReportMovements([prefix.movements, totals]);
+          if (
+            wipReportClosing(
+              balance.wip_item_id,
+              prefix.opening,
+              nextTotals,
+              unknownTransfer,
+            ) !== requiredWipReportAmount(balance.closing_balance)
+          ) {
+            throw new WipReportReview("CUTOVER_BALANCE_MISMATCH");
+          }
+          opening = prefix.opening;
+          combined = nextTotals;
+          merged = true;
+        } catch (error) {
+          if (!(error instanceof WipReportReview)) throw error;
+          reason = error.reason;
+        }
+      } else if (item.opening_date <= cutover || bridgeHistory.has(key)) {
+        // Original items without the selected historical row are not known
+        // zero; a later activation with no historical row starts at its own opening.
+        reason = "HISTORY_MISSING";
+      }
+    }
+    const liveFrom =
+      item.opening_date > coverageStart ? item.opening_date : coverageStart;
+    const summary = {
+      ...blankStockWipSummary(sheet.supports_bio_transfer),
+      ...combined,
+      opening_balance: opening,
+      closing_balance: requiredWipReportAmount(balance.closing_balance),
+      transfer_bio: sheet.supports_bio_transfer ? combined.transfer_bio : null,
+    };
+    live.set(key, {
+      row: {
+        item: {
+          no: 1,
+          code_new: item.code_new,
+          code_old:
+            item.code_old ??
+            (merged ? (historical?.item.code_old ?? null) : null),
+          name: balance.wip_name,
+        },
+        summary,
+        // No verified live daily or annual detail is sent by this report.
+        // Keep the original sheet's detail in the separate snapshot payload.
+        daily: [],
+      },
+      source: merged ? "COMBINED" : reason ? "LIVE_PARTIAL" : "LIVE",
+      review_reason: reason,
+      source_period_key: merged || historical ? base.period_key : null,
+      wip_item_id: item.wip_item_id,
+      unit: item.unit,
+      historical_through: merged ? previousWipPeriodDate(cutover) : null,
+      live_from: liveFrom,
+      unallocated_transfer: unknownTransfer,
+      unallocated_bio: sheet.supports_bio_transfer
+        ? "0"
+        : combined.transfer_bio,
+    });
+  }
+  const rows: WipCombinedReportRow[] = [];
+  for (const [key, historicalRows] of history) {
+    const current = live.get(key);
+    if (current) {
+      rows.push(current);
+      live.delete(key);
+    } else {
+      rows.push(
+        ...historicalRows.map((row) =>
+          wipReportExcelRow(
+            row,
+            base.period_key,
+            historicalRows.length > 1 ? "AMBIGUOUS_CODE" : "NO_LIVE_ITEM",
+          ),
+        ),
+      );
+    }
+  }
+  // The annual sheet and the cutover monthly sheet are independent sources.
+  // Keep cutover-month-only items visible, but never sum them as annual totals.
+  if (bridge) {
+    for (const [key, historicalRows] of bridgeHistory) {
+      if (history.has(key) || live.has(key)) continue;
+      rows.push(
+        ...historicalRows.map((row) =>
+          wipReportExcelRow(
+            row,
+            stockWipPeriodKey(bridge.period),
+            "HISTORY_MISSING",
+          ),
+        ),
+      );
+    }
+  }
+  rows.push(...live.values());
+  const needsReview = rows.some((entry) => entry.review_reason !== null);
+  return {
+    ...base,
+    status:
+      rows.length === 0 ? "EMPTY" : needsReview ? "REVIEW_REQUIRED" : "READY",
+    totals_ready: rows.length > 0 && !needsReview,
+    rows: rows.map((entry, index) => ({
+      ...entry,
+      row: { ...entry.row, item: { ...entry.row.item, no: index + 1 } },
+    })),
+    remarks,
+  };
+}
+
+/** Same read-only repeatable-read transaction as the selected snapshot and ledger. */
+async function readWipCombinedReport(
+  db: StockWriteQueries,
+  sheet: StockWipSheet,
+  asOfDate: string,
+  opening: WipStockDatabaseOpening | null,
+  periodStock: Awaited<ReturnType<typeof readWipPeriodStock>>,
+  periodRemarks: readonly WipPeriodRemark[] | null,
+  readProjection: (date: string) => Promise<WipStockProjection>,
+): Promise<WipCombinedReport> {
+  const { period } = sheet;
+  const start = periodDate(period);
+  const end = wipReportEnd(period);
+  const cutover = opening?.opening_date ?? null;
+  if (start > asOfDate)
+    return wipCombinedSnapshotReport(sheet, asOfDate, cutover, "FUTURE", null);
+  if (!opening || cutover === null) {
+    return wipCombinedSnapshotReport(
+      sheet,
+      asOfDate,
+      cutover,
+      "SETUP_REQUIRED",
+      "OPENING_REQUIRED",
+    );
+  }
+  if (end < cutover)
+    return wipCombinedSnapshotReport(sheet, asOfDate, cutover, "READY", null);
+  const through = end < asOfDate ? end : asOfDate;
+  if (through < cutover) {
+    return wipCombinedSnapshotReport(
+      sheet,
+      asOfDate,
+      cutover,
+      "REVIEW_REQUIRED",
+      "PERIOD_NOT_STARTED",
+    );
+  }
+  let projection: WipStockProjection;
+  let remarks = periodRemarks;
+  let bridge: StockWipSheet | null = null;
+  if (period.view === "MONTH") {
+    if (periodStock.status !== "READY") {
+      return wipCombinedSnapshotReport(
+        sheet,
+        asOfDate,
+        cutover,
+        "UNAVAILABLE",
+        "LEDGER_UNAVAILABLE",
+      );
+    }
+    projection = periodStock.projection;
+  } else {
+    const coverageStart = start > cutover ? start : cutover;
+    const current = await readProjection(through);
+    const previous =
+      coverageStart > cutover
+        ? await readProjection(previousWipPeriodDate(coverageStart))
+        : null;
+    projection = withWipReportCodes(
+      subtractEarlierWipPeriod(current, previous, coverageStart),
+    );
+    remarks = await readWipPeriodRemarks(db, projection);
+    // Only the partial cutover month needs daily Excel detail. Never add the
+    // annual summary to its monthly snapshots. The remaining historical
+    // months come from this annual sheet's own month groups.
+    if (start < cutover && cutover.slice(8, 10) !== "01") {
+      const month = STOCK_WIP_MONTHS.find(
+        (value) => value === Number(cutover.slice(5, 7)),
+      );
+      if (period.year_be !== 2569 || month === undefined) {
+        return wipCombinedSnapshotReport(
+          sheet,
+          asOfDate,
+          cutover,
+          "REVIEW_REQUIRED",
+          "HISTORY_DETAILS_MISSING",
+        );
+      }
+      const bridgePeriod: StockWipPeriod = {
+        view: "MONTH",
+        year_be: 2569,
+        month,
+      };
+      bridge = periodResponse(
+        bridgePeriod,
+        await readPeriod(db, bridgePeriod, false),
+      ).sheet;
+    }
+  }
+  return buildWipCombinedReport(
+    sheet,
+    bridge,
+    projection,
+    opening.registry ?? [],
+    cutover,
+    remarks,
+    asOfDate,
+  );
+}
+
 /**
  * Keep the old current-stock response compatible, and provide period_stock
  * separately. Both read the same committed ledger and approved opening.
@@ -1426,6 +2302,31 @@ async function readLiveWipStock(period: StockWipPeriod) {
     message:
       "ไม่สามารถอ่านยอดสต๊อก WIP สะสมได้ กรุณาโหลดใหม่หรือแจ้งผู้ดูแลระบบ",
   } as const;
+  let completedSnapshot: ReturnType<typeof periodResponse> | undefined;
+  let completedReport: WipCombinedReport | undefined;
+  let completedViews:
+    | {
+        live_stock:
+          | {
+              status: "READY";
+              as_of_date: string;
+              projection: WipStockProjection;
+            }
+          | { status: "SETUP_REQUIRED"; as_of_date: string; projection: null }
+          | {
+              status: "NOT_STARTED";
+              as_of_date: string;
+              opening_date: string;
+              projection: null;
+            };
+        period_stock: Awaited<ReturnType<typeof readWipPeriodStock>> & {
+          remarks?: readonly WipPeriodRemark[] | null;
+        };
+      }
+    | undefined;
+  const fallbackState: { cutoverDate: string | null } = {
+    cutoverDate: null,
+  };
   let completedPeriod:
     | Awaited<ReturnType<typeof readWipPeriodStock>>
     | undefined;
@@ -1434,18 +2335,23 @@ async function readLiveWipStock(period: StockWipPeriod) {
       await db.query(
         "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY",
       );
+      const snapshot = periodResponse(
+        period,
+        await readPeriod(db, period, false),
+      );
+      completedSnapshot = snapshot;
       const opening = await readConfiguredWipStockOpening(db);
-      const cached = new Map<string, WipStockProjection>();
-      async function readProjection(date: string) {
-        if (!opening) throw new Error("WIP_STOCK_OPENING_REQUIRED");
-        const existing = cached.get(date);
-        if (existing) return existing;
-        const projection = await readWipStockLedgerProjection(db, {
-          ...opening,
-          through_date: date,
-        });
-        cached.set(date, projection);
-        return projection;
+      fallbackState.cutoverDate = opening?.opening_date ?? null;
+      // One lazy reader for this read-only, repeatable-read transaction.
+      // All projection dates are at or before asOfDate. Reuse verified source
+      // rows and ledger reads, never a cache from another request or writer.
+      const projectionReader =
+        opening && opening.opening_date <= asOfDate
+          ? createWipStockLedgerProjectionReader(db, opening, asOfDate)
+          : null;
+      async function readProjection(date: string): Promise<WipStockProjection> {
+        if (!projectionReader) throw new Error("WIP_STOCK_OPENING_REQUIRED");
+        return projectionReader(date);
       }
       // A historical period remains readable even if the current ledger fails.
       const periodStock = await readWipPeriodStock(
@@ -1473,19 +2379,75 @@ async function readLiveWipStock(period: StockWipPeriod) {
               as_of_date: asOfDate,
               projection: withWipReportCodes(await readProjection(asOfDate)),
             } as const);
-      return { live_stock: liveStock, period_stock: periodStock };
+      // Preserve the established numeric and remark response first. If an
+      // additional combined-report read fails, the old clients retain the
+      // verified view from this same read-only database snapshot.
+      const periodRemarks =
+        periodStock.status === "READY"
+          ? await readWipPeriodRemarks(db, periodStock.projection)
+          : null;
+      const periodWithRemarks =
+        periodStock.status === "READY"
+          ? { ...periodStock, remarks: periodRemarks }
+          : periodStock;
+      completedViews = {
+        live_stock: liveStock,
+        period_stock: periodWithRemarks,
+      };
+      const combinedReport = await readWipCombinedReport(
+        db,
+        snapshot.sheet,
+        asOfDate,
+        opening,
+        periodStock,
+        periodRemarks,
+        readProjection,
+      );
+      completedReport = combinedReport;
+      return {
+        ...snapshot,
+        live_stock: liveStock,
+        period_stock: periodWithRemarks,
+        combined_report: combinedReport,
+      };
     });
-  } catch {
+  } catch (error) {
+    // The selected Excel snapshot has its own revision. A failed read must
+    // not turn it into a newly saved or merged snapshot. Preserve a completed
+    // report, or clearly label the original snapshot as a reference.
+    if (!completedSnapshot) throw error;
     console.error("WIP_STOCK_PROJECTION_READ_FAILED");
+    const { cutoverDate } = fallbackState;
+    const fallback =
+      completedReport ??
+      (cutoverDate !== null && wipReportEnd(period) < cutoverDate
+        ? wipCombinedSnapshotReport(
+            completedSnapshot.sheet,
+            asOfDate,
+            cutoverDate,
+            "READY",
+            null,
+          )
+        : wipCombinedSnapshotReport(
+            completedSnapshot.sheet,
+            asOfDate,
+            cutoverDate,
+            "UNAVAILABLE",
+            "LEDGER_UNAVAILABLE",
+          ));
     return {
-      live_stock: unavailable,
-      period_stock: {
-        status:
-          period.view === "YEAR" || completedPeriod?.status === "SNAPSHOT"
-            ? "SNAPSHOT"
-            : "UNAVAILABLE",
-        period_key: periodKey,
-      } as const,
+      ...completedSnapshot,
+      combined_report: fallback,
+      ...(completedViews ?? {
+        live_stock: unavailable,
+        period_stock: {
+          status:
+            period.view === "YEAR" || completedPeriod?.status === "SNAPSHOT"
+              ? "SNAPSHOT"
+              : "UNAVAILABLE",
+          period_key: periodKey,
+        } as const,
+      }),
     };
   }
 }
@@ -1514,7 +2476,10 @@ function readRegistryCreateCommand(body: Record<string, unknown>, now: Date) {
     };
   }
   if (body.action !== "create_registry_item") return invalid();
-  return { kind: "opening_only" as const, input: parseWipRegistryCreateInput(body.item) };
+  return {
+    kind: "opening_only" as const,
+    input: parseWipRegistryCreateInput(body.item),
+  };
 }
 
 /** Called only after the shared POST authorization and CSRF checks. */
@@ -1555,17 +2520,8 @@ export async function GET(request: NextRequest) {
       return await readRegistryResponse();
     }
     const period = readQueryPeriod(params);
-    const result = await withStockWriteTransaction(async (db) => {
-      await db.query(
-        "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY",
-      );
-      return periodResponse(period, await readPeriod(db, period, false));
-    });
-    const stockViews = await readLiveWipStock(period);
-    return NextResponse.json(
-      { ok: true, ...result, ...stockViews },
-      { headers },
-    );
+    const result = await readLiveWipStock(period);
+    return NextResponse.json({ ok: true, ...result }, { headers });
   } catch (error) {
     return errorResponse(error, false);
   }

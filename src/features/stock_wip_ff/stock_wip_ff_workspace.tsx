@@ -44,7 +44,6 @@ import {
   STOCK_WIP_MOVEMENT_FIELDS,
   STOCK_WIP_SUMMARY_FIELDS,
   blankStockWipSheet,
-  blankStockWipSummary,
   stockWipSourceSheetName,
   stockWipSupportsBioTransfer,
   stockWipPeriodKey,
@@ -78,19 +77,26 @@ import { StockWipDailyDetail } from "./stock_wip_ff_daily_detail";
 import { StockWipMonthlyDetail } from "./stock_wip_ff_monthly_detail";
 import { StockWipFilters } from "./stock_wip_ff_filters";
 import { StockWipSummary } from "./stock_wip_ff_summary";
-import { StockWipTable } from "./stock_wip_ff_table";
+import {
+  StockWipTable,
+  type StockWipRemark,
+} from "./stock_wip_ff_table";
 
 /**
  * The Workspace owns the editable draft. Save and confirmed imports write to the database.
  * Daily, monthly and annual values are independent snapshots.
- * Display one report at a time. The selected-month ledger is read-only;
- * never copy its quantities into an editable Excel draft or a save request.
+ * The default view is the server-combined read-only report. Only an explicit
+ * Excel source editor can change the original snapshot draft.
  */
 
 const STOCK_API = "/api/stock/wip-ff";
 const CSRF_COOKIE = "ionflow_factory_csrf";
 const MAX_CHANGED_ROWS = 2000;
 const MAX_BODY_BYTES = 4 * 1024 * 1024;
+// Coalesce focus/visibility events; explicit reloads and committed writes
+// must still be able to request fresh data immediately.
+const AUTO_REFRESH_INTERVAL_MS = 30_000;
+const REGISTRY_REFRESH_INTERVAL_MS = 30_000;
 const LOAD_FAILED = "ไม่สามารถโหลดข้อมูล Stock WIP จากฐานข้อมูลได้";
 const INVALID_RESPONSE = "รูปแบบข้อมูลจาก API ไม่ถูกต้อง";
 const UNCERTAIN_SAVE =
@@ -146,375 +152,522 @@ function defaultCurrentWipFilters(): StockWipFilterValues {
   return copyFilters(DEFAULT_STOCK_WIP_FILTERS);
 }
 
-function selectedMonthStart(period: StockWipPeriod): string | null {
-  return period.view === "MONTH"
-    ? `${period.year_be - 543}-${String(period.month).padStart(2, "0")}-01`
-    : null;
-}
-
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-type LiveStockMovements = {
-  received: string;
-  issued_for_production: string;
-  issued_as_product: string;
-  transferred_out: string;
-};
+/** The API owns the historical/live join. These rows are never a save draft. */
+const REPORT_REVIEW_REASONS = [
+  "OPENING_REQUIRED",
+  "LEDGER_UNAVAILABLE",
+  "PERIOD_NOT_STARTED",
+  "NO_LIVE_ITEM",
+  "AMBIGUOUS_CODE",
+  "IDENTITY_MISMATCH",
+  "HISTORY_MISSING",
+  "HISTORY_DETAILS_MISSING",
+  "HISTORY_DETAILS_MISMATCH",
+  "HISTORY_OPENING_MISSING",
+  "HISTORY_BALANCE_INVALID",
+  "CUTOVER_BALANCE_MISMATCH",
+  "ACTIVATION_GAP",
+] as const;
 
-type LiveStockBalance = {
-  wip_item_id: string;
-  stock_item_id?: string;
-  opening_date?: string;
-  code_new: string;
-  wip_name: string;
-  unit: WipRegistryUnit;
-  status: "CALCULATED" | "OPENING_REQUIRED";
-  opening_balance: string | null;
-  closing_balance: string | null;
-  movements: LiveStockMovements;
-  registry_movements: Record<StockWipMovementField, string>;
-  organic_movements: LiveStockMovements;
-};
+type ReportReviewReason = (typeof REPORT_REVIEW_REASONS)[number];
+type ReportSource = "EXCEL" | "LIVE" | "COMBINED" | "EXCEL_REFERENCE" | "LIVE_PARTIAL";
+type ReportStatus = "READY" | "REVIEW_REQUIRED" | "SETUP_REQUIRED" | "UNAVAILABLE" | "FUTURE" | "EMPTY";
 
-type LiveStockState =
-  | {
-      status: "READY";
-      asOfDate: string;
-      openingDate: string;
-      documentCount: number;
-      balances: readonly LiveStockBalance[];
-    }
-  | {
-      status:
-        | "SETUP_REQUIRED"
-        | "UNAVAILABLE"
-        | "NOT_SUPPORTED"
-        | "SNAPSHOT"
-        | "FUTURE"
-        | "WAITING_FOR_OPENING";
-    }
-  | { status: "NOT_STARTED"; openingDate: string };
+type CombinedReportRow = Readonly<{
+  row: StockWipRow;
+  source: ReportSource;
+  reviewReason: ReportReviewReason | null;
+  sourcePeriodKey: string | null;
+  wipItemId: string | null;
+  unit: WipRegistryUnit | null;
+  historicalThrough: string | null;
+  liveFrom: string | null;
+  unallocatedTransfer: string | null;
+  unallocatedBio: string | null;
+}>;
+
+type CombinedReport = Readonly<{
+  status: ReportStatus;
+  periodKey: string;
+  asOfDate: string;
+  cutoverDate: string | null;
+  supportsBioTransfer: boolean;
+  totalsReady: boolean;
+  rows: readonly CombinedReportRow[];
+  remarks: ReadonlyMap<string, readonly StockWipRemark[]> | null;
+}>;
+
+type CombinedReportState = Readonly<{
+  report: CombinedReport | null;
+  error: string | null;
+}>;
 
 function isLiveStockAmount(value: unknown): value is string {
-  // The projection service returns exact, non-negative decimal strings.
   return typeof value === "string" && /^\d+(?:\.\d+)?$/.test(value);
 }
 
-const LIVE_STOCK_MOVEMENT_FIELDS = [
-  "received",
-  "issued_for_production",
-  "issued_as_product",
-  "transferred_out",
-] as const satisfies readonly (keyof LiveStockMovements)[];
-
-function readLiveAmountFields<Field extends string>(
-  value: unknown,
-  fields: readonly Field[],
-): Record<Field, string> | null {
-  if (!isRecord(value) || Object.keys(value).length !== fields.length) {
-    return null;
-  }
-  const entries: [Field, string][] = [];
-  for (const field of fields) {
-    const amount = value[field];
-    if (!isLiveStockAmount(amount)) return null;
-    entries.push([field, amount]);
-  }
-  return Object.fromEntries(entries) as Record<Field, string>;
-}
-
-/** Verify decimal totals exactly, without a floating-point stock conversion. */
-function equalLiveAmountSums(
-  left: readonly string[],
-  right: readonly string[],
-): boolean {
-  const scale = Math.max(
+/** Verify exact decimal identities; never recalculate a report from Excel here. */
+function sumLiveAmounts(amounts: readonly string[]): string {
+  const scale = amounts.reduce(
+    (max, amount) => Math.max(max, (amount.split(".")[1] ?? "").length),
     0,
-    ...[...left, ...right].map((amount) => (amount.split(".")[1] ?? "").length),
   );
-  const sum = (amounts: readonly string[]) =>
-    amounts.reduce((total, amount) => {
-      const [whole, fraction = ""] = amount.split(".");
-      return total + BigInt(`${whole}${fraction.padEnd(scale, "0")}`);
-    }, BigInt(0));
-  return sum(left) === sum(right);
+  const sum = amounts.reduce((total, amount) => {
+    const [whole, fraction = ""] = amount.split(".");
+    return total + BigInt(`${whole}${fraction.padEnd(scale, "0")}`);
+  }, BigInt(0));
+  if (scale === 0) return sum.toString();
+  const digits = sum.toString().padStart(scale + 1, "0");
+  const whole = digits.slice(0, -scale);
+  const fraction = digits.slice(-scale).replace(/0+$/, "");
+  return fraction ? `${whole}.${fraction}` : whole;
 }
 
-function readLiveStockBalance(value: unknown): LiveStockBalance | null {
-  if (!isRecord(value)) return null;
-  const { wip_item_id, wip_name, unit, stock_item_id, opening_date } = value;
-  if (
-    typeof wip_item_id !== "string" ||
-    !/^wip-(?:\d{2}|db-[1-9]\d{0,18})$/.test(wip_item_id) ||
-    typeof wip_name !== "string" ||
-    !wip_name.trim() ||
-    (unit !== "ลิตร" && unit !== "กก.") ||
-    typeof stock_item_id !== "string" ||
-    !/^[1-9]\d{0,18}$/.test(stock_item_id) ||
-    (stock_item_id.length === 19 && stock_item_id > "9223372036854775807") ||
-    typeof opening_date !== "string" ||
-    !isValidWipDate(opening_date) ||
-    (wip_item_id.startsWith("wip-db-") &&
-      wip_item_id !== `wip-db-${stock_item_id}`) ||
-    typeof value.code_new !== "string" ||
-    !value.code_new.trim() ||
-    value.code_new !== value.code_new.trim() ||
-    value.status !== "CALCULATED" ||
-    !isLiveStockAmount(value.opening_balance) ||
-    !isLiveStockAmount(value.closing_balance)
-  ) {
-    return null;
-  }
+function isReportDate(value: unknown): value is string {
+  return typeof value === "string" && isValidWipDate(value);
+}
 
-  // The current report API includes both source breakdowns for every real
-  // registered item. Missing breakdowns are not verified zero quantities.
-  const movements = readLiveAmountFields(
-    value.movements,
-    LIVE_STOCK_MOVEMENT_FIELDS,
-  );
-  const registryMovements = readLiveAmountFields(
-    value.registry_movements,
-    STOCK_WIP_MOVEMENT_FIELDS,
-  );
-  const organicMovements = readLiveAmountFields(
-    value.organic_movements,
-    LIVE_STOCK_MOVEMENT_FIELDS,
-  );
-  if (!movements || !registryMovements || !organicMovements) return null;
+function reportPeriodStart(period: StockWipPeriod): string {
+  const month = period.view === "YEAR" ? 1 : period.month;
+  return `${period.year_be - 543}-${String(month).padStart(2, "0")}-01`;
+}
 
-  if (
-    !equalLiveAmountSums(
-      [movements.received],
-      [registryMovements.received, organicMovements.received],
-    ) ||
-    !equalLiveAmountSums(
-      [movements.issued_for_production],
-      [
-        registryMovements.used_for_production,
-        organicMovements.issued_for_production,
-      ],
-    ) ||
-    !equalLiveAmountSums(
-      [movements.issued_as_product],
-      [
-        registryMovements.used_for_packaging,
-        registryMovements.other_issues,
-        organicMovements.issued_as_product,
-      ],
-    ) ||
-    !equalLiveAmountSums(
-      [movements.transferred_out],
-      [
-        registryMovements.transfer_kan_1,
-        registryMovements.transfer_kan_3,
-        registryMovements.transfer_ico,
-        registryMovements.transfer_bio,
-        organicMovements.transferred_out,
-      ],
-    ) ||
-    !equalLiveAmountSums(
-      [value.opening_balance, movements.received],
-      [
-        value.closing_balance,
-        movements.issued_for_production,
-        movements.issued_as_product,
-        movements.transferred_out,
-      ],
-    )
-  ) {
-    return null;
-  }
+function reportPeriodEnd(period: StockWipPeriod): string {
+  return new Date(Date.UTC(period.year_be - 543, period.view === "YEAR" ? 12 : period.month, 0))
+    .toISOString().slice(0, 10);
+}
 
-  return {
-    wip_item_id,
-    stock_item_id,
-    opening_date,
-    code_new: value.code_new,
-    wip_name,
+function isReportSource(value: unknown): value is ReportSource {
+  return value === "EXCEL" || value === "LIVE" || value === "COMBINED" ||
+    value === "EXCEL_REFERENCE" || value === "LIVE_PARTIAL";
+}
+
+function isReportStatus(value: unknown): value is ReportStatus {
+  return value === "READY" || value === "REVIEW_REQUIRED" ||
+    value === "SETUP_REQUIRED" || value === "UNAVAILABLE" ||
+    value === "FUTURE" || value === "EMPTY";
+}
+
+function isReviewReason(value: unknown): value is ReportReviewReason {
+  return REPORT_REVIEW_REASONS.some((reason) => reason === value);
+}
+
+/** An annual reference may come from the separate cutover-month snapshot. */
+function reportSourcePeriod(
+  key: unknown,
+  selected: StockWipPeriod,
+  cutover: string | null,
+): StockWipPeriod | null {
+  if (key === stockWipPeriodKey(selected)) return selected;
+  if (selected.view !== "YEAR" || selected.year_be !== 2569 || !cutover ||
+      cutover.slice(0, 4) !== String(selected.year_be - 543)) return null;
+  const month = STOCK_WIP_MONTHS.find((value) => value === Number(cutover.slice(5, 7)));
+  if (month === undefined) return null;
+  const bridge: StockWipPeriod = { view: "MONTH", year_be: 2569, month };
+  return key === stockWipPeriodKey(bridge) ? bridge : null;
+}
+
+type CombinedReportRowResult =
+  | { ok: true; entry: CombinedReportRow }
+  | { ok: false; field: string };
+
+/** Validate each row against its actual source layout, not an invented unit. */
+function readCombinedReportRow(
+  raw: unknown,
+  period: StockWipPeriod,
+  cutover: string | null,
+  through: string,
+): CombinedReportRowResult {
+  const invalid = (field: string): CombinedReportRowResult => ({
+    ok: false,
+    field,
+  });
+  if (!isRecord(raw)) return invalid("row");
+  if (!isReportSource(raw.source)) return invalid("source");
+  const {
+    source,
+    review_reason: reason,
+    source_period_key: sourceKey,
+    wip_item_id: itemId,
     unit,
-    status: "CALCULATED",
-    opening_balance: value.opening_balance,
-    closing_balance: value.closing_balance,
-    movements,
-    registry_movements: registryMovements,
-    organic_movements: organicMovements,
-  };
-}
-
-/** An invalid live response must never replace a valid historical snapshot. */
-function readLiveStock(value: unknown): LiveStockState {
-  const unavailable: LiveStockState = { status: "UNAVAILABLE" };
-  if (value === undefined) return { status: "NOT_SUPPORTED" };
+    historical_through: historicalThrough,
+    live_from: liveFrom,
+    unallocated_transfer: transfer,
+    unallocated_bio: bio,
+  } = raw;
+  const reference = source === "EXCEL_REFERENCE";
+  const excel = source === "EXCEL" || reference;
+  const partial = source === "LIVE_PARTIAL" || reference;
+  if (partial ? !isReviewReason(reason) : reason !== null) {
+    return invalid("review_reason");
+  }
+  if (reason !== null && !isReviewReason(reason)) {
+    return invalid("review_reason");
+  }
+  const sourcePeriod = reportSourcePeriod(sourceKey, period, cutover);
   if (
-    !isRecord(value) ||
-    typeof value.as_of_date !== "string" ||
-    !isValidWipDate(value.as_of_date)
+    (excel
+      ? !sourcePeriod
+      : sourceKey !== null && sourceKey !== stockWipPeriodKey(period)) ||
+    (source === "EXCEL" && sourceKey !== stockWipPeriodKey(period))
   ) {
-    return unavailable;
+    return invalid("source_period_key");
   }
-  if (value.status === "SETUP_REQUIRED" || value.status === "UNAVAILABLE") {
-    return value.projection === null ? { status: value.status } : unavailable;
+  const rowPeriod = excel && sourcePeriod ? sourcePeriod : period;
+  const row = raw.row;
+  if (!isStockWipRow(row, stockWipSupportsBioTransfer(rowPeriod))) {
+    return invalid("row (item/summary/daily/year_months)");
   }
-  if (value.status === "NOT_STARTED") {
-    if (
-      value.projection !== null ||
-      typeof value.opening_date !== "string" ||
-      !isValidWipDate(value.opening_date) ||
-      value.opening_date <= value.as_of_date
-    ) {
-      return unavailable;
-    }
-    return { status: "NOT_STARTED", openingDate: value.opening_date };
+  const errors = Object.keys(
+    validateStockWipSheet({ ...blankStockWipSheet(rowPeriod), rows: [row] }),
+  );
+  if (errors.length > 0) return invalid(`row.${errors[0]}`);
+  if (excel) {
+    if (itemId !== null) return invalid("wip_item_id");
+    if (unit !== null) return invalid("unit");
+    if (historicalThrough !== null) return invalid("historical_through");
+    if (liveFrom !== null) return invalid("live_from");
+    if (transfer !== null) return invalid("unallocated_transfer");
+    if (bio !== null) return invalid("unallocated_bio");
+    if (typeof sourceKey !== "string") return invalid("source_period_key");
+    return {
+      ok: true,
+      entry: {
+        row,
+        source,
+        reviewReason: reason,
+        sourcePeriodKey: sourceKey,
+        wipItemId: null,
+        unit: null,
+        historicalThrough: null,
+        liveFrom: null,
+        unallocatedTransfer: null,
+        unallocatedBio: null,
+      },
+    };
   }
-  if (value.status !== "READY" || !isRecord(value.projection))
-    return unavailable;
-  const projection = value.projection;
   if (
-    typeof projection.opening_date !== "string" ||
-    !isValidWipDate(projection.opening_date) ||
-    projection.through_date !== value.as_of_date ||
-    projection.opening_date > value.as_of_date ||
-    typeof projection.document_count !== "number" ||
-    !Number.isSafeInteger(projection.document_count) ||
-    projection.document_count < 0 ||
-    !Array.isArray(projection.balances) ||
-    projection.balances.length === 0
+    typeof itemId !== "string" ||
+    !/^wip-(?:\d{2}|db-[1-9]\d{0,18})$/.test(itemId)
   ) {
-    return unavailable;
+    return invalid("wip_item_id");
   }
-  const byId = new Map<string, LiveStockBalance>();
-  const codes = new Set<string>();
-  const stockIds = new Set<string>();
-  for (const raw of projection.balances as unknown[]) {
-    const balance = readLiveStockBalance(raw);
-    if (
-      !balance ||
-      byId.has(balance.wip_item_id) ||
-      codes.has(balance.code_new.toUpperCase()) ||
-      (balance.stock_item_id !== undefined &&
-        stockIds.has(balance.stock_item_id)) ||
-      (balance.opening_date !== undefined &&
-        balance.opening_date > value.as_of_date)
-    ) {
-      return unavailable;
+  if (unit !== "ลิตร" && unit !== "กก.") return invalid("unit");
+  if (!cutover) return invalid("cutover_date");
+  if (
+    !isReportDate(liveFrom) ||
+    liveFrom < cutover ||
+    liveFrom < reportPeriodStart(period) ||
+    liveFrom > through
+  ) {
+    return invalid("live_from");
+  }
+  if (!isLiveStockAmount(transfer)) return invalid("unallocated_transfer");
+  if (!isLiveStockAmount(bio)) return invalid("unallocated_bio");
+  if (sourceKey !== null && typeof sourceKey !== "string") {
+    return invalid("source_period_key");
+  }
+  if (row.daily.length !== 0) return invalid("row.daily");
+  if (row.year_months !== undefined && row.year_months.length !== 0) {
+    return invalid("row.year_months");
+  }
+  if (source === "COMBINED") {
+    if (sourceKey !== stockWipPeriodKey(period)) {
+      return invalid("source_period_key");
     }
-    byId.set(balance.wip_item_id, balance);
-    codes.add(balance.code_new.toUpperCase());
-    if (balance.stock_item_id !== undefined)
-      stockIds.add(balance.stock_item_id);
+    if (liveFrom !== cutover) return invalid("live_from");
+    if (
+      !isReportDate(historicalThrough) ||
+      historicalThrough < reportPeriodStart(period) ||
+      new Date(Date.parse(`${historicalThrough}T00:00:00Z`) + 86400000)
+        .toISOString()
+        .slice(0, 10) !== liveFrom
+    ) {
+      return invalid("historical_through");
+    }
+  } else if (historicalThrough !== null) {
+    return invalid("historical_through");
   }
-  const balances = [...byId.values()];
+  // Hidden quantities have already been deducted by the service. Verify
+  // the existing balance identity exactly once, without changing a quantity.
+  const summary = row.summary;
+  const opening = summary.opening_balance;
+  const received = summary.received;
+  const closing = summary.closing_balance;
+  if (!isLiveStockAmount(opening)) return invalid("row.summary.opening_balance");
+  if (!isLiveStockAmount(received)) return invalid("row.summary.received");
+  if (!isLiveStockAmount(closing)) return invalid("row.summary.closing_balance");
+  const issues: string[] = [transfer, bio];
+  for (const field of STOCK_WIP_MOVEMENT_FIELDS) {
+    if (field === "received") continue;
+    const amount = summary[field];
+    if (field === "transfer_bio" && !stockWipSupportsBioTransfer(period)) {
+      if (amount !== null) return invalid(`row.summary.${field}`);
+      continue;
+    }
+    if (!isLiveStockAmount(amount)) return invalid(`row.summary.${field}`);
+    issues.push(amount);
+  }
+  if (stockWipSupportsBioTransfer(period) && sumLiveAmounts([bio]) !== "0") {
+    return invalid("unallocated_bio");
+  }
+  if (sumLiveAmounts([opening, received]) !== sumLiveAmounts([closing, ...issues])) {
+    return invalid("row.summary: ยอดรับ-จ่ายไม่ตรงกับยอดคงเหลือ");
+  }
   return {
-    status: "READY",
-    asOfDate: value.as_of_date,
-    openingDate: projection.opening_date,
-    documentCount: projection.document_count,
-    balances,
+    ok: true,
+    entry: {
+      row,
+      source,
+      reviewReason: reason,
+      sourcePeriodKey: sourceKey,
+      wipItemId: itemId,
+      unit,
+      historicalThrough,
+      liveFrom,
+      unallocatedTransfer: transfer,
+      unallocatedBio: bio,
+    },
   };
 }
 
-/** Never mistake the cumulative live_stock payload for a monthly report. */
-function readPeriodStock(
+/** Notes are independently checked. Missing notes never invalidate stock. */
+function readCombinedRemarks(
   value: unknown,
-  expectedKey: string,
-  monthStart: string | null,
-): LiveStockState {
-  if (value === undefined) return { status: "NOT_SUPPORTED" };
-  if (!isRecord(value) || value.period_key !== expectedKey) {
-    return { status: "UNAVAILABLE" };
+  rows: readonly CombinedReportRow[],
+  through: string,
+): ReadonlyMap<string, readonly StockWipRemark[]> | null {
+  if (!Array.isArray(value)) return null;
+  const byId = new Map(
+    rows
+      .filter((entry) => entry.wipItemId !== null)
+      .map((entry) => [entry.wipItemId, entry]),
+  );
+  const notes = new Map<string, StockWipRemark[]>();
+  const seen = new Set<string>();
+  const documentDates = new Map<string, string>();
+  for (const raw of value as unknown[]) {
+    if (
+      !isRecord(raw) ||
+      typeof raw.wip_item_id !== "string" ||
+      typeof raw.document_id !== "string" ||
+      !raw.document_id.trim() ||
+      raw.document_id !== raw.document_id.trim() ||
+      !isReportDate(raw.document_date) ||
+      typeof raw.remark !== "string" ||
+      !raw.remark.trim() ||
+      raw.remark.length > 2000
+    ) {
+      return null;
+    }
+    const entry = byId.get(raw.wip_item_id);
+    if (
+      !entry ||
+      !entry.liveFrom ||
+      raw.document_date < entry.liveFrom ||
+      raw.document_date > through
+    ) {
+      return null;
+    }
+    // A document may contain several items, but only one note per item.
+    // The same document ID must always refer to the same document date.
+    const documentId = raw.document_id;
+    const date = raw.document_date;
+    const knownDate = documentDates.get(documentId);
+    if (knownDate !== undefined && knownDate !== date) return null;
+    documentDates.set(documentId, date);
+    const key = JSON.stringify([raw.wip_item_id, documentId]);
+    if (seen.has(key)) return null;
+    seen.add(key);
+    const code = entry.row.item.code_new;
+    const list = notes.get(code) ?? [];
+    list.push({ documentId, date, text: raw.remark });
+    notes.set(code, list);
   }
-  if (
-    value.status === "SNAPSHOT" ||
-    value.status === "FUTURE" ||
-    value.status === "SETUP_REQUIRED" ||
-    value.status === "UNAVAILABLE"
-  ) {
-    return { status: value.status };
+  // The report API supplies creation order for documents on the same date.
+  // Stable sorting by date preserves that order without using UUID order.
+  for (const list of notes.values()) {
+    list.sort((left, right) => left.date.localeCompare(right.date));
   }
-  if (value.status === "NOT_STARTED") return { status: "WAITING_FOR_OPENING" };
-  if (
-    monthStart === null ||
-    value.status !== "READY" ||
-    value.period_start !== monthStart
-  ) {
-    return { status: "UNAVAILABLE" };
-  }
-  const stock = readLiveStock(value);
-  if (
-    stock.status !== "READY" ||
-    stock.openingDate < monthStart ||
-    stock.asOfDate.slice(0, 7) !== monthStart.slice(0, 7)
-  ) {
-    return { status: "UNAVAILABLE" };
-  }
-  return stock;
+  return notes;
 }
 
-/** Format without converting exact decimal amounts to JavaScript Number. */
-function formatLiveStockAmount(value: string | null): string {
-  if (value === null) return "–";
-  const [whole, fraction] = value.split(".");
-  const grouped = whole.replace(/\B(?=(\d{3})+(?!\d))/g, ",");
-  return fraction === undefined ? grouped : `${grouped}.${fraction}`;
+/** Never label a raw snapshot or an old period_stock response a combined report. */
+function readCombinedReport(
+  value: unknown,
+  period: StockWipPeriod,
+): CombinedReportState {
+  const invalid = (detail: string): CombinedReportState => ({
+    report: null,
+    error: `รูปแบบรายงานรวมจาก API ไม่ถูกต้อง (${detail})`,
+  });
+  if (value === undefined) {
+    return {
+      report: null,
+      error: "API ยังไม่ส่ง combined_report กรุณาใช้ route.ts ฉบับล่าสุด",
+    };
+  }
+  if (!isRecord(value)) return invalid("combined_report");
+  if (!isReportStatus(value.status)) return invalid("status");
+  if (value.period_key !== stockWipPeriodKey(period)) return invalid("period_key");
+  if (value.period_start !== reportPeriodStart(period)) return invalid("period_start");
+  if (!isReportDate(value.as_of_date) || value.as_of_date > reportPeriodEnd(period)) {
+    return invalid("as_of_date");
+  }
+  if (value.cutover_date !== null && !isReportDate(value.cutover_date)) {
+    return invalid("cutover_date");
+  }
+  if (value.supports_bio_transfer !== stockWipSupportsBioTransfer(period)) {
+    return invalid("supports_bio_transfer");
+  }
+  if (typeof value.totals_ready !== "boolean") return invalid("totals_ready");
+  if (!Array.isArray(value.rows)) return invalid("rows");
+  const { status, cutover_date: cutover, as_of_date: through } = value;
+  const rows: CombinedReportRow[] = [];
+  const codes = new Set<string>();
+  const ids = new Set<string>();
+  for (const [index, raw] of (value.rows as unknown[]).entries()) {
+    const parsed = readCombinedReportRow(raw, period, cutover, through);
+    if (!parsed.ok) {
+      const code = isRecord(raw) && isRecord(raw.row) && isRecord(raw.row.item)
+        ? raw.row.item.code_new
+        : undefined;
+      const identity = typeof code === "string" && code.trim()
+        ? ` ${code.slice(0, 80)}`
+        : "";
+      return invalid(`แถว ${index + 1}${identity}: ${parsed.field}`);
+    }
+    const { entry } = parsed;
+    const code = entry.row.item.code_new.trim();
+    if (codes.has(code)) return invalid(`รหัสสินค้าซ้ำ ${code}`);
+    if (entry.wipItemId !== null && ids.has(entry.wipItemId)) {
+      return invalid(`wip_item_id ซ้ำ: ${code}`);
+    }
+    codes.add(code);
+    if (entry.wipItemId !== null) ids.add(entry.wipItemId);
+    rows.push(entry);
+  }
+  const complete =
+    status === "READY" && rows.length > 0 && rows.every((entry) => entry.reviewReason === null);
+  if (value.totals_ready !== complete) return invalid("totals_ready");
+  if (status === "READY" && !complete) return invalid("status READY / rows");
+  if ((status === "FUTURE" || status === "EMPTY") && rows.length !== 0) {
+    return invalid(`status ${status} / rows`);
+  }
+  if (status === "FUTURE" && through >= reportPeriodStart(period)) {
+    return invalid("status FUTURE / as_of_date");
+  }
+  if (
+    (status === "READY" || status === "REVIEW_REQUIRED" || status === "EMPTY") &&
+    through < reportPeriodStart(period)
+  ) {
+    return invalid(`status ${status} / as_of_date`);
+  }
+  if (
+    (status === "SETUP_REQUIRED" || status === "UNAVAILABLE") &&
+    rows.some((entry) => entry.source !== "EXCEL_REFERENCE")
+  ) {
+    return invalid(`status ${status} / source`);
+  }
+  if (
+    status === "REVIEW_REQUIRED" &&
+    rows.length > 0 &&
+    rows.every((entry) => entry.reviewReason === null)
+  ) {
+    return invalid("status REVIEW_REQUIRED / review_reason");
+  }
+  if (rows.some((entry) => entry.source === "EXCEL" && (!cutover || reportPeriodEnd(period) >= cutover))) {
+    return invalid("source EXCEL / cutover_date");
+  }
+  return {
+    report: {
+      status,
+      periodKey: stockWipPeriodKey(period),
+      asOfDate: through,
+      cutoverDate: cutover,
+      supportsBioTransfer: stockWipSupportsBioTransfer(period),
+      totalsReady: value.totals_ready,
+      rows,
+      remarks: readCombinedRemarks(value.remarks, rows, through),
+    },
+    error: null,
+  };
 }
 
-/** Reuse the original table's row shape, without changing Excel drafts. */
-function buildPeriodTableRows(
-  balances: readonly LiveStockBalance[],
-  registry: readonly WipRegistryItem[],
-  supportsBio: boolean,
-): StockWipRow[] {
-  const byStockId = new Map(registry.map((item) => [item.stock_item_id, item]));
-  return balances
+/** Keep the last verified rows on a failed refresh, with explicit stale status. */
+function mergeCombinedReportRefresh(current: CombinedReportState, next: CombinedReportState): CombinedReportState {
+  return next.report === null ? { report: current.report, error: next.error } : next;
+}
+
+type StockWipReportTotals = Readonly<{
+  rows: readonly StockWipRow[];
+  partial: boolean;
+}>;
+
+function combinedReportTotals(
+  snapshotView: boolean,
+  rows: readonly StockWipRow[],
+  state: CombinedReportState,
+  period: StockWipPeriod,
+): StockWipReportTotals {
+  if (snapshotView) return { rows, partial: false };
+
+  const report = state.report;
+  if (
+    state.error !== null ||
+    !report ||
+    report.periodKey !== stockWipPeriodKey(period)
+  ) {
+    return { rows: [], partial: false };
+  }
+  if (report.status === "READY" && report.totalsReady) {
+    return { rows, partial: false };
+  }
+  // Both monthly and annual review reports may display a clearly labelled
+  // subtotal of verified rows. Never treat a subtotal as a complete period.
+  if (report.status !== "REVIEW_REQUIRED") {
+    return { rows: [], partial: false };
+  }
+  const verified = report.rows
     .filter(
-      (balance) =>
-        balance.stock_item_id !== undefined && balance.status === "CALCULATED",
+      (entry) =>
+        entry.reviewReason === null &&
+        (entry.source === "EXCEL" ||
+          entry.source === "LIVE" ||
+          entry.source === "COMBINED"),
     )
-    .map((balance, index) => {
-      const item =
-        balance.stock_item_id === undefined
-          ? undefined
-          : byStockId.get(balance.stock_item_id);
-      const codeOld =
-        item?.code_new === balance.code_new &&
-        item.wip_item_id === balance.wip_item_id
-          ? item.code_old
-          : null;
-      return {
-        item: {
-          no: index + 1,
-          code_new: balance.code_new,
-          code_old: codeOld,
-          name: balance.wip_name,
-        },
-        summary: {
-          ...blankStockWipSummary(supportsBio),
-          opening_balance: balance.opening_balance ?? "",
-          received: balance.movements.received,
-          used_for_production: balance.movements.issued_for_production,
-          used_for_packaging: balance.registry_movements.used_for_packaging,
-          other_issues: balance.registry_movements.other_issues,
-          transfer_kan_1: balance.registry_movements.transfer_kan_1,
-          transfer_kan_3: balance.registry_movements.transfer_kan_3,
-          transfer_ico: balance.registry_movements.transfer_ico,
-          transfer_bio: supportsBio
-            ? balance.registry_movements.transfer_bio
-            : null,
-          // Organic product issues and aggregate transfers already reduce the
-          // closing balance; keep them separate rather than guessing a column.
-          closing_balance: balance.closing_balance ?? "",
-        },
-        daily: [],
-      };
-    });
+    .map((entry) => entry.row);
+  if (verified.length === 0 || verified.length >= report.rows.length) {
+    return { rows: [], partial: false };
+  }
+  return { rows: verified, partial: true };
+}
+
+function reportStatusMessage(report: CombinedReport): string {
+  switch (report.status) {
+    case "REVIEW_REQUIRED": return "ข้อมูลช่วงรอยต่อหรือทะเบียนบางรายการยังไม่ครบ จึงยังไม่แสดง ST รวมทั้งงวด";
+    case "SETUP_REQUIRED": return "ยังไม่ยืนยันวันเริ่มนับ Stock จริง แสดง Excel เพื่ออ้างอิงเท่านั้น";
+    case "UNAVAILABLE": return "ยังอ่านรายงานรวมไม่ได้ ข้อมูล Excel ที่แสดงเป็นข้อมูลอ้างอิง ไม่ใช่ยอดจริง";
+    case "FUTURE": return "ยังไม่ถึงช่วงเวลาที่เลือก";
+    case "EMPTY": return "ไม่พบรายการในงวดที่เลือก";
+    default: return "รายงานตามงวดจากข้อมูลย้อนหลังและ Stock จริงที่ตรวจสอบแล้ว";
+  }
 }
 
 type RegistryState = {
   items: readonly WipRegistryItem[];
   canCreate: boolean;
 };
+
+type RegistryLoadResult = Readonly<{
+  requestId: number;
+  registry: RegistryState | null;
+  loadedAt: number;
+}>;
 
 function readRegistryItems(value: unknown): WipRegistryItem[] {
   if (!Array.isArray(value)) throw new StockWipApiError(INVALID_RESPONSE);
@@ -766,22 +919,16 @@ async function loadStockWip(
   signal: AbortSignal,
 ): Promise<{
   snapshot: SavedSnapshot;
-  liveStock: LiveStockState;
-  registry: RegistryState | null;
+  combinedReport: CombinedReportState;
 }> {
-  const [payload, registry] = await Promise.all([
-    requestStockJson(stockWipRequestUrl(period), { signal }, false),
-    // Registry failure must not discard a readable historical report.
-    loadRegistry(signal).catch(() => null),
-  ]);
+  const payload = await requestStockJson(
+    stockWipRequestUrl(period),
+    { signal },
+    false,
+  );
   return {
-    registry,
     snapshot: readSnapshot(payload, period, false),
-    liveStock: readPeriodStock(
-      payload.period_stock,
-      stockWipPeriodKey(period),
-      selectedMonthStart(period),
-    ),
+    combinedReport: readCombinedReport(payload.combined_report, period),
   };
 }
 
@@ -938,8 +1085,10 @@ export function StockWipWorkspace() {
   const [initialFilters] = useState(defaultCurrentWipFilters);
   const [snapshot, setSnapshot] = useState<SavedSnapshot | null>(null);
   const [showSnapshot, setShowSnapshot] = useState(false);
-  const [liveStock, setLiveStock] = useState<LiveStockState | null>(null);
-  const [isRefreshingLiveStock, setIsRefreshingLiveStock] = useState(false);
+  const [reportState, setReportState] = useState<CombinedReportState>({
+    report: null, error: null,
+  });
+  const [isRefreshingReport, setIsRefreshingReport] = useState(false);
   const [draft, setDraft] = useState<StockWipSheet>(() =>
     blankStockWipSheet(initialFilters.period),
   );
@@ -953,7 +1102,11 @@ export function StockWipWorkspace() {
   const [reloadRequired, setReloadRequired] = useState(false);
   const [createOpen, setCreateOpen] = useState(false);
   const [registryOpen, setRegistryOpen] = useState(false);
-  const [registry, setRegistry] = useState<RegistryState | null>(null);
+  // The registry is independent of the selected Excel period. A result
+  // from an earlier request must never enable the live creation form.
+  const [registryRequestId, setRegistryRequestId] = useState(0);
+  const [registryResult, setRegistryResult] =
+    useState<RegistryLoadResult | null>(null);
   const [importOpen, setImportOpen] = useState(false);
   const [selectedDailyCode, setSelectedDailyCode] = useState<string | null>(
     null,
@@ -971,66 +1124,70 @@ export function StockWipWorkspace() {
 
   const errorSummaryRef = useRef<HTMLDivElement>(null);
   const saveLock = useRef(false);
-  const liveRefreshController = useRef<AbortController | null>(null);
+  const reportRefreshController = useRef<AbortController | null>(null);
+  const lastReportLoadAt = useRef<number | null>(null);
 
   const savedSheet = snapshot?.sheet;
-  const hasUnsavedChanges = Boolean(
-    savedSheet &&
-    JSON.stringify(draft.rows) !== JSON.stringify(savedSheet.rows),
+  const hasUnsavedChanges = useMemo(
+    () => Boolean(
+      savedSheet &&
+      JSON.stringify(draft.rows) !== JSON.stringify(savedSheet.rows),
+    ),
+    [draft.rows, savedSheet],
   );
+  const isLoadingRegistry = registryResult?.requestId !== registryRequestId;
+  const registry = isLoadingRegistry ? null : registryResult?.registry ?? null;
   const isLoading = loadTarget !== null;
-  const liveStockUrl = stockWipRequestUrl(filters.period);
-  const livePeriodKey = stockWipPeriodKey(filters.period);
-  const liveMonthStart = selectedMonthStart(filters.period);
+  const reportUrl = stockWipRequestUrl(filters.period);
+  const reportPeriodKey = stockWipPeriodKey(filters.period);
+  const isChangingPeriod =
+    loadTarget !== null &&
+    stockWipPeriodKey(loadTarget.period) !== reportPeriodKey;
+  const reportPeriod = savedSheet?.period;
   const isBusy = isLoading || isSaving;
-  const snapshotView =
-    filters.period.view === "YEAR" ||
-    liveStock?.status === "SNAPSHOT" ||
-    showSnapshot ||
-    hasUnsavedChanges;
+  // Viewing any month/year uses the combined report automatically. The
+  // original Excel editor is an explicit write operation, not a data toggle.
+  const snapshotView = showSnapshot || hasUnsavedChanges;
   const canManageSnapshot =
     Boolean(snapshot) && !isBusy && !reloadRequired && !importOpen;
   const canEdit = canManageSnapshot && snapshotView;
   const canOpenRegistry =
     canManageSnapshot &&
     !hasUnsavedChanges &&
-    !isRefreshingLiveStock &&
+    !isRefreshingReport &&
+    reportState.error !== LOAD_FAILED &&
+    !isLoadingRegistry &&
     Boolean(registry?.items.length);
   const earliestOpeningDate = registry?.items.reduce<string | undefined>(
     (earliest, item) =>
       !earliest || item.opening_date < earliest ? item.opening_date : earliest,
     undefined,
   );
-  const readyStock = liveStock?.status === "READY" ? liveStock : null;
+  const report = reportState.report?.periodKey === reportPeriodKey ? reportState.report : null;
   const displayRows = useMemo(() => {
+    // A same-period reload retains the last rendered rows. Never show a
+    // previous period's rows under the new period label.
+    if (isChangingPeriod) return [];
     if (snapshotView) return draft.rows;
-    // A read-only refresh must keep the last verified rows visible.
-    // A full period load still waits for the matching snapshot and ledger.
-    if (!readyStock || !savedSheet || isLoading) return [];
-    return buildPeriodTableRows(
-      readyStock.balances,
-      registry?.items ?? [],
-      savedSheet.supports_bio_transfer,
-    );
-  }, [snapshotView, draft.rows, readyStock, savedSheet, registry, isLoading]);
+    if (!report || !savedSheet) return [];
+    return report.rows.map((entry) => entry.row);
+  }, [snapshotView, draft.rows, report, savedSheet, isChangingPeriod]);
   const visibleRows = useMemo(
     () => filterStockWipRows(displayRows, filters),
     [displayRows, filters],
   );
-  const unallocatedMovements =
-    readyStock?.balances.filter(
-      (balance) =>
-        /[1-9]/.test(balance.organic_movements.issued_as_product) ||
-        /[1-9]/.test(balance.organic_movements.transferred_out) ||
-        (!draft.supports_bio_transfer &&
-          /[1-9]/.test(balance.registry_movements.transfer_bio)),
-    ) ?? [];
+  // During a full report reload (including after writes), retained rows are
+  // display-only. Do not certify an old ST as the newly loaded total.
+  const { rows: totalRows, partial: partialTotal } =
+    !snapshotView && (isLoading || reloadRequired)
+      ? { rows: [], partial: false }
+      : combinedReportTotals(snapshotView, displayRows, reportState, filters.period);
   const selectedDailyRow =
     snapshotView && selectedDailyCode && draft.period.view === "MONTH"
       ? draft.rows.find((row) => row.item.code_new === selectedDailyCode)
       : undefined;
   const selectedMonthlyRow =
-    selectedMonthlyCode && draft.period.view === "YEAR"
+    snapshotView && selectedMonthlyCode && draft.period.view === "YEAR"
       ? draft.rows.find((row) => row.item.code_new === selectedMonthlyCode)
       : undefined;
   const deleteRow =
@@ -1055,61 +1212,112 @@ export function StockWipWorkspace() {
   const dialogOpen = editorDialogOpen || pendingDeleteSave !== null;
   const errorCount = Object.keys(errors).length;
 
-  // Live refresh is read-only. Never replace the editable snapshot, revision,
-  // draft, filters, pending deletions or validation errors with this response.
-  const refreshLiveStock = useCallback(async () => {
-    if (isLoading || saveLock.current || liveRefreshController.current !== null)
+  // Load the global registry independently. Slow or failed registry reads
+  // must not delay or discard an otherwise readable report.
+  useEffect(() => {
+    const controller = new AbortController();
+
+    async function load() {
+      const next = await loadRegistry(controller.signal).catch(() => null);
+      if (!controller.signal.aborted) {
+        setRegistryResult({
+          requestId: registryRequestId,
+          registry: next,
+          loadedAt: Date.now(),
+        });
+      }
+    }
+
+    void load();
+    return () => controller.abort();
+  }, [registryRequestId]);
+
+  const refreshRegistryIfNeeded = useCallback((force = false) => {
+    if (isLoadingRegistry) return;
+    if (
+      !force &&
+      registryResult &&
+      Date.now() - registryResult.loadedAt < REGISTRY_REFRESH_INTERVAL_MS
+    ) {
       return;
+    }
+    setRegistryRequestId((current) => current + 1);
+  }, [isLoadingRegistry, registryResult]);
+
+  // Report refresh is read-only. Never replace an original Excel draft or
+  // its revision with a combined report, even if another editor saved changes.
+  const refreshReport = useCallback(async (automatic = false) => {
+    if (
+      !reportPeriod ||
+      snapshotView ||
+      isLoading ||
+      isSaving ||
+      reloadRequired ||
+      dialogOpen ||
+      saveLock.current ||
+      reportRefreshController.current !== null
+    ) {
+      return;
+    }
+    if (
+      automatic &&
+      lastReportLoadAt.current !== null &&
+      Date.now() - lastReportLoadAt.current < AUTO_REFRESH_INTERVAL_MS
+    ) {
+      return;
+    }
 
     const controller = new AbortController();
-    liveRefreshController.current = controller;
-    setIsRefreshingLiveStock(true);
+    reportRefreshController.current = controller;
+    setIsRefreshingReport(true);
+    // Manual reload bypasses the registry cooldown. Automatic refresh only
+    // requests a registry read when needed; neither waits for that response.
+    refreshRegistryIfNeeded(!automatic);
 
     try {
-      const [payload, nextRegistry] = await Promise.all([
-        requestStockJson(liveStockUrl, { signal: controller.signal }, false),
-        loadRegistry(controller.signal).catch(() => null),
-      ]);
+      const payload = await requestStockJson(
+        reportUrl,
+        { signal: controller.signal },
+        false,
+      );
       if (
         !controller.signal.aborted &&
-        liveRefreshController.current === controller
+        reportRefreshController.current === controller
       ) {
-        setRegistry(nextRegistry);
-        const next = readPeriodStock(
-          payload.period_stock,
-          livePeriodKey,
-          liveMonthStart,
-        );
-        setLiveStock((current) =>
-          next.status === "UNAVAILABLE" && current?.status === "SNAPSHOT"
-            ? current
-            : next,
-        );
+        const next = readCombinedReport(payload.combined_report, reportPeriod);
+        setReportState((current) => mergeCombinedReportRefresh(current, next));
       }
     } catch {
       if (
         !controller.signal.aborted &&
-        liveRefreshController.current === controller
+        reportRefreshController.current === controller
       ) {
-        setRegistry(null);
-        // A failed refresh is not a verified balance or a reason to discard
-        // the user's unrelated Excel draft.
-        setLiveStock((current) =>
-          current?.status === "SNAPSHOT" ? current : { status: "UNAVAILABLE" },
-        );
+        setReportState((current) => mergeCombinedReportRefresh(current, {
+          report: null, error: LOAD_FAILED,
+        }));
       }
     } finally {
-      if (liveRefreshController.current === controller) {
-        liveRefreshController.current = null;
-        setIsRefreshingLiveStock(false);
+      if (reportRefreshController.current === controller) {
+        lastReportLoadAt.current = Date.now();
+        reportRefreshController.current = null;
+        setIsRefreshingReport(false);
       }
     }
-  }, [isLoading, liveStockUrl, livePeriodKey, liveMonthStart]);
+  }, [
+    dialogOpen,
+    isLoading,
+    isSaving,
+    refreshRegistryIfNeeded,
+    reloadRequired,
+    reportPeriod,
+    reportUrl,
+    snapshotView,
+  ]);
 
   useEffect(() => {
     function refreshWhenVisible() {
       if (document.visibilityState === "visible") {
-        void refreshLiveStock();
+        void refreshReport(true);
       }
     }
 
@@ -1118,17 +1326,22 @@ export function StockWipWorkspace() {
     return () => {
       window.removeEventListener("focus", refreshWhenVisible);
       document.removeEventListener("visibilitychange", refreshWhenVisible);
-      // Do not allow a response from the previous period or an unmounted
-      // workspace to update the current stock panel.
-      liveRefreshController.current?.abort();
-      liveRefreshController.current = null;
     };
-  }, [refreshLiveStock]);
+  }, [refreshReport]);
 
-  function cancelLiveStockRefresh() {
-    liveRefreshController.current?.abort();
-    liveRefreshController.current = null;
-    setIsRefreshingLiveStock(false);
+  // Listener dependencies may change while a registry read settles. Do not
+  // abort an active report refresh just because those listeners are rebound.
+  useEffect(() => {
+    return () => {
+      reportRefreshController.current?.abort();
+      reportRefreshController.current = null;
+    };
+  }, []);
+
+  function cancelReportRefresh() {
+    reportRefreshController.current?.abort();
+    reportRefreshController.current = null;
+    setIsRefreshingReport(false);
   }
 
   useEffect(() => {
@@ -1139,6 +1352,10 @@ export function StockWipWorkspace() {
 
   useEffect(() => {
     if (!loadTarget) return;
+    // A full-period load supersedes any read-only report refresh, even if
+    // focus was received immediately before the load effect started.
+    reportRefreshController.current?.abort();
+    reportRefreshController.current = null;
     const controller = new AbortController();
     const target = loadTarget;
 
@@ -1147,16 +1364,21 @@ export function StockWipWorkspace() {
         const next = await loadStockWip(target.period, controller.signal);
         if (controller.signal.aborted) return;
         setSnapshot(next.snapshot);
-        setRegistry(next.registry);
-        setLiveStock(next.liveStock);
+        setReportState((current) =>
+          current.report?.periodKey === stockWipPeriodKey(target.period)
+            ? mergeCombinedReportRefresh(current, next.combinedReport)
+            : next.combinedReport,
+        );
         setDraft(structuredClone(next.snapshot.sheet));
         setFilters(copyFilters(target));
         setErrors({});
         setReloadRequired(false);
       } catch (error) {
         if (controller.signal.aborted) return;
-        setLiveStock({ status: "UNAVAILABLE" });
-        setRegistry(null);
+        setReportState((current) => mergeCombinedReportRefresh(current, {
+          report: null, error: LOAD_FAILED,
+        }));
+        setReloadRequired(true);
         setNotice({
           tone: "error",
           title: "โหลดข้อมูลไม่สำเร็จ",
@@ -1164,7 +1386,8 @@ export function StockWipWorkspace() {
         });
       } finally {
         if (!controller.signal.aborted) {
-          setIsRefreshingLiveStock(false);
+          lastReportLoadAt.current = Date.now();
+          setIsRefreshingReport(false);
           setLoadTarget(null);
         }
       }
@@ -1184,11 +1407,15 @@ export function StockWipWorkspace() {
     return () => window.removeEventListener("beforeunload", warnBeforeUnload);
   }, [hasUnsavedChanges, isSaving, importOpen]);
 
-  function openPeriod(nextFilters: StockWipFilterValues) {
+  function openPeriod(
+    nextFilters: StockWipFilterValues,
+    forceRegistryRefresh = false,
+  ) {
     if (isBusy || saveLock.current || importOpen) return;
     // Keep the current draft until the requested period loads successfully.
-    cancelLiveStockRefresh();
-    if (stockWipPeriodKey(nextFilters.period) !== livePeriodKey)
+    cancelReportRefresh();
+    refreshRegistryIfNeeded(forceRegistryRefresh);
+    if (stockWipPeriodKey(nextFilters.period) !== reportPeriodKey)
       setShowSnapshot(false);
     setCreateOpen(false);
     setRegistryOpen(false);
@@ -1200,13 +1427,13 @@ export function StockWipWorkspace() {
     setLoadTarget(copyFilters(nextFilters));
   }
 
-  function handleReload() {
+  function handleReload(forceRegistryRefresh = true) {
     if (isBusy || saveLock.current || dialogOpen) return;
     if (hasUnsavedChanges) {
       setPendingFilters(copyFilters(filters));
       return;
     }
-    openPeriod(filters);
+    openPeriod(filters, forceRegistryRefresh);
   }
 
   function handleFiltersChange(nextFilters: StockWipFilterValues) {
@@ -1243,10 +1470,12 @@ export function StockWipWorkspace() {
 
   function invalidateImportedSnapshot() {
     // Never use a preview or its revision as the next editable snapshot.
-    cancelLiveStockRefresh();
+    cancelReportRefresh();
     setSnapshot(null);
+    setShowSnapshot(false);
     setReloadRequired(true);
     setErrors({});
+    refreshRegistryIfNeeded();
     setLoadTarget(copyFilters(filters));
   }
 
@@ -1295,7 +1524,7 @@ export function StockWipWorkspace() {
       throw new StockWipApiError("รหัสสินค้านี้มีอยู่ในทะเบียน WIP จริงแล้ว");
     }
     saveLock.current = true;
-    cancelLiveStockRefresh();
+    cancelReportRefresh();
     setIsSaving(true);
     setNotice(null);
     try {
@@ -1312,11 +1541,11 @@ export function StockWipWorkspace() {
       // Commit succeeded; reload the selected period. Never write a live item
       // into an Excel draft or retry the create if the subsequent read fails.
       setRegistryOpen(false);
-      setRegistry(null);
+      // Force a fresh registry after this committed write, regardless of age.
+      setRegistryRequestId((current) => current + 1);
       setReloadRequired(true);
       setLoadTarget(copyFilters({ ...filters, search: "" }));
-      if (filters.period.view === "MONTH" && !snapshotView)
-        setShowSnapshot(false);
+      setShowSnapshot(false);
       setNotice({
         tone: "success",
         title: "บันทึกทะเบียน WIP สำเร็จ",
@@ -1324,7 +1553,12 @@ export function StockWipWorkspace() {
       });
     } catch (error) {
       if (!(error instanceof StockWipApiError) || error.reloadRequired) {
-        setRegistry(null);
+        // An uncertain write must disable creation until an explicit reload.
+        setRegistryResult({
+          requestId: registryRequestId,
+          registry: null,
+          loadedAt: Date.now(),
+        });
         setReloadRequired(true);
       }
       throw error;
@@ -1512,6 +1746,7 @@ export function StockWipWorkspace() {
     const confirmedDeletedRefs =
       confirmation?.rows.map((row) => row.item.code_new) ?? [];
     saveLock.current = true;
+    cancelReportRefresh();
     setIsSaving(true);
     setPendingDeleteSave(null);
     setNotice(null);
@@ -1520,6 +1755,10 @@ export function StockWipWorkspace() {
       setSnapshot(saved);
       setDraft(structuredClone(saved.sheet));
       setErrors({});
+      // Re-read the server report after saving only the original Excel draft.
+      setShowSnapshot(false);
+      refreshRegistryIfNeeded();
+      setLoadTarget(copyFilters(filters));
       setNotice({
         tone: "success",
         text:
@@ -1548,7 +1787,10 @@ export function StockWipWorkspace() {
       return;
     }
 
-    openPeriod(pendingFilters);
+    openPeriod(
+      pendingFilters,
+      stockWipPeriodKey(pendingFilters.period) === reportPeriodKey,
+    );
     setPendingFilters(null);
   }
 
@@ -1567,7 +1809,7 @@ export function StockWipWorkspace() {
         existingCodes={registry?.items.map((item) => item.code_new) ?? []}
         earliestOpeningDate={earliestOpeningDate}
         disabled={
-          isBusy || isRefreshingLiveStock || reloadRequired || !registry
+          isBusy || isRefreshingReport || reloadRequired || !registry
         }
         submitDisabled={!registry?.canCreate}
       />
@@ -1578,7 +1820,7 @@ export function StockWipWorkspace() {
     <div className="min-w-0 space-y-5">
       <PageHeader
         title="Stock WIP FF"
-        description="ยอดสต๊อก WIP ตามช่วงเวลาที่เลือกจากฐานข้อมูล"
+        description="รายงาน Stock WIP FF ต่อเนื่องจาก Excel เดิมและยอดจริงตามงวด"
         actions={
           <>
             <Button
@@ -1601,9 +1843,11 @@ export function StockWipWorkspace() {
               onClick={openRegistryForm}
               disabled={!canOpenRegistry || dialogOpen}
               title={
-                registry?.canCreate
-                  ? "เพิ่มทะเบียนสินค้า WIP จริง"
-                  : "เปิดดูฟอร์มได้ แต่ยังไม่เปิดบันทึกทะเบียนจริง"
+                isLoadingRegistry
+                  ? "กำลังโหลดทะเบียน WIP จริง"
+                  : registry?.canCreate
+                    ? "เพิ่มทะเบียนสินค้า WIP จริง"
+                    : "เปิดดูฟอร์มได้ แต่ยังไม่เปิดบันทึกทะเบียนจริง"
               }
             >
               <Plus className="size-4" aria-hidden="true" />
@@ -1643,7 +1887,7 @@ export function StockWipWorkspace() {
           </p>
           <p className="text-xs text-muted-foreground">
             {!snapshotView ? (
-              "รายการเคลื่อนไหว Stock จากฐานข้อมูล · แก้ไขผ่านหน้ารับ-จ่าย WIP"
+              "รายงานรวมตามงวด · แก้ยอดจริงผ่านหน้ารับ-จ่าย WIP"
             ) : snapshot ? (
               <>
                 {draft.source_sheet_name} · Excel เดิม · แสดง{" "}
@@ -1656,13 +1900,23 @@ export function StockWipWorkspace() {
           </p>
           <p className="text-xs text-muted-foreground">
             {loadTarget
-              ? `กำลังโหลด ${periodLabel(loadTarget.period)} ...`
+              ? `กำลังโหลด ${periodLabel(loadTarget.period)} ...${
+                  snapshot && !isChangingPeriod && (snapshotView || report)
+                    ? " (แสดงข้อมูลเดิมระหว่างโหลด)"
+                    : ""
+                }`
               : !snapshotView
-                ? isRefreshingLiveStock
-                  ? readyStock
-                    ? "กำลังอัปเดตยอดตามงวด... (แสดงยอดล่าสุดที่โหลดสำเร็จ)"
-                    : "กำลังอัปเดตยอดตามงวด..."
-                  : "ข้อมูลตามงวดที่เลือก"
+                ? isRefreshingReport
+                  ? report
+                    ? "กำลังอัปเดตรายงาน... (แสดงข้อมูลล่าสุดที่โหลดสำเร็จ)"
+                    : "กำลังอัปเดตรายงาน..."
+                  : reportState.error
+                    ? "ยังยืนยันข้อมูลล่าสุดไม่ได้"
+                    : report?.status === "REVIEW_REQUIRED"
+                      ? partialTotal
+                        ? "ข้อมูลบางรายการยังไม่ครบ · ST รวมเฉพาะรายการที่ตรวจสอบแล้ว"
+                        : "ข้อมูลบางรายการยังไม่ครบ · ยังไม่แสดง ST"
+                      : "รายงานตามงวดที่เลือก"
                 : isSaving
                   ? "กำลังบันทึกข้อมูล..."
                   : reloadRequired
@@ -1682,41 +1936,36 @@ export function StockWipWorkspace() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          {filters.period.view === "MONTH" &&
-            liveStock?.status !== "SNAPSHOT" && (
-              <Button
-                type="button"
-                variant="outline"
-                disabled={
-                  isBusy || dialogOpen || hasUnsavedChanges || !snapshot
-                }
-                onClick={() => {
-                  if (snapshotView) {
-                    setShowSnapshot(false);
-                    void refreshLiveStock();
-                  } else {
-                    setShowSnapshot(true);
-                    handleReload();
-                  }
-                }}
-              >
-                {snapshotView ? "ดูยอดจริง" : "ดูข้อมูล Excel เดิม"}
-              </Button>
-            )}
+          <Button
+            type="button"
+            variant="outline"
+            disabled={!canManageSnapshot || dialogOpen || hasUnsavedChanges}
+            onClick={() => {
+              if (snapshotView) {
+                setShowSnapshot(false);
+                handleReload(false);
+              } else {
+                setShowSnapshot(true);
+                handleReload(false);
+              }
+            }}
+          >
+            {snapshotView ? "กลับรายงานรวม" : "แก้ไข / ดูรายละเอียด Excel ต้นฉบับ"}
+          </Button>
           <Button
             type="button"
             variant="outline"
             onClick={() => {
               if (reloadRequired || snapshotView || !snapshot) handleReload();
-              else void refreshLiveStock();
+              else void refreshReport();
             }}
             disabled={
-              isBusy || dialogOpen || (!snapshotView && isRefreshingLiveStock)
+              isBusy || dialogOpen || (!snapshotView && isRefreshingReport)
             }
           >
             <RefreshCw
               className={
-                !snapshotView && isRefreshingLiveStock
+                !snapshotView && isRefreshingReport
                   ? "size-4 animate-spin"
                   : "size-4"
               }
@@ -1748,22 +1997,35 @@ export function StockWipWorkspace() {
         </div>
       </div>
 
+      {!snapshotView && !isLoading && reportState.error && (
+        <Alert variant="destructive">
+          <AlertTriangle className="size-4" aria-hidden="true" />
+          <AlertTitle>ยังยืนยันรายงานรวมล่าสุดไม่ได้</AlertTitle>
+          <AlertDescription>
+            {reportState.error}
+            {report && snapshot && " · แสดงรายงานที่โหลดสำเร็จครั้งก่อนโดยไม่รับรอง ST ล่าสุด"}
+          </AlertDescription>
+        </Alert>
+      )}
       {!snapshotView &&
         !isLoading &&
-        !isRefreshingLiveStock &&
-        liveStock?.status === "UNAVAILABLE" && (
-          <Alert variant="destructive">
+        report &&
+        report.status !== "READY" &&
+        report.status !== "REVIEW_REQUIRED" && (
+          <Alert
+            variant={report.status === "UNAVAILABLE" ? "destructive" : "default"}
+          >
             <AlertTriangle className="size-4" aria-hidden="true" />
-            <AlertTitle>{"ยังอ่านยอด Stock WIP จริงไม่ได้"}</AlertTitle>
+            <AlertTitle>{reportStatusMessage(report)}</AlertTitle>
             <AlertDescription>
-              {
-                "กรุณาตรวจสอบ API และ Stock Service ว่าเป็นฉบับล่าสุด แล้วโหลดข้อมูลใหม่"
-              }
+              {report.rows.length > 0
+                ? "ข้อมูลที่แสดงยังไม่ใช่ยอดรวมที่ยืนยันแล้ว"
+                : "ยังไม่มีรายงานสำหรับแสดงในช่วงนี้"}
             </AlertDescription>
           </Alert>
         )}
 
-      {!isLoading && snapshot && !registry && (
+      {!isLoading && snapshot && !isLoadingRegistry && !registry && (
         <Alert>
           <AlertTriangle className="size-4" aria-hidden="true" />
           <AlertTitle>ยังอ่านทะเบียน WIP จริงไม่ได้</AlertTitle>
@@ -1807,61 +2069,25 @@ export function StockWipWorkspace() {
         </div>
       )}
 
-      {snapshot && (
+      {snapshot && !isChangingPeriod && (
         <>
-          {snapshotView ? (
-            <StockWipSummary rows={visibleRows} />
-          ) : (
-            <div
-              className="space-y-1"
-              role="status"
-              aria-busy={isLoading || isRefreshingLiveStock}
-            >
-              {readyStock && !isLoading && (
-                <>
-                  {unallocatedMovements.map((balance) => (
-                    <p
-                      key={balance.wip_item_id}
-                      className="text-xs text-muted-foreground"
-                    >
-                      {balance.code_new} {" · ใบรับ-จ่าย WIP: จ่ายสินค้า "}
-                      {formatLiveStockAmount(
-                        balance.organic_movements.issued_as_product,
-                      )}
-                      {" · โอนรวม "}
-                      {formatLiveStockAmount(
-                        balance.organic_movements.transferred_out,
-                      )}{" "}
-                      {balance.unit}
-                      {!draft.supports_bio_transfer &&
-                        /[1-9]/.test(
-                          balance.registry_movements.transfer_bio,
-                        ) && (
-                          <>
-                            {" · BIO (ไม่มีคอลัมน์ในงวดนี้) "}
-                            {formatLiveStockAmount(
-                              balance.registry_movements.transfer_bio,
-                            )}{" "}
-                            {balance.unit}
-                          </>
-                        )}
-                      {" (หักจากยอดคงเหลือแล้ว ไม่นับซ้ำในช่องด้านล่าง)"}
-                    </p>
-                  ))}
-                  <p className="text-xs text-muted-foreground">
-                    {
-                      "ยอดจริงสรุปตามงวด · API ยังไม่ส่งรายละเอียดยอดจริงแยกรายวัน · ดูรายวัน Excel ได้ในโหมด Excel เดิม"
-                    }
-                  </p>
-                </>
-              )}
-            </div>
-          )}
-          {(snapshotView || (readyStock && !isLoading)) && (
+          {snapshotView && <StockWipSummary rows={visibleRows} />}
+          {(snapshotView || report) && (
             <StockWipTable
               rows={visibleRows}
-              totalRows={snapshotView ? draft.rows : []}
-              supportsBioTransfer={draft.supports_bio_transfer}
+              totalRows={totalRows}
+              partialTotal={partialTotal}
+              {...(snapshotView
+                ? {}
+                : {
+                    remarks: report?.remarks ?? null,
+                    reportRows: report?.rows ?? [],
+                  })}
+              supportsBioTransfer={
+                snapshotView
+                  ? draft.supports_bio_transfer
+                  : report?.supportsBioTransfer ?? draft.supports_bio_transfer
+              }
               onChange={handleSummaryChange}
               onViewDaily={
                 snapshotView && draft.period.view === "MONTH"
@@ -1873,7 +2099,7 @@ export function StockWipWorkspace() {
                   : undefined
               }
               onViewMonthly={
-                draft.period.view === "YEAR"
+                snapshotView && draft.period.view === "YEAR"
                   ? (row) => {
                       if (!isBusy && !saveLock.current && !dialogOpen) {
                         setSelectedMonthlyCode(row.item.code_new);
@@ -1881,7 +2107,7 @@ export function StockWipWorkspace() {
                     }
                   : undefined
               }
-              onDelete={openDeleteWip}
+              onDelete={snapshotView ? openDeleteWip : undefined}
               disabled={!canEdit || dialogOpen}
             />
           )}

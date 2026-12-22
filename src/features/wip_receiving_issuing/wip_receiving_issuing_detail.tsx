@@ -22,55 +22,83 @@ import {
 } from "@/src/components/ui/table";
 
 import {
+  WIP_ALL_QUANTITY_FIELDS,
   WIP_FORM_CODE,
-  WIP_QUANTITY_FIELDS,
-  getWipSheetMasterItems,
   calculateWipClosingBalance,
   formatWipDate,
   formatWipDateTime,
   getWipItemDisplayName,
+  getWipQuantityValue,
+  getWipSheetMasterItems,
+  type WipAllQuantityField,
   type WipReceivingIssuingSheet,
 } from "./wip_receiving_issuing_domain";
+import { WipReceivingIssuingPaper } from "./wip_receiving_issuing_paper";
 
 /* ---------------- types ---------------- */
 
 type Props = {
   sheet: WipReceivingIssuingSheet | null;
-  /** @deprecated Units are determined per item by the WIP master list. */
+  /** @deprecated Units are determined per item by the saved WIP layout. */
   unitName?: string;
+  print?: boolean;
   onClose: () => void;
   onEdit: (sheet: WipReceivingIssuingSheet) => void;
   onPrint: (sheet: WipReceivingIssuingSheet) => void;
 };
 
+type IssueColumn = {
+  field: WipAllQuantityField;
+  label: string;
+};
+
 /* ---------------- labels ---------------- */
 
 const labels = {
-  detailTitle: "\u0e23\u0e32\u0e22\u0e25\u0e30\u0e40\u0e2d\u0e35\u0e22\u0e14\u0e40\u0e2d\u0e01\u0e2a\u0e32\u0e23\u0e23\u0e31\u0e1a-\u0e08\u0e48\u0e32\u0e22 WIP",
-  detailDescription: "\u0e41\u0e2a\u0e14\u0e07\u0e02\u0e49\u0e2d\u0e21\u0e39\u0e25\u0e41\u0e1a\u0e1a\u0e2d\u0e48\u0e32\u0e19\u0e2d\u0e22\u0e48\u0e32\u0e07\u0e40\u0e14\u0e35\u0e22\u0e27",
+  detailTitle: "รายละเอียดเอกสารรับ-จ่าย WIP",
+  printTitle: "พรีวิวเอกสาร WIP",
+  detailDescription: "แสดงข้อมูลแบบอ่านอย่างเดียว",
+  printDescription: "พรีวิวเอกสารก่อนพิมพ์",
   mock: "เอกสารชุดอินทรีย์",
-  document: "\u0e1a\u0e31\u0e19\u0e17\u0e36\u0e01\u0e01\u0e32\u0e23\u0e23\u0e31\u0e1a-\u0e08\u0e48\u0e32\u0e22 WIP",
-  documentDate: "\u0e27\u0e31\u0e19\u0e17\u0e35\u0e48\u0e40\u0e2d\u0e01\u0e2a\u0e32\u0e23",
-  documentId: "\u0e23\u0e2b\u0e31\u0e2a\u0e40\u0e2d\u0e01\u0e2a\u0e32\u0e23\u0e20\u0e32\u0e22\u0e43\u0e19",
-  count: "\u0e08\u0e33\u0e19\u0e27\u0e19\u0e23\u0e32\u0e22\u0e01\u0e32\u0e23 WIP",
-  prepared: "\u0e1c\u0e39\u0e49\u0e08\u0e31\u0e14\u0e17\u0e33",
-  checked: "\u0e1c\u0e39\u0e49\u0e15\u0e23\u0e27\u0e08\u0e2a\u0e2d\u0e1a",
-  created: "\u0e27\u0e31\u0e19\u0e17\u0e35\u0e48\u0e1a\u0e31\u0e19\u0e17\u0e36\u0e01",
-  updated: "\u0e2d\u0e31\u0e1b\u0e40\u0e14\u0e15\u0e25\u0e48\u0e32\u0e2a\u0e38\u0e14",
-  number: "\u0e25\u0e33\u0e14\u0e31\u0e1a",
-  item: "\u0e23\u0e32\u0e22\u0e01\u0e32\u0e23",
-  unit: "\u0e2b\u0e19\u0e48\u0e27\u0e22",
-  opening: "\u0e22\u0e2d\u0e14\u0e22\u0e01\u0e21\u0e32",
-  received: "\u0e23\u0e31\u0e1a",
-  issued: "\u0e08\u0e48\u0e32\u0e22 (-)",
-  production: "\u0e1c\u0e25\u0e34\u0e15",
-  product: "\u0e2a\u0e34\u0e19\u0e04\u0e49\u0e32",
-  transfer: "\u0e42\u0e2d\u0e19",
-  closing: "\u0e04\u0e07\u0e40\u0e2b\u0e25\u0e37\u0e2d",
-  remark: "\u0e2b\u0e21\u0e32\u0e22\u0e40\u0e2b\u0e15\u0e38",
-  edit: "\u0e41\u0e01\u0e49\u0e44\u0e02",
-  close: "\u0e1b\u0e34\u0e14",
+  document: "บันทึกการรับ-จ่าย WIP",
+  documentDate: "วันที่เอกสาร",
+  documentId: "รหัสเอกสารภายใน",
+  count: "จำนวนรายการ WIP",
+  prepared: "ผู้จัดทำ",
+  checked: "ผู้ตรวจสอบ",
+  created: "วันที่บันทึก",
+  updated: "อัปเดตล่าสุด",
+  number: "ลำดับ",
+  item: "รายการ",
+  unit: "หน่วย",
+  opening: "ยอดยกมา",
+  received: "รับ",
+  issued: "จ่าย (-)",
+  production: "ผลิต",
+  product: "สินค้า",
+  legacyTransfer: "โอน (เดิม)",
+  closing: "คงเหลือ",
+  remark: "หมายเหตุ",
+  edit: "แก้ไข",
+  preview: "พรีวิวก่อนพิมพ์",
+  close: "ปิด",
 } as const;
+
+// Match the receiving/issuing form and printable document order.
+const issueColumns: readonly IssueColumn[] = [
+  { field: "issued_for_production", label: labels.production },
+  { field: "issued_as_product", label: labels.product },
+  { field: "transfer_kan_1", label: "โอน กาญ 1" },
+  { field: "transfer_kan_3", label: "โอน กาญ 3" },
+  { field: "transfer_ico", label: "โอน ICO" },
+  { field: "transfer_bio", label: "โอน BIO" },
+  { field: "other_issues", label: "จ่ายอื่นๆ" },
+];
+
+const legacyColumn: IssueColumn = {
+  field: "transferred_out",
+  label: labels.legacyTransfer,
+};
 
 /* ---------------- styles ---------------- */
 
@@ -79,7 +107,7 @@ const headerClass =
   "text-center align-middle text-xs font-semibold text-foreground whitespace-normal";
 
 const cellClass = "border border-border p-2 align-middle text-sm";
-const numberCellClass = `${cellClass} text-right tabular-nums`;
+const numberCellClass = `${cellClass} text-right tabular-nums whitespace-normal wrap-anywhere`;
 
 /* ---------------- helpers ---------------- */
 
@@ -105,10 +133,19 @@ function displayQuantity(value: string): string {
 
 export function WipReceivingIssuingDetail({
   sheet,
+  print = false,
   onClose,
   onEdit,
   onPrint,
 }: Props) {
+  const masterItems = sheet ? getWipSheetMasterItems(sheet) : [];
+  const showLegacyTransfer = sheet?.rows.some(
+    (row) => getWipQuantityValue(row, "transferred_out").trim() !== "",
+  ) ?? false;
+  const displayedIssueColumns = showLegacyTransfer
+    ? [...issueColumns, legacyColumn]
+    : issueColumns;
+
   return (
     <Dialog
       open={sheet !== null}
@@ -118,24 +155,34 @@ export function WipReceivingIssuingDetail({
         }
       }}
     >
-      <DialogContent variant="default" className="factory-itech-theme flex max-h-[94dvh] w-[96vw] max-w-none flex-col gap-4 overflow-hidden p-4 sm:max-w-350 sm:p-6">
+      <DialogContent
+        variant={print ? "preview" : "default"}
+        className="factory-itech-theme flex max-h-[94dvh] w-[96vw] max-w-none flex-col gap-4 overflow-hidden p-4 sm:max-w-350 sm:p-6"
+      >
         <DialogHeader className="shrink-0 pr-8">
-          <DialogTitle>{labels.detailTitle}</DialogTitle>
+          <DialogTitle>{print ? labels.printTitle : labels.detailTitle}</DialogTitle>
           <DialogDescription>
-            {labels.detailDescription}
-            {" \u00b7 "}
+            {print ? labels.printDescription : labels.detailDescription}
+            {" · "}
             {labels.mock}
           </DialogDescription>
         </DialogHeader>
 
-        <div className="min-h-0 flex-1 overflow-auto rounded-lg border border-border bg-muted/20 p-3">
-          {sheet && (
-              <div className="space-y-5">
+        <div className="min-h-0 min-w-0 flex-1 overflow-auto rounded-lg border border-border bg-muted/20 p-3">
+          {sheet &&
+            (print ? (
+              <div className="min-w-max">
+                <WipReceivingIssuingPaper sheet={sheet} />
+              </div>
+            ) : (
+              <div className="min-w-0 space-y-5">
                 <section className="rounded-lg border border-border bg-surface p-4">
                   <div className="flex flex-wrap items-start justify-between gap-3">
                     <div>
                       <h2 className="text-base font-semibold">{labels.document}</h2>
-                      {sheet.doc_no && <p className="mt-1 text-sm">เอกสารเลขที่: {sheet.doc_no}</p>}
+                      {sheet.doc_no && (
+                        <p className="mt-1 text-sm">เอกสารเลขที่: {sheet.doc_no}</p>
+                      )}
                       <p className="mt-1 text-xs text-muted-foreground">
                         {WIP_FORM_CODE}
                       </p>
@@ -166,45 +213,57 @@ export function WipReceivingIssuingDetail({
 
                 <section className="min-w-0 rounded-lg border border-border bg-surface p-4">
                   <h3 className="mb-3 font-semibold">{labels.count}</h3>
-                  <div className="max-w-full overflow-x-auto rounded-lg border border-border">
-                    <Table className="w-full min-w-275 table-fixed border-collapse">
+                  {showLegacyTransfer && (
+                    <p className="mb-3 text-xs text-muted-foreground">
+                      โอน (เดิม) เป็นยอดที่บันทึกไว้โดยไม่ได้แยกปลายทาง
+                      ระบบจะแสดงข้อมูลตามเอกสารเดิม
+                    </p>
+                  )}
+                  <div className="min-w-0 max-w-full rounded-lg border border-border">
+                    <Table
+                      className={[
+                        "w-full table-fixed border-collapse",
+                        showLegacyTransfer ? "min-w-[1776px]" : "min-w-[1664px]",
+                      ].join(" ")}
+                    >
                       <caption className="sr-only">{labels.document}</caption>
                       <colgroup>
-                        <col className="w-[5%]" />
-                        <col className="w-[14%]" />
-                        <col className="w-[7%]" />
-                        <col className="w-[10%]" />
-                        <col className="w-[9%]" />
-                        <col className="w-[9%]" />
-                        <col className="w-[9%]" />
-                        <col className="w-[9%]" />
-                        <col className="w-[10%]" />
-                        <col className="w-[18%]" />
+                        <col className="w-14" />
+                        <col className="w-52" />
+                        <col className="w-16" />
+                        <col className="w-32" />
+                        <col className="w-28" />
+                        {displayedIssueColumns.map((column) => (
+                          <col key={column.field} className="w-28" />
+                        ))}
+                        <col className="w-32" />
+                        <col className="w-46" />
                       </colgroup>
                       <TableHeader>
                         <TableRow>
-                          <TableHead rowSpan={2} className={headerClass}>{labels.number}</TableHead>
-                          <TableHead rowSpan={2} className={headerClass}>{labels.item}</TableHead>
-                          <TableHead rowSpan={2} className={headerClass}>{labels.unit}</TableHead>
-                          <TableHead rowSpan={2} className={headerClass}>{labels.opening}</TableHead>
-                          <TableHead rowSpan={2} className={headerClass}>{labels.received}</TableHead>
-                          <TableHead colSpan={3} className={headerClass}>{labels.issued}</TableHead>
-                          <TableHead rowSpan={2} className={headerClass}>{labels.closing}</TableHead>
-                          <TableHead rowSpan={2} className={headerClass}>{labels.remark}</TableHead>
+                          <TableHead rowSpan={2} scope="col" className={headerClass}>{labels.number}</TableHead>
+                          <TableHead rowSpan={2} scope="col" className={headerClass}>{labels.item}</TableHead>
+                          <TableHead rowSpan={2} scope="col" className={headerClass}>{labels.unit}</TableHead>
+                          <TableHead rowSpan={2} scope="col" className={headerClass}>{labels.opening}</TableHead>
+                          <TableHead rowSpan={2} scope="col" className={headerClass}>{labels.received}</TableHead>
+                          <TableHead colSpan={displayedIssueColumns.length} className={headerClass}>{labels.issued}</TableHead>
+                          <TableHead rowSpan={2} scope="col" className={headerClass}>{labels.closing}</TableHead>
+                          <TableHead rowSpan={2} scope="col" className={headerClass}>{labels.remark}</TableHead>
                         </TableRow>
                         <TableRow>
-                          <TableHead className={headerClass}>{labels.production}</TableHead>
-                          <TableHead className={headerClass}>{labels.product}</TableHead>
-                          <TableHead className={headerClass}>{labels.transfer}</TableHead>
+                          {displayedIssueColumns.map((column) => (
+                            <TableHead key={column.field} scope="col" className={headerClass}>
+                              {column.label}
+                            </TableHead>
+                          ))}
                         </TableRow>
                       </TableHeader>
                       <TableBody>
-                        {getWipSheetMasterItems(sheet).map((item, index) => {
+                        {masterItems.map((item, index) => {
                           const row = sheet.rows.find((entry) => entry.item_id === item.id);
-                          const hasAmounts =
-                            row && WIP_QUANTITY_FIELDS.some(
-                              (field) => row[field].trim() !== "",
-                            );
+                          const hasAmounts = row && WIP_ALL_QUANTITY_FIELDS.some(
+                            (field) => getWipQuantityValue(row, field).trim() !== "",
+                          );
                           const balance = row && hasAmounts
                             ? calculateWipClosingBalance(row)
                             : null;
@@ -214,8 +273,8 @@ export function WipReceivingIssuingDetail({
                               <TableCell className={`${cellClass} text-center tabular-nums`}>
                                 {index + 1}
                               </TableCell>
-                              <TableCell className={`${cellClass} wrap-break-word`}>
-                                {getWipItemDisplayName(item.id)}
+                              <TableCell className={`${cellClass} whitespace-normal wrap-break-word`}>
+                                {getWipItemDisplayName(item.id, masterItems)}
                               </TableCell>
                               <TableCell className={`${cellClass} text-center`}>
                                 {item.unit}
@@ -226,15 +285,11 @@ export function WipReceivingIssuingDetail({
                               <TableCell className={numberCellClass}>
                                 {displayQuantity(row?.received ?? "")}
                               </TableCell>
-                              <TableCell className={numberCellClass}>
-                                {displayQuantity(row?.issued_for_production ?? "")}
-                              </TableCell>
-                              <TableCell className={numberCellClass}>
-                                {displayQuantity(row?.issued_as_product ?? "")}
-                              </TableCell>
-                              <TableCell className={numberCellClass}>
-                                {displayQuantity(row?.transferred_out ?? "")}
-                              </TableCell>
+                              {displayedIssueColumns.map((column) => (
+                                <TableCell key={column.field} className={numberCellClass}>
+                                  {displayQuantity(row ? getWipQuantityValue(row, column.field) : "")}
+                                </TableCell>
+                              ))}
                               <TableCell className={`${numberCellClass} font-semibold`}>
                                 {displayQuantity(balance ?? "")}
                               </TableCell>
@@ -249,7 +304,7 @@ export function WipReceivingIssuingDetail({
                   </div>
                 </section>
               </div>
-            )}
+            ))}
         </div>
 
         <DialogFooter className="shrink-0 gap-2">
@@ -259,10 +314,12 @@ export function WipReceivingIssuingDetail({
                 <Pencil className="size-4" aria-hidden="true" />
                 {labels.edit}
               </Button>
-              <Button type="button" onClick={() => onPrint(sheet)}>
-                <Printer className="size-4" aria-hidden="true" />
-                พิมพ์เอกสาร
-              </Button>
+              {!print && (
+                <Button type="button" onClick={() => onPrint(sheet)}>
+                  <Printer className="size-4" aria-hidden="true" />
+                  พิมพ์เอกสาร
+                </Button>
+              )}
             </>
           )}
           <DialogClose asChild>
