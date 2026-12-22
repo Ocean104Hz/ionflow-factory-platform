@@ -82,7 +82,7 @@ test("history keeps only required columns and standard document actions", () => 
 
   assert.match(workspace, /<DocumentHistoryActions/);
   assert.match(workspace, /onView=\{\(\) => openOrderDetails\(order\)\}/);
-  assert.match(workspace, /onPrint=\{\(\) => openOrderDetails\(order, true\)\}/);
+  assert.match(workspace, /onPrint=\{\(\) => printOrder\(order\)\}/);
   assert.match(workspace, /beginEdit\(order\)/);
   assert.match(workspace, /setDeleteTarget\(order\)/);
   assert.doesNotMatch(workspace, /<RowActionMenu/);

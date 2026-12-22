@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { useId, useMemo, useRef, useState } from "react";
 import { AlertCircle, FileSpreadsheet, Link2, LockKeyhole, Plus, Printer, Search, Trash2 } from "lucide-react";
 import { Button } from "@/src/components/ui/button";
 import { DocumentNumberGeneratorDialog } from "@/src/components/factory/document-number-generator";
@@ -44,6 +44,7 @@ import { PageHeader, DocumentViewActions, HistoryFilterBar, Pagination } from "@
 import { useBOM } from "../bom/bom-provider";
 import { productionRequest, useProductionV1Data } from "../production-flow/production-v1-client";
 import type { ProductionOrderV1 } from "./types";
+import { ProductionOrderPrint } from "./production-order-print";
 import { ProductionFormulaDocument } from "../production-flow/production-formula-sheet";
 import { MasterSelect } from "@/src/features/master-data/master-select";
 
@@ -190,10 +191,8 @@ export function ProductProductionOrdersV1Workspace() {
   const [deleteTarget, setDeleteTarget] = useState<ManagedProductionOrder | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState("");
-  const [printPreview, setPrintPreview] = useState(false);
-  const printContent = useRef<HTMLDivElement>(null);
-  const printFrame = useRef<HTMLIFrameElement | null>(null);
-  useEffect(() => () => { printFrame.current?.remove(); }, []);
+  const [printRecord, setPrintRecord] = useState<ManagedProductionOrder | null>(null);
+  const printBusy = useRef(false);
   const [amount, setAmount] = useState("");
   const [note, setNote] = useState("");
   const [rows, setRows] = useState<ProductionLine[]>([newLine()]);
@@ -275,29 +274,21 @@ export function ProductProductionOrdersV1Workspace() {
     finally { setDeleting(false); }
   }
 
-  function openOrderDetails(order: ManagedProductionOrder, printing = false) {
-    setPrintPreview(printing); setView(order);
+  function openOrderDetails(order: ManagedProductionOrder) {
+    setView(order);
   }
 
-  function printOrder() {
-    if (!printContent.current || !view) return;
-    printFrame.current?.remove();
-    const iframe = document.createElement("iframe");
-    iframe.title = "ใบสั่งผลิตสำหรับพิมพ์";
-    iframe.style.cssText = "position:fixed;width:1px;height:1px;opacity:0;pointer-events:none";
-    const clone = printContent.current.cloneNode(true);
-    iframe.onload = () => {
-      const target = iframe.contentDocument;
-      const targetWindow = iframe.contentWindow;
-      if (!target || !targetWindow) return;
-      const style = target.createElement("style");
-      style.textContent = "@page{size:A4 portrait;margin:12mm}body{font:11px/1.5 system-ui,sans-serif;color:#000}h1,h2{text-align:center}h1{font-size:20px}table{width:100%;border-collapse:collapse;margin:8px 0}th,td{padding:5px;border:1px solid #888;text-align:left;overflow-wrap:anywhere}thead{display:table-header-group}tr{break-inside:avoid}p,dd{overflow-wrap:anywhere}dt{font-weight:600}dl{display:grid;grid-template-columns:1fr 1fr;gap:8px}dd{margin:0 0 8px}article,section{margin:10px 0}";
-      target.head.append(style); target.body.replaceChildren(clone);
-      target.title = `ใบสั่งผลิต ${view.documentNumber}`;
-      targetWindow.focus(); targetWindow.print();
-    };
-    iframe.srcdoc = "<!doctype html><html lang='th'><head><meta charset='utf-8'></head><body></body></html>";
-    printFrame.current = iframe; document.body.append(iframe);
+  function printOrder(order: ManagedProductionOrder) {
+    if (printBusy.current) return;
+    printBusy.current = true;
+    setView(null);
+    setPrintRecord(order);
+  }
+
+  function finishPrint(error?: string) {
+    printBusy.current = false;
+    setPrintRecord(null);
+    if (error) setSaveError(error);
   }
 
   async function save() {
@@ -692,7 +683,7 @@ export function ProductProductionOrdersV1Workspace() {
                           <DocumentHistoryActions
                             label={`จัดการ ${order.documentNumber}`}
                             onView={() => openOrderDetails(order)}
-                            onPrint={() => openOrderDetails(order, true)}
+                            onPrint={() => printOrder(order)}
                             onEdit={
                               saving || deleting || prdBusy
                                 ? undefined
@@ -732,11 +723,10 @@ export function ProductProductionOrdersV1Workspace() {
       </div>
       <Dialog open={view !== null} onOpenChange={(open) => { if (!open) setView(null); }}>
         <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-4xl">
-          <DialogHeader><DialogTitle>{printPreview ? "พิมพ์เอกสาร · " : ""}{view?.documentNumber}</DialogTitle>
+          <DialogHeader><DialogTitle>{view?.documentNumber}</DialogTitle>
             <DialogDescription>ใบสั่งผลิต V1 · {view?.location}</DialogDescription>
           </DialogHeader>
-          {view && <div ref={printContent} className="space-y-3">
-            {printPreview && <header className="text-center"><h1 className="text-lg font-semibold">ใบสั่งผลิตสินค้า {view.documentNumber}</h1><p>สถานที่: {view.location} · วันที่: {formatThaiDate(view.date) || view.date}</p></header>}
+          {view && <div className="space-y-3">
             <ProductionFormulaDocument sheet={view.sheet} thaiDates />
             {view.mixingReference && <p>อ้างอิงใบรายงานผสมปุ๋ยผง {view.mixingReference}</p>}
             {view.note && <p>หมายเหตุ {view.note}</p>}
@@ -753,9 +743,11 @@ export function ProductProductionOrdersV1Workspace() {
               </TableRow>)}</TableBody>
             </Table>
           </div>}
-          {printPreview && <DialogFooter><Button type="button" className="factory-itech-button-primary" onClick={printOrder}><Printer className="size-4" />พิมพ์เอกสาร</Button></DialogFooter>}
+          {view && <DialogFooter><Button type="button" className="factory-itech-button-primary" disabled={printRecord !== null} onClick={() => printOrder(view)}><Printer className="size-4" />พิมพ์เอกสาร</Button></DialogFooter>}
         </DialogContent>
       </Dialog>
+
+      {printRecord && <ProductionOrderPrint order={printRecord} onFinish={finishPrint} />}
 
       <AlertDialog
         open={deleteTarget !== null}
