@@ -1,6 +1,6 @@
 "use client";
 
-import { Plus, Trash2 } from "lucide-react";
+import { Plus } from "lucide-react";
 import { Button } from "@/src/components/ui/button";
 import { Badge } from "@/src/components/ui/badge";
 import { Input } from "@/src/components/ui/input";
@@ -30,7 +30,7 @@ const headers = [
   "รหัสวัตถุดิบ", "จำนวนเงินต่อหน่วย (บาท)", "ราคารวม (บาท)", "จัดการ",
 ] as const;
 
-const tableInput = "h-9 bg-surface text-sm";
+const tableInput = "h-9 rounded-lg border-gray-200 bg-white text-sm";
 
 export function ReceivingItemsSection({
   items,
@@ -70,11 +70,11 @@ export function ReceivingItemsSection({
       ) : null}
 
       <div role="region" tabIndex={0} aria-label="ตารางรายการสินค้า เลื่อนแนวนอนเพื่อดูทุกช่อง" className="w-full max-w-full overflow-x-auto">
-        <Table className="min-w-[1540px]">
-          <TableHeader className="bg-surface-muted">
+        <Table className="min-w-[1320px] text-sm">
+          <TableHeader className="bg-white">
             <TableRow>
               {headers.map((heading, i) => (
-                <TableHead key={heading} className={`h-12 px-3 text-xs leading-relaxed font-medium whitespace-normal ${i === 9 ? "text-center" : i === 1 || i === 0 ? "text-center" : i >= 7 ? "text-right" : "text-left"}`}>
+                <TableHead key={heading} className={`h-10 border-b border-gray-200 px-2 text-sm font-medium text-gray-500 whitespace-normal ${i === 9 ? "text-center" : i === 1 || i === 0 ? "text-center" : i >= 7 ? "text-right" : "text-left"}`}>
                   {heading}
                 </TableHead>
               ))}
@@ -87,9 +87,9 @@ export function ReceivingItemsSection({
               const error = (key: ReceivingItemField) => rowErrors?.[key];
               const rowLabel = `รายการที่ ${index + 1}`;
               return (
-                <TableRow key={item.id} className="align-top">
+                <TableRow key={item.id} className="align-top border-b border-gray-100 last:border-0">
                   <TableCell className="px-3 py-3 text-center">
-                    <Badge variant="outline" className="mt-1 font-normal text-muted-foreground">manual</Badge>
+                    <Badge variant="outline" className="mt-1 rounded-full border-gray-200 bg-gray-50 px-2 py-0.5 text-[11px] font-medium text-gray-700">manual</Badge>
                   </TableCell>
                   <TableCell className="px-3 py-3 text-center tabular-nums">{index + 1}</TableCell>
                   <TableCell className="w-37.5 min-w-37.5 px-2 py-3">
@@ -109,7 +109,7 @@ export function ReceivingItemsSection({
                   </TableCell>
                   <TableCell className="w-35 min-w-35 px-2 py-3">
                     <Select value={item.unit} onValueChange={(unit) => changeItem(item.id, { unit })}>
-                      <SelectTrigger aria-label={`หน่วยนับ ${rowLabel}`} className="w-full bg-surface">
+                      <SelectTrigger aria-label={`หน่วยนับ ${rowLabel}`} className="w-full rounded-lg border-gray-200 bg-white">
                         <SelectValue placeholder="เลือกหน่วย" />
                       </SelectTrigger>
                       <SelectContent>
@@ -129,7 +129,7 @@ export function ReceivingItemsSection({
                     />
                     {error("description") && <p className="mt-1 text-xs text-destructive" role="alert">{error("description")}</p>}
                   </TableCell>
-                  <TableCell className="w-47 min-w-47 px-2 py-3">
+                  <TableCell className="w-55 min-w-55 px-2 py-2">
                     <div className="[&_label]:sr-only">
                       <ThaiBuddhistDatePicker
                         label={`วันที่แจ้งสั่งซื้อ ${rowLabel}`}
@@ -173,19 +173,19 @@ export function ReceivingItemsSection({
                       tabIndex={-1}
                       value={formatMoneyCents(amount ?? BigInt(0))}
                       aria-label={`ราคารวม ${rowLabel}`}
-                      className={`${tableInput} bg-muted/50 text-right font-medium tabular-nums`}
+                      className={`${tableInput} bg-gray-100/50 text-right font-medium tabular-nums`}
                     />
                   </TableCell>
                   <TableCell className="px-2 py-3 text-center">
                     <Button
                       type="button"
                       variant="outline"
-                      size="icon-sm"
+                      size="sm"
                       className="border-destructive/25 text-destructive hover:bg-destructive/5 hover:text-destructive"
                       aria-label={`ลบ ${rowLabel}`}
                       onClick={() => onChange(items.filter((row) => row.id !== item.id))}
                     >
-                      <Trash2 className="size-4" />
+                      ลบ
                     </Button>
                   </TableCell>
                 </TableRow>
@@ -203,14 +203,14 @@ export function ReceivingItemsSection({
       </div>
 
       <div className="flex flex-wrap items-center justify-between gap-3 border-t pt-4">
-        <Button type="button" size="sm" variant="outline" onClick={onAdd}>
+        <Button type="button" size="sm" onClick={onAdd} className="rounded-lg">
           <Plus className="size-4" /> เพิ่มแถว
         </Button>
         <div className="flex flex-wrap gap-2 text-sm">
-          <div className="rounded-md border bg-muted/40 px-3 py-2">
+          <div className="rounded-md border border-gray-200 bg-gray-100/50 px-3 py-2">
             รวมจำนวน <strong className="ml-1 font-semibold tabular-nums">{quantityLabel}</strong>
           </div>
-          <div className="rounded-md border bg-muted/40 px-3 py-2">
+          <div className="rounded-md border border-gray-200 bg-gray-100/50 px-3 py-2">
             ราคารวมทั้งหมด <strong className="ml-1 font-semibold tabular-nums">{totals.amountDisplay}</strong> บาท
           </div>
         </div>
@@ -220,7 +220,8 @@ export function ReceivingItemsSection({
         <Label htmlFor="inbound-items-note">หมายเหตุ</Label>
         <Textarea
           id="inbound-items-note"
-          rows={3}
+          rows={2}
+          className="resize-none rounded-lg border-gray-200 bg-white"
           placeholder="หมายเหตุ..."
           value={note}
           onChange={(event) => onNoteChange(event.target.value)}

@@ -5,6 +5,8 @@ import { DocumentNumberError } from "@/src/server/document-number/service";
 import { readCurrentFactoryUser } from "@/src/server/auth/server-auth";
 import { listReceipts, listRequisitions, previewReceipt, reserveReceipt, saveReceipt, WarehouseDocumentError, writeRequisition } from "@/src/server/warehouse-documents";
 
+import { readApprovedReceivingPOs } from "@/src/server/purchasing";
+
 const headers = { "Cache-Control": "no-store" };
 const maxBytes = 512 * 1024;
 
@@ -30,6 +32,7 @@ async function context(request: NextRequest) {
 export async function GET(request: NextRequest) {
   try {
     const { user, kind } = await context(request);
+    if (kind === "receiving" && request.nextUrl.searchParams.get("approvedPOs") === "1") return ok(await readApprovedReceivingPOs(user));
     const date = request.nextUrl.searchParams.get("date");
     return ok(kind === "requisition" ? await listRequisitions(user) : date !== null ? await previewReceipt(user, date) : await listReceipts(user));
   } catch (error) { return failure(error); }
