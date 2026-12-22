@@ -58,7 +58,7 @@ async function transaction<T>(work: (client: PoolClient) => Promise<T>, connect:
   } finally { client.release(broken); }
 }
 
-type ReceiptRow = { payload: SavedReceivingDocument | null; receive_date: string; token: string; expires_at: Date; reserved_by: string };
+type ReceiptRow = { payload: SavedReceivingDocument | null; receive_date: string; token: string; expires_at: Date; reserved_by: string; deleted_at: Date | null };
 type ReceiptDraft = Pick<SavedReceivingDocument, "header" | "items" | "note" | "signers">;
 const headerTemplate = { location: "", receiveDate: "", poDate: "", documentNo: "", poNo: "", supplierCode: "",
   supplierName: "", prNo: "", warehouseCode: "", vendorBookNo: "", vendorDocumentNo: "" };
@@ -107,7 +107,7 @@ export async function previewReceipt(user: AuthenticatedFactoryUser, date: unkno
 export async function listReceipts(user: AuthenticatedFactoryUser, database: ReadDatabase = getFactoryDatabasePool()) {
   requireFactoryModule(user, "raw_material_receiving");
   const { rows } = await database.query<{ payload: SavedReceivingDocument }>(
-    "SELECT payload FROM foliar_fertilizer.warehouse_receipts WHERE payload IS NOT NULL ORDER BY updated_at DESC, document_no",
+    "SELECT payload FROM foliar_fertilizer.warehouse_receipts WHERE payload IS NOT NULL AND deleted_at IS NULL ORDER BY updated_at DESC, document_no",
   );
   return rows.map(row => row.payload);
 }
@@ -160,9 +160,10 @@ export async function saveReceipt(user: AuthenticatedFactoryUser, input: unknown
       return saved;
     }
     const { rows: [stored] } = await client.query<ReceiptRow>(`
-      SELECT payload, receive_date::text, token, expires_at, reserved_by::text
+      SELECT payload, receive_date::text, token, expires_at, reserved_by::text, deleted_at
       FROM foliar_fertilizer.warehouse_receipts WHERE document_no=$1 FOR UPDATE`, [documentNo]);
     if (!stored || stored.receive_date !== date) throw invalid("กรุณายืนยันเลข INB สำหรับวันที่รับเข้านี้ก่อนบันทึก");
+    if (stored.deleted_at !== null) throw new WarehouseDocumentError(409, "เอกสารนี้ถูกลบแล้ว");
     const previous = stored.payload;
     if (command.version != null) {
       if (!previous || previous.savedAt !== command.version) throw stale();
@@ -180,6 +181,22 @@ export async function saveReceipt(user: AuthenticatedFactoryUser, input: unknown
     await client.query("UPDATE foliar_fertilizer.warehouse_receipts SET payload=$2,updated_at=$3,updated_by=$4 WHERE document_no=$1",
       [documentNo, JSON.stringify(saved), at, user.id]);
     return saved;
+  }, connect);
+}
+
+export async function deleteReceipt(user: AuthenticatedFactoryUser, input: unknown, connect?: Connect) {
+  requireFactoryModule(user, "raw_material_receiving");
+  const command = object(input);
+  const documentNo = command.documentNo;
+  const version = command.version;
+  if (typeof documentNo !== "string" || !documentNo.trim() || documentNo.length > 100 ||
+      typeof version !== "string" || !Number.isFinite(Date.parse(version))) throw invalid("เลขที่หรือรุ่นเอกสารไม่ถูกต้อง");
+  return transaction(async client => {
+    const { rows: [stored] } = await client.query<{ payload: SavedReceivingDocument | null; deleted_at: Date | null }>(
+      "SELECT payload, deleted_at FROM foliar_fertilizer.warehouse_receipts WHERE document_no=$1 FOR UPDATE", [documentNo]);
+    if (!stored || stored.deleted_at !== null || !stored.payload || stored.payload.savedAt !== version) throw stale();
+    await client.query("UPDATE foliar_fertilizer.warehouse_receipts SET deleted_at=clock_timestamp(), updated_by=$2 WHERE document_no=$1 AND deleted_at IS NULL", [documentNo, user.id]);
+    return null;
   }, connect);
 }
 

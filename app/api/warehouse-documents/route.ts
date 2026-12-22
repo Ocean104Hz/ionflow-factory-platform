@@ -3,7 +3,7 @@ import { assertCsrf, assertTrustedAuthRequest, authErrorResponse } from "@/src/s
 import { FactoryAuthError } from "@/src/server/auth/auth-service";
 import { DocumentNumberError } from "@/src/server/document-number/service";
 import { readCurrentFactoryUser } from "@/src/server/auth/server-auth";
-import { listReceipts, listRequisitions, previewReceipt, reserveReceipt, saveReceipt, WarehouseDocumentError, writeRequisition } from "@/src/server/warehouse-documents";
+import { deleteReceipt, listReceipts, listRequisitions, previewReceipt, reserveReceipt, saveReceipt, WarehouseDocumentError, writeRequisition } from "@/src/server/warehouse-documents";
 
 import { readApprovedReceivingPOs } from "@/src/server/purchasing";
 
@@ -50,6 +50,7 @@ export async function POST(request: NextRequest) {
     if (body && typeof body === "object" && "action" in body) {
       if (body.action === "reserve" && "date" in body && "expected" in body) return ok(await reserveReceipt(user, body.date, body.expected));
       if (body.action === "save") return ok(await saveReceipt(user, body));
+      if (body.action === "delete") return ok(await deleteReceipt(user, body));
     }
     throw new WarehouseDocumentError(400, "คำสั่งใบรับไม่ถูกต้อง");
   } catch (error) { return failure(error); }

@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { ConfirmDialog } from "@/src/components/factory/confirm-dialog";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "@/src/components/ui/dialog";
 import { DocumentHistoryActions } from "@/src/components/factory/row-action-menu";
 import { AlertDialog, AlertDialogContent, AlertDialogHeader, AlertDialogTitle, AlertDialogDescription, AlertDialogFooter, AlertDialogCancel, AlertDialogAction } from "@/src/components/ui/alert-dialog";
@@ -26,6 +27,11 @@ export function ReceivingHistory({
 
   const [pending, setPending] = useState<SavedReceivingDocument | null>(null);
   const [report, setReport] = useState<SavedReceivingDocument | null>(null);
+  const [deleting, setDeleting] = useState<SavedReceivingDocument | null>(null);
+  const [deleteBusy, setDeleteBusy] = useState(false);
+  const [deleteError, setDeleteError] = useState("");
+  const deleteLock = useRef(false);
+  const deleteTrigger = useRef<HTMLButtonElement>(null);
   const [revision, setRevision] = useState(0);
   const [search, setSearch] = useState("");
   const [from, setFrom] = useState("");
@@ -64,6 +70,24 @@ export function ReceivingHistory({
   function refresh() {
     setResult({});
     setRevision((current) => current + 1);
+  }
+
+  async function confirmDelete() {
+    if (!deleting || deleteLock.current) return;
+    deleteLock.current = true;
+    setDeleteBusy(true);
+    setDeleteError("");
+    try {
+      await warehouseRequest<null>("receiving", { action: "delete", documentNo: deleting.header.documentNo, version: deleting.savedAt });
+      setDeleting(null);
+      refresh();
+    } catch (error: unknown) {
+      setDeleteError(error instanceof Error ? error.message : "ลบใบรับไม่สำเร็จ");
+      refresh();
+    } finally {
+      deleteLock.current = false;
+      setDeleteBusy(false);
+    }
   }
 
   const keyword = search.trim().toLowerCase();
@@ -138,6 +162,12 @@ export function ReceivingHistory({
           label={`จัดการ ${row.header.documentNo}`}
           onView={() => setReport(row)}
           onEdit={() => setPending(row)}
+          onDelete={() => {
+            if (deleteLock.current) return;
+            setDeleteError("");
+            setDeleting(row);
+            deleteTrigger.current?.click();
+          }}
         />
       ),
     },
@@ -195,6 +225,15 @@ export function ReceivingHistory({
         }}
       />
 
+      {deleteError && <p role="alert" className="text-destructive">{deleteError}</p>}
+      {deleteBusy && <p role="status" className="text-muted-foreground">กำลังลบเอกสาร...</p>}
+      <ConfirmDialog
+        title="ยืนยันการลบเอกสาร"
+        description={`ต้องการลบใบรับเลขที่ ${deleting?.header.documentNo ?? ""} ใช่หรือไม่?`}
+        trigger={<button ref={deleteTrigger} type="button" className="hidden" aria-hidden="true" tabIndex={-1} />}
+        onConfirm={() => { void confirmDelete(); }}
+        live
+      />
       {result.error && (
         <p role="alert" className="text-destructive">
           {result.error}
