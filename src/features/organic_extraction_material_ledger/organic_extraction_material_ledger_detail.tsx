@@ -1,6 +1,8 @@
 "use client";
 
 import { Pencil, Printer, X } from "lucide-react";
+import { useRef, useState } from "react";
+import { useReactToPrint } from "react-to-print";
 
 import { Button } from "@/src/components/ui/button";
 import {
@@ -100,13 +102,7 @@ function displayQuantity(value: string): string {
   return fractionPart === undefined ? grouped : `${grouped}.${fractionPart}`;
 }
 
-function DetailField({
-  label,
-  value,
-}: {
-  label: string;
-  value: string;
-}) {
+function DetailField({ label, value }: { label: string; value: string }) {
   return (
     <div className="min-w-0">
       <dt className="text-xs text-muted-foreground">{label}</dt>
@@ -116,6 +112,12 @@ function DetailField({
     </div>
   );
 }
+const PRINT_PAGE_STYLE = `
+  @page {
+    size: A4 portrait;
+    margin: 10mm;
+  }
+`;
 
 export function OrganicExtractionMaterialLedgerDetail({
   sheet,
@@ -133,16 +135,77 @@ export function OrganicExtractionMaterialLedgerDetail({
     ? sheet.rows.filter(hasOrganicExtractionMaterialQuantityEntry).length
     : 0;
 
+  const paperRef = useRef<HTMLDivElement>(null);
+
+  const [printing, setPrinting] = useState(false);
+  const [printError, setPrintError] = useState("");
+
+  const handlePrintDocument = useReactToPrint({
+    contentRef: paperRef,
+
+    documentTitle: ORGANIC_EXTRACTION_MATERIAL_LEDGER_TITLE,
+
+    pageStyle: PRINT_PAGE_STYLE,
+
+    onBeforePrint: async () => {
+      setPrintError("");
+      setPrinting(true);
+    },
+
+    onAfterPrint: () => {
+      setPrinting(false);
+    },
+
+    onPrintError: () => {
+      setPrinting(false);
+      setPrintError("ไม่สามารถพิมพ์เอกสารได้ กรุณาลองใหม่อีกครั้ง");
+    },
+  });
+
+  function handlePrintClick() {
+    if (printing) return;
+
+    if (!sheet || !paperRef.current) {
+      setPrintError("ไม่พบเอกสารสำหรับพิมพ์");
+      return;
+    }
+
+    setPrintError("");
+    setPrinting(true);
+
+    handlePrintDocument();
+  }
+
+  function handleClose() {
+    if (printing) return;
+
+    setPrintError("");
+    onClose();
+  }
+
   return (
     <Dialog
       open={sheet !== null}
       onOpenChange={(open) => {
         if (!open) {
-          onClose();
+          handleClose();
         }
       }}
     >
-      <DialogContent variant={print ? "preview" : "default"} className="factory-itech-theme flex max-h-[94dvh] w-[96vw] max-w-none flex-col gap-4 overflow-hidden p-4 sm:max-w-350 sm:p-6">
+      <DialogContent
+        variant={print ? "preview" : "default"}
+        className="factory-itech-theme flex max-h-[94dvh] w-[96vw] max-w-none flex-col gap-4 overflow-hidden p-4 sm:max-w-350 sm:p-6"
+        onEscapeKeyDown={(event) => {
+          if (printing) {
+            event.preventDefault();
+          }
+        }}
+        onInteractOutside={(event) => {
+          if (printing) {
+            event.preventDefault();
+          }
+        }}
+      >
         <DialogHeader className="shrink-0 pr-8">
           <DialogTitle>
             {print ? labels.paper : labels.details}{" "}
@@ -150,14 +213,15 @@ export function OrganicExtractionMaterialLedgerDetail({
           </DialogTitle>
           <DialogDescription>
             {print ? labels.previewDescription : labels.readOnly}
-            {" / "}{labels.mock}
+            {" / "}
+            {labels.mock}
           </DialogDescription>
         </DialogHeader>
 
         <div className="min-h-0 min-w-0 flex-1 overflow-auto rounded-lg border border-border bg-muted/20 p-3">
           {sheet &&
             (print ? (
-              <div className="min-w-max">
+              <div ref={paperRef} className="min-w-max print:min-w-0">
                 <OrganicExtractionMaterialLedgerPaper sheet={sheet} />
               </div>
             ) : (
@@ -188,11 +252,15 @@ export function OrganicExtractionMaterialLedgerDetail({
                     />
                     <DetailField
                       label={labels.created}
-                      value={formatOrganicExtractionMaterialSavedDate(sheet.created_at)}
+                      value={formatOrganicExtractionMaterialSavedDate(
+                        sheet.created_at,
+                      )}
                     />
                     <DetailField
                       label={labels.updated}
-                      value={formatOrganicExtractionMaterialSavedDate(sheet.updated_at)}
+                      value={formatOrganicExtractionMaterialSavedDate(
+                        sheet.updated_at,
+                      )}
                     />
                     <DetailField
                       label={labels.materials}
@@ -217,7 +285,8 @@ export function OrganicExtractionMaterialLedgerDetail({
                     <Table className="w-full min-w-365 table-fixed border-collapse text-sm">
                       <caption className="sr-only">
                         {ORGANIC_EXTRACTION_MATERIAL_LEDGER_TITLE}
-                        {" / "}{displayDate}
+                        {" / "}
+                        {displayDate}
                       </caption>
                       <colgroup>
                         <col className="w-14" />
@@ -277,7 +346,9 @@ export function OrganicExtractionMaterialLedgerDetail({
                       <TableBody>
                         {sheet.rows.map((row) => {
                           const closingBalance =
-                            calculateOrganicExtractionMaterialClosingBalance(row);
+                            calculateOrganicExtractionMaterialClosingBalance(
+                              row,
+                            );
                           const hasEntry =
                             hasOrganicExtractionMaterialQuantityEntry(row);
                           const isNegative =
@@ -285,31 +356,45 @@ export function OrganicExtractionMaterialLedgerDetail({
 
                           return (
                             <TableRow key={row.row_number}>
-                              <TableCell className={`${cellClass} text-center tabular-nums`}>
+                              <TableCell
+                                className={`${cellClass} text-center tabular-nums`}
+                              >
                                 {row.row_number}
                               </TableCell>
                               <TableCell className={`${cellClass} font-medium`}>
                                 {displayText(row.material_code)}
                               </TableCell>
-                              <TableCell className={`${cellClass} whitespace-pre-wrap wrap-break-word`}>
+                              <TableCell
+                                className={`${cellClass} whitespace-pre-wrap wrap-break-word`}
+                              >
                                 {displayText(row.material_name)}
                               </TableCell>
                               <TableCell className={`${cellClass} text-center`}>
                                 {displayText(row.unit)}
                               </TableCell>
-                              <TableCell className={`${cellClass} text-right tabular-nums`}>
+                              <TableCell
+                                className={`${cellClass} text-right tabular-nums`}
+                              >
                                 {displayQuantity(row.opening_balance)}
                               </TableCell>
-                              <TableCell className={`${cellClass} text-right tabular-nums`}>
+                              <TableCell
+                                className={`${cellClass} text-right tabular-nums`}
+                              >
                                 {displayQuantity(row.received)}
                               </TableCell>
-                              <TableCell className={`${cellClass} text-right tabular-nums`}>
+                              <TableCell
+                                className={`${cellClass} text-right tabular-nums`}
+                              >
                                 {displayQuantity(row.issued_for_production)}
                               </TableCell>
-                              <TableCell className={`${cellClass} text-right tabular-nums`}>
+                              <TableCell
+                                className={`${cellClass} text-right tabular-nums`}
+                              >
                                 {displayQuantity(row.issued_adjustment)}
                               </TableCell>
-                              <TableCell className={`${cellClass} text-right tabular-nums`}>
+                              <TableCell
+                                className={`${cellClass} text-right tabular-nums`}
+                              >
                                 {displayQuantity(row.issued_waste)}
                               </TableCell>
                               <TableCell
@@ -321,7 +406,9 @@ export function OrganicExtractionMaterialLedgerDetail({
                                     : "-"
                                   : displayQuantity(closingBalance)}
                               </TableCell>
-                              <TableCell className={`${cellClass} whitespace-pre-wrap wrap-break-word`}>
+                              <TableCell
+                                className={`${cellClass} whitespace-pre-wrap wrap-break-word`}
+                              >
                                 {displayText(row.remark)}
                               </TableCell>
                             </TableRow>
@@ -335,23 +422,56 @@ export function OrganicExtractionMaterialLedgerDetail({
             ))}
         </div>
 
+        {print && printError && (
+          <p role="alert" className="shrink-0 text-sm text-destructive">
+            {printError}
+          </p>
+        )}
+
         <DialogFooter className="shrink-0 gap-2">
           {sheet && (
             <>
-              <Button type="button" variant="outline" onClick={() => onEdit(sheet)}>
-                <Pencil className="size-4" aria-hidden="true" />
-                {labels.edit}
-              </Button>
               {!print && (
-                <Button type="button" onClick={() => onPrint(sheet)}>
+                <Button
+                  type="button"
+                  variant="outline"
+                  disabled={printing}
+                  onClick={() => {
+                    setPrintError("");
+                    onEdit(sheet);
+                  }}
+                >
+                  <Pencil className="size-4" aria-hidden="true" />
+                  {labels.edit}
+                </Button>
+              )}
+
+              {!print ? (
+                <Button
+                  type="button"
+                  onClick={() => {
+                    setPrintError("");
+                    onPrint(sheet);
+                  }}
+                >
                   <Printer className="size-4" aria-hidden="true" />
                   {labels.viewPreview}
+                </Button>
+              ) : (
+                <Button
+                  type="button"
+                  disabled={printing}
+                  onClick={handlePrintClick}
+                >
+                  <Printer className="size-4" aria-hidden="true" />
+                  {printing ? "กำลังเตรียมเอกสาร..." : "พิมพ์เอกสาร"}
                 </Button>
               )}
             </>
           )}
+
           <DialogClose asChild>
-            <Button type="button" variant="outline">
+            <Button type="button" variant="outline" disabled={printing}>
               <X className="size-4" aria-hidden="true" />
               {labels.close}
             </Button>

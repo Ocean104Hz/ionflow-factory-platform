@@ -1,6 +1,9 @@
 "use client";
 
-import { OrganicLoadStatus, useOrganicDocuments } from "../organic-documents/use-organic-documents";
+import {
+  OrganicLoadStatus,
+  useOrganicDocuments,
+} from "../organic-documents/use-organic-documents";
 import { useEffect, useRef, useState } from "react";
 
 import { Button } from "@/src/components/ui/button";
@@ -14,11 +17,15 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/src/components/ui/alert-dialog";
-import { DocumentViewActions, PageHeader } from "@/src/components/factory/patterns";
+import {
+  DocumentViewActions,
+  PageHeader,
+} from "@/src/components/factory/patterns";
 
 import {
   ORGANIC_EXTRACTION_MATERIAL_LEDGER_TITLE,
   blankOrganicExtractionMaterialLedgerSheet,
+  normalizeOrganicExtractionMaterialLedgerSheet,
   validateOrganicExtractionMaterialLedgerSheet,
   type OrganicExtractionMaterialLedgerErrors,
   type OrganicExtractionMaterialLedgerSheet,
@@ -36,16 +43,20 @@ type ActiveView = {
 };
 
 export function OrganicExtractionMaterialLedgerWorkspace() {
-  const documents = useOrganicDocuments<OrganicExtractionMaterialLedgerSheet>("organic_extraction_material_ledger");
+  const documents = useOrganicDocuments<OrganicExtractionMaterialLedgerSheet>(
+    "organic_extraction_material_ledger",
+  );
   const { records, busy, loading, loadError } = documents;
   const [draft, setDraft] = useState<OrganicExtractionMaterialLedgerSheet>(
     blankOrganicExtractionMaterialLedgerSheet,
   );
-  const [baseline, setBaseline] = useState(
-    () => JSON.stringify(blankOrganicExtractionMaterialLedgerSheet()),
+  const [baseline, setBaseline] = useState(() =>
+    JSON.stringify(blankOrganicExtractionMaterialLedgerSheet()),
   );
   const [tab, setTab] = useState<TabKey>("history");
-  const [errors, setErrors] = useState<OrganicExtractionMaterialLedgerErrors>({});
+  const [errors, setErrors] = useState<OrganicExtractionMaterialLedgerErrors>(
+    {},
+  );
   const [message, setMessage] = useState("");
   const [messageKind, setMessageKind] = useState<MessageKind>("success");
   const [pendingSheet, setPendingSheet] =
@@ -57,8 +68,12 @@ export function OrganicExtractionMaterialLedgerWorkspace() {
 
   const isEditing = Boolean(draft.id);
   const hasUnsavedChanges = JSON.stringify(draft) !== baseline;
-  const activeSheet = activeView
+  const selectedSheet = activeView
     ? (records.find((sheet) => sheet.id === activeView.id) ?? null)
+    : null;
+
+  const activeSheet = selectedSheet
+    ? normalizeOrganicExtractionMaterialLedgerSheet(selectedSheet)
     : null;
 
   useEffect(() => {
@@ -68,7 +83,10 @@ export function OrganicExtractionMaterialLedgerWorkspace() {
   }, [errors]);
 
   function openSheet(sheet: OrganicExtractionMaterialLedgerSheet) {
-    const next = structuredClone(sheet);
+    const next = structuredClone(
+      normalizeOrganicExtractionMaterialLedgerSheet(sheet),
+    );
+
     setDraft(next);
     setBaseline(JSON.stringify(next));
     setErrors({});
@@ -91,7 +109,8 @@ export function OrganicExtractionMaterialLedgerWorkspace() {
 
   async function handleSave() {
     if (busy || loading || loadError) return;
-    const validationErrors = validateOrganicExtractionMaterialLedgerSheet(draft);
+    const validationErrors =
+      validateOrganicExtractionMaterialLedgerSheet(draft);
     setErrors(validationErrors);
 
     if (Object.keys(validationErrors).length > 0) {
@@ -141,7 +160,9 @@ export function OrganicExtractionMaterialLedgerWorkspace() {
       await documents.remove(deleteSheet);
     } catch (error) {
       setMessageKind("error");
-      setMessage(error instanceof Error ? error.message : "ไม่สามารถลบเอกสารได้");
+      setMessage(
+        error instanceof Error ? error.message : "ไม่สามารถลบเอกสารได้",
+      );
       return;
     }
 
@@ -167,12 +188,17 @@ export function OrganicExtractionMaterialLedgerWorkspace() {
       <PageHeader
         title={ORGANIC_EXTRACTION_MATERIAL_LEDGER_TITLE}
         description="บันทึกยอดยกมา รับเข้า จ่ายใช้ผลิต ปรับค่า และยอดคงเหลือวัตถุดิบต้มสกัด"
-        actions={<DocumentViewActions showingForm={tab === "form"} createLabel="สร้างเอกสารใหม่" onCreate={handleNew} onHistory={() => setTab("history")} />}
+        actions={
+          <DocumentViewActions
+            showingForm={tab === "form"}
+            createLabel="สร้างเอกสารใหม่"
+            onCreate={handleNew}
+            onHistory={() => setTab("history")}
+          />
+        }
       />
 
       <div className="min-w-0">
-
-
         {message && (
           <p
             role={messageKind === "error" ? "alert" : "status"}
@@ -186,65 +212,72 @@ export function OrganicExtractionMaterialLedgerWorkspace() {
           </p>
         )}
 
-        {tab === "form" && (<div className="mt-3 min-w-0 space-y-4">
-          {isEditing && (
-            <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-warning/30 bg-warning/5 px-4 py-3">
-              <p className="min-w-0 wrap-break-word text-sm text-foreground">
-                กำลังแก้ไขเอกสาร
-                <span className="ml-2 font-semibold">{draft.id}</span>
-              </p>
-              <Button type="button" variant="outline" onClick={handleNew}>
-                สร้างเอกสารใหม่
-              </Button>
-            </div>
-          )}
+        {tab === "form" && (
+          <div className="mt-3 min-w-0 space-y-4">
+            {isEditing && (
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-warning/30 bg-warning/5 px-4 py-3">
+                <p className="min-w-0 wrap-break-word text-sm text-foreground">
+                  กำลังแก้ไขเอกสาร
+                  <span className="ml-2 font-semibold">{draft.id}</span>
+                </p>
+                <Button type="button" variant="outline" onClick={handleNew}>
+                  สร้างเอกสารใหม่
+                </Button>
+              </div>
+            )}
 
-          {Object.keys(errors).length > 0 && (
-            <div
-              ref={errorSummaryRef}
-              tabIndex={-1}
-              role="alert"
-              className="scroll-mt-20 rounded-lg border border-danger/30 bg-danger/5 p-4 outline-none"
+            {Object.keys(errors).length > 0 && (
+              <div
+                ref={errorSummaryRef}
+                tabIndex={-1}
+                role="alert"
+                className="scroll-mt-20 rounded-lg border border-danger/30 bg-danger/5 p-4 outline-none"
+              >
+                <p className="font-medium text-danger">
+                  กรุณาตรวจสอบข้อมูลต่อไปนี้
+                </p>
+                <ul className="mt-2 list-inside list-disc space-y-1 text-sm text-danger">
+                  {Object.entries(errors).map(([key, error]) => (
+                    <li key={key}>{error}</li>
+                  ))}
+                </ul>
+              </div>
+            )}
+
+            <fieldset
+              disabled={busy || loading || Boolean(loadError)}
+              className="min-w-0"
             >
-              <p className="font-medium text-danger">
-                กรุณาตรวจสอบข้อมูลต่อไปนี้
-              </p>
-              <ul className="mt-2 list-inside list-disc space-y-1 text-sm text-danger">
-                {Object.entries(errors).map(([key, error]) => (
-                  <li key={key}>{error}</li>
-                ))}
-              </ul>
-            </div>
-          )}
+              <OrganicExtractionMaterialLedgerForm
+                sheet={draft}
+                errors={errors}
+                onChange={(nextSheet: OrganicExtractionMaterialLedgerSheet) => {
+                  setDraft(nextSheet);
+                  setMessage("");
+                  if (Object.keys(errors).length > 0) {
+                    setErrors({});
+                  }
+                }}
+                onSave={handleSave}
+                onReset={handleNew}
+              />
+            </fieldset>
+          </div>
+        )}
 
-          <fieldset disabled={busy || loading || Boolean(loadError)} className="min-w-0">
-            <OrganicExtractionMaterialLedgerForm
-              sheet={draft}
-              errors={errors}
-              onChange={(nextSheet: OrganicExtractionMaterialLedgerSheet) => {
-                setDraft(nextSheet);
-                setMessage("");
-                if (Object.keys(errors).length > 0) {
-                  setErrors({});
-                }
-              }}
-              onSave={handleSave}
-              onReset={handleNew}
+        {tab === "history" && (
+          <div className="mt-3 min-w-0">
+            <OrganicExtractionMaterialLedgerHistory
+              records={records}
+              onEdit={handleEdit}
+              onView={handleView}
+              onPrint={handlePrint}
+              onDelete={(sheet: OrganicExtractionMaterialLedgerSheet) =>
+                setDeleteSheet(sheet)
+              }
             />
-          </fieldset>
-        </div>)}
-
-        {tab === "history" && (<div className="mt-3 min-w-0">
-          <OrganicExtractionMaterialLedgerHistory
-            records={records}
-            onEdit={handleEdit}
-            onView={handleView}
-            onPrint={handlePrint}
-            onDelete={(sheet: OrganicExtractionMaterialLedgerSheet) =>
-              setDeleteSheet(sheet)
-            }
-          />
-        </div>)}
+          </div>
+        )}
       </div>
 
       <AlertDialog
@@ -299,7 +332,10 @@ export function OrganicExtractionMaterialLedgerWorkspace() {
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel>ยกเลิก</AlertDialogCancel>
-            <AlertDialogAction disabled={busy || loading || Boolean(loadError)} onClick={() => void handleDeleteConfirm()}>
+            <AlertDialogAction
+              disabled={busy || loading || Boolean(loadError)}
+              onClick={() => void handleDeleteConfirm()}
+            >
               ยืนยันการลบ
             </AlertDialogAction>
           </AlertDialogFooter>
