@@ -1,15 +1,15 @@
 
 "use client";
 
-import { RowActionItem, RowActionMenu } from "@/src/components/factory/row-action-menu";
-import { useState } from "react";
+import { DocumentHistoryActions } from "@/src/components/factory/row-action-menu";
+import { useRef, useState } from "react";
 
-import {
-    Eye,
-    Pencil,
-    Printer,
-    Trash2,
-} from "lucide-react";
+// import {
+//     Eye,
+//     Pencil,
+//     Printer,
+//     Trash2,
+// } from "lucide-react";
 
 import { Button } from "@/src/components/ui/button";
 
@@ -32,6 +32,7 @@ import {
 type MaterialIssueHistoryProps = {
     records: MaterialIssueRecord[];
     onView: (record: MaterialIssueRecord) => void;
+    onPrint: (record: MaterialIssueRecord) => void;
     onEdit: (record: MaterialIssueRecord) => void;
     onDelete: (record: MaterialIssueRecord) => void;
 };
@@ -39,6 +40,7 @@ type MaterialIssueHistoryProps = {
 export function MaterialIssueHistory({
     records,
     onView,
+    onPrint,
     onEdit,
     onDelete,
 }: MaterialIssueHistoryProps) {
@@ -49,6 +51,11 @@ export function MaterialIssueHistory({
 
     const [page, setPage] = useState(1);
     const [pageSize, setPageSize] = useState(10);
+
+    const [deleting, setDeleting] =
+        useState<MaterialIssueRecord | null>(null);
+
+    const deleteTrigger = useRef<HTMLButtonElement>(null);
 
     const error =
         draft.dateFrom &&
@@ -191,73 +198,24 @@ export function MaterialIssueHistory({
                         render: (record) =>
                             record.signers.requestedBy || "-",
                     },
+
                     {
                         key: "actions",
                         label: "จัดการ",
                         render: (record) => (
-                            <RowActionMenu
-                                appearance="itech"
-                                containsDialog
-                            >
-                                {/* ดูรายละเอียด */}
-                                <RowActionItem
-                                    type="button"
-                                    title="ดูรายละเอียด"
-                                    aria-label="ดูรายละเอียด"
-                                    onClick={() => onView(record)}
-                                >
-                                    <Eye className="size-4" />
-                                    ดูรายละเอียด
-                                </RowActionItem>
-
-                                {/* แก้ไข */}
-                                <RowActionItem
-                                    type="button"
-                                    title="แก้ไข"
-                                    aria-label="แก้ไข"
-                                    onClick={() => onEdit(record)}
-                                >
-                                    <Pencil className="size-4" />
-                                    แก้ไข
-                                </RowActionItem>
-
-                                {/* พิมพ์เอกสาร */}
-                                <RowActionItem
-                                    type="button"
-                                    title="พิมพ์เอกสาร"
-                                    aria-label="พิมพ์เอกสาร"
-                                    onClick={() => {
-                                        window.alert(
-                                            "ยังไม่ได้พัฒนาระบบพิมพ์เอกสาร",
-                                        );
-                                    }}
-                                >
-                                    <Printer className="size-4" />
-                                    พิมพ์เอกสาร
-                                </RowActionItem>
-
-                                {/* ลบเอกสาร */}
-                                <ConfirmDialog
-                                    variant="destructive"
-                                    title="ต้องการลบเอกสารนี้หรือไม่?"
-                                    description={`คุณกำลังจะลบเอกสารเลขที่ ${record.documentNo}`}
-                                    confirmLabel="ลบเอกสาร"
-                                    trigger={
-                                        <RowActionItem
-                                            type="button"
-                                            title="ลบเอกสาร"
-                                            aria-label="ลบเอกสาร"
-                                            className="w-full justify-start text-destructive"
-                                        >
-                                            <Trash2 className="size-4" />
-                                            ลบเอกสาร
-                                        </RowActionItem>
-                                    }
-                                    onConfirm={() => onDelete(record)}
-                                />
-                            </RowActionMenu>
+                            <DocumentHistoryActions
+                                label={`จัดการ ${record.documentNo}`}
+                                onView={() => onView(record)}
+            onPrint={() => onPrint(record)}
+                                onEdit={() => onEdit(record)}
+                                onDelete={() => {
+                                    setDeleting(record);
+                                    deleteTrigger.current?.click();
+                                }}
+                            />
                         ),
                     },
+
                 ]}
                 pagination={
                     <Pagination
@@ -266,7 +224,31 @@ export function MaterialIssueHistory({
                         total={filteredRecords.length}
                         onChange={setPage}
                     />
+
                 }
+            />
+
+            <ConfirmDialog
+                variant="destructive"
+                title="ต้องการลบเอกสารนี้หรือไม่?"
+                description={`คุณกำลังจะลบเอกสารเลขที่ ${deleting?.documentNo ?? ""}`}
+                confirmLabel="ลบเอกสาร"
+                trigger={
+                    <button
+                        ref={deleteTrigger}
+                        type="button"
+                        className="hidden"
+                        aria-hidden="true"
+                        tabIndex={-1}
+                    />
+                }
+                onConfirm={() => {
+                    if (!deleting) return;
+
+                    onDelete(deleting);
+                    setDeleting(null);
+                }}
+                live
             />
         </div>
     );
