@@ -11,34 +11,39 @@ import { formatThaiDate } from "../../lib/date/thai-date.ts";
  * No one-document-per-day restriction or unapproved required-quantity rules.
  */
 
-export const ORGANIC_EXTRACTION_MATERIAL_LEDGER_TITLE = "บันทึกการรับ-จ่าย วัตถุดิบต้มสกัด";
+export const ORGANIC_EXTRACTION_MATERIAL_LEDGER_TITLE =
+  "บันทึกการรับ-จ่าย วัตถุดิบต้มสกัด";
 export const ORGANIC_EXTRACTION_MATERIAL_LEDGER_CODE = "FR-P2-06/Rev.03";
 
-export const ORGANIC_EXTRACTION_MATERIAL_CODES = [
-  "RM-1001",
-  "RM-1002",
-  "RM-2001",
-  "RM-2002",
-  "RM-2003",
-  "RM-2004",
-  "RM-2005",
-  "RM-2006",
-  "RM-2007",
-  "RM-2008",
-  "RM-2101",
-  "RM-2102",
-  "RM-2201",
-  "RM-2202",
-  "RM-2203",
-  "RM-2204",
-  "RM-2205",
-  "RM-2206",
-  "RM-2207",
-  "RM-2208",
-  "RM-2209",
-  "RM-2210",
-  "RM-2211",
+export const ORGANIC_EXTRACTION_MATERIALS = [
+  { code: "RM-1001", name: "สารเบอร์1" },
+  { code: "RM-1002", name: "สารเบอร์2" },
+  { code: "RM-2001", name: "ใบไม้" },
+  { code: "RM-2002", name: "หัวสัปปะรด" },
+  { code: "RM-2003", name: "เปลือกสัปปะรด" },
+  { code: "RM-2004", name: "ว่าน" },
+  { code: "RM-2005", name: "EFB (กากปาล์ม)" },
+  { code: "RM-2006", name: "รำหยาบ" },
+  { code: "RM-2007", name: "แกลบเผา" },
+  { code: "RM-2008", name: "ขี้เถ้า (0-0-40)" },
+  { code: "RM-2101", name: "ขนไก่" },
+  { code: "RM-2102", name: "กระดูกป่น" },
+  { code: "RM-2201", name: "น้ำมันมะพร้าว" },
+  { code: "RM-2202", name: "ใบยาสูบ" },
+  { code: "RM-2203", name: "บอระเพ็ด" },
+  { code: "RM-2204", name: "พริก" },
+  { code: "RM-2205", name: "กระเทียม" },
+  { code: "RM-2206", name: "หอมแดง" },
+  { code: "RM-2207", name: "ตะไคร้" },
+  { code: "RM-2208", name: "โหระพา" },
+  { code: "RM-2209", name: "ขมิ้นเหลือง" },
+  { code: "RM-2210", name: "พริกไทยดำ" },
+  { code: "RM-2211", name: "กากชา" },
+  { code: "RM-3001", name: "กากน้ำตาล" },
 ] as const;
+
+export const ORGANIC_EXTRACTION_MATERIAL_CODES =
+  ORGANIC_EXTRACTION_MATERIALS.map((material) => material.code);
 
 export const ORGANIC_EXTRACTION_MATERIAL_ROW_COUNT =
   ORGANIC_EXTRACTION_MATERIAL_CODES.length;
@@ -87,25 +92,24 @@ export interface OrganicExtractionMaterialLedgerHistoryFilters {
   to: string;
 }
 
-export const emptyOrganicExtractionMaterialLedgerFilters:
-  OrganicExtractionMaterialLedgerHistoryFilters = {
+export const emptyOrganicExtractionMaterialLedgerFilters: OrganicExtractionMaterialLedgerHistoryFilters =
+  {
     search: "",
     from: "",
     to: "",
   };
 
 /** New sheets deliberately start with EMPTY opening balances. */
-export function blankOrganicExtractionMaterialLedgerSheet():
-  OrganicExtractionMaterialLedgerSheet {
+export function blankOrganicExtractionMaterialLedgerSheet(): OrganicExtractionMaterialLedgerSheet {
   return {
     id: "",
     document_date: "",
     prepared_by: "",
     inspected_by: "",
-    rows: ORGANIC_EXTRACTION_MATERIAL_CODES.map((materialCode, index) => ({
+    rows: ORGANIC_EXTRACTION_MATERIALS.map((material, index) => ({
       row_number: index + 1,
-      material_code: materialCode,
-      material_name: "",
+      material_code: material.code,
+      material_name: material.name,
       unit: "Kg",
       opening_balance: "",
       received: "",
@@ -116,6 +120,47 @@ export function blankOrganicExtractionMaterialLedgerSheet():
     })),
     created_at: "",
     updated_at: "",
+  };
+}
+
+export function normalizeOrganicExtractionMaterialLedgerSheet(
+  sheet: OrganicExtractionMaterialLedgerSheet,
+): OrganicExtractionMaterialLedgerSheet {
+  const blankSheet =
+    blankOrganicExtractionMaterialLedgerSheet();
+
+  const isLegacySheet =
+    sheet.rows.length ===
+      ORGANIC_EXTRACTION_MATERIAL_ROW_COUNT - 1 &&
+    sheet.rows.every(
+      (row, index) =>
+        row.row_number === index + 1 &&
+        row.material_code ===
+          ORGANIC_EXTRACTION_MATERIAL_CODES[index],
+    );
+
+  const rows = sheet.rows.map((row) => {
+    const material = ORGANIC_EXTRACTION_MATERIALS.find(
+      (item) => item.code === row.material_code,
+    );
+
+    return {
+      ...row,
+      material_name: row.material_name.trim()
+        ? row.material_name
+        : (material?.name ?? ""),
+    };
+  });
+
+  const lastRow = blankSheet.rows.at(-1);
+
+  if (isLegacySheet && lastRow) {
+    rows.push(lastRow);
+  }
+
+  return {
+    ...sheet,
+    rows,
   };
 }
 
@@ -166,8 +211,7 @@ export function formatOrganicExtractionMaterialSavedDate(
 }
 
 /* All values are strings; this avoids losing user-entered decimal precision. */
-const NONNEGATIVE_QUANTITY_PATTERN =
-  /^(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d+)?$/;
+const NONNEGATIVE_QUANTITY_PATTERN = /^(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d+)?$/;
 
 type DecimalQuantity = {
   units: bigint;
@@ -247,8 +291,7 @@ export function calculateOrganicExtractionMaterialClosingBalance(
   );
   const places = Math.max(...validAmounts.map((amount) => amount.places));
   const values = validAmounts.map(
-    (amount) =>
-      amount.units * BigInt(10) ** BigInt(places - amount.places),
+    (amount) => amount.units * BigInt(10) ** BigInt(places - amount.places),
   );
 
   const [opening, received, production, adjustment, waste] = values;
@@ -276,7 +319,7 @@ export function validateOrganicExtractionMaterialLedgerSheet(
   }
 
   if (sheet.rows.length !== ORGANIC_EXTRACTION_MATERIAL_ROW_COUNT) {
-    errors.rows = "เอกสารต้องมี 23 แถวตามแบบฟอร์มต้นฉบับ";
+    errors.rows = `เอกสารต้องมี ${ORGANIC_EXTRACTION_MATERIAL_ROW_COUNT} แถวตามแบบฟอร์ม`;
   }
 
   ORGANIC_EXTRACTION_MATERIAL_CODES.forEach((materialCode, index) => {
@@ -286,13 +329,15 @@ export function validateOrganicExtractionMaterialLedgerSheet(
       row.row_number !== index + 1 ||
       row.material_code !== materialCode
     ) {
-      errors[`rows.${index}.material_code`] = "ลำดับรายการไม่ตรงกับแบบฟอร์มต้นฉบับ";
+      errors[`rows.${index}.material_code`] =
+        "ลำดับรายการไม่ตรงกับแบบฟอร์มต้นฉบับ";
       return;
     }
 
     ORGANIC_EXTRACTION_MATERIAL_QUANTITY_FIELDS.forEach((field) => {
       if (!isValidOrganicExtractionMaterialQuantity(row[field])) {
-        errors[`rows.${index}.${field}`] = "กรุณากรอกจำนวนที่ไม่ติดลบให้ถูกต้อง";
+        errors[`rows.${index}.${field}`] =
+          "กรุณากรอกจำนวนที่ไม่ติดลบให้ถูกต้อง";
       }
     });
   });

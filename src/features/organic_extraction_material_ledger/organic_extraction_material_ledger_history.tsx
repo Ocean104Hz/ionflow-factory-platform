@@ -316,15 +316,15 @@ export function OrganicExtractionMaterialLedgerHistory({
                   <RowActionItem type="button" aria-label={`${labels.view}${documentLabel}`} onClick={() => onView(sheet)}>
                     <Eye className="size-4" aria-hidden="true" />
                     {labels.view}
-                   ดูรายละเอียด</RowActionItem>
+                   รายละเอียด</RowActionItem>
                   <RowActionItem type="button" aria-label={`${labels.preview}${documentLabel}`} onClick={() => onPrint(sheet)}>
                     <Printer className="size-4" aria-hidden="true" />
                     {labels.preview}
-                   พรีวิวพิมพ์</RowActionItem>
+                  พิมพ์</RowActionItem>
                   <RowActionItem type="button" aria-label={`${labels.edit}${documentLabel}`} onClick={() => onEdit(sheet)}>
                     <Pencil className="size-4" aria-hidden="true" />
                     {labels.edit}
-                   แก้ไข</RowActionItem>
+                   </RowActionItem>
                   <RowActionItem type="button" aria-label={`${labels.del}${documentLabel}`} onClick={() => onDelete(sheet)} className="w-full justify-start text-destructive">
                     <Trash2 className="size-4" aria-hidden="true" />
                     {labels.del}
