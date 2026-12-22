@@ -45,7 +45,7 @@ type ItemField = "code" | "name" | "group" | "added_date";
 /* ---------------- constants ---------------- */
 
 const SUMMARY_FIELDS = [
-  { key: "balance_quantity", label: "ยอด (F)" },
+  { key: "balance_quantity", label: "ยอด " },
   { key: "received_in", label: "รับเข้า" },
   { key: "received_return", label: "รับคืน" },
   { key: "issued_customer", label: "จ่ายลูกค้า" },
@@ -74,7 +74,7 @@ const ITEM_FIELDS = [
   },
   {
     key: "name",
-    label: "ชื่อสินค้า *",
+    label: "ชื่อสินค้า ",
     placeholder: "กรอกชื่อสินค้า",
   },
 ] as const satisfies readonly {
@@ -256,17 +256,20 @@ export function StockProductsForm({
     >
       <DialogContent
         className="
-          factory-itech-theme factory-stock-material-theme
           flex h-dvh max-h-dvh w-screen max-w-none
           flex-col gap-0 overflow-hidden rounded-none
           bg-background p-0
-          sm:h-dvh sm:max-h-dvh sm:w-screen
-          sm:max-w-none sm:rounded-none
+          sm:h-[calc(100dvh-2rem)]
+          sm:max-h-[calc(100dvh-2rem)]
+          sm:w-[calc(100vw-2rem)]
+          sm:max-w-none sm:rounded-xl
+          lg:w-[calc(100vw-3rem)]
+          2xl:w-[calc(100vw-4rem)]
         "
       >
         {/* Header */}
 
-        <div className="min-w-0 shrink-0 space-y-1 border-b border-border bg-card px-4 py-4 pr-12 sm:px-6 sm:pr-12">
+        <div className="min-w-0 shrink-0 space-y-1 border-b border-border px-4 py-4 pr-12 sm:px-6 sm:pr-12">
           <DialogTitle className="flex items-center gap-2 text-lg font-semibold">
             {isCreate ? (
               <PackagePlus
@@ -294,14 +297,14 @@ export function StockProductsForm({
           className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
           onSubmit={handleSubmit}
         >
-          <div className="min-h-0 min-w-0 flex-1 space-y-4 overflow-y-auto px-3 py-4 sm:px-5 lg:px-6">
+          <div className="min-h-0 min-w-0 flex-1 space-y-4 overflow-y-auto px-4 py-4 sm:px-6">
             {/* Product information */}
 
             <section
               aria-labelledby={`${formId}-product-heading`}
               className="min-w-0 space-y-4 bg-card p-4 sm:p-6"
             >
-              <div className="flex items-center gap-2 border-b border-border pb-3">
+              <div className="flex items-center gap-2">
                 <span
                   aria-hidden="true"
                   className="flex size-6 shrink-0 items-center justify-center rounded-full bg-primary/10 text-xs font-semibold text-primary"
@@ -316,39 +319,7 @@ export function StockProductsForm({
                 </h3>
               </div>
 
-              <div className="grid min-w-0 gap-x-4 gap-y-3 sm:grid-cols-2 lg:grid-cols-3">
-                <div className="min-w-0 space-y-2">
-                  <Label htmlFor={`${formId}-added-date`}>
-                    วันที่เพิ่มสินค้า{isCreate ? " *" : ""}
-                  </Label>
-                  <Input
-                    id={`${formId}-added-date`}
-                    name="added_date"
-                    type="date"
-                    value={draft.item.added_date ?? ""}
-                    required={isCreate}
-                    className="w-full"
-                    aria-invalid={Boolean(errors.added_date)}
-                    aria-describedby={
-                      errors.added_date
-                        ? `${formId}-added-date-error`
-                        : undefined
-                    }
-                    onChange={(event) =>
-                      updateItem("added_date", event.currentTarget.value)
-                    }
-                  />
-                  {errors.added_date && (
-                    <p
-                      id={`${formId}-added-date-error`}
-                      role="alert"
-                      className="text-xs text-destructive"
-                    >
-                      {errors.added_date}
-                    </p>
-                  )}
-                </div>
-
+              <div className="grid min-w-0 gap-4 sm:grid-cols-2">
                 {ITEM_FIELDS.map((field) => {
                   const inputId = `${formId}-${field.key}`;
 
@@ -357,11 +328,7 @@ export function StockProductsForm({
                   return (
                     <div
                       key={field.key}
-                      className={
-                        field.key === "name"
-                          ? "min-w-0 space-y-2 sm:col-span-2 lg:col-span-2"
-                          : "min-w-0 space-y-2"
-                      }
+                      className="min-w-0 space-y-2"
                     >
                       <Label htmlFor={inputId}>{field.label}</Label>
 
@@ -394,7 +361,7 @@ export function StockProductsForm({
                   );
                 })}
 
-                <div className="min-w-0 space-y-2 sm:col-span-2 lg:col-span-1">
+                <div className="min-w-0 space-y-2">
                   <Label htmlFor={unitInputId}>หน่วยนับ</Label>
                   <select
                     id={unitInputId}
@@ -425,12 +392,6 @@ export function StockProductsForm({
                     ))}
                   </select>
 
-                  <p
-                    id={`${unitInputId}-hint`}
-                    className="text-xs text-muted-foreground"
-                  >
-                    เลือกจากหน่วยนับกลาง หรือไม่ระบุหน่วยนับตามเงื่อนไขเดิม
-                  </p>
 
                   {!isCreate && unitSelection === ORIGINAL_UNIT && (
                     <p className="wrap-break-word text-xs text-muted-foreground">
@@ -486,6 +447,38 @@ export function StockProductsForm({
                     </p>
                   )}
                 </div>
+                <div className="min-w-0 space-y-2 sm:col-span-2">
+                  <Label htmlFor={`${formId}-added-date`}>
+                    วันที่เพิ่มสินค้า{isCreate ? "" : ""}
+                  </Label>
+                  <Input
+                    id={`${formId}-added-date`}
+                    name="added_date"
+                    type="date"
+                    value={draft.item.added_date ?? ""}
+                    required={isCreate}
+                    className="w-full"
+                    aria-invalid={Boolean(errors.added_date)}
+                    aria-describedby={
+                      errors.added_date
+                        ? `${formId}-added-date-error`
+                        : undefined
+                    }
+                    onChange={(event) =>
+                      updateItem("added_date", event.currentTarget.value)
+                    }
+                  />
+                  {errors.added_date && (
+                    <p
+                      id={`${formId}-added-date-error`}
+                      role="alert"
+                      className="text-xs text-destructive"
+                    >
+                      {errors.added_date}
+                    </p>
+                  )}
+                </div>
+
               </div>
             </section>
 
@@ -493,9 +486,9 @@ export function StockProductsForm({
 
             <section
               aria-labelledby={`${formId}-summary-heading`}
-              className="min-w-0 space-y-4 rounded-xl border border-border bg-card p-4 sm:p-5"
+              className="min-w-0 space-y-4 rounded-xl border border-border bg-card p-4 sm:p-6"
             >
-              <div className="space-y-1 border-b border-border pb-3">
+              <div className="space-y-1">
                 <div className="flex items-center gap-2">
                   <span
                     aria-hidden="true"
@@ -520,26 +513,22 @@ export function StockProductsForm({
                 {
                   label: null,
                   fields: SUMMARY_FIELDS.slice(0, 1),
-                  className:
-                    "grid min-w-0 gap-x-4 gap-y-3 sm:grid-cols-2 lg:grid-cols-3",
+                  className: "grid min-w-0 gap-4",
                 },
                 {
-                  label: "รับเข้า (+)",
+                  label: "รับเข้า",
                   fields: SUMMARY_FIELDS.slice(1, 3),
-                  className:
-                    "grid min-w-0 gap-x-4 gap-y-3 sm:grid-cols-2 lg:grid-cols-3",
+                  className: "grid min-w-0 gap-4 sm:grid-cols-2",
                 },
                 {
-                  label: "จ่ายออก (-)",
+                  label: "จ่ายออก ",
                   fields: SUMMARY_FIELDS.slice(3, 8),
-                  className:
-                    "grid min-w-0 gap-x-4 gap-y-3 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-5",
+                  className: "grid min-w-0 gap-4 sm:grid-cols-2",
                 },
                 {
                   label: "ยอดคงเหลือและตรวจนับ",
                   fields: SUMMARY_FIELDS.slice(8),
-                  className:
-                    "grid min-w-0 gap-x-4 gap-y-3 sm:grid-cols-2 lg:grid-cols-3",
+                  className: "grid min-w-0 gap-4 sm:grid-cols-2",
                 },
               ].map((group) => (
                 <div
@@ -564,7 +553,7 @@ export function StockProductsForm({
                             type="text"
                             inputMode="decimal"
                             autoComplete="off"
-                            placeholder="ระบุจำนวน"
+                            placeholder=""
                             value={draft.summary[field.key]}
                             className="w-full text-right tabular-nums"
                             onChange={(event) =>
@@ -586,9 +575,9 @@ export function StockProductsForm({
 
             <section
               aria-labelledby={`${formId}-remark-heading`}
-              className="min-w-0 space-y-3 rounded-xl border border-border bg-card p-4 sm:p-5"
+              className="min-w-0 space-y-3 bg-card p-4 sm:p-6"
             >
-              <div className="flex items-center gap-2 border-b border-border pb-3">
+              <div className="flex items-center gap-2">
                 <span
                   aria-hidden="true"
                   className="flex size-6 shrink-0 items-center justify-center rounded-full bg-primary/10 text-xs font-semibold text-primary"
@@ -620,7 +609,7 @@ export function StockProductsForm({
 
           {/* Actions */}
 
-          <div className="shrink-0 border-t border-border bg-card px-4 py-3 sm:px-6">
+          <div className="shrink-0 border-t border-border bg-background px-4 py-3 sm:px-6">
             <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
               <p className="text-xs leading-relaxed text-muted-foreground">
                 ช่องที่มีเครื่องหมาย * จำเป็นต้องกรอก
