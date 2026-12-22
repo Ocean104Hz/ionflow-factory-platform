@@ -65,6 +65,7 @@ import {
   customerMaterialsReportPeriodsForYear,
   customerMaterialsReportRowKey,
   filterCustomerMaterialsRows,
+  getCurrentCustomerMaterialsReportPeriod,
   isCustomerMaterialsReportYear,
   isCustomerMaterialsRow,
   isCustomerMaterialsCanonicalSoSheetName,
@@ -697,7 +698,6 @@ type EditorState = EditorBase &
 type DialogState =
   | EditorState
   | { kind: "DETAIL"; key: string }
-  | { kind: "CREATE_PERIOD"; year: number }
   | {
       kind: "IMPORT";
       sheetName: CustomerMaterialsReportSheetName;
@@ -797,75 +797,6 @@ function upsertReportMaterialRow(
       ? sheet.rows.map((entry) => (reportRowKey(entry) === key ? saved : entry))
       : [...sheet.rows, saved],
   };
-}
-
-function WorkspaceCreatePeriodDialog({
-  year,
-  onSelect,
-  onCancel,
-}: {
-  year: number;
-  onSelect: (name: CustomerMaterialsReportSheetName) => void;
-  onCancel: () => void;
-}) {
-  const inputId = useId();
-  const [name, setName] = useState("");
-  const months = customerMaterialsReportPeriodsForYear(year).filter(
-    (period) => period.month !== null,
-  );
-  const selected = months.find((period) => period.sheet_name === name);
-  return (
-    <Dialog
-      open
-      onOpenChange={(open) => {
-        if (!open) onCancel();
-      }}
-    >
-      <DialogContent className="w-[calc(100vw-2rem)] sm:max-w-md factory-itech-theme factory-stock-material-theme">
-        <DialogTitle>เลือกเดือนที่จะเพิ่มวัสดุ</DialogTitle>
-        <DialogDescription>
-          โหลดข้อมูลของเดือนที่เลือกก่อนเปิดฟอร์มเพิ่มวัสดุ
-        </DialogDescription>
-        <div className="space-y-3">
-          <div className="rounded-lg border border-border bg-muted/25 p-3 text-sm">
-            ปี (พ.ศ.) {year}
-          </div>
-          <div className="grid gap-2">
-            <Label htmlFor={inputId}>เดือน</Label>
-            <select
-              id={inputId}
-              value={name}
-              onChange={(event) => setName(event.currentTarget.value)}
-              className="h-10 w-full min-w-0 rounded-md border border-input bg-surface px-3 text-sm shadow-xs outline-none focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/50"
-            >
-              <option value="" disabled>
-                กรุณาเลือกเดือน
-              </option>
-              {months.map((period) => (
-                <option key={period.sheet_name} value={period.sheet_name}>
-                  {period.label}
-                </option>
-              ))}
-            </select>
-          </div>
-          <div className="flex flex-wrap justify-end gap-2">
-            <Button type="button" variant="outline" onClick={onCancel}>
-              ยกเลิก
-            </Button>
-            <Button
-              type="button"
-              disabled={!selected}
-              onClick={() => {
-                if (selected) onSelect(selected.sheet_name);
-              }}
-            >
-              เปิดฟอร์มเพิ่มวัสดุ
-            </Button>
-          </div>
-        </div>
-      </DialogContent>
-    </Dialog>
-  );
 }
 
 function displayValue(value: string | null | undefined): string {
@@ -1433,73 +1364,6 @@ function chooseImportedSheet(
   return sheets[0]?.sheet_name;
 }
 
-function WorkspaceSummaryCards({
-  sheet,
-  totals,
-  soLabel,
-  draft,
-  stale,
-}: {
-  sheet: ReportSheet;
-  totals: WorkspaceSheetSummary;
-  soLabel: string | null;
-  draft: boolean;
-  stale: boolean;
-}) {
-  return (
-    <section
-      id="customer-materials-summary"
-      aria-label={soLabel ? `สรุปยอดวัสดุ · ${soLabel}` : "สรุปยอดวัสดุทั้งงวด"}
-      className="min-w-0 space-y-3 rounded-xl border border-border bg-card p-4"
-    >
-      <div className="flex flex-wrap items-start justify-between gap-2">
-        <div className="min-w-0 space-y-1">
-          <h2 className="font-semibold">
-            สรุปยอด · {requirePeriod(sheet.report_year_be, sheet.name).label}
-            {soLabel && ` · ${soLabel}`}
-          </h2>
-          <p className="text-xs text-muted-foreground">
-            {soLabel
-              ? `รวมจากวัสดุกลุ่ม ${soLabel} ในชีตนี้`
-              : "รวมจากทุกแถวในชีตนี้"}{" "}
-            ไม่ขึ้นกับการค้นหาหรือแบ่งหน้า และไม่รวมยอดยกมาของเดือนอื่น
-          </p>
-          <p className="text-xs text-muted-foreground">
-            อาจมีหลายหน่วยนับ · ขีด (–) คือไม่มีค่าตัวเลขให้รวม ไม่ใช่ศูนย์ ·
-            แสดงทศนิยมไม่เกิน 10 ตำแหน่ง
-          </p>
-        </div>
-        <Badge variant="outline">
-          {stale
-            ? "ข้อมูลก่อนโหลดใหม่"
-            : draft
-              ? "ฉบับร่าง"
-              : "ข้อมูลที่บันทึกแล้ว"}
-        </Badge>
-      </div>
-      <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-        {totals.summary.map(({ field, quantity }) => (
-          <div
-            key={field}
-            className="min-w-0 rounded-lg border border-border bg-card p-3"
-          >
-            <p className="text-xs font-medium text-muted-foreground">
-              {CUSTOMER_MATERIALS_SUMMARY_LABELS[field]}
-            </p>
-            <div className="mt-1 wrap-break-word text-xl font-semibold tabular-nums">
-              <WorkspaceQuantity quantity={quantity} />
-            </div>
-          </div>
-        ))}
-      </div>
-      <p className="text-xs text-muted-foreground">
-        {sheet.rows.length.toLocaleString("th-TH")} รายการวัสดุในงวด
-        {soLabel && ` · ${soLabel}`}
-      </p>
-    </section>
-  );
-}
-
 function WorkspaceDailySummary({
   sheet,
   totals,
@@ -1591,9 +1455,7 @@ function WorkspaceDailySummary({
                       วันที่ {day}
                     </Button>
                     {outsidePeriod && (
-                      <p className="mt-1 text-xs text-warning">
-                        ช่องนอกเดือน
-                      </p>
+                      <p className="mt-1 text-xs text-warning">ช่องนอกเดือน</p>
                     )}
                   </TableCell>
                   {quantities.map(({ field, quantity }) => (
@@ -2047,28 +1909,26 @@ export function StockCustomerMaterialsWorkspace() {
     setNotice("");
   }
 
-  function beginLoad(request: LoadRequest, fromCreatePicker = false) {
-    if (
-      savingRef.current ||
-      (dialog !== null &&
-        !(fromCreatePicker && dialog.kind === "CREATE_PERIOD"))
-    ) {
+  function beginLoad(request: LoadRequest) {
+    if (savingRef.current || dialog !== null) {
       return;
     }
-    if (fromCreatePicker) setDialog(null);
+
     clearFeedback();
     setPendingLoad(null);
+
     if (!sameRequest(request, loadRequest)) {
-      // An accepted period switch discards only the previous local draft.
       setLoaded(null);
       setReloadRequired(false);
       setSearch("");
       setSelectedSo("ALL");
       setPage(1);
     }
+
     if (sameRequest(request, loadRequest)) {
       setYearVersion((version) => version + 1);
     }
+
     setLoadRequest(request);
   }
 
@@ -2294,43 +2154,32 @@ export function StockCustomerMaterialsWorkspace() {
     ) {
       return;
     }
-    clearFeedback();
-    if (selectedSheet === overviewSheet) {
-      // Never silently discard a local draft when moving to a target month.
-      if (hasUnsavedChanges) return;
-      setDialog({ kind: "CREATE_PERIOD", year: selectedYear });
-      return;
-    }
-    try {
-      setDialog(createMaterialEditor(sheet));
-    } catch (error) {
-      setSaveError(error instanceof Error ? error.message : LOAD_FAILED);
-    }
-  }
 
-  function confirmCreatePeriod(name: CustomerMaterialsReportSheetName) {
-    if (
-      dialog?.kind !== "CREATE_PERIOD" ||
-      dialog.year !== selectedYear ||
-      selectedSheet !== overviewSheet ||
-      !active ||
-      readOnly ||
-      savingRef.current ||
-      pendingLoad !== null ||
-      hasUnsavedChanges
-    ) {
-      return;
-    }
-    const target = resolveCustomerMaterialsReportPeriod(dialog.year, name);
-    if (!target || target.month === null) return;
-    beginLoad(
-      {
+    clearFeedback();
+
+    try {
+      const target = getCurrentCustomerMaterialsReportPeriod();
+
+      const request: LoadRequest = {
         name: target.sheet_name,
         year: target.report_year_be,
         openCreate: true,
-      },
-      true,
-    );
+      };
+
+      if (sameRequest(request, loadRequest)) {
+        setDialog(createMaterialEditor(sheet));
+        return;
+      }
+
+      if (hasUnsavedChanges) {
+        setPendingLoad(request);
+        return;
+      }
+
+      beginLoad(request);
+    } catch (error) {
+      setSaveError(error instanceof Error ? error.message : LOAD_FAILED);
+    }
   }
 
   function openMaterialEditor(row: ReportRow, returnToDetail = false) {
@@ -2555,7 +2404,7 @@ export function StockCustomerMaterialsWorkspace() {
         description="จัดการวัสดุของลูกค้า ยอดสรุป รับ-จ่ายรายวัน และตรวจนับ แยกตามงวดข้อมูล"
         actions={
           <>
-            <Badge variant="outline">ฐานข้อมูล</Badge>{" "}
+            {" "}
             <Button
               type="button"
               variant="outline"
@@ -2583,16 +2432,13 @@ export function StockCustomerMaterialsWorkspace() {
               variant="outline"
               type="button"
               disabled={
-                readOnly ||
-                !sheet ||
-                dialog !== null ||
-                pendingLoad !== null ||
-                (selectedSheet === overviewSheet && hasUnsavedChanges)
+                readOnly || !sheet || dialog !== null || pendingLoad !== null
               }
               onClick={openCreate}
               className="w-full xl:w-auto"
             >
-              <Plus className="size-4" aria-hidden="true" /> เพิ่มวัสดุ
+              <Plus className="size-4" aria-hidden="true" />
+              เพิ่มวัสดุ
             </Button>
           </>
         }
@@ -2846,13 +2692,6 @@ export function StockCustomerMaterialsWorkspace() {
         </div>
       </section>
 
-      {!legacyEditorsSupported && selectedSheet !== overviewSheet && (
-        <p className="rounded-lg border border-border bg-muted/25 p-3 text-sm text-muted-foreground">
-          เพิ่มและแก้ไขวัสดุในงวดรายเดือนได้
-          แต่ฟอร์มรับ-จ่ายและตรวจนับเดิมยังไม่รองรับงวดนี้
-        </p>
-      )}
-
       {selectedSheet === overviewSheet && (
         <>
           <WorkspaceAnnualMaterialsTable
@@ -2897,17 +2736,7 @@ export function StockCustomerMaterialsWorkspace() {
                 </Badge>
               )}
             </div>
-            {summarySheet && totals && (
-              <div className="border-b border-border p-4">
-                <WorkspaceSummaryCards
-                  sheet={summarySheet}
-                  totals={totals}
-                  soLabel={summarySoLabel}
-                  draft={hasUnsavedChanges}
-                  stale={active === null || reloadRequired}
-                />
-              </div>
-            )}
+ 
             <div
               className="max-h-[65dvh] overflow-auto"
               tabIndex={0}
@@ -3197,13 +3026,6 @@ export function StockCustomerMaterialsWorkspace() {
       )}
       {detailRow && !legacyEditorsSupported && (
         <ReportReadOnlyDetail row={detailRow} onClose={() => setDialog(null)} />
-      )}
-      {dialog?.kind === "CREATE_PERIOD" && (
-        <WorkspaceCreatePeriodDialog
-          year={dialog.year}
-          onSelect={confirmCreatePeriod}
-          onCancel={() => setDialog(null)}
-        />
       )}
       {dialog?.kind === "MATERIAL" && (
         <CustomerMaterialsForm

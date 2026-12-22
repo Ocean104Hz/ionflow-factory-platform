@@ -1,9 +1,7 @@
 "use client";
 
 import { useId, useRef, useState, type FormEvent } from "react";
-import { ArrowLeft, PackagePlus, Plus, Trash2 } from "lucide-react";
-
-import { PageHeader } from "@/src/components/factory/patterns";
+import { PackagePlus, Plus, Trash2 } from "lucide-react";
 import { Button } from "@/src/components/ui/button";
 import {
   Dialog,
@@ -84,7 +82,6 @@ const DAILY_GROUPS: readonly DailyGroup[] = [
     columns: [
       { field: "used_for_production", label: "ใช้ผลิต" },
       { field: "used_for_packaging", label: "ใช้บรรจุ" },
-      { field: "other_issues", label: "จ่ายอื่น ๆ" },
     ],
   },
   {
@@ -594,7 +591,7 @@ function StockWipMonthlyCreateForm({
                             key={group.label}
                             role="group"
                             aria-label={`${group.label} รายการที่ ${index + 1}`}
-                            className={`min-w-0 space-y-3 rounded-lg border border-border bg-card p-3 sm:p-4 ${group.label === "โอน" ? "md:col-span-2" : ""}`}
+                            className={`min-w-0 space-y-3 bg-card p-3 sm:p-4 ${group.label === "โอน" ? "md:col-span-2" : ""}`}
                           >
                             <h5 className="text-sm font-semibold text-foreground">
                               {group.label}
@@ -722,12 +719,14 @@ function StockWipMonthlyCreateForm({
 /** Separate from the per-period Excel draft. Workspace owns the API write. */
 export type StockWipRegistryDailyInput = Readonly<{
   date: string;
+  remark?: string;
   values: Readonly<Record<StockWipMovementField, string>>;
 }>;
 
-export type StockWipRegistryCreateWithMovementsInput = WipRegistryCreateInput & {
-  readonly daily: readonly StockWipRegistryDailyInput[];
-};
+export type StockWipRegistryCreateWithMovementsInput =
+  WipRegistryCreateInput & {
+    readonly daily: readonly StockWipRegistryDailyInput[];
+  };
 
 export interface StockWipRegistryCreateFormProps {
   open: boolean;
@@ -735,7 +734,9 @@ export interface StockWipRegistryCreateFormProps {
   /** Resolve only after a verified database save; reject to keep the draft. */
   onCreate: (input: WipRegistryCreateInput) => Promise<void>;
   /** Only provide this callback after the atomic registry + movement API is ready. */
-  onCreateWithMovements?: (input: StockWipRegistryCreateWithMovementsInput) => Promise<void>;
+  onCreateWithMovements?: (
+    input: StockWipRegistryCreateWithMovementsInput,
+  ) => Promise<void>;
   /** Keep fields editable when only database writes are disabled. */
   submitDisabled?: boolean;
   disabled?: boolean;
@@ -750,7 +751,10 @@ type RegistryCreateValues = Omit<WipRegistryCreateInput, "unit"> & {
 type RegistryCreateField = keyof RegistryCreateValues;
 type RegistryCreateErrors = Partial<Record<RegistryCreateField, string>>;
 
-const REGISTRY_CREATE_UNITS = ["ลิตร", "กก."] as const satisfies readonly WipRegistryUnit[];
+const REGISTRY_CREATE_UNITS = [
+  "ลิตร",
+  "กก.",
+] as const satisfies readonly WipRegistryUnit[];
 
 function blankRegistryCreateValues(): RegistryCreateValues {
   return {
@@ -759,7 +763,7 @@ function blankRegistryCreateValues(): RegistryCreateValues {
     name: "",
     unit: "",
     opening_date: "",
-    opening_balance: "",
+    opening_balance: "0",
   };
 }
 
@@ -769,10 +773,12 @@ function checkRegistryCreateValues(
   today: string,
   existingCodes: readonly string[],
   earliestOpeningDate: string | undefined,
-): { input: WipRegistryCreateInput; errors: null } | {
-  input: null;
-  errors: RegistryCreateErrors;
-} {
+):
+  | { input: WipRegistryCreateInput; errors: null }
+  | {
+      input: null;
+      errors: RegistryCreateErrors;
+    } {
   const errors: RegistryCreateErrors = {};
   const codeNew = values.code_new.trim().toUpperCase();
   const codeOld = values.code_old.trim();
@@ -785,7 +791,9 @@ function checkRegistryCreateValues(
 
   if (!codeNew || invalidText(codeNew, 100)) {
     errors.code_new = "กรุณาระบุรหัสสินค้าใหม่ไม่เกิน 100 ตัวอักษร";
-  } else if (existingCodes.some((code) => code.trim().toUpperCase() === codeNew)) {
+  } else if (
+    existingCodes.some((code) => code.trim().toUpperCase() === codeNew)
+  ) {
     errors.code_new = "รหัสนี้มีอยู่ในทะเบียน WIP จริงแล้ว";
   }
   if (invalidText(codeOld, 100)) {
@@ -803,7 +811,8 @@ function checkRegistryCreateValues(
     errors.opening_date = "วันที่เริ่มนับต้องไม่อยู่ก่อนวันเริ่มนับ Stock WIP";
   }
   if (values.opening_balance.length > 100 || !/^\d+(?:\.\d+)?$/.test(amount)) {
-    errors.opening_balance = "กรุณาระบุยอดตั้งต้นตั้งแต่ 0 ขึ้นไป โดยไม่ใส่จุลภาค";
+    errors.opening_balance =
+      "กรุณาระบุยอดตั้งต้นตั้งแต่ 0 ขึ้นไป โดยไม่ใส่จุลภาค";
   }
   if (Object.keys(errors).length > 0 || !unit) {
     return { input: null, errors };
@@ -827,22 +836,40 @@ function checkRegistryCreateValues(
 }
 
 const MAX_REGISTRY_DAILY_ROWS = 31;
+const MAX_REGISTRY_REMARK_LENGTH = 2000;
+
+type RegistryDailyDraftRow = DailyDraftRow & { remark: string };
+
+function blankRegistryDailyDraftRow(id: number): RegistryDailyDraftRow {
+  return { ...blankDailyDraftRow(id, true), remark: "" };
+}
+
+function hasRegistryDailyContent(row: RegistryDailyDraftRow): boolean {
+  return hasMovementValues(row.values) || row.remark.trim() !== "";
+}
 
 function registryDailyDateError(
-  row: DailyDraftRow,
+  row: RegistryDailyDraftRow,
   openingDate: string,
   today: string,
   duplicates: ReadonlySet<string>,
 ): string {
-  if (!row.date) return hasMovementValues(row.values) ? "กรุณาเลือกวันที่สำหรับยอดที่กรอก" : "";
+  if (!row.date)
+    return hasRegistryDailyContent(row)
+      ? "กรุณาเลือกวันที่สำหรับยอดหรือหมายเหตุที่กรอก"
+      : "";
   if (!isValidWipDate(row.date)) return "กรุณาระบุวันที่ทำรายการให้ถูกต้อง";
-  if (!isValidWipDate(openingDate) || row.date < openingDate) return "วันที่ทำรายการต้องไม่อยู่ก่อนวันเริ่มนับสต๊อก";
+  if (!isValidWipDate(openingDate) || row.date < openingDate)
+    return "วันที่ทำรายการต้องไม่อยู่ก่อนวันเริ่มนับสต๊อก";
   if (row.date > today) return "วันที่ทำรายการต้องไม่เกินวันที่ปัจจุบัน";
-  if (duplicates.has(row.date)) return "มีวันที่นี้ในรายการอื่นแล้ว กรุณาเลือกวันที่ไม่ซ้ำ";
+  if (duplicates.has(row.date))
+    return "มีวันที่นี้ในรายการอื่นแล้ว กรุณาเลือกวันที่ไม่ซ้ำ";
   return "";
 }
 
-function registryDailyDuplicateDates(rows: readonly DailyDraftRow[]): Set<string> {
+function registryDailyDuplicateDates(
+  rows: readonly RegistryDailyDraftRow[],
+): Set<string> {
   const seen = new Set<string>();
   const duplicates = new Set<string>();
   for (const { date } of rows) {
@@ -855,7 +882,9 @@ function registryDailyDuplicateDates(rows: readonly DailyDraftRow[]): Set<string
 
 function isRegistryDailyQuantity(value: string): boolean {
   const amount = value.trim();
-  return value.length <= 100 && (amount === "" || /^\d+(?:\.\d+)?$/.test(amount));
+  return (
+    value.length <= 100 && (amount === "" || /^\d+(?:\.\d+)?$/.test(amount))
+  );
 }
 
 function normalizeRegistryDailyQuantity(value: string): string {
@@ -874,9 +903,11 @@ function registryDailyBalanceError(
 ): string {
   const scale = Math.max(
     (openingBalance.split(".")[1] ?? "").length,
-    ...daily.flatMap(({ values }) => STOCK_WIP_MOVEMENT_FIELDS.map(
-      (field) => (values[field].split(".")[1] ?? "").length,
-    )),
+    ...daily.flatMap(({ values }) =>
+      STOCK_WIP_MOVEMENT_FIELDS.map(
+        (field) => (values[field].split(".")[1] ?? "").length,
+      ),
+    ),
   );
   const scaled = (value: string) => {
     const [whole = "", fraction = ""] = value.split(".");
@@ -894,30 +925,54 @@ function registryDailyBalanceError(
 }
 
 function checkRegistryDailyRows(
-  rows: readonly DailyDraftRow[],
+  rows: readonly RegistryDailyDraftRow[],
   openingDate: string,
   today: string,
   openingBalance: string,
-): { daily: StockWipRegistryDailyInput[]; error: "" } | { daily: null; error: string } {
-  const invalid = () => ({ daily: null, error: "กรุณาตรวจสอบวันที่และจำนวนรับ-จ่ายให้ถูกต้อง" } as const);
-  if (rows.length > MAX_REGISTRY_DAILY_ROWS || !/^\d+(?:\.\d+)?$/.test(openingBalance)) return invalid();
+):
+  | { daily: StockWipRegistryDailyInput[]; error: "" }
+  | { daily: null; error: string } {
+  const invalid = () =>
+    ({
+      daily: null,
+      error: "กรุณาตรวจสอบวันที่และจำนวนรับ-จ่ายให้ถูกต้อง",
+    }) as const;
+  if (
+    rows.length > MAX_REGISTRY_DAILY_ROWS ||
+    !/^\d+(?:\.\d+)?$/.test(openingBalance)
+  )
+    return invalid();
   const duplicates = registryDailyDuplicateDates(rows);
   const daily: StockWipRegistryDailyInput[] = [];
   for (const row of rows) {
-    if (registryDailyDateError(row, openingDate, today, duplicates)) return invalid();
+    if (registryDailyDateError(row, openingDate, today, duplicates))
+      return invalid();
     const values: Record<StockWipMovementField, string> = {
-      received: "", used_for_production: "", used_for_packaging: "", other_issues: "",
-      transfer_kan_1: "", transfer_kan_3: "", transfer_ico: "", transfer_bio: "",
+      received: "",
+      used_for_production: "",
+      used_for_packaging: "",
+      other_issues: "",
+      transfer_kan_1: "",
+      transfer_kan_3: "",
+      transfer_ico: "",
+      transfer_bio: "",
     };
     for (const field of STOCK_WIP_MOVEMENT_FIELDS) {
       const value = row.values[field];
-      if (typeof value !== "string" || !isRegistryDailyQuantity(value)) return invalid();
+      if (typeof value !== "string" || !isRegistryDailyQuantity(value))
+        return invalid();
       values[field] = normalizeRegistryDailyQuantity(value);
     }
-    if (!row.date && !hasMovementValues(row.values)) continue;
-    // A selected date with no quantities is incomplete, not a movement.
-    if (!hasMovementValues(row.values)) return invalid();
-    daily.push({ date: row.date, values });
+    if (
+      row.remark.length > MAX_REGISTRY_REMARK_LENGTH ||
+      row.remark.includes("\0")
+    ) {
+      return { daily: null, error: "หมายเหตุไม่ถูกต้องหรือเกิน 2,000 ตัวอักษร" };
+    }
+    if (!row.date && !hasRegistryDailyContent(row)) continue;
+    if (!hasRegistryDailyContent(row)) return invalid();
+    const remark = row.remark.trim();
+    daily.push({ date: row.date, values, ...(remark ? { remark } : {}) });
   }
   daily.sort((left, right) => left.date.localeCompare(right.date));
   const error = registryDailyBalanceError(openingBalance, daily);
@@ -938,16 +993,19 @@ export function StockWipRegistryCreateForm({
   const formId = useId();
   const submitLock = useRef(false);
   const nextDailyRowId = useRef(1);
-  const [dailyRows, setDailyRows] = useState<DailyDraftRow[]>(() => [blankDailyDraftRow(0, true)]);
+  const [dailyRows, setDailyRows] = useState<RegistryDailyDraftRow[]>(() => [
+    blankRegistryDailyDraftRow(0),
+  ]);
   const [values, setValues] = useState(blankRegistryCreateValues);
   const [errors, setErrors] = useState<RegistryCreateErrors>({});
   const [submitError, setSubmitError] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
   const busy = disabled || isSubmitting;
   const today = wipSavedDateKey(new Date().toISOString());
-  const minDate = earliestOpeningDate && isValidWipDate(earliestOpeningDate)
-    ? earliestOpeningDate
-    : undefined;
+  const minDate =
+    earliestOpeningDate && isValidWipDate(earliestOpeningDate)
+      ? earliestOpeningDate
+      : undefined;
   const fieldId = (field: RegistryCreateField) => `${formId}-${field}`;
   const errorId = (field: RegistryCreateField) => `${fieldId(field)}-error`;
   const amountHelpId = `${formId}-amount-help`;
@@ -956,40 +1014,80 @@ export function StockWipRegistryCreateForm({
   const dailyFieldId = (rowId: number, field: StockWipMovementField) =>
     `${formId}-daily-${rowId}-${field}`;
   const duplicateDates = registryDailyDuplicateDates(dailyRows);
-  const hasDailyDraft = dailyRows.some((row) => row.date !== "" || hasMovementValues(row.values));
+  const hasDailyDraft = dailyRows.some(
+    (row) => row.date !== "" || hasRegistryDailyContent(row) || row.remark.includes("\0"),
+  );
   const movementWriteBlocked = hasDailyDraft && !onCreateWithMovements;
   const submitBlocked = busy || submitDisabled || movementWriteBlocked;
-  const dailyMinDate = isValidWipDate(values.opening_date) ? values.opening_date : minDate;
+  const dailyMinDate = isValidWipDate(values.opening_date)
+    ? values.opening_date
+    : minDate;
 
-  function getDateError(row: DailyDraftRow): string {
-    return registryDailyDateError(row, values.opening_date, today, duplicateDates);
+  function getDateError(row: RegistryDailyDraftRow): string {
+    return registryDailyDateError(
+      row,
+      values.opening_date,
+      today,
+      duplicateDates,
+    );
   }
 
   function updateDailyDate(rowId: number, date: string) {
     if (busy || submitLock.current) return;
-    setDailyRows((rows) => rows.map((row) => row.id === rowId ? { ...row, date } : row));
+    setDailyRows((rows) =>
+      rows.map((row) => (row.id === rowId ? { ...row, date } : row)),
+    );
     setSubmitError("");
   }
 
-  function updateDailyField(rowId: number, field: StockWipMovementField, value: string) {
+  function updateDailyField(
+    rowId: number,
+    field: StockWipMovementField,
+    value: string,
+  ) {
     if (busy || submitLock.current) return;
-    setDailyRows((rows) => rows.map((row) => row.id === rowId
-      ? { ...row, values: { ...row.values, [field]: value } }
-      : row));
+    setDailyRows((rows) =>
+      rows.map((row) =>
+        row.id === rowId
+          ? { ...row, values: { ...row.values, [field]: value } }
+          : row,
+      ),
+    );
+    setSubmitError("");
+  }
+
+  function updateDailyRemark(rowId: number, remark: string) {
+    if (busy || submitLock.current) return;
+    setDailyRows((rows) =>
+      rows.map((row) => (row.id === rowId ? { ...row, remark } : row)),
+    );
     setSubmitError("");
   }
 
   function addDailyRow() {
-    if (busy || submitLock.current || dailyRows.length >= MAX_REGISTRY_DAILY_ROWS) return;
+    if (
+      busy ||
+      submitLock.current ||
+      dailyRows.length >= MAX_REGISTRY_DAILY_ROWS
+    )
+      return;
     const id = nextDailyRowId.current;
     nextDailyRowId.current += 1;
-    setDailyRows((rows) => rows.length >= MAX_REGISTRY_DAILY_ROWS ? rows : [...rows, blankDailyDraftRow(id, true)]);
+    setDailyRows((rows) =>
+      rows.length >= MAX_REGISTRY_DAILY_ROWS
+        ? rows
+        : [...rows, blankRegistryDailyDraftRow(id)],
+    );
     setSubmitError("");
   }
 
   function removeDailyRow(rowId: number) {
     if (busy || submitLock.current) return;
-    setDailyRows((rows) => rows.length === 1 ? [blankDailyDraftRow(rows[0].id, true)] : rows.filter((row) => row.id !== rowId));
+    setDailyRows((rows) =>
+      rows.length === 1
+        ? [blankRegistryDailyDraftRow(rows[0].id)]
+        : rows.filter((row) => row.id !== rowId),
+    );
     setSubmitError("");
   }
 
@@ -1006,7 +1104,7 @@ export function StockWipRegistryCreateForm({
   function closeForm() {
     if (submitLock.current) return;
     setValues(blankRegistryCreateValues());
-    setDailyRows([blankDailyDraftRow(0, true)]);
+    setDailyRows([blankRegistryDailyDraftRow(0)]);
     nextDailyRowId.current = 1;
     setErrors({});
     setSubmitError("");
@@ -1029,8 +1127,12 @@ export function StockWipRegistryCreateForm({
       return;
     }
 
-    const movementResult = checkRegistryDailyRows(dailyRows, result.input.opening_date,
-      wipSavedDateKey(new Date().toISOString()), result.input.opening_balance);
+    const movementResult = checkRegistryDailyRows(
+      dailyRows,
+      result.input.opening_date,
+      wipSavedDateKey(new Date().toISOString()),
+      result.input.opening_balance,
+    );
     if (movementResult.daily === null) {
       setSubmitError(movementResult.error);
       return;
@@ -1080,323 +1182,408 @@ export function StockWipRegistryCreateForm({
   if (!open) return null;
 
   return (
-    <div className="min-w-0 space-y-5">
-      <PageHeader
-        title="เพิ่มรายการ WIP"
-        description="เพิ่มทะเบียนสินค้า WIP จริงและยืนยันยอดตั้งต้นจากฐานข้อมูลกลาง เพื่อให้หน้าบันทึกการรับ-จ่าย WIP เรียกใช้รายการนี้ได้"
-        actions={
-          <Button
-            type="button"
-            variant="outline"
-            disabled={isSubmitting}
-            onClick={closeForm}
-          >
-            <ArrowLeft className="size-4" aria-hidden="true" />
-            กลับหน้า Stock WIP FF
-          </Button>
-        }
-      />
-
-      <form
-        noValidate
-        aria-busy={isSubmitting}
-        onSubmit={(event) => { void handleSubmit(event); }}
-        className="min-w-0 space-y-4"
+    <Dialog
+      open={open}
+      onOpenChange={(nextOpen) => {
+        if (!nextOpen) closeForm();
+      }}
+    >
+      <DialogContent
+        showCloseButton={!isSubmitting}
+        onEscapeKeyDown={(event) => {
+          if (submitLock.current) event.preventDefault();
+        }}
+        onPointerDownOutside={(event) => event.preventDefault()}
+        className="
+            flex h-dvh max-h-dvh w-screen max-w-none
+            flex-col gap-0 overflow-hidden rounded-none
+            bg-background p-0
+            sm:h-[calc(100dvh-2rem)]
+            sm:max-h-[calc(100dvh-2rem)]
+            sm:w-[calc(100vw-2rem)]
+            sm:max-w-none sm:rounded-xl
+            lg:w-[calc(100vw-3rem)]
+            2xl:w-[calc(100vw-4rem)]
+          "
       >
-        <div className="min-w-0 space-y-4">
-          <section
-            aria-labelledby={`${formId}-registry-heading`}
-            className="min-w-0 space-y-4 rounded-xl border border-border bg-card p-4 sm:p-5"
-          >
-            <div className="flex items-center gap-2">
-              <span
-                aria-hidden="true"
-                className="flex size-6 shrink-0 items-center justify-center rounded-full bg-primary/10 text-xs font-semibold text-primary"
-              >
-                1
-              </span>
-              <h3
-                id={`${formId}-registry-heading`}
-                className="text-sm font-semibold text-foreground"
-              >
-                ข้อมูลสินค้า WIP
-              </h3>
-            </div>
-            <div className="grid min-w-0 gap-4 sm:grid-cols-2">
-              <div className="min-w-0 space-y-2">
-                <Label htmlFor={fieldId("code_new")}>
-                  รหัสใหม่ (New) <span className="ml-1 text-destructive" aria-hidden="true">*</span>
-                </Label>
-                <Input
-                  id={fieldId("code_new")}
-                  type="text"
-                  value={values.code_new}
-                  onChange={(event) => updateField("code_new", event.currentTarget.value)}
-                  placeholder="ระบุรหัสใหม่"
-                  autoComplete="off"
-                  maxLength={100}
-                  required
-                  disabled={busy}
-                  aria-invalid={Boolean(errors.code_new)}
-                  aria-describedby={errors.code_new ? errorId("code_new") : undefined}
-                />
-                {renderError("code_new")}
-              </div>
-              <div className="min-w-0 space-y-2">
-                <Label htmlFor={fieldId("code_old")}>รหัสเก่า (Old)</Label>
-                <Input
-                  id={fieldId("code_old")}
-                  type="text"
-                  value={values.code_old}
-                  onChange={(event) => updateField("code_old", event.currentTarget.value)}
-                  placeholder="ระบุรหัสเก่า (ถ้ามี)"
-                  autoComplete="off"
-                  maxLength={100}
-                  disabled={busy}
-                  aria-invalid={Boolean(errors.code_old)}
-                  aria-describedby={errors.code_old ? errorId("code_old") : undefined}
-                />
-                {renderError("code_old")}
-              </div>
-              <div className="min-w-0 space-y-2 sm:col-span-2">
-                <Label htmlFor={fieldId("name")}>
-                  ชื่อสินค้า <span className="ml-1 text-destructive" aria-hidden="true">*</span>
-                </Label>
-                <Input
-                  id={fieldId("name")}
-                  type="text"
-                  value={values.name}
-                  onChange={(event) => updateField("name", event.currentTarget.value)}
-                  placeholder="ระบุชื่อสินค้า WIP"
-                  autoComplete="off"
-                  maxLength={300}
-                  required
-                  disabled={busy}
-                  aria-invalid={Boolean(errors.name)}
-                  aria-describedby={errors.name ? errorId("name") : undefined}
-                />
-                {renderError("name")}
-              </div>
-              <div className="min-w-0 space-y-2">
-                <Label htmlFor={fieldId("unit")}>
-                  หน่วยนับ <span className="ml-1 text-destructive" aria-hidden="true">*</span>
-                </Label>
-                <Select
-                  value={values.unit}
-                  onValueChange={(value) => {
-                    const selected = REGISTRY_CREATE_UNITS.find((unit) => unit === value);
-                    if (selected) updateField("unit", selected);
-                  }}
-                  required
-                  disabled={busy}
+        <div className="min-w-0 shrink-0 space-y-1 border-b border-border px-4 py-4 pr-12 sm:px-6 sm:pr-12">
+          <div className="flex items-center gap-2">
+            <PackagePlus
+              className="size-5 shrink-0 text-primary"
+              aria-hidden="true"
+            />
+            <DialogTitle className="text-lg font-semibold">
+              เพิ่มรายการ WIP
+            </DialogTitle>
+          </div>
+          <DialogDescription className="text-sm leading-relaxed">
+            เพิ่มทะเบียนสินค้า WIP จริงและยืนยันยอดตั้งต้นจากฐานข้อมูลกลาง
+            เพื่อให้หน้าบันทึกการรับ-จ่าย WIP เรียกใช้รายการนี้ได้
+          </DialogDescription>
+        </div>
+        <form
+          noValidate
+          aria-busy={isSubmitting}
+          onSubmit={(event) => {
+            void handleSubmit(event);
+          }}
+          className="flex min-h-0 flex-1 flex-col overflow-hidden"
+        >
+          <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-4 py-4 sm:px-6">
+            <section
+              aria-labelledby={`${formId}-registry-heading`}
+              className="min-w-0 space-y-4 bg-card p-4 sm:p-6"
+            >
+              <div className="flex items-center gap-2">
+                <span
+                  aria-hidden="true"
+                  className="flex size-6 shrink-0 items-center justify-center rounded-full bg-primary/10 text-xs font-semibold text-primary"
                 >
-                  <SelectTrigger
-                    id={fieldId("unit")}
-                    className="w-full"
-                    aria-invalid={Boolean(errors.unit)}
-                    aria-describedby={errors.unit ? errorId("unit") : undefined}
-                  >
-                    <SelectValue placeholder="เลือกหน่วยนับ" />
-                  </SelectTrigger>
-                  <SelectContent position="popper">
-                    {REGISTRY_CREATE_UNITS.map((unit) => (
-                      <SelectItem key={unit} value={unit}>{unit}</SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-                {renderError("unit")}
+                  1
+                </span>
+                <h3
+                  id={`${formId}-registry-heading`}
+                  className="text-sm font-semibold text-foreground"
+                >
+                  ข้อมูลสินค้า WIP
+                </h3>
               </div>
-            </div>
-          </section>
-
-          <section
-            aria-labelledby={`${formId}-opening-heading`}
-            className="min-w-0 space-y-4 rounded-xl border border-border bg-card p-4 sm:p-5"
-          >
-            <div className="flex items-center gap-2">
-              <span
-                aria-hidden="true"
-                className="flex size-6 shrink-0 items-center justify-center rounded-full bg-primary/10 text-xs font-semibold text-primary"
-              >
-                2
-              </span>
-              <h3
-                id={`${formId}-opening-heading`}
-                className="text-sm font-semibold text-foreground"
-              >
-                ยืนยันยอดตั้งต้น
-              </h3>
-            </div>
-            <div className="min-w-0 space-y-4 rounded-lg border border-border bg-muted/15 p-3 sm:p-4">
-              <div className="grid min-w-0 gap-4 rounded-lg border border-border bg-card p-3 sm:grid-cols-2 sm:p-4">
+              <div className="grid min-w-0 gap-4 sm:grid-cols-2">
                 <div className="min-w-0 space-y-2">
-                  <Label htmlFor={fieldId("opening_date")}>
-                    วันที่เริ่มนับสต๊อก <span className="ml-1 text-destructive" aria-hidden="true">*</span>
+                  <Label htmlFor={fieldId("code_new")}>
+                    รหัสใหม่ (New){" "}
+                    <span className="ml-1 text-destructive" aria-hidden="true">
+                      *
+                    </span>
                   </Label>
                   <Input
-                    id={fieldId("opening_date")}
-                    type="date"
-                    value={values.opening_date}
-                    min={minDate}
-                    max={today}
-                    onChange={(event) => updateField("opening_date", event.currentTarget.value)}
-                    required
-                    disabled={busy}
-                    aria-invalid={Boolean(errors.opening_date)}
-                    aria-describedby={errors.opening_date ? errorId("opening_date") : undefined}
-                  />
-                  {renderError("opening_date")}
-                  {values.opening_date && isValidWipDate(values.opening_date) && (
-                    <p className="text-xs text-muted-foreground">วันที่ {formatWipDate(values.opening_date)}</p>
-                  )}
-                </div>
-                <div className="min-w-0 space-y-2">
-                  <Label htmlFor={fieldId("opening_balance")}>
-                    ยอดตั้งต้น <span className="ml-1 text-destructive" aria-hidden="true">*</span>
-                    {values.unit && <span className="text-muted-foreground">({values.unit})</span>}
-                  </Label>
-                  <Input
-                    id={fieldId("opening_balance")}
+                    id={fieldId("code_new")}
                     type="text"
-                    inputMode="decimal"
+                    value={values.code_new}
+                    onChange={(event) =>
+                      updateField("code_new", event.currentTarget.value)
+                    }
+                    placeholder="ระบุรหัสใหม่"
                     autoComplete="off"
-                    value={values.opening_balance}
-                    onChange={(event) => updateField("opening_balance", event.currentTarget.value)}
-                    placeholder="ระบุยอดที่ตรวจนับแล้ว"
                     maxLength={100}
                     required
                     disabled={busy}
-                    aria-invalid={Boolean(errors.opening_balance)}
-                    aria-describedby={errors.opening_balance ? `${amountHelpId} ${errorId("opening_balance")}` : amountHelpId}
+                    aria-invalid={Boolean(errors.code_new)}
+                    aria-describedby={
+                      errors.code_new ? errorId("code_new") : undefined
+                    }
                   />
-                  {renderError("opening_balance")}
-                  <p id={amountHelpId} className="text-xs leading-relaxed text-muted-foreground">
-                    ระบุยอดคงเหลือก่อนเริ่มรับ-จ่ายในวันที่เลือก หากไม่มีสต๊อกให้กรอก 0
-                    ห้ามใช้ยอดที่ยังไม่ยืนยันหรือคัดลอกจากรายงาน Excel โดยอัตโนมัติ
+                  {renderError("code_new")}
+                </div>
+                <div className="min-w-0 space-y-2">
+                  <Label htmlFor={fieldId("code_old")}>รหัสเก่า (Old)</Label>
+                  <Input
+                    id={fieldId("code_old")}
+                    type="text"
+                    value={values.code_old}
+                    onChange={(event) =>
+                      updateField("code_old", event.currentTarget.value)
+                    }
+                    placeholder="ระบุรหัสเก่า (ถ้ามี)"
+                    autoComplete="off"
+                    maxLength={100}
+                    disabled={busy}
+                    aria-invalid={Boolean(errors.code_old)}
+                    aria-describedby={
+                      errors.code_old ? errorId("code_old") : undefined
+                    }
+                  />
+                  {renderError("code_old")}
+                </div>
+                <div className="min-w-0 space-y-2">
+                  <Label htmlFor={fieldId("name")}>
+                    ชื่อสินค้า{" "}
+                    <span className="ml-1 text-destructive" aria-hidden="true">
+                      *
+                    </span>
+                  </Label>
+                  <Input
+                    id={fieldId("name")}
+                    type="text"
+                    value={values.name}
+                    onChange={(event) =>
+                      updateField("name", event.currentTarget.value)
+                    }
+                    placeholder="ระบุชื่อสินค้า WIP"
+                    autoComplete="off"
+                    maxLength={300}
+                    required
+                    disabled={busy}
+                    aria-invalid={Boolean(errors.name)}
+                    aria-describedby={errors.name ? errorId("name") : undefined}
+                  />
+                  {renderError("name")}
+                </div>
+                <div className="min-w-0 space-y-2">
+                  <Label htmlFor={fieldId("unit")}>
+                    หน่วยนับ{" "}
+                    <span className="ml-1 text-destructive" aria-hidden="true">
+                      *
+                    </span>
+                  </Label>
+                  <Select
+                    value={values.unit}
+                    onValueChange={(value) => {
+                      const selected = REGISTRY_CREATE_UNITS.find(
+                        (unit) => unit === value,
+                      );
+                      if (selected) updateField("unit", selected);
+                    }}
+                    required
+                    disabled={busy}
+                  >
+                    <SelectTrigger
+                      id={fieldId("unit")}
+                      className="w-full"
+                      aria-invalid={Boolean(errors.unit)}
+                      aria-describedby={
+                        errors.unit ? errorId("unit") : undefined
+                      }
+                    >
+                      <SelectValue placeholder="เลือกหน่วยนับ" />
+                    </SelectTrigger>
+                    <SelectContent position="popper">
+                      {REGISTRY_CREATE_UNITS.map((unit) => (
+                        <SelectItem key={unit} value={unit}>
+                          {unit}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                  {renderError("unit")}
+                </div>
+              </div>
+            </section>
+
+            <section
+              aria-labelledby={`${formId}-opening-heading`}
+              className="min-w-0 space-y-4 rounded-xl border border-border bg-card p-4 sm:p-5"
+            >
+              <div className="flex items-center gap-2">
+                <span
+                  aria-hidden="true"
+                  className="flex size-6 shrink-0 items-center justify-center rounded-full bg-primary/10 text-xs font-semibold text-primary"
+                >
+                  2
+                </span>
+                <h3
+                  id={`${formId}-opening-heading`}
+                  className="text-sm font-semibold text-foreground"
+                >
+                  ยืนยันยอดตั้งต้น
+                </h3>
+              </div>
+              <div className="min-w-0 space-y-4  bg-muted/15 p-3 sm:p-4">
+                <div className="grid min-w-0 gap-4  bg-card p-3 sm:grid-cols-2 sm:p-4">
+                  <div className="min-w-0 space-y-2">
+                    <Label htmlFor={fieldId("opening_date")}>
+                      วันที่เริ่มนับสต๊อก{" "}
+                      <span
+                        className="ml-1 text-destructive"
+                        aria-hidden="true"
+                      >
+                        *
+                      </span>
+                    </Label>
+                    <Input
+                      id={fieldId("opening_date")}
+                      type="date"
+                      value={values.opening_date}
+                      min={minDate}
+                      max={today}
+                      onChange={(event) =>
+                        updateField("opening_date", event.currentTarget.value)
+                      }
+                      required
+                      disabled={busy}
+                      aria-invalid={Boolean(errors.opening_date)}
+                      aria-describedby={
+                        errors.opening_date
+                          ? errorId("opening_date")
+                          : undefined
+                      }
+                    />
+                    {renderError("opening_date")}
+                    {values.opening_date &&
+                      isValidWipDate(values.opening_date) && (
+                        <p className="text-xs text-muted-foreground">
+                          วันที่ {formatWipDate(values.opening_date)}
+                        </p>
+                      )}
+                  </div>
+                  <div className="min-w-0 space-y-2">
+                    <Label htmlFor={fieldId("opening_balance")}>
+                      ยอดตั้งต้น{" "}
+                      <span
+                        className="ml-1 text-destructive"
+                        aria-hidden="true"
+                      >
+                        *
+                      </span>
+                      {values.unit && (
+                        <span className="text-muted-foreground">
+                          ({values.unit})
+                        </span>
+                      )}
+                    </Label>
+                    <Input
+                      id={fieldId("opening_balance")}
+                      type="text"
+                      inputMode="decimal"
+                      autoComplete="off"
+                      value={values.opening_balance}
+                      onChange={(event) =>
+                        updateField(
+                          "opening_balance",
+                          event.currentTarget.value,
+                        )
+                      }
+                      placeholder="ระบุยอดที่ตรวจนับแล้ว"
+                      maxLength={100}
+                      required
+                      disabled={busy}
+                      aria-invalid={Boolean(errors.opening_balance)}
+                      aria-describedby={
+                        errors.opening_balance
+                          ? `${amountHelpId} ${errorId("opening_balance")}`
+                          : amountHelpId
+                      }
+                    />
+                    {renderError("opening_balance")}
+              
+                  </div>
+                </div>
+              </div>
+            </section>
+
+            <section
+              aria-labelledby={`${formId}-daily-heading`}
+              className="min-w-0 space-y-4 bg-card p-4 sm:p-6"
+            >
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div className="space-y-1">
+                  <div className="flex items-center gap-2">
+                    <span
+                      aria-hidden="true"
+                      className="flex size-6 shrink-0 items-center justify-center rounded-full bg-primary/10 text-xs font-semibold text-primary"
+                    >
+                      3
+                    </span>
+                    <h3
+                      id={`${formId}-daily-heading`}
+                      className="text-sm font-semibold text-foreground"
+                    >
+                      รายละเอียดรับ-จ่ายรายวัน
+                    </h3>
+                  </div>
+                  <p
+                    id={dailyHelpId}
+                    className="text-xs leading-relaxed text-muted-foreground"
+                  >
+                    กรอกยอดตั้งแต่วันเริ่มนับสต๊อกถึงวันที่ปัจจุบัน
+                    สามารถกรอกเฉพาะหมายเหตุได้โดยไม่กระทบยอดสต๊อก
+                    หากไม่มีข้อมูล สามารถเว้นส่วนนี้ทั้งหมดได้
                   </p>
                 </div>
-              </div>
-            </div>
-          </section>
-
-          <section
-            aria-labelledby={`${formId}-daily-heading`}
-            className="min-w-0 space-y-4 rounded-xl border border-border bg-card p-4 sm:p-5"
-          >
-            <div className="flex flex-wrap items-start justify-between gap-3">
-              <div className="space-y-1">
-                <div className="flex items-center gap-2">
-                  <span
-                    aria-hidden="true"
-                    className="flex size-6 shrink-0 items-center justify-center rounded-full bg-primary/10 text-xs font-semibold text-primary"
-                  >
-                    3
-                  </span>
-                  <h3
-                    id={`${formId}-daily-heading`}
-                    className="text-sm font-semibold text-foreground"
-                  >
-                    รายละเอียดรับ-จ่ายรายวัน
-                  </h3>
-                </div>
-                <p
-                  id={dailyHelpId}
-                  className="text-xs leading-relaxed text-muted-foreground"
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={addDailyRow}
+                  disabled={busy || dailyRows.length >= MAX_REGISTRY_DAILY_ROWS}
                 >
-                  กรอกยอดตั้งแต่วันเริ่มนับสต๊อกถึงวันที่ปัจจุบัน
-                </p>
+                  <Plus className="size-4" aria-hidden="true" />
+                  เพิ่มรายการรับ-จ่าย
+                </Button>
               </div>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={addDailyRow}
-                disabled={busy || dailyRows.length >= MAX_REGISTRY_DAILY_ROWS}
-              >
-                <Plus className="size-4" aria-hidden="true" />
-                เพิ่มรายการรับ-จ่าย
-              </Button>
-            </div>
 
-            <div className="space-y-4">
-              {dailyRows.map((row, index) => {
-                const dateId = dailyDateId(row.id);
-                const dateError = getDateError(row);
-                const dateErrorId = `${dateId}-error`;
-                return (
-                  <div
-                    key={row.id}
-                    className="min-w-0 space-y-4 rounded-lg border border-border bg-muted/15 p-3 sm:p-4"
-                  >
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <h4 className="text-sm font-semibold text-foreground">
-                        รายการรับ-จ่ายที่ {index + 1}
-                      </h4>
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="ghost"
-                        onClick={() => removeDailyRow(row.id)}
-                        disabled={busy}
-                        aria-label={`ล้างหรือลบรายการรับ-จ่ายที่ ${index + 1}`}
-                      >
-                        <Trash2 className="size-4" aria-hidden="true" />
-                        {dailyRows.length === 1 ? "ล้างข้อมูล" : "ลบรายการ"}
-                      </Button>
-                    </div>
-
-                    <div className="grid min-w-0 gap-3 rounded-lg border border-border bg-card p-3 sm:grid-cols-[minmax(0,19rem)_1fr] sm:items-center">
-                      <div className="min-w-0 space-y-2">
-                        <Label htmlFor={dateId}>วันที่ทำรายการ</Label>
-                        <Input
-                          id={dateId}
-                          type="date"
-                          min={dailyMinDate}
-                          max={today}
-                          value={row.date}
-                          onChange={(event) =>
-                            updateDailyDate(row.id, event.currentTarget.value)
-                          }
+              <div className="space-y-4">
+                {dailyRows.map((row, index) => {
+                  const dateId = dailyDateId(row.id);
+                  const dateError = getDateError(row);
+                  const dateErrorId = `${dateId}-error`;
+                  return (
+                    <div
+                      key={row.id}
+                      className="min-w-0 space-y-4 border-t border-border pt-4"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <h4 className="text-sm font-semibold text-foreground">
+                          รายการรับ-จ่ายที่ {index + 1}
+                        </h4>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="ghost"
+                          onClick={() => removeDailyRow(row.id)}
                           disabled={busy}
-                          aria-invalid={Boolean(dateError)}
-                          aria-describedby={
-                            dateError ? dateErrorId : undefined
-                          }
-                          className={
-                            dateError ? "border-destructive" : undefined
-                          }
-                        />
-                        {dateError && (
-                          <p
-                            id={dateErrorId}
-                            role="alert"
-                            className="text-xs text-destructive"
-                          >
-                            {dateError}
-                          </p>
-                        )}
-                      </div>
-                      <p className="text-xs leading-relaxed text-muted-foreground">
-                        หากยังไม่มีรายการรับ-จ่าย สามารถเว้นส่วนนี้ทั้งหมดได้
-                      </p>
-                    </div>
-
-                    <div className="grid min-w-0 gap-3 md:grid-cols-2">
-                      {DAILY_GROUPS.map((group) => (
-                        <div
-                          key={group.label}
-                          role="group"
-                          aria-label={`${group.label} รายการที่ ${index + 1}`}
-                          className={`min-w-0 space-y-3 rounded-lg border border-border bg-card p-3 sm:p-4 ${group.label === "โอน" ? "md:col-span-2" : ""}`}
+                          aria-label={`ล้างหรือลบรายการรับ-จ่ายที่ ${index + 1}`}
                         >
-                          <h5 className="text-sm font-semibold text-foreground">
-                            {group.label}
-                          </h5>
-                          <div className="grid min-w-0 gap-3 sm:grid-cols-2">
-                            {group.columns.map(({ field, label }) => {
+                          <Trash2 className="size-4" aria-hidden="true" />
+                          {dailyRows.length === 1 ? "ล้างข้อมูล" : "ลบรายการ"}
+                        </Button>
+                      </div>
+
+                      <div className="grid min-w-0 gap-4 sm:grid-cols-2">
+                        <div className="min-w-0 space-y-2">
+                          <Label htmlFor={dateId}>วันที่ทำรายการ</Label>
+                          <Input
+                            id={dateId}
+                            type="date"
+                            min={dailyMinDate}
+                            max={today}
+                            value={row.date}
+                            onChange={(event) =>
+                              updateDailyDate(row.id, event.currentTarget.value)
+                            }
+                            disabled={busy}
+                            aria-invalid={Boolean(dateError)}
+                            aria-describedby={
+                              dateError ? dateErrorId : undefined
+                            }
+                            className={
+                              dateError ? "border-destructive" : undefined
+                            }
+                          />
+                          {dateError && (
+                            <p
+                              id={dateErrorId}
+                              role="alert"
+                              className="text-xs text-destructive"
+                            >
+                              {dateError}
+                            </p>
+                          )}
+                        </div>
+                        {DAILY_GROUPS.map((group) => (
+                          <div
+                            key={group.label}
+                            role="group"
+                            aria-label={`${group.label} รายการที่ ${index + 1}`}
+                            className={group.label === "รับเข้า (+)" ? "min-w-0" : "min-w-0 space-y-3 sm:col-span-2"}
+                          >
+                            {group.label !== "รับเข้า (+)" && (
+                              <h5 className="text-sm font-semibold text-foreground">
+                                {group.label === "โอน" ? "โอน (-)" : group.label}
+                              </h5>
+                            )}
+                            <div
+                              className={
+                                group.label === "โอน"
+                                  ? "grid min-w-0 gap-3 sm:grid-cols-2 lg:grid-cols-4"
+                                  : group.label === "จ่ายออก (-)"
+                                    ? "grid min-w-0 gap-3 sm:grid-cols-2"
+                                    : "min-w-0"
+                              }
+                            >
+                              {group.columns.map(({ field, label }) => {
                                 const value = row.values[field] ?? "";
-                                const invalid =
-                                  !isRegistryDailyQuantity(value);
+                                const invalid = !isRegistryDailyQuantity(value);
                                 const inputId = dailyFieldId(row.id, field);
                                 const errorId = `${inputId}-error`;
                                 return (
@@ -1404,7 +1591,9 @@ export function StockWipRegistryCreateForm({
                                     key={field}
                                     className="min-w-0 space-y-1.5"
                                   >
-                                    <Label htmlFor={inputId}>{label}</Label>
+                                    <Label htmlFor={inputId}>
+                                        {field === "received" ? "รับเข้า (+)" : label}
+                                      </Label>
                                     <Input
                                       id={inputId}
                                       type="text"
@@ -1445,60 +1634,89 @@ export function StockWipRegistryCreateForm({
                                   </div>
                                 );
                               })}
+                            </div>
                           </div>
+                        ))}
+                        <div className="min-w-0 space-y-2 sm:col-span-2">
+                          <Label htmlFor={`${dateId}-remark`}>หมายเหตุ</Label>
+                          <textarea
+                            id={`${dateId}-remark`}
+                            rows={3}
+                            maxLength={MAX_REGISTRY_REMARK_LENGTH}
+                            value={row.remark}
+                            onChange={(event) =>
+                              updateDailyRemark(row.id, event.currentTarget.value)
+                            }
+                            placeholder="ระบุหมายเหตุเพิ่มเติม..."
+                            disabled={busy}
+                            aria-describedby={`${dateId}-remark-help`}
+                            className="min-h-20 w-full resize-y rounded-md border border-input bg-white px-3 py-2 text-sm shadow-sm placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50"
+                          />
+                      
                         </div>
-                      ))}
+                      </div>
                     </div>
-                  </div>
-                );
-              })}
-            </div>
+                  );
+                })}
+              </div>
 
-            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border pt-4">
-              <p className="text-xs text-muted-foreground">
-                {dailyRows.length} / {MAX_REGISTRY_DAILY_ROWS}
-              </p>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={addDailyRow}
-                disabled={busy || dailyRows.length >= MAX_REGISTRY_DAILY_ROWS}
+              <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border pt-4">
+                <p className="text-xs text-muted-foreground">
+                  {dailyRows.length} / {MAX_REGISTRY_DAILY_ROWS}
+                </p>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={addDailyRow}
+                  disabled={busy || dailyRows.length >= MAX_REGISTRY_DAILY_ROWS}
+                >
+                  <Plus className="size-4" aria-hidden="true" />
+                  เพิ่มรายการรับ-จ่าย
+                </Button>
+              </div>
+            </section>
+          </div>
+
+          <div className="shrink-0 border-t border-border bg-background px-4 py-3 sm:px-6">
+            {(submitDisabled || movementWriteBlocked) && (
+              <p
+                role="status"
+                className="mb-2 text-xs leading-relaxed text-muted-foreground"
               >
-                <Plus className="size-4" aria-hidden="true" />
-                เพิ่มรายการรับ-จ่าย
-              </Button>
-            </div>
-          </section>
-        </div>
-
-        <div className="rounded-lg border border-border bg-card px-4 py-3 sm:px-6">
-          {(submitDisabled || movementWriteBlocked) && (
-            <p role="status" className="mb-2 text-xs leading-relaxed text-muted-foreground">
-              ระบบยังไม่พร้อมบันทึกรายการรับ-จ่ายจริง
-            </p>
-          )}
-          {submitError && (
-            <p role="alert" className="mb-2 text-xs leading-relaxed text-destructive">
-              {submitError}
-            </p>
-          )}
-          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-            <p className="text-xs leading-relaxed text-muted-foreground">
-              บันทึกลงทะเบียนจริง ไม่แก้ไขข้อมูล Excel ย้อนหลัง
-            </p>
-            <div className="flex shrink-0 justify-end gap-2">
-              <Button type="button" variant="outline" disabled={isSubmitting} onClick={closeForm}>
-                ยกเลิก
-              </Button>
-              <Button type="submit" disabled={submitBlocked}>
-                <PackagePlus className="size-4" aria-hidden="true" />
-                {isSubmitting ? "กำลังบันทึก..." : "เพิ่มรายการ WIP"}
-              </Button>
+                ระบบยังไม่พร้อมบันทึกรายการรับ-จ่ายจริง
+              </p>
+            )}
+            {submitError && (
+              <p
+                role="alert"
+                className="mb-2 text-xs leading-relaxed text-destructive"
+              >
+                {submitError}
+              </p>
+            )}
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+              <p className="text-xs leading-relaxed text-muted-foreground">
+                บันทึกลงทะเบียนจริง ไม่แก้ไขข้อมูล Excel ย้อนหลัง
+              </p>
+              <div className="flex shrink-0 justify-end gap-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  disabled={isSubmitting}
+                  onClick={closeForm}
+                >
+                  ยกเลิก
+                </Button>
+                <Button type="submit" disabled={submitBlocked}>
+                  <PackagePlus className="size-4" aria-hidden="true" />
+                  {isSubmitting ? "กำลังบันทึก..." : "เพิ่มรายการ WIP"}
+                </Button>
+              </div>
             </div>
           </div>
-        </div>
-      </form>
-    </div>
+        </form>
+      </DialogContent>
+    </Dialog>
   );
 }

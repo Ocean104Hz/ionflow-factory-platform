@@ -285,8 +285,20 @@ export function StockRmFfCreateForm({
         }
       }}
     >
-      <DialogContent className="flex h-[min(90dvh,900px)] max-h-[calc(100dvh-1rem)] w-[calc(100vw-1rem)] max-w-none flex-col gap-0 overflow-hidden bg-white p-0 sm:w-[calc(100vw-2rem)] sm:max-w-4xl dark:bg-background">
-        <div className="min-w-0 shrink-0 space-y-1 border-b border-border bg-white px-4 py-4 pr-12 sm:px-6 dark:bg-background">
+      <DialogContent
+        className="
+            flex h-dvh max-h-dvh w-screen max-w-none
+            flex-col gap-0 overflow-hidden rounded-none
+            bg-background p-0
+            sm:h-[calc(100dvh-2rem)]
+            sm:max-h-[calc(100dvh-2rem)]
+            sm:w-[calc(100vw-2rem)]
+            sm:max-w-none sm:rounded-xl
+            lg:w-[calc(100vw-3rem)]
+            2xl:w-[calc(100vw-4rem)]
+          "
+      >
+        <div className="min-w-0 shrink-0 space-y-1 border-b border-border px-4 py-4 pr-12 sm:px-6 sm:pr-12">
           <div className="flex items-center gap-2">
             <PackagePlus
               className="size-5 shrink-0 text-primary"
@@ -306,10 +318,10 @@ export function StockRmFfCreateForm({
           onSubmit={handleSubmit}
           className="flex min-h-0 flex-1 flex-col overflow-hidden"
         >
-          <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-4 py-4 sm:px-6 sm:py-5">
+          <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-4 py-4 sm:px-6">
             <section
               aria-labelledby={`${formId}-material-heading`}
-              className="min-w-0 space-y-4 rounded-xl border border-border bg-card p-4 sm:p-5"
+              className="min-w-0 space-y-4 bg-card p-4 sm:p-6"
             >
               <div className="flex items-center gap-2">
                 <span
@@ -380,7 +392,7 @@ export function StockRmFfCreateForm({
 
             <section
               aria-labelledby={`${formId}-daily-heading`}
-              className="min-w-0 space-y-4 rounded-xl border border-border bg-card p-4 sm:p-5"
+              className="min-w-0 space-y-4 bg-card p-4 sm:p-6"
             >
               <div className="flex flex-wrap items-start justify-between gap-3">
                 <div className="space-y-1">
@@ -426,7 +438,7 @@ export function StockRmFfCreateForm({
                   return (
                     <div
                       key={row.id}
-                      className="min-w-0 space-y-4 rounded-lg border border-border bg-muted/15 p-3 sm:p-4"
+                      className="min-w-0 space-y-4 border-t border-border pt-4"
                     >
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <h4 className="text-sm font-semibold text-foreground">
@@ -445,7 +457,7 @@ export function StockRmFfCreateForm({
                         </Button>
                       </div>
 
-                      <div className="grid min-w-0 gap-3 rounded-lg border border-border bg-card p-3 sm:grid-cols-[minmax(0,19rem)_1fr] sm:items-center">
+                      <div className="grid min-w-0 gap-4 sm:grid-cols-2">
                         <div className="min-w-0 space-y-2">
                           <Label htmlFor={dateId}>วันที่ทำรายการ</Label>
                           <Input
@@ -476,17 +488,70 @@ export function StockRmFfCreateForm({
                             </p>
                           )}
                         </div>
-                        <p className="text-xs leading-relaxed text-muted-foreground">
-                          {periodLabel} · {firstDate} ถึง {lastDate} ·
-                          หากยังไม่มีรายการรับ-จ่าย สามารถเว้นส่วนนี้ทั้งหมดได้
-                        </p>
+                        {DAILY_GROUPS[0].columns.map(({ field, label }) => {
+                        const value = row.values[field];
+                        const invalid = !isValidStockRmNumber(value);
+                        const inputId = dailyFieldId(row.id, field);
+                        const errorId = `${inputId}-error`;
+                        return (
+                          <div
+                            key={field}
+                            className={
+                              field === "received_value"
+                                ? "min-w-0 space-y-2 sm:col-span-2"
+                                : "min-w-0 space-y-2"
+                            }
+                          >
+                            <Label htmlFor={inputId}>
+                              {field === "received_weight" ? `รับเข้า (+) ${label}` : label}
+                            </Label>
+                            <Input
+                              id={inputId}
+                              type="text"
+                              inputMode="decimal"
+                              autoComplete="off"
+                              value={value}
+                              onChange={(event) =>
+                                updateDailyField(
+                                  row.id,
+                                  field,
+                                  event.currentTarget.value,
+                                )
+                              }
+                              placeholder="เว้นว่างได้"
+                              disabled={disabled}
+                              aria-invalid={invalid}
+                              aria-describedby={
+                                invalid
+                                  ? `${dailyHelpId} ${errorId}`
+                                  : dailyHelpId
+                              }
+                              className={
+                                invalid
+                                  ? "border-destructive"
+                                  : undefined
+                              }
+                            />
+                            {invalid && (
+                              <p
+                                id={errorId}
+                                role="alert"
+                                className="text-xs text-destructive"
+                              >
+                                กรุณากรอกตัวเลขโดยไม่ใส่จุลภาค
+                                หรือปล่อยว่าง
+                              </p>
+                            )}
+                          </div>
+                        );
+                        })}
                       </div>
 
-                      <div className="grid min-w-0 gap-3 md:grid-cols-2">
-                        {DAILY_GROUPS.map((group) => (
+                      <div className="grid min-w-0 gap-4">
+                        {DAILY_GROUPS.slice(1).map((group) => (
                           <fieldset
                             key={group.label}
-                            className="min-w-0 space-y-3 rounded-lg border border-border bg-card p-3 sm:p-4"
+                            className="min-w-0 space-y-3"
                           >
                             <legend className="sr-only">
                               {group.label} รายการที่ {index + 1}
@@ -497,7 +562,7 @@ export function StockRmFfCreateForm({
                             >
                               {group.label}
                             </h5>
-                            <div className="grid min-w-0 gap-3 sm:grid-cols-2">
+                            <div className="grid min-w-0 gap-3 sm:grid-cols-2 lg:grid-cols-3">
                               {group.columns.map(({ field, label }) => {
                                 const value = row.values[field];
                                 const invalid = !isValidStockRmNumber(value);
@@ -558,13 +623,25 @@ export function StockRmFfCreateForm({
                 })}
               </div>
 
-              <p className="border-t border-border pt-3 text-right text-xs text-muted-foreground">
-                {dailyRows.length}/{daysInMonth} รายการ
-              </p>
+              <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border pt-4">
+                <p className="text-xs text-muted-foreground">
+                  {dailyRows.length}/{daysInMonth} รายการ
+                </p>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={addDailyRow}
+                  disabled={disabled || dailyRows.length >= daysInMonth}
+                >
+                  <Plus className="size-4" aria-hidden="true" />
+                  เพิ่มรายการรับ-จ่าย
+                </Button>
+              </div>
             </section>
           </div>
 
-          <div className="shrink-0 border-t border-border bg-white px-4 py-3 shadow-sm sm:px-6 dark:bg-background">
+          <div className="shrink-0 border-t border-border bg-background px-4 py-3 sm:px-6">
             {submitError && (
               <p
                 role="alert"

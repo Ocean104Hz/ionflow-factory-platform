@@ -1263,6 +1263,28 @@ export function resolveCustomerMaterialsReportPeriod(
   };
 }
 
+export function getCurrentCustomerMaterialsReportPeriod(
+  date: Date = new Date(),
+): CustomerMaterialsResolvedReportPeriod {
+  const reportYearBe = date.getFullYear() + 543;
+  const month = date.getMonth() + 1;
+
+  const monthly = CUSTOMER_MATERIALS_REPORT_MONTHS.find(
+    (candidate) => candidate.month === month,
+  );
+
+  const period = resolveCustomerMaterialsReportPeriod(
+    reportYearBe,
+    monthly?.sheet_name,
+  );
+
+  if (!period || period.month === null) {
+    throw new Error("ไม่สามารถระบุงวดข้อมูลปัจจุบันได้");
+  }
+
+  return period;
+}
+
 function requireCustomerMaterialsReportPeriod(
   period: CustomerMaterialsReportPeriodRef,
 ): CustomerMaterialsResolvedReportPeriod {

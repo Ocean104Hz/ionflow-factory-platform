@@ -29,6 +29,7 @@ export const WIP_REGISTRY_DAILY_FIELDS = [
 ] as const;
 export type WipRegistryDailyField = (typeof WIP_REGISTRY_DAILY_FIELDS)[number];
 const MAX_REGISTRY_DAILY_ROWS = 31;
+const MAX_REGISTRY_REMARK_LENGTH = 2000;
 const WIP_REGISTRY_MOVEMENT_TYPES = {
   received: "RECEIPT",
   used_for_production: "ISSUE",
@@ -66,6 +67,7 @@ export type WipRegistryCreateInput = Readonly<{
 export type WipRegistryDailyInput = Readonly<{
   date: string;
   values: Readonly<Record<WipRegistryDailyField, string>>;
+  remark?: string;
 }>;
 
 export type WipRegistryCreateWithMovementsInput = WipRegistryCreateInput & Readonly<{
@@ -166,7 +168,7 @@ export function parseWipRegistryCreateInput(input: unknown): WipRegistryCreateIn
   };
 }
 
-/** Normalize exactly the original eight daily columns. Blank and zero remain distinct. */
+/** Normalize daily quantities and optional notes, including legacy rows. */
 function readRegistryDailyRows(
   raw: unknown,
   openingDate: string,
@@ -179,7 +181,8 @@ function readRegistryDailyRows(
   const dates = new Set<string>();
   const daily: WipRegistryDailyInput[] = [];
   for (const row of raw as unknown[]) {
-    if (!isRecord(row) || Object.keys(row).length !== 2 ||
+    if (!isRecord(row) || Object.keys(row).some((key) =>
+        !["date", "values", "remark"].includes(key)) ||
         !isDate(row.date) || row.date < openingDate || row.date > latestDate ||
         dates.has(row.date) || !isRecord(row.values) ||
         Object.keys(row.values).length !== WIP_REGISTRY_DAILY_FIELDS.length) {
@@ -204,11 +207,18 @@ function readRegistryDailyRows(
       if (amount === null) return invalid();
       values[field] = amount;
     }
-    if (WIP_REGISTRY_DAILY_FIELDS.every((field) => values[field] === "")) {
+    let remark = "";
+    if (Object.hasOwn(row, "remark")) {
+      if (typeof row.remark !== "string" ||
+          row.remark.length > MAX_REGISTRY_REMARK_LENGTH ||
+          row.remark.includes("\0")) return invalid();
+      remark = row.remark.trim();
+    }
+    if (!remark && WIP_REGISTRY_DAILY_FIELDS.every((field) => values[field] === "")) {
       return invalid();
     }
     dates.add(row.date);
-    daily.push({ date: row.date, values });
+    daily.push({ date: row.date, values, ...(remark ? { remark } : {}) });
   }
   daily.sort((left, right) => left.date.localeCompare(right.date));
 
@@ -520,7 +530,7 @@ function initialMovementLines(
 /**
  * Read registry-origin daily amounts and verify them against posted lines.
  * The registry must be read in the SAME database transaction. The audit data
- * on the item opening preserves the original date and eight input fields.
+ * on the item opening preserves the original date, eight input fields and optional remark.
  * No Excel amounts or organic documents are included in this reader.
  * A missing/extra/changed posting is an integrity error, never a zero balance.
  */
@@ -678,6 +688,7 @@ export async function createWipStockRegistryItemWithMovements(
   if (posted.length !== input.daily.length || posted.some((entry, index) => {
     const expected = input.daily[index];
     return entry.wip_item_id !== created.wip_item_id || entry.date !== expected.date ||
+      (entry.remark ?? "") !== (expected.remark ?? "") ||
       WIP_REGISTRY_DAILY_FIELDS.some((field) => entry.values[field] !== expected.values[field]);
   })) return corrupt();
   await verifyIntegratedStock(db, created, movements);
