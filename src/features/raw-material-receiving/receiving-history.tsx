@@ -4,7 +4,6 @@ import { useEffect, useRef, useState } from "react";
 import { ConfirmDialog } from "@/src/components/factory/confirm-dialog";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "@/src/components/ui/dialog";
 import { DocumentHistoryActions } from "@/src/components/factory/row-action-menu";
-import { AlertDialog, AlertDialogContent, AlertDialogHeader, AlertDialogTitle, AlertDialogDescription, AlertDialogFooter, AlertDialogCancel, AlertDialogAction } from "@/src/components/ui/alert-dialog";
 import {
   FactoryDataTable,
   HistoryFilterBar,
@@ -26,7 +25,6 @@ export function ReceivingHistory({
     error?: string;
   }>({});
 
-  const [pending, setPending] = useState<SavedReceivingDocument | null>(null);
   const [report, setReport] = useState<SavedReceivingDocument | null>(null);
   const [printDocument, setPrintDocument] = useState<SavedReceivingDocument | null>(null);
   const [printError, setPrintError] = useState("");
@@ -165,7 +163,7 @@ export function ReceivingHistory({
           label={`จัดการ ${row.header.documentNo}`}
           onView={() => setReport(row)}
           onPrint={() => { setPrintError(""); setPrintDocument(current => current ?? row); }}
-          onEdit={() => setPending(row)}
+          onEdit={() => onOpen(row)}
           onDelete={() => {
             if (deleteLock.current) return;
             setDeleteError("");
@@ -326,18 +324,6 @@ export function ReceivingHistory({
           </DialogFooter>
         </DialogContent>
       </Dialog>
-      <AlertDialog open={pending !== null} onOpenChange={(open) => { if (!open) setPending(null); }}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>เปิดใบรับเดิมเพื่อแก้ไข?</AlertDialogTitle>
-            <AlertDialogDescription>ข้อมูลที่ยังไม่บันทึกในแบบฟอร์มปัจจุบันจะถูกแทนที่</AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>ยกเลิก</AlertDialogCancel>
-            <AlertDialogAction onClick={() => { if (pending) onOpen(pending); setPending(null); }}>ยืนยัน</AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
     </div>
   );
 }
