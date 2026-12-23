@@ -45,18 +45,34 @@ function list<T>(input: unknown, parse: (item: unknown) => T): T[] {
   return input.map(parse);
 }
 
-async function transaction<T>(work: (client: PoolClient) => Promise<T>, connect: Connect = () => getFactoryDatabasePool().connect()) {
+async function transaction<T>(
+  work: (client: PoolClient) => Promise<T>,
+  connect: Connect = () => getFactoryDatabasePool().connect(),
+) {
   const client = await connect();
   let broken = false;
+
   try {
     await client.query("BEGIN");
+
+    await client.query(
+      "SELECT pg_catalog.pg_advisory_xact_lock_shared(20261125, 1)",
+    );
+
     const result = await work(client);
+
     await client.query("COMMIT");
     return result;
   } catch (error) {
-    try { await client.query("ROLLBACK"); } catch { broken = true; }
+    try {
+      await client.query("ROLLBACK");
+    } catch {
+      broken = true;
+    }
     throw error;
-  } finally { client.release(broken); }
+  } finally {
+    client.release(broken);
+  }
 }
 
 type ReceiptRow = { payload: SavedReceivingDocument | null; receive_date: string; token: string; expires_at: Date; reserved_by: string; deleted_at: Date | null };

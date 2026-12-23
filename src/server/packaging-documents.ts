@@ -201,24 +201,58 @@ async function savePackingSummary(client: PoolClient, user: AuthenticatedFactory
 }
 
 export async function writePackaging(
-  user: AuthenticatedFactoryUser, kind: PackagingKind, body: unknown,
+  user: AuthenticatedFactoryUser,
+  kind: PackagingKind,
+  body: unknown,
   connect = () => getFactoryDatabasePool().connect(),
 ) {
   requireFactoryModule(user, kind);
+
   const command = obj(body);
-  if (command.action !== "save" && !(kind === "packaging_report" && command.action === "delete")) bad();
+
+  if (
+    command.action !== "save" &&
+    !(kind === "packaging_report" && command.action === "delete")
+  ) {
+    bad();
+  }
+
   const client = await connect();
   let broken = false;
+
   try {
     await client.query("BEGIN");
-    await client.query("SELECT pg_catalog.pg_advisory_xact_lock(20261127, 1)");
-    const result = kind === "packaging_report"
-      ? await savePackagingReport(client, user, command)
-      : await savePackingSummary(client, user, command, parseSummary(command.document));
+
+    await client.query(
+      "SELECT pg_catalog.pg_advisory_xact_lock_shared(20261125, 1)",
+    );
+
+    await client.query(
+      "SELECT pg_catalog.pg_advisory_xact_lock(20261127, 1)",
+    );
+
+    const result =
+      kind === "packaging_report"
+        ? await savePackagingReport(client, user, command)
+        : await savePackingSummary(
+            client,
+            user,
+            command,
+            parseSummary(command.document),
+          );
+
     await client.query("COMMIT");
+
     return result;
   } catch (error) {
-    try { await client.query("ROLLBACK"); } catch { broken = true; }
+    try {
+      await client.query("ROLLBACK");
+    } catch {
+      broken = true;
+    }
+
     throw error;
-  } finally { client.release(broken); }
+  } finally {
+    client.release(broken);
+  }
 }
