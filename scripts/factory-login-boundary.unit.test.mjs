@@ -70,19 +70,29 @@ const mutationAuth = asModule(`
   import { state } from ${JSON.stringify(doubles)};
   export async function readCurrentFactoryUser() { state.calls.push('read-session'); return state.user; }
 `);
+
 const mutationService = asModule(`
   import { state } from ${JSON.stringify(doubles)};
   export const productionModules = { fixture: 'fixture' };
   export class ProductionError extends Error {}
-  export async function readProduction() { throw new Error('unexpected read'); }
-  export async function saveProduction() { state.calls.push('save'); return {}; }
+  export class DocumentNumberError extends Error {}
+  export async function readProduction() {
+    throw new Error('unexpected read');
+  }
+  export async function saveProduction() {
+    state.calls.push('save');
+    return {};
+  }
 `);
+
+
 const { POST: mutate } = await import(compile("app/api/production-v1/route.ts", {
   "next/server": next,
   "@/src/server/auth/auth-http.ts": http,
   "@/src/server/auth/auth-service.ts": auth,
   "@/src/server/auth/server-auth.ts": mutationAuth,
   "@/src/server/production-v1.ts": mutationService,
+  "@/src/server/document-number/service.ts": mutationService,
 }));
 
 const nodeEnv = process.env.NODE_ENV;
@@ -91,7 +101,7 @@ let warnings;
 beforeEach((t) => {
   process.env.NODE_ENV = "production";
   process.env.FACTORY_APP_ORIGIN = browserOrigin;
-  warnings = t.mock.method(console, "warn", () => {});
+  warnings = t.mock.method(console, "warn", () => { });
   state.calls = [];
   state.verified = true;
   state.user = null;

@@ -217,12 +217,12 @@ export const navigation: FactoryNavigationItem[] = [
     icon: Factory,
   },
   { group: "PRODUCTION", title: "สูตรผสมวัตถุดิบ", href: "/bom", icon: Beaker },
-  {
-    group: "PRODUCTION",
-    title: "รายงานการผลิต",
-    href: "/production-reports",
-    icon: Factory,
-  },
+  // {
+  //   group: "PRODUCTION",
+  //   title: "รายงานการผลิต",
+  //   href: "/production-reports",
+  //   icon: Factory,
+  // },
   // {
   //   group: "PRODUCTION",
   //   title: "ใบรับยอดผลิต",
