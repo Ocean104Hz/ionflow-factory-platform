@@ -224,3 +224,35 @@ test("migration 0028 requires shared 0024/0025 and 0027 settings, not 0026 setti
   assert.ok(migration.includes("INSERT INTO foliar_fertilizer.document_number_counters"));
   assert.ok(migration.includes("HAVING count(*)>1"));
 });
+
+test("packing summary delete hides the row, frees its reports and rejects stale versions", async () => {
+  const id = "2c11aa33-34f2-4c68-94a7-c7ab5831c7dd";
+  const updatedAt = "2026-11-25T00:00:00.000Z";
+  const run = async (command, records = [{ payload: { id, updatedAt } }]) => {
+    const calls = [];
+    const connect = async () => ({
+      query: async (sql, values) => {
+        calls.push({ sql, values });
+        return sql.startsWith("SELECT payload") ? { rows: records, rowCount: records.length } : { rows: [], rowCount: 0 };
+      },
+      release() {},
+    });
+    const error = await writePackaging(user("packing_summary"), "packing_summary", { action: "delete", ...command }, connect).then(() => null, (issue) => issue);
+    return { calls, error };
+  };
+
+  const deleted = await run({ id, updatedAt });
+  assert.equal(deleted.error, null);
+  const unlink = deleted.calls.findIndex(({ sql }) => sql.startsWith("DELETE FROM foliar_fertilizer.packing_summary_reports"));
+  const hide = deleted.calls.findIndex(({ sql }) => sql.startsWith("UPDATE foliar_fertilizer.packing_summaries SET payload"));
+  assert.ok(unlink >= 0 && hide > unlink);
+  const patch = JSON.parse(deleted.calls[hide].values[1]);
+  assert.ok(patch.deletedAt && patch.updatedAt > updatedAt);
+  assert.equal(deleted.calls.at(-1).sql, "COMMIT");
+
+  for (const stale of [await run({ id, updatedAt: "2026-11-24T00:00:00.000Z" }), await run({ id, updatedAt }, [])]) {
+    assert.equal(stale.error.status, 409);
+    assert.equal(stale.calls.some(({ sql }) => /^(UPDATE|DELETE)/.test(sql)), false);
+    assert.equal(stale.calls.at(-1).sql, "ROLLBACK");
+  }
+});

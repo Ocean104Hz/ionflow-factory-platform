@@ -1,292 +1,193 @@
 "use client";
-import { memo, useState } from "react";
+import Link from "next/link";
+import { useId, useState } from "react";
+import { ArrowUpRight, ChevronRight } from "lucide-react";
+import { Area, AreaChart, CartesianGrid, XAxis, YAxis } from "recharts";
 import { Button } from "@/src/components/ui/button";
-import {
-  Collapsible,
-  CollapsibleTrigger,
-  CollapsibleContent,
-} from "@/src/components/ui/collapsible";
-import {
-  Table,
-  TableCaption,
-  TableHeader,
-  TableBody,
-  TableRow,
-  TableHead,
-  TableCell,
-} from "@/src/components/ui/table";
-import { Bar, BarChart, CartesianGrid, XAxis, YAxis } from "recharts";
+import { Card } from "@/src/components/ui/card";
 import {
   ChartContainer,
   ChartTooltip,
   ChartTooltipContent,
-  ChartLegend,
-  ChartLegendContent,
   type ChartConfig,
 } from "@/src/components/ui/chart";
-import { SectionCard } from "@/src/components/factory/patterns";
-import { Label } from "@/src/components/ui/label";
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/src/components/ui/collapsible";
 import {
-  Select,
-  SelectTrigger,
-  SelectValue,
-  SelectContent,
-  SelectItem,
-} from "@/src/components/ui/select";
-import type { AnalyticsRow } from "@/src/lib/mock-data/dashboard";
+  Table,
+  TableBody,
+  TableCaption,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/src/components/ui/table";
+import { cn } from "@/src/lib/utils";
+import type { AnalyticsRow, SeriesKey } from "./dashboard-domain";
+
 const config = {
-  productionOrderCount: { label: "คำสั่งการผลิต", color: "var(--primary)" },
-  totalQuantity: { label: "จำนวนสินค้ารวม", color: "var(--info)" },
-  completedCount: { label: "ผลิตเสร็จแล้ว", color: "var(--success)" },
+  sales: { label: "ยอดขาย", color: "var(--primary-ink)" },
+  producedLitres: { label: "ยอดผลิตปุ๋ย", color: "var(--success)" },
+  orders: { label: "คำสั่งซื้อ", color: "var(--warning)" },
 } satisfies ChartConfig;
-const number = (value: number) => value.toLocaleString("th-TH");
-const label = (value: string) =>
+const units: Record<SeriesKey, string> = { sales: "บาท", producedLitres: "ลิตร", orders: "รายการ" };
+const number = (value: number) => value.toLocaleString("th-TH", { maximumFractionDigits: 3 });
+const label = (value: string, year = true) =>
   new Intl.DateTimeFormat("th-TH", {
     day: value.length === 10 ? "numeric" : undefined,
     month: "short",
-    year: "numeric",
+    year: year ? "numeric" : undefined,
     timeZone: "UTC",
-  }).format(
-    new Date(`${value.length === 7 ? `${value}-01` : value}T00:00:00Z`),
-  );
+  }).format(new Date(`${value.length === 7 ? `${value}-01` : value}T00:00:00Z`));
 
-const ProductionBars = memo(function ProductionBars({
-  rows,
-  onHover,
-  onSelect,
-}: {
-  rows: AnalyticsRow[];
-  onHover: (index: number | null) => void;
-  onSelect: (index: number) => void;
-}) {
-  return (
-    <div
-      className="relative h-64 overflow-x-auto focus-visible:outline-2 focus-visible:outline-primary sm:h-72"
-      tabIndex={0}
-      role="region"
-      aria-label="กราฟเปรียบเทียบ เลื่อนแนวนอนเพื่อดูทุกวันที่"
-    >
-      <ChartContainer
-        config={config}
-        resizeDebounce={100}
-        className="h-full w-full aspect-auto [&_.recharts-surface]:focus-visible:outline-2 [&_.recharts-surface]:focus-visible:outline-primary"
-        style={{ minWidth: Math.max(360, rows.length * 64 + 80) }}
-      >
-        <BarChart
-          accessibilityLayer
-          data={rows}
-          margin={{ top: 16, right: 12, left: 4, bottom: 8 }}
-          onMouseMove={(state) => {
-            const index = Number(state.activeTooltipIndex);
-
-            if (
-              state.activeTooltipIndex != null &&
-              Number.isInteger(index) &&
-              rows[index]
-            ) {
-              onHover(index);
-            }
-          }}
-          onMouseLeave={() => onHover(null)}
-          onClick={(state) => {
-            const index = Number(state.activeTooltipIndex);
-
-            if (
-              state.activeTooltipIndex != null &&
-              Number.isInteger(index) &&
-              rows[index]
-            ) {
-              onSelect(index);
-            }
-          }}
-        >
-          <CartesianGrid vertical={false} />
-          <XAxis
-            dataKey="date"
-            tickFormatter={(value) =>
-              label(String(value)).replace(/\s2569$/, "")
-            }
-            tickLine={false}
-            axisLine={false}
-            interval={0}
-            tickMargin={10}
-          />
-          <YAxis
-            yAxisId="orders"
-            allowDecimals={false}
-            width={36}
-            tickLine={false}
-            axisLine={false}
-          />
-          <YAxis
-            yAxisId="quantity"
-            orientation="right"
-            allowDecimals={false}
-            width={42}
-            tickLine={false}
-            axisLine={false}
-          />
-          <ChartTooltip
-            content={
-              <ChartTooltipContent
-                labelFormatter={(value) => label(String(value))}
-              />
-            }
-          />
-          <ChartLegend content={<ChartLegendContent />} />
-          <Bar
-            yAxisId="orders"
-            dataKey="productionOrderCount"
-            fill="var(--color-productionOrderCount)"
-            radius={[3, 3, 0, 0]}
-            maxBarSize={32}
-            isAnimationActive={false}
-          />
-          <Bar
-            yAxisId="quantity"
-            dataKey="totalQuantity"
-            fill="var(--color-totalQuantity)"
-            radius={[3, 3, 0, 0]}
-            maxBarSize={32}
-            isAnimationActive={false}
-          />
-          <Bar
-            yAxisId="orders"
-            dataKey="completedCount"
-            fill="var(--color-completedCount)"
-            radius={[3, 3, 0, 0]}
-            maxBarSize={32}
-            isAnimationActive={false}
-          />
-        </BarChart>
-      </ChartContainer>
-    </div>
-  );
-});
 export function FactoryDailyOverviewChart({
   rows,
-  hasData,
+  totals,
+  showOrdersLink,
 }: {
   rows: AnalyticsRow[];
-  hasData: boolean;
+  /** Only the series this user may see, with their totals for the period. */
+  totals: Partial<Record<SeriesKey, number>>;
+  showOrdersLink: boolean;
 }) {
-  const initial = Math.max(
-    0,
-    rows.findLastIndex((row) => row.productionOrderCount > 0),
-  );
-  const [selected, setSelected] = useState(initial);
-  const [hovered, setHovered] = useState<number | null>(null);
-  const active = rows[hovered ?? selected];
+  const gradientId = `trend-${useId().replaceAll(":", "")}`;
+  const [picked, setPicked] = useState<SeriesKey>("producedLitres");
+  const series = (Object.keys(config) as SeriesKey[]).filter((key) => totals[key] !== undefined);
+  // One unit at a time: baht, litres and document counts must not share an axis.
+  const active = series.includes(picked) ? picked : series[0];
+  const monthly = rows[0]?.date.length === 7;
+  const empty = rows.every((row) => row[active] === 0);
   return (
-    <SectionCard
-      className="xl:flex-1"
-      contentClassName="xl:flex xl:flex-1 xl:flex-col"
-      title="ภาพรวมการผลิต"
-      subtitle="แนวโน้มคำสั่งการผลิตและสถานะงานตามช่วงเวลา"
-    >
-      <div className="mb-4 flex flex-wrap items-end justify-between gap-4">
-        <div className="grid min-w-0 gap-2">
-          <Label htmlFor="analytics-day">
-            เลือก{rows[0]?.date.length === 7 ? "เดือน" : "วัน"}เพื่อดูค่าจริง
-          </Label>
-          <Select
-            value={String(selected)}
-            onValueChange={(value) => {
-              setSelected(Number(value));
-              setHovered(null);
-            }}
-          >
-            <SelectTrigger id="analytics-day" className="w-56">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              {rows.map((row, index) => (
-                <SelectItem key={row.date} value={String(index)}>
-                  {label(row.date)}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
+    <Card role="region" aria-labelledby="daily-overview-title" className="min-w-0 gap-0 rounded-2xl p-5 shadow-sm sm:p-6">
+      <div className="flex flex-wrap items-start justify-between gap-3 border-b pb-4">
+        <div>
+          <h2 id="daily-overview-title" className="text-base font-bold text-(--primary-ink) sm:text-lg">
+            ภาพรวมราย{monthly ? "เดือน" : "วัน"} (การผลิต ยอดขาย และคำสั่งซื้อ)
+          </h2>
+          <p className="mt-1 text-xs text-muted-foreground">คลิกป้ายเพื่อเลือกเส้นกราฟที่ต้องการดู</p>
         </div>
-        <dl
-          className="grid flex-1 gap-4 sm:grid-cols-3 sm:pl-4"
-          aria-label={`ข้อมูล ${label(active.date)}`}
-        >
-          {Object.entries(config).map(([key, value]) => (
-            <div key={key}>
-              <dt className="text-xs text-muted-foreground">{value.label}</dt>
-              <dd className="mt-1 text-lg font-semibold tabular-nums">
-                {number(active[key as keyof typeof config])}
-                <span className="ml-2 text-xs font-normal text-muted-foreground">
-                  {key === "totalQuantity" ? "หน่วย" : "รายการ"}
-                </span>
-              </dd>
-            </div>
+        {showOrdersLink && (
+          <Button variant="link" size="sm" className="px-0 font-bold text-(--primary-ink)" asChild>
+            <Link href="/production-orders">ดูคำสั่งการผลิต<ArrowUpRight aria-hidden="true" /></Link>
+          </Button>
+        )}
+      </div>
+      <div className="my-5 flex flex-wrap items-center justify-between gap-3">
+        <div role="group" aria-label="เลือกเส้นกราฟ" className="flex flex-wrap gap-2">
+          {series.map((key) => (
+            <Button
+              key={key}
+              variant="outline"
+              size="sm"
+              aria-pressed={key === active}
+              onClick={() => setPicked(key)}
+              className={cn("h-9 text-xs font-semibold shadow-none", key !== active && "bg-muted/40 text-muted-foreground")}
+              style={key === active ? {
+                color: config[key].color,
+                borderColor: `color-mix(in srgb, ${config[key].color} 35%, transparent)`,
+                backgroundColor: `color-mix(in srgb, ${config[key].color} 7%, transparent)`,
+              } : undefined}
+            >
+              <span className="size-2.5 rounded-full" style={{ backgroundColor: config[key].color }} aria-hidden="true" />
+              {config[key].label} ({units[key]})
+            </Button>
+          ))}
+        </div>
+        <dl className="flex flex-wrap gap-x-4 gap-y-1 rounded-xl border bg-muted/40 px-4 py-2 text-xs">
+          <dt className="text-muted-foreground">สรุปช่วงเวลา:</dt>
+          {series.map((key) => (
+            <dd key={key} className={key === active ? "font-bold" : undefined} style={key === active ? { color: config[key].color } : undefined}>
+              {config[key].label}: {number(totals[key] ?? 0)} {units[key]}
+            </dd>
           ))}
         </dl>
       </div>
-      {!hasData && (
-        <p
-          role="status"
-          className="mb-4 rounded-lg bg-muted p-3 text-sm text-muted-foreground"
+      <div className="relative">
+        <span className="absolute top-0 right-1 text-[11px]" style={{ color: config[active].color }} aria-hidden="true">{units[active]}</span>
+        <ChartContainer
+          config={config}
+          className="aspect-auto h-72 w-full sm:h-80"
+          role="group"
+          aria-label={`กราฟ${config[active].label} หน่วย${units[active]}`}
         >
-          ไม่มีข้อมูลสาธิตในช่วงนี้ เลือกช่วงเวลาภายในปี 2569 ก่อนหรือถึงวันที่
-          14 ต.ค.
-        </p>
-      )}
-      <p className="mb-2 text-sm font-medium">ค่าจริง: {label(active.date)}</p>
-      <p className="mb-3 text-xs text-muted-foreground">
-        แกนซ้าย: คำสั่ง / งาน (รายการ) · แกนขวา: จำนวนสินค้า (หน่วย) ·
-        แตะกราฟเพื่อเลือก หรือใช้ตัวเลือกวันด้านบน
-      </p>
-      
-      <ProductionBars rows={rows} onHover={setHovered} onSelect={setSelected} />
-
-      <Collapsible className="mt-4 text-sm">
+          <AreaChart accessibilityLayer data={rows} margin={{ top: 20, right: 0, left: 16, bottom: 4 }}>
+            <defs>
+              <linearGradient id={gradientId} x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stopColor={config[active].color} stopOpacity={0.22} />
+                <stop offset="100%" stopColor={config[active].color} stopOpacity={0} />
+              </linearGradient>
+            </defs>
+            <CartesianGrid vertical={false} strokeOpacity={0.6} />
+            <XAxis
+              dataKey="date"
+              tickFormatter={(value) => label(String(value), false)}
+              tickLine={false}
+              axisLine={false}
+              interval="preserveStartEnd"
+              minTickGap={32}
+              tickMargin={12}
+            />
+            <YAxis
+              orientation="right"
+              width={active === "sales" ? 76 : 52}
+              domain={[0, empty ? 4 : "auto"]}
+              allowDecimals={active !== "orders"}
+              tickFormatter={(value) => number(Number(value))}
+              tickLine={false}
+              axisLine={false}
+              tick={{ fill: config[active].color }}
+            />
+            <ChartTooltip
+              content={
+                <ChartTooltipContent
+                  labelFormatter={(value) => label(String(value))}
+                  formatter={(value) => (
+                    <span className="font-medium tabular-nums">
+                      {config[active].label}: {number(Number(value))} {units[active]}
+                    </span>
+                  )}
+                />
+              }
+            />
+            <Area
+              type="monotone"
+              dataKey={active}
+              stroke={config[active].color}
+              strokeWidth={2.5}
+              fill={`url(#${gradientId})`}
+              dot={rows.length <= 62 ? { r: 4, fill: "var(--card)", fillOpacity: 1, stroke: config[active].color, strokeWidth: 2 } : false}
+              activeDot={{ r: 6, fill: "var(--card)", stroke: config[active].color, strokeWidth: 2 }}
+              isAnimationActive={false}
+            />
+          </AreaChart>
+        </ChartContainer>
+        {empty && (
+          <p role="status" className="pointer-events-none absolute inset-0 flex items-center justify-center text-sm text-muted-foreground">
+            ยังไม่มี{config[active].label}ในช่วงเวลานี้
+          </p>
+        )}
+      </div>
+      <Collapsible className="mt-3">
         <CollapsibleTrigger asChild>
-          <Button variant="link" className="px-0">
-            ดูข้อมูลกราฟเป็นตาราง
+          <Button variant="ghost" size="sm" className="group px-1 text-xs font-normal text-muted-foreground">
+            <ChevronRight aria-hidden="true" className="transition-transform duration-200 group-data-[state=open]:rotate-90 motion-reduce:transition-none" />
+            ดูข้อมูลกราฟแบบตาราง
           </Button>
         </CollapsibleTrigger>
         <CollapsibleContent>
-          <div className="mt-3 overflow-x-auto">
-            <Table className="w-full text-left text-sm">
-              <TableCaption className="sr-only">
-                ค่าจริงของทุกช่วงในกราฟ
-              </TableCaption>
+          <div className="mt-2 max-h-72 overflow-auto">
+            <Table>
+              <TableCaption className="sr-only">ค่าจริงของทุกช่วงในกราฟ</TableCaption>
               <TableHeader>
                 <TableRow>
-                  {[
-                    "วันที่ / เดือน",
-                    ...Object.values(config).map((value) => value.label),
-                  ].map((title) => (
-                    <TableHead
-                      key={title}
-                      className="whitespace-nowrap border-b p-2"
-                    >
-                      {title}
-                    </TableHead>
-                  ))}
+                  <TableHead>{monthly ? "เดือน" : "วันที่"}</TableHead>
+                  {series.map((key) => <TableHead key={key} className="text-right">{config[key].label} ({units[key]})</TableHead>)}
                 </TableRow>
               </TableHeader>
               <TableBody>
                 {rows.map((row) => (
                   <TableRow key={row.date}>
-                    <TableHead
-                      scope="row"
-                      className="whitespace-nowrap p-2 font-normal"
-                    >
-                      {label(row.date)}
-                    </TableHead>
-                    {[
-                      row.productionOrderCount,
-                      row.totalQuantity,
-                      row.completedCount,
-                    ].map((value, index) => (
-                      <TableCell key={index} className="p-2 tabular-nums">
-                        {number(value)}
-                      </TableCell>
-                    ))}
+                    <TableHead scope="row" className="font-normal">{label(row.date)}</TableHead>
+                    {series.map((key) => <TableCell key={key} className="text-right tabular-nums">{number(row[key])}</TableCell>)}
                   </TableRow>
                 ))}
               </TableBody>
@@ -294,6 +195,6 @@ export function FactoryDailyOverviewChart({
           </div>
         </CollapsibleContent>
       </Collapsible>
-    </SectionCard>
+    </Card>
   );
 }

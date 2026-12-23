@@ -1,292 +1,381 @@
 "use client";
 
-import type { Ref } from "react";
+import {
+  useLayoutEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+  type Ref,
+} from "react";
 
 import { formatThaiDate } from "@/src/lib/date/thai-date";
 
-import type { PackingSummary } from "./packing-summary-domain";
+import type { PackingItem, PackingSummary } from "./packing-summary-domain";
 
 type Props = {
   record: PackingSummary;
-  reportNumbers: string[];
+  /** Called once every page fits, so printing never captures a clipped page. */
+  onReady?: () => void;
   ref?: Ref<HTMLDivElement>;
 };
 
+type PrintRow = { itemNo: number; item: PackingItem };
+
 const FORM_CODE = "FR-P1-43/Rev.01";
+const NBSP = "\u00A0";
+const ROWS_PER_PAGE = 12;
+const BORDER = "1px solid #000";
 
-const SIGNER_FIELDS = [
-  {
-    key: "packer",
-    label: "ผู้สั่งแพ็ค / ผู้จ่ายกระสอบ",
-  },
-  {
-    key: "supervisor",
-    label: "เจ้าหน้าที่ QC",
-  },
-  {
-    key: "packingHead",
-    label: "หัวหน้าแพ็ค / ผู้เบิกกระสอบ",
-  },
-  {
-    key: "approver",
-    label: "ผู้อนุมัติ",
-  },
+const COLUMNS = [
+  { header: "ลำดับ", width: "6%" },
+  { header: "รายการสินค้า", width: "36%" },
+  { header: "ขนาด", width: "10%" },
+  { header: "จำนวน", width: "15%" },
+  { header: "หน่วยนับ", width: "13%" },
+  { header: "หมายเหตุ", width: "20%" },
 ] as const;
 
-const TABLE_HEADERS = [
-  "ลำดับ",
-  "รายการสินค้า",
-  "ขนาด",
-  "จำนวน",
-  "หน่วยนับ",
-  "หมายเหตุ",
+const SIGNER_ROWS = [
+  [
+    { key: "packer", label: "ผู้สั่งแพ็ค / ผู้จ่ายกระสอบ" },
+    { key: "supervisor", label: "เจ้าหน้าที่ QC" },
+  ],
+  [
+    { key: "packingHead", label: "หัวหน้าแพ็ค / ผู้เบิกกระสอบ" },
+    { key: "approver", label: "ผู้อนุมัติ" },
+  ],
 ] as const;
 
-const HEADER_CLASS =
-  "border border-black px-1 py-0.5 text-center font-bold";
-
-const CELL_CLASS =
-  "border border-black px-1.5 py-0.5 align-middle wrap-break-word";
-
-function formatNumber(value: string | number): string {
-  if (typeof value === "string" && !value.trim()) {
-    return "";
+/** Continuous-form paper used by i-Tech: 23 x 15 cm. */
+export const PACKING_SUMMARY_PAGE_STYLE = `
+  @page {
+    size: 23cm 15cm;
+    margin: 0;
   }
 
-  const number = Number(value);
-
-  if (!Number.isFinite(number)) {
-    return String(value);
-  }
-
-  return number.toLocaleString("th-TH", {
-    maximumFractionDigits: 20,
-  });
-}
-
-function getTotalsByUnit(items: PackingSummary["items"]) {
-  const totals = new Map<string, number>();
-
-  for (const item of items) {
-    const quantity = Number(item.quantity);
-
-    if (!Number.isFinite(quantity) || quantity <= 0) {
-      continue;
+  @media print {
+    html,
+    body {
+      margin: 0 !important;
+      padding: 0 !important;
+      background: #ffffff !important;
     }
 
-    const unit = item.unit.trim();
+    .packing-summary-print-page {
+      break-inside: avoid-page;
+      -webkit-print-color-adjust: exact;
+      print-color-adjust: exact;
+    }
 
-    totals.set(
-      unit,
-      (totals.get(unit) ?? 0) + quantity,
-    );
+    .packing-summary-print-page:not(:last-child) {
+      break-after: page;
+    }
   }
+`;
 
-  if (totals.size === 0) {
-    return [{ unit: "", quantity: 0 }];
-  }
+const pageStyle: CSSProperties = {
+  width: "21.6cm",
+  height: "14.4cm",
+  margin: "0.3cm auto",
+  overflow: "hidden",
+  boxSizing: "border-box",
+  background: "#ffffff",
+  color: "#000000",
+  fontFamily:
+    'Tahoma, "Noto Sans Thai", "TH Sarabun New", Arial, sans-serif',
+  fontWeight: 500,
+  textRendering: "geometricPrecision",
+};
 
-  return Array.from(
-    totals,
-    ([unit, quantity]) => ({
-      unit,
-      quantity,
-    }),
-  );
+const tableStyle: CSSProperties = {
+  width: "100%",
+  borderCollapse: "collapse",
+  borderSpacing: 0,
+  tableLayout: "fixed",
+};
+
+const cellStyle: CSSProperties = {
+  border: BORDER,
+  height: "5.5mm",
+  padding: "0.2mm 1.5mm",
+  fontSize: "12pt",
+  fontWeight: 500,
+  lineHeight: 1.05,
+  verticalAlign: "middle",
+};
+
+const centerCellStyle: CSSProperties = {
+  ...cellStyle,
+  textAlign: "center",
+  whiteSpace: "nowrap",
+};
+
+const textCellStyle: CSSProperties = {
+  ...cellStyle,
+  paddingLeft: "2.5mm",
+  textAlign: "left",
+  overflowWrap: "anywhere",
+};
+
+const headerCellStyle: CSSProperties = {
+  ...cellStyle,
+  height: "6mm",
+  padding: "0.2mm 1mm",
+  textAlign: "center",
+  fontSize: "13pt",
+  fontWeight: 600,
+};
+
+function formatQuantity(value: string | number): string {
+  const quantity = Number(value);
+
+  if (!Number.isFinite(quantity) || quantity === 0) return NBSP;
+
+  return quantity.toLocaleString("th-TH", { maximumFractionDigits: 3 });
 }
 
-export function PackingSummaryPrint({
-  record,
-  ref,
-}: Props) {
-  const totals = getTotalsByUnit(record.items);
+function buildPages(items: readonly PackingItem[]): PrintRow[][] {
+  const rows = items.map((item, index) => ({ itemNo: index + 1, item }));
+  const pages: PrintRow[][] = [];
+
+  for (let index = 0; index < rows.length; index += ROWS_PER_PAGE) {
+    pages.push(rows.slice(index, index + ROWS_PER_PAGE));
+  }
+
+  return pages.length > 0 ? pages : [[]];
+}
+
+export function PackingSummaryPrint({ record, onReady, ref }: Props) {
+  const [pages, setPages] = useState(() => buildPages(record.items));
+  const pageRefs = useRef<Array<HTMLElement | null>>([]);
+  const readyRef = useRef(false);
+
+  const total = record.items.reduce(
+    (sum, item) => sum + (Number(item.quantity) || 0),
+    0,
+  );
+
+  // Long names can wrap: move the last row on until every page fits the paper.
+  useLayoutEffect(() => {
+    const frame = window.requestAnimationFrame(() => {
+      const overflowIndex = pages.findIndex((rows, index) => {
+        const page = pageRefs.current[index];
+
+        return (
+          rows.length > ROWS_PER_PAGE ||
+          Boolean(page && page.scrollHeight > page.clientHeight + 1)
+        );
+      });
+
+      if (overflowIndex >= 0 && pages[overflowIndex].length > 1) {
+        setPages((current) => {
+          const next = current.map((rows) => [...rows]);
+          const moved = next[overflowIndex].pop();
+
+          if (!moved) return current;
+
+          (next[overflowIndex + 1] ??= []).unshift(moved);
+          return next;
+        });
+        return;
+      }
+
+      if (!readyRef.current) {
+        readyRef.current = true;
+        onReady?.();
+      }
+    });
+
+    return () => window.cancelAnimationFrame(frame);
+  }, [onReady, pages]);
 
   return (
-    <div
-      ref={ref}
-      className="
-        mx-auto box-border min-h-[297mm]
-        w-[210mm] bg-white
-        px-[12mm] pt-[22mm] pb-[12mm]
-        text-[12px] leading-tight text-black
-        print:m-0 print:min-h-0
-        print:w-full print:px-0
-        print:pt-[10mm] print:pb-0
-      "
-    >
-      <div className="mx-auto w-full max-w-[160mm]">
-        {/* Document header and product table */}
-        <table className="w-full table-fixed border-collapse border border-black">
-          <colgroup>
-            <col className="w-[6%]" />
-            <col className="w-[36%]" />
-            <col className="w-[10%]" />
-            <col className="w-[15%]" />
-            <col className="w-[13%]" />
-            <col className="w-[20%]" />
-          </colgroup>
-
-          <thead className="table-header-group">
-            {/* Document title */}
-            <tr>
-              <th
-                colSpan={6}
-                className="border border-black px-2 py-1.5"
-              >
-                <h1 className="text-center text-[18px] leading-tight font-bold">
-                  ใบแจ้ง สั่งแพ็คสินค้า / ใบเบิกกระสอบ
-                </h1>
-              </th>
-            </tr>
-
-            {/* Document information */}
-            <tr>
-              <td
-                colSpan={6}
-                className="border border-black px-2 py-1"
-              >
-                <div className="flex flex-wrap items-center justify-center gap-x-4 gap-y-1">
-                  <div className="flex items-center gap-2">
-                    <span>วันที่</span>
-
-                    <span>
-                      {formatThaiDate(record.date)}
-                    </span>
-                  </div>
-
-                  <div className="flex items-center gap-2">
-                    <span>เลขที่เอกสาร</span>
-
-                    <span>
-                      {record.documentNo}
-                    </span>
-                  </div>
-                </div>
-              </td>
-            </tr>
-
-            {/* Table column headings */}
-            <tr>
-              {TABLE_HEADERS.map((header) => (
-                <th
-                  key={header}
-                  scope="col"
-                  className={HEADER_CLASS}
-                >
-                  {header}
-                </th>
+    <div ref={ref} style={{ width: "23cm" }}>
+      {pages.map((rows, pageIndex) => (
+        <section
+          key={pageIndex}
+          ref={(element) => {
+            pageRefs.current[pageIndex] = element;
+          }}
+          className="packing-summary-print-page"
+          style={pageStyle}
+        >
+          <table style={{ ...tableStyle, border: BORDER }}>
+            <colgroup>
+              {COLUMNS.map(({ header, width }) => (
+                <col key={header} style={{ width }} />
               ))}
-            </tr>
-          </thead>
+            </colgroup>
 
-          <tbody>
-            {/* Product rows */}
-            {record.items.map((item, index) => (
-              <tr
-                key={item.id}
-                className="break-inside-avoid"
-              >
-                <td className={`${CELL_CLASS} text-center`}>
-                  {index + 1}
-                </td>
-
-                <td className={`${CELL_CLASS} text-left`}>
-                  {item.productName}
-                </td>
-
-                <td className={`${CELL_CLASS} text-center tabular-nums`}>
-                  {formatNumber(item.sizeKg)}
-                </td>
-
-                <td className={`${CELL_CLASS} text-center tabular-nums`}>
-                  {formatNumber(item.quantity)}
-                </td>
-
-                <td className={`${CELL_CLASS} text-center`}>
-                  {item.unit}
-                </td>
-
-                <td className={`${CELL_CLASS} whitespace-pre-wrap`}>
-                  {item.remark}
-                </td>
-              </tr>
-            ))}
-
-            {/* Empty document */}
-            {record.items.length === 0 && (
+            <tbody>
               <tr>
                 <td
                   colSpan={6}
-                  className="border border-black py-2 text-center"
+                  style={{
+                    border: BORDER,
+                    height: "9mm",
+                    padding: "1.5mm 2mm",
+                    textAlign: "center",
+                    verticalAlign: "middle",
+                    fontSize: "18pt",
+                    fontWeight: 700,
+                    lineHeight: 1,
+                  }}
                 >
-                  ไม่มีรายการสินค้า
+                  ใบแจ้ง สั่งแพ็คสินค้า / ใบเบิกกระสอบ
                 </td>
               </tr>
-            )}
 
-            {/* Totals grouped by unit */}
-            {totals.map(({ unit, quantity }) => (
-              <tr
-                key={unit}
-                className="break-inside-avoid"
-              >
+              <tr>
+                <td
+                  colSpan={6}
+                  style={{
+                    border: BORDER,
+                    height: "7mm",
+                    padding: "0 4mm",
+                    verticalAlign: "middle",
+                  }}
+                >
+                  <div
+                    style={{
+                      display: "grid",
+                      gridTemplateColumns: "1fr auto 28mm auto 1fr",
+                      alignItems: "center",
+                      columnGap: "3mm",
+                      fontSize: "12pt",
+                      whiteSpace: "nowrap",
+                    }}
+                  >
+                    <span />
+                    <span>วันที่</span>
+                    <span style={{ textAlign: "center" }}>
+                      {formatThaiDate(record.date) || NBSP}
+                    </span>
+                    <span>เลขที่เอกสาร</span>
+                    <span>{record.documentNo || NBSP}</span>
+                  </div>
+                </td>
+              </tr>
+
+              <tr>
+                {COLUMNS.map(({ header }) => (
+                  <th key={header} scope="col" style={headerCellStyle}>
+                    {header}
+                  </th>
+                ))}
+              </tr>
+
+              {rows.map(({ itemNo, item }) => (
+                <tr key={item.id}>
+                  <td style={centerCellStyle}>{itemNo}</td>
+                  <td style={textCellStyle}>{item.productName || NBSP}</td>
+                  <td style={centerCellStyle}>{item.sizeKg || NBSP}</td>
+                  <td style={centerCellStyle}>
+                    {formatQuantity(item.quantity)}
+                  </td>
+                  <td style={centerCellStyle}>{item.unit || NBSP}</td>
+                  <td style={textCellStyle}>{item.remark || NBSP}</td>
+                </tr>
+              ))}
+
+              <tr>
                 <td
                   colSpan={3}
-                  className="border border-black px-2 py-0.5 text-right font-semibold"
+                  style={{
+                    ...cellStyle,
+                    height: "6mm",
+                    paddingRight: "4mm",
+                    textAlign: "right",
+                  }}
                 >
                   ยอดรวมทั้งหมด
                 </td>
-
-                <td className="border border-black px-1.5 py-0.5 text-center tabular-nums">
-                  {formatNumber(quantity)}
+                <td style={{ ...centerCellStyle, height: "6mm" }}>
+                  {formatQuantity(total)}
                 </td>
-
-                <td className="border border-black px-1.5 py-0.5 text-center">
-                  {unit}
-                </td>
-
-                <td className="border border-black" />
+                <td style={{ ...centerCellStyle, height: "6mm" }}>กระสอบ</td>
+                <td style={{ ...cellStyle, height: "6mm" }}>{NBSP}</td>
               </tr>
-            ))}
-          </tbody>
-        </table>
 
-        {/* Signature section and form code */}
-        <div className="break-inside-avoid">
-          <div className="grid grid-cols-2 border-x border-black">
-            {SIGNER_FIELDS.map(
-              ({ key, label }, index) => (
-                <div
-                  key={key}
-                  className={`
-                    flex min-h-[10mm] flex-col
-                    items-center justify-end
-                    border-b border-black
-                    px-2 pt-2 pb-0.5
-                    text-center text-[11px]
-                    ${index % 2 === 0 ? "border-r" : ""}
-                  `}
-                >
-                  <div className="flex min-h-4 w-full max-w-[38mm] items-end justify-center border-b border-dotted border-black">
-                    <span className="wrap-break-word">
-                      {record.signers[key] || ""}
-                    </span>
-                  </div>
+              <tr>
+                <td colSpan={6} style={{ border: BORDER, padding: 0 }}>
+                  <table style={tableStyle}>
+                    <tbody>
+                      {SIGNER_ROWS.map((signers, rowIndex) => (
+                        <tr key={rowIndex}>
+                          {signers.map(({ key, label }, columnIndex) => (
+                            <td
+                              key={key}
+                              style={{
+                                width: "50%",
+                                height: "13mm",
+                                padding: "0.4mm 2mm",
+                                borderRight:
+                                  columnIndex === 0 ? BORDER : undefined,
+                                borderBottom:
+                                  rowIndex === 0 ? BORDER : undefined,
+                                fontSize: "10.5pt",
+                                lineHeight: 1,
+                                textAlign: "center",
+                                verticalAlign: "bottom",
+                              }}
+                            >
+                              <div
+                                style={{
+                                  minHeight: "4mm",
+                                  fontSize: "12pt",
+                                  lineHeight: 1.05,
+                                }}
+                              >
+                                {record.signers[key] || NBSP}
+                              </div>
+                              <div
+                                style={{
+                                  marginTop: "0.1mm",
+                                  letterSpacing: "0.2px",
+                                  whiteSpace: "nowrap",
+                                }}
+                              >
+                                ........................................
+                              </div>
+                              <div
+                                style={{
+                                  minHeight: "2.5mm",
+                                  marginTop: "0.2mm",
+                                }}
+                              >
+                                {label}
+                              </div>
+                            </td>
+                          ))}
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </td>
+              </tr>
+            </tbody>
+          </table>
 
-                  <p className="mt-0.5">
-                    {label}
-                  </p>
-                </div>
-              ),
+          <div
+            style={{
+              display: "flex",
+              justifyContent: pages.length > 1 ? "space-between" : "flex-end",
+              marginTop: "1mm",
+              paddingRight: "1mm",
+              fontSize: "10pt",
+              lineHeight: 1,
+            }}
+          >
+            {pages.length > 1 && (
+              <span>
+                หน้า {pageIndex + 1} / {pages.length}
+              </span>
             )}
+            <span>{FORM_CODE}</span>
           </div>
-
-          {/* Document revision */}
-          <footer className="mt-0.5 text-right text-[10px]">
-            {FORM_CODE}
-          </footer>
-        </div>
-      </div>
+        </section>
+      ))}
     </div>
   );
 }

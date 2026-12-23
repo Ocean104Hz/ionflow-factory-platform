@@ -1,20 +1,12 @@
 "use client";
 import { ThaiDateInput } from "@/src/components/ui/thai-date-input";
 import { useState } from "react";
-import { CalendarDays } from "lucide-react";
 import { Button } from "@/src/components/ui/button";
 import { Label } from "@/src/components/ui/label";
 import { Tabs, TabsList, TabsTrigger } from "@/src/components/ui/tabs";
 import {
-  Select,
-  SelectTrigger,
-  SelectValue,
-  SelectContent,
-  SelectItem,
-} from "@/src/components/ui/select";
-import {
   Popover,
-  PopoverTrigger,
+  PopoverAnchor,
   PopoverContent,
 } from "@/src/components/ui/popover";
 import {
@@ -22,7 +14,7 @@ import {
   validRange,
   type DateRange,
   type DashboardPeriod,
-} from "@/src/lib/mock-data/dashboard";
+} from "./dashboard-domain";
 const periods = [
   ["today", "วันนี้"],
   ["week", "7 วัน"],
@@ -57,28 +49,6 @@ export function PeriodFilter({
     }
   }
   return (
-    <div className="flex flex-wrap items-center gap-2">
-      <Tabs value={period} onValueChange={choose} className="hidden md:block">
-        <TabsList className="h-9">
-          {periods.map(([key, label]) => (
-            <TabsTrigger key={key} value={key} className="text-xs">
-              {label}
-            </TabsTrigger>
-          ))}
-        </TabsList>
-      </Tabs>
-      <Select value={period} onValueChange={choose}>
-        <SelectTrigger aria-label="เลือกช่วงเวลา" className="w-36 md:hidden">
-          <SelectValue />
-        </SelectTrigger>
-        <SelectContent>
-          {periods.map(([key, label]) => (
-            <SelectItem key={key} value={key}>
-              {label}
-            </SelectItem>
-          ))}
-        </SelectContent>
-      </Select>
       <Popover
         open={custom}
         onOpenChange={(open) => {
@@ -89,19 +59,31 @@ export function PeriodFilter({
           }
         }}
       >
-        <PopoverTrigger asChild>
-          <Button variant="outline" size="icon" aria-label="กำหนดช่วงวันที่">
-            <CalendarDays />
-          </Button>
-        </PopoverTrigger>
-        <PopoverContent align="end" className="w-[min(360px,calc(100vw-32px))]">
+        <PopoverAnchor asChild>
+          <Tabs value={period} onValueChange={choose} className="w-full xl:w-auto">
+            <TabsList aria-label="ช่วงข้อมูลภาพรวม" className="h-auto! w-full rounded-2xl! border bg-card! p-1.5! xl:w-fit">
+              {periods.map(([key, label]) => (
+                <TabsTrigger
+                  key={key}
+                  value={key}
+                  // Radix does not report a second click on the selected tab, but custom dates can be edited again.
+                  onClick={key === "custom" ? () => choose(key) : undefined}
+                  className="h-10! rounded-xl! px-2 text-xs font-semibold data-[state=active]:bg-primary! data-[state=active]:text-primary-foreground! sm:px-3"
+                >
+                  {label}
+                </TabsTrigger>
+              ))}
+            </TabsList>
+          </Tabs>
+        </PopoverAnchor>
+        <PopoverContent align="end" className="factory-itech-theme w-[min(360px,calc(100vw-32px))]">
           <form
             className="space-y-4"
             onSubmit={(event) => {
               event.preventDefault();
               if (!validRange(draft)) {
                 setError(
-                  "ระบุวันที่ให้ถูกต้อง โดยวันเริ่มต้นต้องไม่เกินวันสิ้นสุด",
+                  "ระบุวันที่ให้ถูกต้อง โดยวันเริ่มต้นต้องไม่เกินวันสิ้นสุด และช่วงยาวไม่เกิน 366 วัน",
                 );
                 return;
               }
@@ -133,6 +115,5 @@ export function PeriodFilter({
           </form>
         </PopoverContent>
       </Popover>
-    </div>
   );
 }

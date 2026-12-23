@@ -23,6 +23,16 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/src/components/ui/dialog";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/src/components/ui/alert-dialog";
 
 import {
   PackagingLoadStatus,
@@ -35,9 +45,10 @@ import type {
   PackingSummary,
   PackingSummaryData,
 } from "./packing-summary-domain";
-import { DocumentHistoryActions } from "@/src/components/factory/row-action-menu";
 import { MasterSelect } from "@/src/features/master-data/master-select";
+import { exportPackingSummaryExcel } from "./packing-summary-excel";
 import { PackingSummaryPrintPreview } from "./packing-summary-print-preview";
+import { PackingSummaryRowActions } from "./packing-summary-row-actions";
 
 function emptyItem(id = crypto.randomUUID()): PackingItem {
   return {
@@ -79,6 +90,15 @@ export function PackingSummaryWorkspace() {
   const [editing, setEditing] = useState<PackingSummary | null>(null);
   const [view, setView] = useState<PackingSummary | null>(null);
   const [printRecord, setPrintRecord] = useState<PackingSummary | null>(null);
+  const [reportsRecord, setReportsRecord] = useState<PackingSummary | null>(
+    null,
+  );
+  const [confirm, setConfirm] = useState<{
+    kind: "export" | "delete";
+    record: PackingSummary;
+  } | null>(null);
+  const [exporting, setExporting] = useState(false);
+  const [actionError, setActionError] = useState("");
   const [tab, setTab] = useState("history");
   const [notice, setNotice] = useState("");
   const [saveError, setSaveError] = useState("");
@@ -171,6 +191,41 @@ export function PackingSummaryWorkspace() {
     }
   }
 
+  async function remove(record: PackingSummary) {
+    setNotice("");
+    setActionError("");
+    try {
+      await source.mutate({
+        action: "delete",
+        id: record.id,
+        updatedAt: record.updatedAt,
+      });
+      if (editing?.id === record.id) {
+        open(null);
+        setTab("history");
+      }
+      setNotice(`ลบ ${record.documentNo} เรียบร้อยแล้ว`);
+      source.retry();
+    } catch (issue) {
+      setActionError(
+        issue instanceof Error ? issue.message : "ลบข้อมูลไม่สำเร็จ",
+      );
+    }
+  }
+
+  async function exportExcel(record: PackingSummary) {
+    setNotice("");
+    setActionError("");
+    setExporting(true);
+    try {
+      await exportPackingSummaryExcel(record);
+    } catch {
+      setActionError("นำออก Excel ไม่สำเร็จ กรุณาลองใหม่อีกครั้ง");
+    } finally {
+      setExporting(false);
+    }
+  }
+
   const total = useMemo(
     () =>
       items.reduce((sum, item) => {
@@ -215,6 +270,11 @@ export function PackingSummaryWorkspace() {
       {notice && (
         <p role="status" className="text-sm text-primary">
           {notice}
+        </p>
+      )}
+      {actionError && (
+        <p role="alert" className="text-sm text-danger">
+          {actionError}
         </p>
       )}
       <div className="space-y-5">
@@ -604,10 +664,16 @@ export function PackingSummaryWorkspace() {
                     key: "actions",
                     label: "จัดการ",
                     render: (record) => (
-                      <DocumentHistoryActions
+                      <PackingSummaryRowActions
+                        documentNo={record.documentNo}
+                        busy={busy}
+                        exporting={exporting}
                         onView={() => setView(record)}
                         onPrint={() => setPrintRecord(record)}
-                        onEdit={busy ? undefined : () => open(record)}
+                        onEdit={() => open(record)}
+                        onViewReports={() => setReportsRecord(record)}
+                        onExport={() => setConfirm({ kind: "export", record })}
+                        onDelete={() => setConfirm({ kind: "delete", record })}
                       />
                     ),
                   },
@@ -728,17 +794,97 @@ export function PackingSummaryWorkspace() {
           )}
         </DialogContent>
       </Dialog>
+      <Dialog
+        open={reportsRecord !== null}
+        onOpenChange={(open) => {
+          if (!open) setReportsRecord(null);
+        }}
+      >
+        <DialogContent className="max-h-[85dvh] overflow-auto sm:max-w-2xl">
+          <DialogHeader>
+            <DialogTitle>ใบรายงานการบรรจุปุ๋ยอินทรีย์ ที่ผูกไว้</DialogTitle>
+            <DialogDescription>
+              ใบแจ้งสั่งแพ็คสินค้า {reportsRecord?.documentNo} • อ้างอิง{" "}
+              {reportsRecord?.reportIds.length ?? 0} เอกสาร
+            </DialogDescription>
+          </DialogHeader>
+          {reportsRecord?.reportIds.length ? (
+            <FactoryDataTable
+              rows={reports.filter((report) =>
+                reportsRecord.reportIds.includes(report.id),
+              )}
+              rowKey={(report) => report.id}
+              columns={[
+                {
+                  key: "no",
+                  label: "เลขที่เอกสาร",
+                  render: (report) => report.documentNumber,
+                },
+                {
+                  key: "date",
+                  label: "วันที่",
+                  render: (report) => formatThaiDate(report.documentDate) || "—",
+                },
+                {
+                  key: "status",
+                  label: "สถานะ",
+                  render: (report) =>
+                    report.status === "DRAFT" ? "แบบร่าง" : "บันทึกแล้ว",
+                },
+              ]}
+            />
+          ) : (
+            reportsRecord && (
+              <p className="py-6 text-center text-sm text-muted-foreground">
+                ยังไม่พบใบรายงานการบรรจุปุ๋ยอินทรีย์ที่ผูกกับเอกสารนี้
+              </p>
+            )
+          )}
+        </DialogContent>
+      </Dialog>
+      <AlertDialog
+        open={confirm !== null}
+        onOpenChange={(open) => {
+          if (!open) setConfirm(null);
+        }}
+      >
+        {confirm && (
+          <AlertDialogContent
+            appearance={confirm.kind === "delete" ? "destructive" : "default"}
+          >
+            <AlertDialogHeader>
+              <AlertDialogTitle>
+                {confirm.kind === "delete"
+                  ? "ต้องการลบข้อมูลนี้หรือไม่?"
+                  : "ยืนยันการดาวน์โหลดไฟล์ Excel"}
+              </AlertDialogTitle>
+              <AlertDialogDescription>
+                {confirm.kind === "delete"
+                  ? `ใบแจ้งสั่งแพ็คสินค้า เลขที่ ${confirm.record.documentNo} จะถูกนำออกจากประวัติ และยกเลิกการผูกกับใบรายงานการบรรจุ เลขที่เอกสารนี้จะไม่ถูกนำกลับมาใช้ใหม่`
+                  : `ต้องการดาวน์โหลดเอกสารเลขที่ ${confirm.record.documentNo} เป็นไฟล์ Excel ใช่หรือไม่`}
+              </AlertDialogDescription>
+            </AlertDialogHeader>
+            <AlertDialogFooter>
+              <AlertDialogCancel>ยกเลิก</AlertDialogCancel>
+              <AlertDialogAction
+                variant={confirm.kind === "delete" ? "destructive" : "default"}
+                onClick={() =>
+                  void (confirm.kind === "delete"
+                    ? remove(confirm.record)
+                    : exportExcel(confirm.record))
+                }
+              >
+                {confirm.kind === "delete" ? "ลบข้อมูล" : "ดาวน์โหลด Excel"}
+              </AlertDialogAction>
+            </AlertDialogFooter>
+          </AlertDialogContent>
+        )}
+      </AlertDialog>
       {printRecord && (
         <PackingSummaryPrintPreview
           key={printRecord.id}
-          open={true}
           record={printRecord}
-          reportNumbers={printRecord.reportIds.map(nameFor)}
-          onOpenChange={(nextOpen) => {
-            if (!nextOpen) {
-              setPrintRecord(null);
-            }
-          }}
+          onClose={() => setPrintRecord(null)}
         />
       )}
       <DocumentNumberGeneratorDialog
