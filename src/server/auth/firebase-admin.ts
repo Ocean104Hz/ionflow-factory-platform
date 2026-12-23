@@ -1,4 +1,6 @@
+
 import "server-only";
+
 import {
   applicationDefault,
   getApp,
@@ -6,18 +8,51 @@ import {
   initializeApp,
   type App,
 } from "firebase-admin/app";
-import { getAuth, type DecodedIdToken } from "firebase-admin/auth";
+
+import {
+  getAuth,
+  type DecodedIdToken,
+} from "firebase-admin/auth";
+
 import { FactoryAuthError } from "./auth-service.ts";
 
 const PROJECT_ID = "ionflow-central-identity";
 
+const INVALID_SESSION_CODES = new Set([
+  "auth/session-cookie-expired",
+  "auth/session-cookie-revoked",
+  "auth/invalid-session-cookie",
+  "auth/user-disabled",
+  "auth/user-not-found",
+  "auth/argument-error",
+]);
+
+function readFirebaseErrorCode(error: unknown): string {
+  if (
+    typeof error === "object" &&
+    error !== null &&
+    "code" in error &&
+    typeof error.code === "string" &&
+    /^(auth|app)\/[a-z0-9-]{1,80}$/.test(error.code)
+  ) {
+    return error.code;
+  }
+
+  return "unknown";
+}
+
 function firebaseApp(): App {
-  if (process.env.FIREBASE_PROJECT_ID !== PROJECT_ID)
+  if (process.env.FIREBASE_PROJECT_ID !== PROJECT_ID) {
     throw new FactoryAuthError("AUTH_UNAVAILABLE", 503);
+  }
+
   try {
     return getApps().length
       ? getApp()
-      : initializeApp({ credential: applicationDefault(), projectId: PROJECT_ID });
+      : initializeApp({
+          credential: applicationDefault(),
+          projectId: PROJECT_ID,
+        });
   } catch {
     throw new FactoryAuthError("AUTH_UNAVAILABLE", 503);
   }
@@ -26,17 +61,41 @@ function firebaseApp(): App {
 export async function verifyFirebaseIdToken(
   idToken: unknown,
 ): Promise<DecodedIdToken> {
-  if (typeof idToken !== "string" || idToken.length < 100 || idToken.length > 8192)
+  if (
+    typeof idToken !== "string" ||
+    idToken.length < 100 ||
+    idToken.length > 8192
+  ) {
     throw new FactoryAuthError("INVALID_REQUEST", 400);
+  }
+
   try {
-    const decoded = await getAuth(firebaseApp()).verifyIdToken(idToken, true);
-    const authAgeSeconds = Math.floor(Date.now() / 1000) - decoded.auth_time;
-    if (authAgeSeconds < 0 || authAgeSeconds > 5 * 60)
-      throw new FactoryAuthError("INVALID_CREDENTIALS", 401);
+    const decoded = await getAuth(firebaseApp())
+      .verifyIdToken(idToken, true);
+
+    const authAgeSeconds =
+      Math.floor(Date.now() / 1000) - decoded.auth_time;
+
+    if (
+      authAgeSeconds < 0 ||
+      authAgeSeconds > 5 * 60
+    ) {
+      throw new FactoryAuthError(
+        "INVALID_CREDENTIALS",
+        401,
+      );
+    }
+
     return decoded;
-  } catch (error) {
-    if (error instanceof FactoryAuthError) throw error;
-    throw new FactoryAuthError("INVALID_CREDENTIALS", 401);
+  } catch (error: unknown) {
+    if (error instanceof FactoryAuthError) {
+      throw error;
+    }
+
+    throw new FactoryAuthError(
+      "INVALID_CREDENTIALS",
+      401,
+    );
   }
 }
 
@@ -45,56 +104,151 @@ export async function createFirebaseSessionCookie(
   expiresIn: number,
 ): Promise<string> {
   try {
-    return await getAuth(firebaseApp()).createSessionCookie(idToken, { expiresIn });
+    return await getAuth(firebaseApp())
+      .createSessionCookie(idToken, { expiresIn });
   } catch {
-    throw new FactoryAuthError("AUTH_UNAVAILABLE", 503);
+    throw new FactoryAuthError(
+      "AUTH_UNAVAILABLE",
+      503,
+    );
   }
 }
 
 export async function verifyFirebaseSessionCookie(
   sessionCookie: string,
 ): Promise<DecodedIdToken> {
-  if (!sessionCookie || sessionCookie.length > 8192)
-    throw new FactoryAuthError("INVALID_CREDENTIALS", 401);
+  if (!sessionCookie || sessionCookie.length > 8192) {
+    throw new FactoryAuthError(
+      "INVALID_CREDENTIALS",
+      401,
+    );
+  }
+
   try {
-    return await getAuth(firebaseApp()).verifySessionCookie(sessionCookie, true);
-  } catch {
-    throw new FactoryAuthError("INVALID_CREDENTIALS", 401);
+    return await getAuth(firebaseApp())
+      .verifySessionCookie(sessionCookie, true);
+  } catch (error: unknown) {
+    if (error instanceof FactoryAuthError) {
+      console.warn(
+        "FACTORY_AUTH_SESSION_VERIFY_FAILED",
+        error.code,
+      );
+
+      throw error;
+    }
+
+    const code = readFirebaseErrorCode(error);
+
+    console.warn(
+      "FACTORY_AUTH_SESSION_VERIFY_FAILED",
+      code,
+    );
+
+    if (INVALID_SESSION_CODES.has(code)) {
+      throw new FactoryAuthError(
+        "INVALID_CREDENTIALS",
+        401,
+      );
+    }
+
+    throw new FactoryAuthError(
+      "AUTH_UNAVAILABLE",
+      503,
+    );
   }
 }
 
-export async function findFirebaseUserByEmail(email: string) {
+export async function findFirebaseUserByEmail(
+  email: string,
+) {
   try {
-    return await getAuth(firebaseApp()).getUserByEmail(email);
+    return await getAuth(firebaseApp())
+      .getUserByEmail(email);
   } catch (error: unknown) {
     const code =
-      typeof error === "object" && error !== null && "code" in error
+      typeof error === "object" &&
+      error !== null &&
+      "code" in error
         ? error.code
         : undefined;
-    if (code === "auth/user-not-found")
-      throw new FactoryAuthError("IDENTITY_USER_NOT_FOUND", 400);
-    if (code === "auth/invalid-email")
-      throw new FactoryAuthError("INVALID_REQUEST", 400);
-    if (code === "auth/insufficient-permission")
-      throw new FactoryAuthError("IDENTITY_LOOKUP_FORBIDDEN", 503);
-    throw new FactoryAuthError("IDENTITY_LOOKUP_UNAVAILABLE", 503);
+
+    if (code === "auth/user-not-found") {
+      throw new FactoryAuthError(
+        "IDENTITY_USER_NOT_FOUND",
+        400,
+      );
+    }
+
+    if (code === "auth/invalid-email") {
+      throw new FactoryAuthError(
+        "INVALID_REQUEST",
+        400,
+      );
+    }
+
+    if (code === "auth/insufficient-permission") {
+      throw new FactoryAuthError(
+        "IDENTITY_LOOKUP_FORBIDDEN",
+        503,
+      );
+    }
+
+    throw new FactoryAuthError(
+      "IDENTITY_LOOKUP_UNAVAILABLE",
+      503,
+    );
   }
 }
 
-export async function sendFirebasePasswordSetupEmail(uid: string): Promise<void> {
+export async function sendFirebasePasswordSetupEmail(
+  uid: string,
+): Promise<void> {
   const apiKey = process.env.FIREBASE_WEB_API_KEY;
-  if (!apiKey) throw new FactoryAuthError("AUTH_UNAVAILABLE", 503);
-  const identity = await getAuth(firebaseApp()).getUser(uid);
-  if (!identity.email || !identity.emailVerified || identity.disabled)
-    throw new FactoryAuthError("INVALID_REQUEST", 400);
 
-  const endpoint = new URL("https://identitytoolkit.googleapis.com/v1/accounts:sendOobCode");
+  if (!apiKey) {
+    throw new FactoryAuthError(
+      "AUTH_UNAVAILABLE",
+      503,
+    );
+  }
+
+  const identity = await getAuth(firebaseApp())
+    .getUser(uid);
+
+  if (
+    !identity.email ||
+    !identity.emailVerified ||
+    identity.disabled
+  ) {
+    throw new FactoryAuthError(
+      "INVALID_REQUEST",
+      400,
+    );
+  }
+
+  const endpoint = new URL(
+    "https://identitytoolkit.googleapis.com/v1/accounts:sendOobCode",
+  );
+
   endpoint.searchParams.set("key", apiKey);
+
   const response = await fetch(endpoint, {
     method: "POST",
-    headers: { "Content-Type": "application/json", "X-Firebase-Locale": "th" },
-    body: JSON.stringify({ requestType: "PASSWORD_RESET", email: identity.email }),
+    headers: {
+      "Content-Type": "application/json",
+      "X-Firebase-Locale": "th",
+    },
+    body: JSON.stringify({
+      requestType: "PASSWORD_RESET",
+      email: identity.email,
+    }),
     signal: AbortSignal.timeout(10_000),
   });
-  if (!response.ok) throw new FactoryAuthError("AUTH_UNAVAILABLE", 503);
+
+  if (!response.ok) {
+    throw new FactoryAuthError(
+      "AUTH_UNAVAILABLE",
+      503,
+    );
+  }
 }
