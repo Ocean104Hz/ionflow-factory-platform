@@ -105,6 +105,10 @@ export function createDevelopmentDatabase(
   readDatabaseConfig({
     NODE_ENV: process.env.NODE_ENV,
     FACTORY_DB_ENABLED: "true",
+    FACTORY_DB_INSTANCE_CONNECTION_NAME:
+      config.host.startsWith("/cloudsql/")
+        ? config.host.slice("/cloudsql/".length)
+        : undefined,
     FACTORY_DB_HOST: config.host,
     FACTORY_DB_PORT: String(config.port),
     FACTORY_DB_NAME: config.database,
