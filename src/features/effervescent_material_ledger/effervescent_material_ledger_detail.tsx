@@ -34,7 +34,7 @@ import {
  *
  * หน้ารายละเอียดแบบอ่านอย่างเดียว
  * ไม่เรียก API, ไม่แก้ไขข้อมูล และไม่คำนวณยอดคงเหลือ
- * การแก้ไขและพรีวิวก่อนพิมพ์เป็นหน้าที่ของ Workspace
+ * การแก้ไขและพิมพ์เอกสารเป็นหน้าที่ของ Workspace
  */
 
 type Props = {
@@ -330,7 +330,7 @@ export function EffervescentMaterialLedgerDetail({
               </Button>
               <Button type="button" onClick={() => onPrint(sheet)}>
                 <Printer className="size-4" aria-hidden="true" />
-                พรีวิวก่อนพิมพ์
+                พิมพ์เอกสาร
               </Button>
             </>
           )}

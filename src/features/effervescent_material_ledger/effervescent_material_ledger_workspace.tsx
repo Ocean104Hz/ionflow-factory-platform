@@ -1,7 +1,6 @@
 "use client";
 
-import { useRef, useState } from "react";
-import { Printer } from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useReactToPrint } from "react-to-print";
 
 import {
@@ -14,16 +13,6 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/src/components/ui/alert-dialog";
-import { Button } from "@/src/components/ui/button";
-import {
-  Dialog,
-  DialogClose,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/src/components/ui/dialog";
 import {
   DocumentViewActions,
   PageHeader,
@@ -56,6 +45,64 @@ const PRINT_PAGE_STYLE = `
   }
 `;
 
+function EffervescentMaterialLedgerPrint({
+  sheet,
+  onFinish,
+}: {
+  sheet: EffervescentMaterialLedgerSheet;
+  onFinish: (error?: string) => void;
+}) {
+  const paperRef = useRef<HTMLDivElement>(null);
+  const startedRef = useRef(false);
+  const finishedRef = useRef(false);
+
+  const finish = useCallback(
+    (error?: string) => {
+      if (finishedRef.current) return;
+      finishedRef.current = true;
+      onFinish(error);
+    },
+    [onFinish],
+  );
+
+  const printDocument = useReactToPrint({
+    contentRef: paperRef,
+    documentTitle: EFFERVESCENT_MATERIAL_LEDGER_DOCUMENT.title,
+    pageStyle: PRINT_PAGE_STYLE,
+    onAfterPrint: () => finish(),
+    onPrintError: () =>
+      finish("ไม่สามารถพิมพ์เอกสารได้ กรุณาลองใหม่อีกครั้ง"),
+  });
+
+  useEffect(() => {
+    const frame = window.requestAnimationFrame(() => {
+      if (startedRef.current) return;
+      startedRef.current = true;
+
+      if (!paperRef.current) {
+        finish("ไม่พบเอกสารสำหรับพิมพ์");
+        return;
+      }
+
+      try {
+        printDocument();
+      } catch {
+        finish("ไม่สามารถเปิดหน้าต่างพิมพ์ได้");
+      }
+    });
+
+    return () => window.cancelAnimationFrame(frame);
+  }, [printDocument, finish]);
+
+  return (
+    <div hidden>
+      <div ref={paperRef} className="min-w-max print:min-w-0">
+        <EffervescentMaterialLedgerPaper sheet={sheet} />
+      </div>
+    </div>
+  );
+}
+
 export function EffervescentMaterialLedgerWorkspace() {
   const documents = useOrganicDocuments<EffervescentMaterialLedgerSheet>(
     "effervescent_material_ledger",
@@ -85,46 +132,15 @@ export function EffervescentMaterialLedgerWorkspace() {
 
   const [activeDetailId, setActiveDetailId] = useState<string | null>(null);
 
-  const [activePrintId, setActivePrintId] = useState<string | null>(null);
-
-  // Print state
-  const [printing, setPrinting] = useState(false);
-  const [printError, setPrintError] = useState("");
-
-  const paperRef = useRef<HTMLDivElement>(null);
+  const [activePrintSheet, setActivePrintSheet] =
+    useState<EffervescentMaterialLedgerSheet | null>(null);
+  const printPendingRef = useRef(false);
 
   const hasUnsavedChanges = JSON.stringify(draft) !== baseline;
 
   const activeDetailSheet = activeDetailId
     ? (records.find((sheet) => sheet.id === activeDetailId) ?? null)
     : null;
-
-  const activePrintSheet = activePrintId
-    ? (records.find((sheet) => sheet.id === activePrintId) ?? null)
-    : null;
-
-  // React-to-print 3.3.0
-  const handlePrint = useReactToPrint({
-    contentRef: paperRef,
-
-    documentTitle: EFFERVESCENT_MATERIAL_LEDGER_DOCUMENT.title,
-
-    pageStyle: PRINT_PAGE_STYLE,
-
-    onBeforePrint: async () => {
-      setPrintError("");
-      setPrinting(true);
-    },
-
-    onAfterPrint: () => {
-      setPrinting(false);
-    },
-
-    onPrintError: () => {
-      setPrinting(false);
-      setPrintError("ไม่สามารถพิมพ์เอกสารได้ กรุณาลองใหม่อีกครั้ง");
-    },
-  });
 
   function openSheet(sheet: EffervescentMaterialLedgerSheet) {
     const next = structuredClone(sheet);
@@ -172,43 +188,29 @@ export function EffervescentMaterialLedgerWorkspace() {
 
   function handleEdit(sheet: EffervescentMaterialLedgerSheet) {
     setActiveDetailId(null);
-    setActivePrintId(null);
     requestOpenSheet(sheet);
   }
 
   function handleView(sheet: EffervescentMaterialLedgerSheet) {
-    setActivePrintId(null);
     setActiveDetailId(sheet.id);
   }
 
   function handlePrintPreview(sheet: EffervescentMaterialLedgerSheet) {
-    setPrintError("");
+    if (printPendingRef.current) return;
+    printPendingRef.current = true;
     setActiveDetailId(null);
-    setActivePrintId(sheet.id);
+    setActivePrintSheet(sheet);
   }
 
-  function handlePrintOpenChange(open: boolean) {
-    if (printing) return;
+  const finishPrint = useCallback((error?: string) => {
+    printPendingRef.current = false;
+    setActivePrintSheet(null);
 
-    if (!open) {
-      setPrintError("");
-      setActivePrintId(null);
+    if (error) {
+      setMessageError(true);
+      setMessage(error);
     }
-  }
-
-  function handlePrintClick() {
-    if (printing) return;
-
-    if (!activePrintSheet || !paperRef.current) {
-      setPrintError("ไม่พบเอกสารสำหรับพิมพ์");
-      return;
-    }
-
-    setPrintError("");
-    setPrinting(true);
-
-    handlePrint();
-  }
+  }, []);
 
   async function handleConfirmDelete() {
     if (!deleteSheet || busy || loading || loadError) {
@@ -239,7 +241,6 @@ export function EffervescentMaterialLedgerWorkspace() {
     }
 
     setActiveDetailId(null);
-    setActivePrintId(null);
     setDeleteSheet(null);
     setMessageError(false);
     setMessage("ลบเอกสารออกจากประวัติแล้ว");
@@ -324,79 +325,13 @@ export function EffervescentMaterialLedgerWorkspace() {
         onPrint={handlePrintPreview}
       />
 
-      {/* Print preview */}
-      <Dialog
-        open={activePrintId !== null}
-        onOpenChange={handlePrintOpenChange}
-      >
-        <DialogContent
-          showCloseButton={false}
-          variant="preview"
-          className="factory-itech-theme sm:max-w-330"
-          onEscapeKeyDown={(event) => {
-            if (printing) {
-              event.preventDefault();
-            }
-          }}
-          onInteractOutside={(event) => {
-            if (printing) {
-              event.preventDefault();
-            }
-          }}
-        >
-          <DialogHeader className="shrink-0">
-            <DialogTitle>ตัวอย่างเอกสารก่อนพิมพ์</DialogTitle>
-
-            <DialogDescription>
-              แบบฟอร์ม FR-P2-36/Rev.00 · กระดาษ A4 แนวตั้ง
-            </DialogDescription>
-          </DialogHeader>
-
-          {/* Printable document */}
-          <div
-            role="region"
-            tabIndex={0}
-            aria-label="ตัวอย่างเอกสารก่อนพิมพ์"
-            className="min-h-0 flex-1 overflow-auto rounded-lg border border-border bg-muted/20 p-3"
-          >
-            {activePrintSheet ? (
-              <div ref={paperRef} className="min-w-max print:min-w-0">
-                <EffervescentMaterialLedgerPaper sheet={activePrintSheet} />
-              </div>
-            ) : (
-              <p className="p-6 text-sm text-muted-foreground">
-                ไม่พบเอกสารสำหรับพิมพ์
-              </p>
-            )}
-          </div>
-
-          {/* Print error */}
-          {printError && (
-            <p role="alert" className="shrink-0 text-sm text-destructive">
-              {printError}
-            </p>
-          )}
-
-          {/* Print actions */}
-          <DialogFooter className="shrink-0 gap-2">
-            <DialogClose asChild>
-              <Button type="button" variant="outline" disabled={printing}>
-                ปิด
-              </Button>
-            </DialogClose>
-
-            <Button
-              type="button"
-              onClick={handlePrintClick}
-              disabled={!activePrintSheet || printing}
-            >
-              <Printer className="size-4" aria-hidden="true" />
-
-              {printing ? "กำลังเตรียมเอกสาร..." : "พิมพ์เอกสาร"}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      {activePrintSheet && (
+        <EffervescentMaterialLedgerPrint
+          key={activePrintSheet.id}
+          sheet={activePrintSheet}
+          onFinish={finishPrint}
+        />
+      )}
 
       {/* Unsaved changes confirmation */}
       <AlertDialog
