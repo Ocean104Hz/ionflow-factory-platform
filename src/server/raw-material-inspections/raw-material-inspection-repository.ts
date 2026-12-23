@@ -1,4 +1,3 @@
-
 import "server-only";
 
 import { randomUUID } from "node:crypto";
@@ -76,17 +75,14 @@ function mapRecord(
 
   record.finalized = row.finalized === true;
 
-  record.masterRefs =
-    (row.masterRefs ?? {}) as Inspection["masterRefs"];
+  record.masterRefs = (row.masterRefs ?? {}) as Inspection["masterRefs"];
 
   if (checkRows.length !== inspectionChecks.length) {
     throw new Error("QC_CHECK_DATA_INCOMPLETE");
   }
 
   for (const { key } of inspectionChecks) {
-    const check = checkRows.find(
-      (item) => item.check_key === key,
-    );
+    const check = checkRows.find((item) => item.check_key === key);
 
     if (!check) {
       throw new Error("QC_CHECK_DATA_MISSING");
@@ -146,10 +142,7 @@ export async function listInspections(): Promise<InspectionRecord[]> {
         throw new Error("QC_CHECK_DATA_INVALID");
       }
 
-      return mapRecord(
-        row,
-        row.checks as DatabaseRow[],
-      );
+      return mapRecord(row, row.checks as DatabaseRow[]);
     });
   });
 }
@@ -249,6 +242,9 @@ export async function createInspection(
   const id = randomUUID();
 
   return db.write(async (tx) => {
+    // Coordinate with Settings Master Data changes.
+    await tx.query("SELECT pg_catalog.pg_advisory_xact_lock(20261125, 1)");
+
     const rows = await tx.query(
       `
       INSERT INTO ${TABLE} (
@@ -296,15 +292,7 @@ export async function createInspection(
 
     const saved = mapRecord(rows[0], checks);
 
-    await writeHistory(
-      tx,
-      id,
-      saved.version,
-      "created",
-      actor,
-      null,
-      saved,
-    );
+    await writeHistory(tx, id, saved.version, "created", actor, null, saved);
 
     return saved;
   });
@@ -319,6 +307,9 @@ export async function updateInspection(
   const db = getDevelopmentDatabase();
 
   return db.write(async (tx) => {
+    // Coordinate with Settings Master Data changes.
+    await tx.query("SELECT pg_catalog.pg_advisory_xact_lock(20261125, 1)");
+
     const previous = await tx.query(
       `
       SELECT ${selectColumns}
@@ -346,10 +337,7 @@ export async function updateInspection(
       [id],
     );
 
-    const before = mapRecord(
-      previous[0],
-      previousChecks,
-    );
+    const before = mapRecord(previous[0], previousChecks);
 
     const rows = await tx.query(
       `
@@ -398,15 +386,7 @@ export async function updateInspection(
 
     const saved = mapRecord(rows[0], checks);
 
-    await writeHistory(
-      tx,
-      id,
-      saved.version,
-      "updated",
-      actor,
-      before,
-      saved,
-    );
+    await writeHistory(tx, id, saved.version, "updated", actor, before, saved);
 
     return saved;
   });
@@ -419,6 +399,9 @@ export async function archiveInspection(
   const db = getDevelopmentDatabase();
 
   await db.write(async (tx) => {
+    // Coordinate with Settings Master Data changes.
+    await tx.query("SELECT pg_catalog.pg_advisory_xact_lock(20261125, 1)");
+
     const rows = await tx.query(
       `
       UPDATE ${TABLE}

@@ -1,8 +1,14 @@
 import "server-only";
 import type { PoolClient } from "pg";
-import { consumeNumber, DocumentNumberError } from "./document-number/service.ts";
+import {
+  consumeNumber,
+  DocumentNumberError,
+} from "./document-number/service.ts";
 import { getFactoryDatabasePool } from "./auth/access-repository.ts";
-import { requireFactoryModule, type AuthenticatedFactoryUser } from "./auth/auth-service.ts";
+import {
+  requireFactoryModule,
+  type AuthenticatedFactoryUser,
+} from "./auth/auth-service.ts";
 import {
   WIP_ADDITIONAL_ISSUE_FIELDS,
   WIP_LEGACY_MASTER_ITEMS,
@@ -19,10 +25,25 @@ import {
   type WipRegisteredMasterItem,
   type WipSheetLayout,
 } from "../features/wip_receiving_issuing/wip_receiving_issuing_domain.ts";
-import { blankOrganicRawMaterialSheet, saveOrganicRawMaterialSheet, validateOrganicRawMaterialSheet } from "../features/organic_raw_material_receiving/organic_raw_material_receiving_domain.ts";
-import { blankOrganicExtractionSheet, saveOrganicExtractionSheet, validateOrganicExtractionSheet } from "../features/organic_extraction_temperature/organic_extraction_temperature_domain.ts";
-import { blankOrganicExtractionMaterialLedgerSheet, saveOrganicExtractionMaterialLedgerSheet, validateOrganicExtractionMaterialLedgerSheet } from "../features/organic_extraction_material_ledger/organic_extraction_material_ledger_domain.ts";
-import { EFFERVESCENT_MATERIAL_QUANTITY_FIELDS, type EffervescentMaterialLedgerSheet } from "../features/effervescent_material_ledger/effervescent_material_ledger_domain.ts";
+import {
+  blankOrganicRawMaterialSheet,
+  saveOrganicRawMaterialSheet,
+  validateOrganicRawMaterialSheet,
+} from "../features/organic_raw_material_receiving/organic_raw_material_receiving_domain.ts";
+import {
+  blankOrganicExtractionSheet,
+  saveOrganicExtractionSheet,
+  validateOrganicExtractionSheet,
+} from "../features/organic_extraction_temperature/organic_extraction_temperature_domain.ts";
+import {
+  blankOrganicExtractionMaterialLedgerSheet,
+  saveOrganicExtractionMaterialLedgerSheet,
+  validateOrganicExtractionMaterialLedgerSheet,
+} from "../features/organic_extraction_material_ledger/organic_extraction_material_ledger_domain.ts";
+import {
+  EFFERVESCENT_MATERIAL_QUANTITY_FIELDS,
+  type EffervescentMaterialLedgerSheet,
+} from "../features/effervescent_material_ledger/effervescent_material_ledger_domain.ts";
 import { createBlankEffervescentMaterialLedgerSheet } from "../features/effervescent_material_ledger/effervescent_material_ledger_domain.ts";
 import { validDay } from "../features/purchase-orders/po-domain.ts";
 import type { ReadOnlyQueries, WriteQueries } from "./database/database.ts";
@@ -39,11 +60,26 @@ import {
 import { WipRegistryError } from "./stock/wip-stock-registry.ts";
 
 export class OrganicDocumentError extends Error {
-  constructor(readonly status: number, message: string) { super(message); }
+  constructor(
+    readonly status: number,
+    message: string,
+  ) {
+    super(message);
+  }
 }
 
-type SheetIdentity = { id: string; created_at: string; updated_at: string; doc_no?: string };
-type SaveSheet<T> = (records: T[], draft: T, id: string, savedAt: string) => { saved: T };
+type SheetIdentity = {
+  id: string;
+  created_at: string;
+  updated_at: string;
+  doc_no?: string;
+};
+type SaveSheet<T> = (
+  records: T[],
+  draft: T,
+  id: string,
+  savedAt: string,
+) => { saved: T };
 
 function object(input: unknown): Record<string, unknown> {
   if (!input || typeof input !== "object" || Array.isArray(input)) {
@@ -58,13 +94,29 @@ function parseFields(template: unknown, input: unknown): unknown {
       return template.map((item, index) => parseFields(item, input[index]));
   } else if (template !== null && typeof template === "object") {
     const data = object(input);
-    return Object.fromEntries(Object.entries(template).map(([key, value]) => [key, parseFields(value, data[key])]));
-  } else if (typeof template === "string" && typeof input === "string" && input.length <= 2000) {
+    return Object.fromEntries(
+      Object.entries(template).map(([key, value]) => [
+        key,
+        parseFields(value, data[key]),
+      ]),
+    );
+  } else if (
+    typeof template === "string" &&
+    typeof input === "string" &&
+    input.length <= 2000
+  ) {
     return input;
-  } else if (typeof template === "number" && typeof input === "number" && Number.isSafeInteger(input)) {
+  } else if (
+    typeof template === "number" &&
+    typeof input === "number" &&
+    Number.isSafeInteger(input)
+  ) {
     return input;
   }
-  throw new OrganicDocumentError(400, "ช่องข้อมูลหรือตารางในเอกสารไม่ตรงกับแบบฟอร์ม");
+  throw new OrganicDocumentError(
+    400,
+    "ช่องข้อมูลหรือตารางในเอกสารไม่ตรงกับแบบฟอร์ม",
+  );
 }
 
 function defineSheet<T extends SheetIdentity>(
@@ -73,32 +125,59 @@ function defineSheet<T extends SheetIdentity>(
   save: SaveSheet<T>,
 ) {
   return {
-    parse(input: unknown): T { return parseFields(blank(), input) as T; },
-    save(records: SheetIdentity[], draft: SheetIdentity, id: string, savedAt: string): T {
+    parse(input: unknown): T {
+      return parseFields(blank(), input) as T;
+    },
+    save(
+      records: SheetIdentity[],
+      draft: SheetIdentity,
+      id: string,
+      savedAt: string,
+    ): T {
       const errors = Object.values(validate(draft as T));
       if (errors.length) throw new OrganicDocumentError(400, errors[0]);
-      try { return save(records as T[], draft as T, id, savedAt).saved; }
-      catch (error) {
-        throw new OrganicDocumentError(409, error instanceof Error ? error.message : "ไม่สามารถบันทึกเอกสารได้");
+      try {
+        return save(records as T[], draft as T, id, savedAt).saved;
+      } catch (error) {
+        throw new OrganicDocumentError(
+          409,
+          error instanceof Error ? error.message : "ไม่สามารถบันทึกเอกสารได้",
+        );
       }
     },
   };
 }
 
-const blankEffervescent = () => createBlankEffervescentMaterialLedgerSheet("template");
-function validateEffervescent(draft: EffervescentMaterialLedgerSheet): Record<string, string> {
-  if (!validDay(draft.record_date)) return { date: "กรุณาระบุวันที่บันทึกให้ถูกต้อง" };
+const blankEffervescent = () =>
+  createBlankEffervescentMaterialLedgerSheet("template");
+function validateEffervescent(
+  draft: EffervescentMaterialLedgerSheet,
+): Record<string, string> {
+  if (!validDay(draft.record_date))
+    return { date: "กรุณาระบุวันที่บันทึกให้ถูกต้อง" };
   const { rows } = blankEffervescent();
   for (const [index, row] of draft.rows.entries()) {
     const fixed = rows[index];
-    if (row.no !== fixed.no || row.code !== fixed.code || row.material_name !== fixed.material_name || row.unit !== fixed.unit) {
+    if (
+      row.no !== fixed.no ||
+      row.code !== fixed.code ||
+      row.material_name !== fixed.material_name ||
+      row.unit !== fixed.unit
+    ) {
       return { rows: "รายการวัตถุดิบไม่ตรงกับแบบฟอร์มเม็ดฟู่" };
     }
     for (const field of EFFERVESCENT_MATERIAL_QUANTITY_FIELDS) {
       const value = row[field].trim();
       const number = Number(value);
-      if (value && (!/^-?\d+(?:\.\d+)?$/.test(value) || !Number.isFinite(number) || (number < 0 && field !== "adjustment"))) {
-        return { quantity: `ตรวจสอบยอดวัตถุดิบแถวที่ ${row.no} ช่องปรับค่าใช้จำนวนติดลบได้` };
+      if (
+        value &&
+        (!/^-?\d+(?:\.\d+)?$/.test(value) ||
+          !Number.isFinite(number) ||
+          (number < 0 && field !== "adjustment"))
+      ) {
+        return {
+          quantity: `ตรวจสอบยอดวัตถุดิบแถวที่ ${row.no} ช่องปรับค่าใช้จำนวนติดลบได้`,
+        };
       }
     }
   }
@@ -150,8 +229,14 @@ function assertWipSaveMovementIntegrity(
   previous?: WipReceivingIssuingSheet,
 ): void {
   if (!previous) {
-    if (!draft.id && draft.rows.some((row) => /[1-9]/.test(row.transferred_out))) {
-      throw new OrganicDocumentError(400, "เอกสารใหม่กรุณาระบุยอดโอนตามปลายทาง");
+    if (
+      !draft.id &&
+      draft.rows.some((row) => /[1-9]/.test(row.transferred_out))
+    ) {
+      throw new OrganicDocumentError(
+        400,
+        "เอกสารใหม่กรุณาระบุยอดโอนตามปลายทาง",
+      );
     }
     return;
   }
@@ -194,30 +279,52 @@ function parseWipSheet(input: unknown): WipReceivingIssuingSheet {
     try {
       masterItems = readWipDocumentMasterItems(data.master_items);
     } catch {
-      throw new OrganicDocumentError(400, "ข้อมูลทะเบียน WIP ในเอกสารไม่ถูกต้อง");
+      throw new OrganicDocumentError(
+        400,
+        "ข้อมูลทะเบียน WIP ในเอกสารไม่ถูกต้อง",
+      );
     }
     if (masterItems.length === 0) {
-      throw new OrganicDocumentError(400, "เอกสารต้องมีรายการ WIP อย่างน้อยหนึ่งรายการ");
+      throw new OrganicDocumentError(
+        400,
+        "เอกสารต้องมีรายการ WIP อย่างน้อยหนึ่งรายการ",
+      );
     }
     const template = blankWipSheet();
-    const parsed = parseFields({
-      ...template,
-      rows: masterItems.map((item) => ({ ...template.rows[0], item_id: item.id })),
-    }, data) as WipReceivingIssuingSheet;
-    return parseWipAdditionalIssues({ ...parsed, master_items: masterItems }, data.rows);
+    const parsed = parseFields(
+      {
+        ...template,
+        rows: masterItems.map((item) => ({
+          ...template.rows[0],
+          item_id: item.id,
+        })),
+      },
+      data,
+    ) as WipReceivingIssuingSheet;
+    return parseWipAdditionalIssues(
+      { ...parsed, master_items: masterItems },
+      data.rows,
+    );
   }
 
   // Historical documents retain the original template. The domain also
   // validates the exact item identities and order, not just the row count.
   let layout: WipSheetLayout = "current";
-  if (typeof data.id === "string" && data.id.length > 0 && Array.isArray(data.rows)) {
+  if (
+    typeof data.id === "string" &&
+    data.id.length > 0 &&
+    Array.isArray(data.rows)
+  ) {
     if (data.rows.length === WIP_LEGACY_MASTER_ITEMS.length) {
       layout = "legacy";
     } else if (data.rows.length === WIP_PREVIOUS_MASTER_ITEMS.length) {
       layout = "previous";
     }
   }
-  const parsed = parseFields(blankWipSheet(layout), data) as WipReceivingIssuingSheet;
+  const parsed = parseFields(
+    blankWipSheet(layout),
+    data,
+  ) as WipReceivingIssuingSheet;
   return parseWipAdditionalIssues(parsed, data.rows);
 }
 
@@ -238,16 +345,14 @@ function saveParsedWipSheet(
     const parsedRecords = records.map(parseWipSheet);
     const previous = parsedRecords.find((record) => record.id === parsed.id);
     assertWipSaveMovementIntegrity(parsed, previous);
-    return saveWipSheet(
-      parsedRecords,
-      parsed,
-      id,
-      savedAt,
-      expectedMasterItems,
-    ).saved;
+    return saveWipSheet(parsedRecords, parsed, id, savedAt, expectedMasterItems)
+      .saved;
   } catch (error) {
     if (error instanceof OrganicDocumentError) throw error;
-    throw new OrganicDocumentError(409, error instanceof Error ? error.message : "ไม่สามารถบันทึกเอกสาร WIP ได้");
+    throw new OrganicDocumentError(
+      409,
+      error instanceof Error ? error.message : "ไม่สามารถบันทึกเอกสาร WIP ได้",
+    );
   }
 }
 
@@ -255,22 +360,44 @@ const wipSheetDefinition = { parse: parseWipSheet, save: saveParsedWipSheet };
 
 export const organicSheets = {
   wip_receiving_issuing: wipSheetDefinition,
-  organic_raw_material_receiving: defineSheet(blankOrganicRawMaterialSheet, validateOrganicRawMaterialSheet, saveOrganicRawMaterialSheet),
-  organic_extraction_temperature: defineSheet(blankOrganicExtractionSheet, validateOrganicExtractionSheet, saveOrganicExtractionSheet),
-  organic_extraction_material_ledger: defineSheet(blankOrganicExtractionMaterialLedgerSheet, validateOrganicExtractionMaterialLedgerSheet, saveOrganicExtractionMaterialLedgerSheet),
-  effervescent_material_ledger: defineSheet(blankEffervescent, validateEffervescent, (records, draft, id, savedAt) => ({
-    saved: {
-      ...draft,
-      id: draft.id || id,
-      created_at: records.find((row) => row.id === draft.id)?.created_at || savedAt,
-      updated_at: savedAt,
-    },
-  })),
+  organic_raw_material_receiving: defineSheet(
+    blankOrganicRawMaterialSheet,
+    validateOrganicRawMaterialSheet,
+    saveOrganicRawMaterialSheet,
+  ),
+  organic_extraction_temperature: defineSheet(
+    blankOrganicExtractionSheet,
+    validateOrganicExtractionSheet,
+    saveOrganicExtractionSheet,
+  ),
+  organic_extraction_material_ledger: defineSheet(
+    blankOrganicExtractionMaterialLedgerSheet,
+    validateOrganicExtractionMaterialLedgerSheet,
+    saveOrganicExtractionMaterialLedgerSheet,
+  ),
+  effervescent_material_ledger: defineSheet(
+    blankEffervescent,
+    validateEffervescent,
+    (records, draft, id, savedAt) => ({
+      saved: {
+        ...draft,
+        id: draft.id || id,
+        created_at:
+          records.find((row) => row.id === draft.id)?.created_at || savedAt,
+        updated_at: savedAt,
+      },
+    }),
+  ),
 };
 export type OrganicKind = keyof typeof organicSheets;
 
-const validId = (value: string) => /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(value);
-const stale = () => new OrganicDocumentError(409, "เอกสารถูกแก้ไขหรือลบแล้ว กรุณาเปิดประวัติอีกครั้ง");
+const validId = (value: string) =>
+  /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(value);
+const stale = () =>
+  new OrganicDocumentError(
+    409,
+    "เอกสารถูกแก้ไขหรือลบแล้ว กรุณาเปิดประวัติอีกครั้ง",
+  );
 
 /** The fixed, approved balance immediately BEFORE opening_date movements. */
 export type WipStockOpening = WipStockDatabaseOpening;
@@ -296,9 +423,14 @@ export async function readConfiguredWipStockOpening(
   try {
     return await readWipStockDatabaseOpening(db, WIP_STOCK_OPENING_GROUP_CODE);
   } catch (error) {
-    if (error instanceof WipRegistryError ||
-        (error instanceof Error && error.message.startsWith("WIP_STOCK_"))) {
-      throw new OrganicDocumentError(503, "ข้อมูลยอดตั้งต้น WIP ในฐานข้อมูลไม่ถูกต้อง กรุณาแจ้งผู้ดูแลระบบ");
+    if (
+      error instanceof WipRegistryError ||
+      (error instanceof Error && error.message.startsWith("WIP_STOCK_"))
+    ) {
+      throw new OrganicDocumentError(
+        503,
+        "ข้อมูลยอดตั้งต้น WIP ในฐานข้อมูลไม่ถูกต้อง กรุณาแจ้งผู้ดูแลระบบ",
+      );
     }
     throw error;
   }
@@ -308,15 +440,24 @@ export async function readConfiguredWipStockOpening(
 function wipStockQueries(client: PoolClient): WriteQueries {
   return {
     async query(sql, values) {
-      const result = await client.query<Record<string, unknown>>(sql, values ? [...values] : []);
+      const result = await client.query<Record<string, unknown>>(
+        sql,
+        values ? [...values] : [],
+      );
       return result.rows;
     },
   };
 }
 
-function assertWipStockChangeDate(opening: WipStockOpening, date: string): void {
+function assertWipStockChangeDate(
+  opening: WipStockOpening,
+  date: string,
+): void {
   if (date < opening.opening_date) {
-    throw new OrganicDocumentError(409, "ไม่สามารถแก้ไขหรือลบเอกสารก่อนวันเริ่มนับสต๊อก WIP ได้");
+    throw new OrganicDocumentError(
+      409,
+      "ไม่สามารถแก้ไขหรือลบเอกสารก่อนวันเริ่มนับสต๊อก WIP ได้",
+    );
   }
 }
 
@@ -331,30 +472,51 @@ function expectedWipSaveMasterItems(
 ): readonly WipRegisteredMasterItem[] | undefined {
   const registry = opening.registry;
   if (!registry?.length) {
-    throw new OrganicDocumentError(503, "ไม่พบทะเบียน WIP ที่ยืนยันจากฐานข้อมูล");
+    throw new OrganicDocumentError(
+      503,
+      "ไม่พบทะเบียน WIP ที่ยืนยันจากฐานข้อมูล",
+    );
   }
   const itemsForDate = (date: string) => {
     try {
       return readWipRegistryMasterItems(registry, date);
     } catch {
-      throw new OrganicDocumentError(503, "ข้อมูลทะเบียน WIP ในฐานข้อมูลไม่ถูกต้อง");
+      throw new OrganicDocumentError(
+        503,
+        "ข้อมูลทะเบียน WIP ในฐานข้อมูลไม่ถูกต้อง",
+      );
     }
   };
   const active = itemsForDate(draft.document_date);
   if (!active.length) {
-    throw new OrganicDocumentError(409, "ไม่มีรายการ WIP ที่เปิดใช้งานในวันที่เอกสาร");
+    throw new OrganicDocumentError(
+      409,
+      "ไม่มีรายการ WIP ที่เปิดใช้งานในวันที่เอกสาร",
+    );
   }
 
   if (previous) {
-    if ((previous.master_items === undefined) !== (draft.master_items === undefined)) {
-      throw new OrganicDocumentError(409, "ไม่สามารถเปลี่ยนรูปแบบทะเบียนของเอกสารเดิมได้ กรุณาเปิดเอกสารจากประวัติใหม่");
+    if (
+      (previous.master_items === undefined) !==
+      (draft.master_items === undefined)
+    ) {
+      throw new OrganicDocumentError(
+        409,
+        "ไม่สามารถเปลี่ยนรูปแบบทะเบียนของเอกสารเดิมได้ กรุณาเปิดเอกสารจากประวัติใหม่",
+      );
     }
     // Moving a historical document across an item activation date would
     // change the intended set of products. Do not silently add/drop rows.
     if (previous.document_date !== draft.document_date) {
       const before = itemsForDate(previous.document_date);
-      if (before.length !== active.length || before.some((item, index) => item.id !== active[index]?.id)) {
-        throw new OrganicDocumentError(409, "ไม่สามารถเปลี่ยนวันที่ข้ามช่วงที่รายการทะเบียน WIP เปลี่ยนแปลงได้");
+      if (
+        before.length !== active.length ||
+        before.some((item, index) => item.id !== active[index]?.id)
+      ) {
+        throw new OrganicDocumentError(
+          409,
+          "ไม่สามารถเปลี่ยนวันที่ข้ามช่วงที่รายการทะเบียน WIP เปลี่ยนแปลงได้",
+        );
       }
     }
     return previous.master_items;
@@ -363,7 +525,10 @@ function expectedWipSaveMasterItems(
   // New forms must use the complete date-effective database registry.
   // Fixed layouts remain supported only when editing existing documents.
   if (draft.master_items === undefined) {
-    throw new OrganicDocumentError(409, "กรุณาโหลดรายการสินค้า WIP จากฐานข้อมูลก่อนสร้างใบใหม่");
+    throw new OrganicDocumentError(
+      409,
+      "กรุณาโหลดรายการสินค้า WIP จากฐานข้อมูลก่อนสร้างใบใหม่",
+    );
   }
   return active;
 }
@@ -395,7 +560,10 @@ function nextWipDocumentSaveTime(
   for (const record of records) {
     const sheet = parseWipSheet(record);
     if (sheet.document_date !== documentDate) {
-      throw new OrganicDocumentError(409, "วันที่เอกสาร WIP ในฐานข้อมูลไม่ตรงกัน");
+      throw new OrganicDocumentError(
+        409,
+        "วันที่เอกสาร WIP ในฐานข้อมูลไม่ตรงกัน",
+      );
     }
     const time = wipCreationTime(sheet.created_at);
     if (seen.has(time)) {
@@ -409,7 +577,10 @@ function nextWipDocumentSaveTime(
   }
   const date = new Date(latest);
   if (!Number.isFinite(date.getTime())) {
-    throw new OrganicDocumentError(409, "ไม่สามารถสร้างลำดับเอกสาร WIP ใหม่ได้");
+    throw new OrganicDocumentError(
+      409,
+      "ไม่สามารถสร้างลำดับเอกสาร WIP ใหม่ได้",
+    );
   }
   return date.toISOString();
 }
@@ -443,7 +614,10 @@ function wipDocumentPrecedes(
   const left = wipCreationTime(sheet.created_at);
   const right = wipCreationTime(other.created_at);
   if (left === right) {
-    throw new OrganicDocumentError(409, "พบลำดับเอกสาร WIP ซ้ำกัน กรุณาแจ้งผู้ดูแลระบบ");
+    throw new OrganicDocumentError(
+      409,
+      "พบลำดับเอกสาร WIP ซ้ำกัน กรุณาแจ้งผู้ดูแลระบบ",
+    );
   }
   return left < right;
 }
@@ -466,17 +640,19 @@ async function assertWipDownstreamOpeningsUnchanged(
   const oldAmounts = wipDocumentNetAmounts(previous);
   const newAmounts = wipDocumentNetAmounts(saved);
   const affected = new Set([...oldAmounts.keys(), ...newAmounts.keys()]);
-  const hasNonzero = [...affected].some((id) =>
-    (oldAmounts.get(id) ?? "0") !== "0" ||
-    (newAmounts.get(id) ?? "0") !== "0",
+  const hasNonzero = [...affected].some(
+    (id) =>
+      (oldAmounts.get(id) ?? "0") !== "0" ||
+      (newAmounts.get(id) ?? "0") !== "0",
   );
   if (!hasNonzero) return;
   if (
-    previous && saved &&
+    previous &&
+    saved &&
     previous.document_date === saved.document_date &&
     previous.created_at === saved.created_at &&
-    [...affected].every((id) =>
-      (oldAmounts.get(id) ?? "0") === (newAmounts.get(id) ?? "0"),
+    [...affected].every(
+      (id) => (oldAmounts.get(id) ?? "0") === (newAmounts.get(id) ?? "0"),
     )
   ) {
     return;
@@ -487,13 +663,18 @@ async function assertWipDownstreamOpeningsUnchanged(
     through_date: "9999-12-31",
   });
   for (const document of documents) {
-    if (document.document_id === previous?.id || document.document_id === saved?.id) continue;
+    if (
+      document.document_id === previous?.id ||
+      document.document_id === saved?.id
+    )
+      continue;
     const oldBefore = wipDocumentPrecedes(previous, document);
     const newBefore = wipDocumentPrecedes(saved, document);
     if (!oldBefore && !newBefore) continue;
-    const changesOpening = document.rows.some(({ item_id: id }) =>
-      (oldBefore ? oldAmounts.get(id) ?? "0" : "0") !==
-      (newBefore ? newAmounts.get(id) ?? "0" : "0"),
+    const changesOpening = document.rows.some(
+      ({ item_id: id }) =>
+        (oldBefore ? (oldAmounts.get(id) ?? "0") : "0") !==
+        (newBefore ? (newAmounts.get(id) ?? "0") : "0"),
     );
     if (changesOpening) {
       throw new OrganicDocumentError(
@@ -518,10 +699,14 @@ async function validateWipDocumentOpening(
   saved: WipReceivingIssuingSheet,
 ): Promise<void> {
   try {
-    const before = await readWipStockDocumentOpeningProjection(db, {
-      ...opening,
-      through_date: saved.document_date,
-    }, saved.id);
+    const before = await readWipStockDocumentOpeningProjection(
+      db,
+      {
+        ...opening,
+        through_date: saved.document_date,
+      },
+      saved.id,
+    );
     const expectedBalances = new Map<string, (typeof before.balances)[number]>(
       before.balances.map((balance) => [balance.wip_item_id, balance]),
     );
@@ -529,43 +714,82 @@ async function validateWipDocumentOpening(
       const expected = expectedBalances.get(row.item_id);
       if (!expected) {
         if (saved.master_items !== undefined) {
-          throw new OrganicDocumentError(409, "ไม่พบยอดยกมาของรายการ WIP ในวันที่เอกสาร กรุณาโหลดทะเบียนใหม่");
+          throw new OrganicDocumentError(
+            409,
+            "ไม่พบยอดยกมาของรายการ WIP ในวันที่เอกสาร กรุณาโหลดทะเบียนใหม่",
+          );
         }
         // Historical placeholders may be absent before their activation.
         // Never invent a zero or accept a nonblank opening for such an item.
-        const registered = opening.registry?.find((item) => item.wip_item_id === row.item_id);
-        if (registered && registered.opening_date > saved.document_date && row.opening_balance.trim() !== "") {
-          throw new OrganicDocumentError(409, `ยังไม่ถึงวันเริ่มนับสต๊อก ${registered.name}`);
+        const registered = opening.registry?.find(
+          (item) => item.wip_item_id === row.item_id,
+        );
+        if (
+          registered &&
+          registered.opening_date > saved.document_date &&
+          row.opening_balance.trim() !== ""
+        ) {
+          throw new OrganicDocumentError(
+            409,
+            `ยังไม่ถึงวันเริ่มนับสต๊อก ${registered.name}`,
+          );
         }
         continue;
       }
       if (expected.closing_balance === null) {
         if (row.opening_balance.trim() !== "") {
-          throw new OrganicDocumentError(409, `ยังไม่ได้ยืนยันยอดตั้งต้น ${expected.wip_name}`);
+          throw new OrganicDocumentError(
+            409,
+            `ยังไม่ได้ยืนยันยอดตั้งต้น ${expected.wip_name}`,
+          );
         }
         continue;
       }
-      const submitted = row.opening_balance.trim() === "" ? null
-        : calculateWipRunningBalance(row.item_id, row.opening_balance, []);
+      const submitted =
+        row.opening_balance.trim() === ""
+          ? null
+          : calculateWipRunningBalance(row.item_id, row.opening_balance, []);
       if (submitted !== expected.closing_balance) {
-        throw new OrganicDocumentError(409, `ยอดยกมา ${expected.wip_name} ไม่ตรงกับยอดสต๊อกตามวันที่เอกสาร (ยอดที่ถูกต้อง ${expected.closing_balance}) กรุณาโหลดยอดใหม่`);
+        throw new OrganicDocumentError(
+          409,
+          `ยอดยกมา ${expected.wip_name} ไม่ตรงกับยอดสต๊อกตามวันที่เอกสาร (ยอดที่ถูกต้อง ${expected.closing_balance}) กรุณาโหลดยอดใหม่`,
+        );
       }
     }
   } catch (error) {
-    if (error instanceof Error && error.message === "WIP_STOCK_NEGATIVE_BALANCE") {
-      throw new OrganicDocumentError(409, "การเปลี่ยนแปลงนี้ทำให้ยอดสต๊อก WIP ติดลบ กรุณาตรวจสอบเอกสารรับ-จ่าย");
+    if (
+      error instanceof Error &&
+      error.message === "WIP_STOCK_NEGATIVE_BALANCE"
+    ) {
+      throw new OrganicDocumentError(
+        409,
+        "การเปลี่ยนแปลงนี้ทำให้ยอดสต๊อก WIP ติดลบ กรุณาตรวจสอบเอกสารรับ-จ่าย",
+      );
     }
-    if (error instanceof Error && error.message === "WIP_STOCK_MOVEMENT_BEFORE_ITEM_OPENING") {
-      throw new OrganicDocumentError(409, "ไม่สามารถบันทึกรับ-จ่ายก่อนวันเริ่มนับสต๊อกของสินค้าได้");
+    if (
+      error instanceof Error &&
+      error.message === "WIP_STOCK_MOVEMENT_BEFORE_ITEM_OPENING"
+    ) {
+      throw new OrganicDocumentError(
+        409,
+        "ไม่สามารถบันทึกรับ-จ่ายก่อนวันเริ่มนับสต๊อกของสินค้าได้",
+      );
     }
     if (error instanceof Error && error.message.startsWith("WIP_STOCK_")) {
-      throw new OrganicDocumentError(409, "ข้อมูล WIP ที่ใช้คำนวณยอดไม่สอดคล้องกัน กรุณาแจ้งผู้ดูแลระบบ");
+      throw new OrganicDocumentError(
+        409,
+        "ข้อมูล WIP ที่ใช้คำนวณยอดไม่สอดคล้องกัน กรุณาแจ้งผู้ดูแลระบบ",
+      );
     }
     throw error;
   }
 }
 
-export async function readOrganicDocuments(user: AuthenticatedFactoryUser, kind: OrganicKind, database = getFactoryDatabasePool()) {
+export async function readOrganicDocuments(
+  user: AuthenticatedFactoryUser,
+  kind: OrganicKind,
+  database = getFactoryDatabasePool(),
+) {
   requireFactoryModule(user, kind);
   const result = await database.query(
     `SELECT payload FROM foliar_fertilizer.organic_documents
@@ -587,21 +811,39 @@ export async function writeOrganicDocument(
   requireFactoryModule(user, kind);
   const command = object(input);
   const definition = organicSheets[kind];
-  const draft = command.action === "save" ? definition.parse(command.document) : null;
+  const draft =
+    command.action === "save" ? definition.parse(command.document) : null;
   const id = draft?.id ?? command.id;
   const version = draft?.updated_at ?? command.updated_at;
-  if ((command.action !== "save" && command.action !== "delete") ||
-      typeof id !== "string" || ((command.action === "delete" || id) && !validId(id)) ||
-      typeof version !== "string") {
+  if (
+    (command.action !== "save" && command.action !== "delete") ||
+    typeof id !== "string" ||
+    ((command.action === "delete" || id) && !validId(id)) ||
+    typeof version !== "string"
+  ) {
     throw new OrganicDocumentError(400, "รหัสหรือรุ่นของเอกสารไม่ถูกต้อง");
   }
   const client = await connect();
   let broken = false;
   try {
     await client.query("BEGIN");
-    await client.query("SELECT pg_catalog.pg_advisory_xact_lock(20261126, hashtext($1))", [kind]);
-    const documentDate = draft ? ("document_date" in draft ? draft.document_date : draft.record_date).trim() : "";
-    if (draft && !validDay(documentDate)) throw new OrganicDocumentError(400, "กรุณาระบุวันที่เอกสารให้ถูกต้อง");
+
+    // Coordinate document writes with Settings Master Data changes.
+    await client.query("SELECT pg_catalog.pg_advisory_xact_lock(20261125, 1)");
+
+    // Preserve the existing document and WIP transaction lock.
+    await client.query(
+      "SELECT pg_catalog.pg_advisory_xact_lock(20261126, hashtext($1))",
+      [kind],
+    );
+    const documentDate = draft
+      ? ("document_date" in draft
+          ? draft.document_date
+          : draft.record_date
+        ).trim()
+      : "";
+    if (draft && !validDay(documentDate))
+      throw new OrganicDocumentError(400, "กรุณาระบุวันที่เอกสารให้ถูกต้อง");
     const result = await client.query<{ payload: SheetIdentity }>(
       `SELECT payload FROM foliar_fertilizer.organic_documents
        WHERE kind=$1 AND deleted_at IS NULL AND (id=$2 OR document_date=$3)`,
@@ -610,24 +852,30 @@ export async function writeOrganicDocument(
     const records = result.rows.map((row) => row.payload);
     const previous = records.find((row) => row.id === id);
     if (id && (!previous || previous.updated_at !== version)) throw stale();
-    const previousWip = kind === "wip_receiving_issuing" && previous
-      ? parseWipSheet(previous)
-      : undefined;
+    const previousWip =
+      kind === "wip_receiving_issuing" && previous
+        ? parseWipSheet(previous)
+        : undefined;
     // Initialize from the approved persisted source BEFORE it can be edited
     // or deleted. A missing/invalid opening must not allow document-only saves.
     // All stock writes use this same transaction client and advisory lock.
     const stockQueries = wipStockQueries(client);
-    const stockOpening = kind === "wip_receiving_issuing"
-      ? await ensureWipStockOpening(stockQueries)
-      : null;
+    const stockOpening =
+      kind === "wip_receiving_issuing"
+        ? await ensureWipStockOpening(stockQueries)
+        : null;
     if (stockOpening) {
-      if (previousWip) assertWipStockChangeDate(stockOpening, previousWip.document_date);
+      if (previousWip)
+        assertWipStockChangeDate(stockOpening, previousWip.document_date);
       if (draft) assertWipStockChangeDate(stockOpening, documentDate);
     }
     if (!draft) {
       if (stockOpening && previousWip) {
         await assertWipDownstreamOpeningsUnchanged(
-          stockQueries, stockOpening, previousWip, undefined,
+          stockQueries,
+          stockOpening,
+          previousWip,
+          undefined,
         );
       }
       await client.query(
@@ -642,36 +890,61 @@ export async function writeOrganicDocument(
       await client.query("COMMIT");
       return null;
     }
-    const savedAt = stockOpening && !previous
-      ? nextWipDocumentSaveTime(records, documentDate, Date.now())
-      : new Date(Math.max(Date.now(), previous ? Date.parse(previous.updated_at) + 1 : 0)).toISOString();
+    const savedAt =
+      stockOpening && !previous
+        ? nextWipDocumentSaveTime(records, documentDate, Date.now())
+        : new Date(
+            Math.max(
+              Date.now(),
+              previous ? Date.parse(previous.updated_at) + 1 : 0,
+            ),
+          ).toISOString();
     const newId = crypto.randomUUID();
     const saved = stockOpening
       ? (() => {
           const wipDraft = parseWipSheet(draft);
-          const expected = expectedWipSaveMasterItems(wipDraft, previousWip, stockOpening);
-          return saveParsedWipSheet(records, wipDraft, newId, savedAt, expected);
+          const expected = expectedWipSaveMasterItems(
+            wipDraft,
+            previousWip,
+            stockOpening,
+          );
+          return saveParsedWipSheet(
+            records,
+            wipDraft,
+            newId,
+            savedAt,
+            expected,
+          );
         })()
       : definition.save(records, draft, newId, savedAt);
     const savedWip = stockOpening ? parseWipSheet(saved) : undefined;
     if (stockOpening && savedWip) {
       await assertWipDownstreamOpeningsUnchanged(
-        stockQueries, stockOpening, previousWip, savedWip,
+        stockQueries,
+        stockOpening,
+        previousWip,
+        savedWip,
       );
     }
     if (kind === "wip_receiving_issuing") {
       const documentNo = "doc_no" in saved ? saved.doc_no : undefined;
       if (previous) {
         if ((documentNo ?? "") !== (previous.doc_no ?? ""))
-          throw new OrganicDocumentError(409, "ไม่สามารถเปลี่ยนเลขเอกสารเดิมได้");
+          throw new OrganicDocumentError(
+            409,
+            "ไม่สามารถเปลี่ยนเลขเอกสารเดิมได้",
+          );
       } else {
         try {
           await consumeNumber(client, user, kind, {
-            reservationId: command.numberReservationId, documentNo,
-            date: documentDate, documentId: saved.id,
+            reservationId: command.numberReservationId,
+            documentNo,
+            date: documentDate,
+            documentId: saved.id,
           });
         } catch (error) {
-          if (error instanceof DocumentNumberError) throw new OrganicDocumentError(error.status, error.message);
+          if (error instanceof DocumentNumberError)
+            throw new OrganicDocumentError(error.status, error.message);
           throw error;
         }
       }
@@ -692,22 +965,44 @@ export async function writeOrganicDocument(
     await client.query("COMMIT");
     return saved;
   } catch (error) {
-    try { await client.query("ROLLBACK"); } catch { broken = true; }
-    if (kind === "wip_receiving_issuing" && error instanceof WipRegistryError) {
-      throw new OrganicDocumentError(503, "ไม่สามารถยืนยันทะเบียน WIP จากฐานข้อมูลได้ กรุณาแจ้งผู้ดูแลระบบ");
+    try {
+      await client.query("ROLLBACK");
+    } catch {
+      broken = true;
     }
-    if (kind === "wip_receiving_issuing" && error instanceof Error &&
-        error.message.startsWith("WIP_STOCK_")) {
+    if (kind === "wip_receiving_issuing" && error instanceof WipRegistryError) {
+      throw new OrganicDocumentError(
+        503,
+        "ไม่สามารถยืนยันทะเบียน WIP จากฐานข้อมูลได้ กรุณาแจ้งผู้ดูแลระบบ",
+      );
+    }
+    if (
+      kind === "wip_receiving_issuing" &&
+      error instanceof Error &&
+      error.message.startsWith("WIP_STOCK_")
+    ) {
       if (error.message === "WIP_STOCK_NEGATIVE_BALANCE") {
-        throw new OrganicDocumentError(409, "การเปลี่ยนแปลงนี้ทำให้ยอดสต๊อก WIP ติดลบ กรุณาตรวจสอบเอกสารรับ-จ่าย");
+        throw new OrganicDocumentError(
+          409,
+          "การเปลี่ยนแปลงนี้ทำให้ยอดสต๊อก WIP ติดลบ กรุณาตรวจสอบเอกสารรับ-จ่าย",
+        );
       }
       if (error.message === "WIP_STOCK_MOVEMENT_BEFORE_ITEM_OPENING") {
-        throw new OrganicDocumentError(409, "ไม่สามารถบันทึกรับ-จ่ายก่อนวันเริ่มนับสต๊อกของสินค้าได้");
+        throw new OrganicDocumentError(
+          409,
+          "ไม่สามารถบันทึกรับ-จ่ายก่อนวันเริ่มนับสต๊อกของสินค้าได้",
+        );
       }
       if (error.message === "WIP_STOCK_OPENING_REQUIRED") {
-        throw new OrganicDocumentError(409, "ยังไม่ได้ยืนยันยอดตั้งต้นของ WIP ที่มีรายการรับ-จ่าย");
+        throw new OrganicDocumentError(
+          409,
+          "ยังไม่ได้ยืนยันยอดตั้งต้นของ WIP ที่มีรายการรับ-จ่าย",
+        );
       }
-      throw new OrganicDocumentError(409, "ไม่สามารถเชื่อมยอดสต๊อก WIP ได้ ข้อมูลยอดตั้งต้นหรือรายการเคลื่อนไหวไม่สอดคล้องกัน กรุณาแจ้งผู้ดูแลระบบ");
+      throw new OrganicDocumentError(
+        409,
+        "ไม่สามารถเชื่อมยอดสต๊อก WIP ได้ ข้อมูลยอดตั้งต้นหรือรายการเคลื่อนไหวไม่สอดคล้องกัน กรุณาแจ้งผู้ดูแลระบบ",
+      );
     }
     throw error;
   } finally {

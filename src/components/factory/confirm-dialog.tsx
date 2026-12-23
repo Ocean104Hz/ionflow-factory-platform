@@ -207,3 +207,163 @@ export function ConfirmDialog({
     </AlertDialog>
   );
 }
+
+export interface DeleteBlockedReferenceItem {
+  id: string;
+  name: string;
+  code?: string;
+  documentNumber?: string;
+}
+
+export interface DeleteBlockedReferenceGroup {
+  id: string;
+  pageName: string;
+  count: number;
+  items: readonly DeleteBlockedReferenceItem[];
+}
+
+export interface DeleteBlockedDialogProps {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  itemName: string;
+  itemCode?: string;
+  references: readonly DeleteBlockedReferenceGroup[];
+}
+
+export function DeleteBlockedDialog({
+  open,
+  onOpenChange,
+  itemName,
+  itemCode,
+  references,
+}: DeleteBlockedDialogProps) {
+  const totalCount = references.reduce(
+    (total, reference) => total + reference.count,
+    0,
+  );
+
+  return (
+    <AlertDialog
+      open={open}
+      onOpenChange={onOpenChange}
+    >
+      <AlertDialogContent
+        appearance="destructive"
+        className="max-h-[85dvh] overflow-y-auto data-[size=default]:sm:max-w-lg"
+      >
+        <AlertDialogHeader>
+          <AlertDialogTitle>
+            ไม่สามารถลบข้อมูลได้
+          </AlertDialogTitle>
+
+          <AlertDialogDescription>
+            ข้อมูลนี้ถูกนำไปใช้งานในรายการอื่นของระบบ
+          </AlertDialogDescription>
+        </AlertDialogHeader>
+
+        <div className="min-w-0 space-y-4 text-left text-gray-900">
+          {/* Selected master item */}
+          <section className="space-y-1 rounded-lg border border-gray-200 bg-gray-50 p-3">
+            <p className="text-xs font-medium text-gray-500">
+              ข้อมูลที่ต้องการลบ
+            </p>
+
+            <p className="wrap-break-word text-sm font-semibold">
+              {itemName}
+            </p>
+
+            {itemCode && (
+              <p className="wrap-break-word text-xs text-gray-600">
+                รหัส: {itemCode}
+              </p>
+            )}
+          </section>
+
+          {/* Reference summary */}
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className="text-sm font-semibold">
+              รายการที่เกี่ยวข้อง
+            </h3>
+
+            <span className="text-xs text-gray-500">
+              ทั้งหมด {totalCount.toLocaleString("th-TH")} รายการ
+            </span>
+          </div>
+
+          {/* Reference groups */}
+          <div className="max-h-[35dvh] space-y-3 overflow-y-auto pr-1">
+            {references.map((reference) => (
+              <section
+                key={reference.id}
+                className="overflow-hidden rounded-lg border border-gray-200"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-gray-200 bg-gray-50 px-3 py-2.5">
+                  <h4 className="wrap-break-word text-sm font-semibold">
+                    {reference.pageName}
+                  </h4>
+
+                  <span className="shrink-0 text-xs text-gray-500">
+                    {reference.count.toLocaleString("th-TH")} รายการ
+                  </span>
+                </div>
+
+                <div className="divide-y divide-gray-100">
+                  {reference.items.map((item) => (
+                    <div
+                      key={item.id}
+                      className="space-y-1 px-3 py-2.5"
+                    >
+                      <p className="wrap-break-word text-sm font-medium">
+                        {item.name}
+                      </p>
+
+                      {item.code && (
+                        <p className="wrap-break-word text-xs text-gray-600">
+                          รหัส: {item.code}
+                        </p>
+                      )}
+
+                      {item.documentNumber && (
+                        <p className="wrap-break-word text-xs text-gray-600">
+                          เลขที่เอกสาร: {item.documentNumber}
+                        </p>
+                      )}
+                    </div>
+                  ))}
+
+                  {reference.items.length === 0 && (
+                    <p className="px-3 py-3 text-xs text-gray-500">
+                      ไม่พบรายละเอียดรายการเพิ่มเติม
+                    </p>
+                  )}
+                </div>
+
+                {reference.count > reference.items.length && (
+                  <p className="border-t border-gray-200 px-3 py-2 text-xs text-gray-500">
+                    แสดง {reference.items.length.toLocaleString("th-TH")} จาก{" "}
+                    {reference.count.toLocaleString("th-TH")} รายการ
+                  </p>
+                )}
+              </section>
+            ))}
+
+            {references.length === 0 && (
+              <p className="rounded-lg border border-dashed border-gray-200 p-3 text-sm text-gray-500">
+                ยังไม่มีรายละเอียดการอ้างอิงเพิ่มเติม
+              </p>
+            )}
+          </div>
+        </div>
+
+        <AlertDialogFooter>
+          <AlertDialogAction
+            variant="destructive"
+            className="min-w-28"
+          >
+            รับทราบ
+          </AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
+  );
+}
