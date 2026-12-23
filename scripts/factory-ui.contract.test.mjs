@@ -94,11 +94,11 @@ test("factory UI uses shared shadcn primitives instead of native control substit
       /<(button|input|table|details|summary)(?:\s|>)/,
     );
   assert.match(
-    read("src/features/dashboard/production-status-overview.tsx"),
+    read("src/features/dashboard/top-selling-products.tsx"),
     /<Progress/,
   );
   assert.match(
-    read("src/features/dashboard/top-ordered-products.tsx"),
+    read("src/features/dashboard/factory-daily-overview-chart.tsx"),
     /<ChartContainer/,
   );
   assert.match(read("src/components/ui/progress.tsx"), /value=\{value\}/);
@@ -244,25 +244,22 @@ test("compact filter Popover preserves fields and rejects reversed dates before 
   }
 });
 
-test("operations composition retains chart, ranking, latest orders and Appearance", () => {
+test("operations composition retains chart, ranking, work queues and Appearance", () => {
   const dashboard = read("src/features/dashboard/dashboard.tsx");
   for (const component of [
     "SectionCards",
     "FactoryDailyOverviewChart",
-    "ProductionStatusOverview",
-    "TopOrderedProducts",
-    "FactoryDataTable",
+    "WorkQueueCards",
+    "TopSellingProducts",
     "PeriodFilter",
   ])
     assert.ok(dashboard.includes(`<${component}`), component);
-  assert.ok(dashboard.includes("คำสั่งการผลิตล่าสุด"));
   const metrics = read("src/features/dashboard/section-cards.tsx");
   for (const component of [
     "CardHeader",
     "CardTitle",
     "CardDescription",
     "CardFooter",
-    "Badge",
   ])
     assert.ok(metrics.includes(`<${component}`), component);
   const editor = read("src/components/factory/branding-editor.tsx");

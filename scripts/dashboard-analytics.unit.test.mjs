@@ -1,184 +1,145 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { test } from "node:test";
 import ts from "typescript";
-const read = (path) =>
-  readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
-const compiled = ts.transpileModule(read("src/lib/mock-data/dashboard.ts"), {
-  compilerOptions: {
-    module: ts.ModuleKind.ESNext,
-    target: ts.ScriptTarget.ES2022,
-  },
-}).outputText;
-const { periodRange, validRange, dashboardAnalytics, createAnalytics } =
-  await import(
-    `data:text/javascript;base64,${Buffer.from(compiled).toString("base64")}`
-  );
+const root = new URL("../", import.meta.url);
+const read = (path) => readFileSync(new URL(path, root), "utf8");
+const dataUrl = (source) => `data:text/javascript;base64,${Buffer.from(source).toString("base64")}`;
+const compile = (path) => ts.transpileModule(read(path), {
+  compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 },
+}).outputText.replace(/import\s+["']server-only["'];?/, "");
+
+const domainUrl = dataUrl(compile("src/features/dashboard/dashboard-domain.ts"));
+const { ageQueue, awaitingReceipt, buildTrend, periodRange, toNumber, topSales, validRange } = await import(domainUrl);
+const { readDashboard } = await import(dataUrl(compile("src/server/dashboard.ts")
+  .replaceAll('"../lib/date/thai-date.ts"', JSON.stringify(dataUrl(compile("src/lib/date/thai-date.ts"))))
+  .replaceAll('"../features/dashboard/dashboard-domain.ts"', JSON.stringify(domainUrl))
+  .replaceAll('"./auth/access-repository.ts"', JSON.stringify(dataUrl("export function getFactoryDatabasePool(){ throw new Error('unexpected database pool'); }")))
+  .replaceAll('"./auth/auth-service.ts"', JSON.stringify(dataUrl(compile("src/server/auth/auth-service.ts"))))));
+
 const anchor = "2026-10-14";
-test("today and seven days use exact daily buckets", () => {
+const now = new Date("2026-10-14T05:00:00Z");
+const week = periodRange("week", anchor);
+const user = (...modules) => ({ id: "1", modules: ["dashboard", ...modules], roles: [] });
+/** Answers each query from the first rule whose text it contains, and records what was asked. */
+const database = (rules) => {
+  const queries = [];
+  return {
+    queries,
+    async query(sql, values) {
+      queries.push({ sql, values });
+      const rule = rules.find(([token]) => sql.includes(token));
+      if (rule?.[1] instanceof Error) throw rule[1];
+      return { rows: rule?.[1] ?? [] };
+    },
+  };
+};
+
+test("periods and ranges use exact calendar bounds", () => {
   assert.deepEqual(periodRange("today", anchor), { from: anchor, to: anchor });
-  const today = dashboardAnalytics(periodRange("today", anchor), anchor);
-  assert.equal(today.rows.length, 1);
-  const week = dashboardAnalytics(periodRange("week", anchor), anchor);
-  assert.equal(week.rows.length, 7);
-  assert.equal(week.rows[0].date, "2026-10-08");
-  assert.equal(week.rows[6].date, anchor);
-});
-test("month keeps every calendar date and future days are zero", () => {
-  const result = dashboardAnalytics(periodRange("month", anchor), anchor);
-  assert.equal(result.rows.length, 31);
-  assert.equal(result.rows[0].date, "2026-10-01");
-  assert.equal(result.rows.at(-1).date, "2026-10-31");
-  assert.equal(result.rows[14].productionOrderCount, 0);
-  assert.equal(
-    dashboardAnalytics(periodRange("month", "2024-02-14"), "2024-02-14").rows
-      .length,
-    29,
-  );
-});
-test("year has twelve monthly buckets with conserved totals", () => {
-  const result = dashboardAnalytics(periodRange("year", anchor), anchor, true);
-  assert.equal(result.rows.length, 12);
-  assert.equal(result.rows[9].date, "2026-10");
-  assert.equal(result.rows[10].totalQuantity, 0);
-  assert.equal(
-    result.orderCount,
-    createAnalytics(anchor).reduce(
-      (sum, row) => sum + row.productionOrderCount,
-      0,
-    ),
-  );
-});
-test("custom monthly aggregation does not include days outside exact range", () => {
-  const range = { from: "2026-08-15", to: "2026-10-16" };
-  const result = dashboardAnalytics(range, anchor);
-  assert.equal(result.granularity, "month");
-  const expected = createAnalytics(anchor).filter(
-    (row) => row.date >= range.from && row.date <= range.to,
-  );
-  assert.equal(
-    result.orderCount,
-    expected.reduce((sum, row) => sum + row.productionOrderCount, 0),
-  );
-});
-test("invalid dates rejected; out-of-fixture ranges retain zero buckets", () => {
+  assert.deepEqual(week, { from: "2026-10-08", to: anchor });
+  assert.deepEqual(periodRange("month", "2024-02-14"), { from: "2024-02-01", to: "2024-02-29" });
+  assert.equal(validRange(periodRange("year", "2024-02-14")), true);
   for (const range of [
-    { from: "2026-02-30", to: anchor },
-    { from: anchor, to: "2026-01-01" },
-    { from: "", to: anchor },
-  ]) {
-    assert.equal(validRange(range), false);
-    assert.throws(() => dashboardAnalytics(range, anchor));
+    { from: "2026-02-30", to: anchor }, { from: anchor, to: "2026-01-01" },
+    { from: "", to: anchor }, { from: "2025-01-01", to: "2026-01-02" },
+  ]) assert.equal(validRange(range), false);
+});
+
+test("trend zero-fills days, groups long ranges by month and ignores dates outside", () => {
+  const days = buildTrend(week, [
+    { date: anchor, key: "orders", value: 1 }, { date: anchor, key: "producedLitres", value: 0.1 },
+    { date: anchor, key: "producedLitres", value: 0.2 }, { date: "2026-10-07", key: "orders", value: 9 },
+  ]);
+  assert.equal(days.length, 7);
+  assert.deepEqual(days[6], { date: anchor, sales: 0, orders: 1, producedLitres: 0.3 });
+  assert.ok(days.slice(0, 6).every((row) => row.orders === 0));
+  const months = buildTrend(periodRange("year", anchor), [{ date: "2026-10-31", key: "producedLitres", value: 2 }]);
+  assert.equal(months.length, 12);
+  assert.equal(months[9].producedLitres, 2);
+  const partial = buildTrend({ from: "2026-08-15", to: "2026-10-16" }, [
+    { date: "2026-08-14", key: "orders", value: 1 }, { date: "2026-08-15", key: "orders", value: 1 },
+  ]);
+  assert.deepEqual(partial.map((row) => [row.date, row.orders]), [["2026-08", 1], ["2026-09", 0], ["2026-10", 0]]);
+});
+
+test("best sellers rank by amount and keep different units apart", () => {
+  const line = (sku, quantity, unit, amount) => ({ sku, name: sku, quantity, unit, amount });
+  const rows = topSales([line("A", 1, "ตัน", 50), line("B", 5, "ถุง", 40), line("B", 5, "ถุง", 40), line("A", 2, "ถุง", 10), line("C", 1, "ถุง", 0)]);
+  assert.deepEqual(rows.map((row) => [row.sku, row.unit, row.quantity, row.amount]), [["B", "ถุง", 10, 80], ["A", "ตัน", 1, 50], ["A", "ถุง", 2, 10]]);
+  assert.equal(topSales(Array.from({ length: 8 }, (_, index) => line(`P${index}`, 1, "ถุง", index + 1))).length, 5);
+});
+
+test("queues age by day and receipts close a PO only in the same unit", () => {
+  assert.deepEqual(ageQueue("qc-raw", [anchor, "2026-10-13", "2026-10-12", "2026-10-11"], anchor),
+    { key: "qc-raw", total: 4, warning: 2, overdue: 1 });
+  const line = { code: "RM-1", name: "x", unit: "ตัน", ordered: "1,000", received: "0" };
+  const receipt = (quantity, unit = "ตัน") => ({ code: "rm-1", name: "", unit, quantity });
+  assert.equal(awaitingReceipt([line], []), true);
+  assert.equal(awaitingReceipt([line], [receipt("400"), receipt("599")]), true);
+  assert.equal(awaitingReceipt([line], [receipt("400"), receipt("600")]), false);
+  assert.equal(awaitingReceipt([line], [receipt("1000", "กระสอบ")]), true);
+  assert.equal(toNumber("bad"), 0);
+});
+
+test("a user sees only sections from their own modules", async () => {
+  const db = database([]);
+  const none = await readDashboard(user(), week, db, now);
+  assert.equal(db.queries.length, 0);
+  assert.deepEqual(none.totals, { sales: null, invoices: null, orders: null, producedLitres: null, productionReports: null, packedTon: null });
+  assert.deepEqual([none.topSales, none.queues], [null, []]);
+  await readDashboard(user("pr"), week, db, now);
+  assert.ok(db.queries.every(({ sql }) => sql.includes("kind='pr'")));
+  await assert.rejects(readDashboard({ ...user("pr"), modules: ["pr"] }, week, db, now), { status: 403 });
+  await assert.rejects(readDashboard(user(), { from: anchor, to: "2026-01-01" }, db, now), { status: 400 });
+});
+
+test("sales, orders, tonnage and queues come from the stored documents", async () => {
+  const db = database([
+    ["finished_goods_orders", [{ date: anchor }]],
+    ["hub_orders", [
+      { date: anchor, received: "2026-10-10T00:00:00Z", updated: "2026-10-14T00:00:00Z", material: "รอตรวจสอบวัตถุดิบ", approval: "รอการอนุมัติจากโรงงาน" },
+      { date: "2026-09-01", received: "2026-09-01T00:00:00Z", updated: "2026-10-13T18:00:00Z", material: "วัตถุดิบพร้อม", approval: "รอการอนุมัติจากโรงงาน" },
+      { date: "2026-09-01", received: "2026-09-01T00:00:00Z", updated: "2026-09-02T00:00:00Z", material: "วัตถุดิบพร้อม", approval: "โรงงานอนุมัติ" }]],
+    ["kind='INVOICE'", [{ date: anchor, total: "1500.5000", items: [{ productCodeSnapshot: "P1", productNameSnapshot: "ปุ๋ย", quantity: "10.0000", quantityUom: "ถุง", netAmount: "1500.5000" }] }]],
+    ["kind='order'", [{ date: "2026-10-10", amount: "75", produced: "75" }, { date: "2026-09-01", amount: "10", produced: "4" }]],
+    ["kind='report'", [{ date: "2026-10-10", quantity: "75" }]],
+    ["packing_summaries", [{ items: [{ sizeKg: "25", quantity: "1,000" }, { sizeKg: "", quantity: "5" }] }]],
+    ["packaging_reports", [{ since: "2026-10-10" }]],
+  ]);
+  const data = await readDashboard(user("invoices", "production_orders", "finished_goods_orders", "product_production_orders_v1", "packing_summary"), week, db, now);
+  assert.deepEqual(data.totals, { sales: 1500.5, invoices: 1, orders: 3, producedLitres: 75, productionReports: 1, packedTon: 25 });
+  assert.deepEqual(data.rows.at(-1), { date: anchor, sales: 1500.5, orders: 2, producedLitres: 0 });
+  assert.deepEqual(data.topSales, [{ sku: "P1", name: "ปุ๋ย", unit: "ถุง", quantity: 10, amount: 1500.5 }]);
+  assert.deepEqual(data.queues.map((row) => [row.key, row.total, row.overdue]), [["hub-order", 2, 1], ["production", 1, 1], ["packing", 1, 1]]);
+  assert.ok(db.queries.every(({ sql }) => /^\s*SELECT/.test(sql)), "dashboard must stay read-only");
+});
+
+test("one failed section is reported without hiding the others or showing a partial order total", async (t) => {
+  t.mock.method(console, "error", () => {});
+  const db = database([
+    ["finished_goods_orders", new Error("down")],
+    ["packing_summaries", [{ items: [{ sizeKg: "50", quantity: "20" }] }]],
+  ]);
+  const data = await readDashboard(user("finished_goods_orders", "product_production_orders_v1", "packing_summary"), week, db, now);
+  assert.deepEqual(data.failed, ["orders"]);
+  assert.equal(data.totals.orders, null);
+  assert.equal(data.totals.packedTon, 1);
+});
+
+test("dashboard UI keeps the shared primitives, accessible values and no mock data", () => {
+  const files = ["dashboard", "factory-daily-overview-chart", "period-filter", "section-cards", "top-selling-products", "work-queue-cards"];
+  const source = Object.fromEntries(files.map((name) => [name, read(`src/features/dashboard/${name}.tsx`)]));
+  for (const [name, text] of Object.entries(source)) {
+    assert.doesNotMatch(text, /mock-data|useDemo|demoDate|สาธิต|demo|Coming soon|:\s*any\b/, name);
+    assert.doesNotMatch(text, /<(button|input|table|details)[\s>]/, name);
   }
-  const result = dashboardAnalytics(
-    { from: "2027-01-01", to: "2027-01-03" },
-    anchor,
-  );
-  assert.equal(result.hasData, false);
-  assert.equal(result.rows.length, 3);
-  assert.ok(result.rows.every((row) => row.totalQuantity === 0));
-});
-test("top five fictional products sorted, quantities reconcile and change with period", () => {
-  const week = dashboardAnalytics(periodRange("week", anchor), anchor);
-  assert.equal(week.topProducts.length, 5);
-  assert.ok(
-    week.topProducts.every((product) => product.sku.startsWith("DEMO-")),
-  );
-  assert.ok(
-    week.topProducts.every(
-      (product, index, products) =>
-        index === 0 || products[index - 1].quantity >= product.quantity,
-    ),
-  );
-  assert.equal(
-    week.topProducts.reduce((sum, product) => sum + product.quantity, 0),
-    week.rows.reduce((sum, row) => sum + row.totalQuantity, 0),
-  );
-  assert.notDeepEqual(
-    week.topProducts,
-    dashboardAnalytics(periodRange("today", anchor), anchor).topProducts,
-  );
-});
-test("top products donut uses shared chart, actual quantities and a non-color-only legend", () => {
-  const source = read("src/features/dashboard/top-ordered-products.tsx");
-  for (const token of [
-    "@/src/components/ui/chart",
-    "<ChartContainer",
-    "<PieChart accessibilityLayer",
-    "<ChartTooltipContent",
-    "innerRadius=",
-    'dataKey="quantity"',
-    "isAnimationActive={false}",
-    "<ol",
-    "product.sku",
-    "product.quantity",
-    "toFixed(1)",
-    "total > 0",
-    "ไม่มีสินค้าสั่งผลิต",
-    "var(--chart-",
-    "products.slice(0, 5)",
-  ])
-    assert.ok(source.includes(token), token);
-  assert.doesNotMatch(source, /<Progress|<svg|fetch\(|\bany\b/);
-  assert.match(
-    source,
-    /reduce\(\(sum, product\) => sum \+ product.quantity, 0\)/,
-  );
-});
-
-test("dashboard analytics cards stretch together while the bar chart fills remaining desktop height", () => {
-  const dashboard = read("src/features/dashboard/dashboard.tsx");
-  const chart = read("src/features/dashboard/factory-daily-overview-chart.tsx");
-  const donut = read("src/features/dashboard/top-ordered-products.tsx");
-  const patterns = read("src/components/factory/patterns.tsx");
-  assert.match(dashboard, /grid items-stretch gap-4 xl:grid-cols/);
-  assert.equal(
-    (dashboard.match(/min-w-0 xl:flex xl:flex-col/g) ?? []).length,
-    2,
-  );
-  for (const source of [chart, donut])
-    assert.match(source, /className="xl:flex-1"/);
-  assert.match(donut, /relative mx-auto mb-4 w-full max-w-\[240px\]/);
-  assert.doesNotMatch(donut, /relative mx-auto mb-4 size-full/);
-  assert.match(chart, /contentClassName="xl:flex xl:flex-1 xl:flex-col"/);
-  assert.match(chart, /relative min-h-64 overflow-x-auto/);
-  assert.match(
-    chart,
-    /h-64 w-full aspect-auto xl:absolute xl:inset-0 xl:h-full/,
-  );
-  assert.match(patterns, /cn\("px-5", contentClassName\)/);
-});
-
-test("Dashboard composes shared shadcn charts, accessible values, branding and latest orders without backend", () => {
-  const dashboard = read("src/features/dashboard/dashboard.tsx");
-  const chart = read("src/features/dashboard/factory-daily-overview-chart.tsx");
-  const filter = read("src/features/dashboard/period-filter.tsx");
-  for (const option of ["วันนี้", "7 วัน", "เดือนนี้", "ปีนี้", "กำหนดเอง"])
-    assert.ok(filter.includes(option));
-  assert.ok(chart.includes("@/src/components/ui/chart"));
-  for (const feature of [
-    "accessibilityLayer",
-    "ChartTooltipContent",
-    "ChartLegendContent",
-    "onMouseMove",
-    "onClick",
-    "SelectTrigger",
-    "<Table",
-    "var(--primary)",
-    "var(--success)",
-    "var(--info)",
-  ])
-    assert.ok(chart.includes(feature), feature);
-  assert.ok(dashboard.includes("branding.factoryName"));
-  assert.ok(dashboard.includes("คำสั่งการผลิตล่าสุด"));
-  assert.ok(dashboard.includes("TopOrderedProducts"));
-  assert.ok(dashboard.includes("ProductionStatusOverview"));
-  assert.ok(dashboard.includes('href="/production-orders"'));
-  for (const source of [
-    dashboard,
-    chart,
-    filter,
-    read("src/lib/mock-data/dashboard.ts"),
-  ])
-    assert.doesNotMatch(source, /fetch\(|axios|\/api\/|prisma|\bany\b/);
+  assert.equal(existsSync(new URL("src/lib/mock-data/dashboard.ts", root)), false);
+  for (const option of ["วันนี้", "7 วัน", "เดือนนี้", "ปีนี้", "กำหนดเอง"]) assert.ok(source["period-filter"].includes(option));
+  for (const token of ["accessibilityLayer", "ChartTooltipContent", "aria-pressed", "<Table", "<Collapsible"])
+    assert.ok(source["factory-daily-overview-chart"].includes(token), token);
+  assert.ok(source["factory-daily-overview-chart"].includes('producedLitres: "ลิตร"'));
+  assert.ok(source.dashboard.includes("number(totals.producedLitres)} ลิตร"));
+  for (const token of ["/api/dashboard", "ลองใหม่", "<SectionCards", "<FactoryDailyOverviewChart", "<TopSellingProducts", "<WorkQueueCards", "<PeriodFilter"])
+    assert.ok(source.dashboard.includes(token), token);
 });

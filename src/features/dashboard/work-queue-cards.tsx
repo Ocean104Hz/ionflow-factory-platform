@@ -1,0 +1,132 @@
+import Link from "next/link";
+import {
+  ArrowUpRight,
+  ClipboardCheck,
+  ClipboardList,
+  Factory,
+  FlaskConical,
+  PackageCheck,
+  PackageOpen,
+  ShoppingCart,
+  Truck,
+  type LucideIcon,
+} from "lucide-react";
+import { Badge } from "@/src/components/ui/badge";
+import { Card } from "@/src/components/ui/card";
+import { cn } from "@/src/lib/utils";
+import { OVERDUE_DAYS, WARNING_DAYS, type DashboardQueue, type QueueKey } from "./dashboard-domain";
+
+type QueueView = { code: string; label: string; detail: string; href: string; icon: LucideIcon };
+const procurement: Partial<Record<QueueKey, QueueView>> = {
+  "pr-approval": { code: "PR", label: "รออนุมัติ", detail: "ใบขอซื้อที่รอการตัดสินใจ", href: "/pr", icon: ClipboardCheck },
+  "po-approval": { code: "PO", label: "รออนุมัติ", detail: "ใบสั่งซื้อที่รอการตัดสินใจ", href: "/purchase-orders", icon: ShoppingCart },
+  "po-receipt": { code: "PO", label: "รอรับสินค้า", detail: "อนุมัติแล้วและยังมียอดค้างรับ", href: "/purchase-orders", icon: PackageCheck },
+};
+const operations: Partial<Record<QueueKey, QueueView>> = {
+  "qc-raw": { code: "QC", label: "รอตรวจ", detail: "ผลตรวจวัตถุดิบที่ยังไม่สรุป", href: "/qc_raw_material", icon: FlaskConical },
+  "hub-order": { code: "คำสั่ง", label: "รออนุมัติ", detail: "คำสั่งจาก Sales Hub ที่รอโรงงานตัดสินใจ", href: "/production-orders", icon: ClipboardList },
+  production: { code: "ผลิต", label: "งานค้าง", detail: "ยังรับยอดผลิตไม่ครบ", href: "/product-production-orders-v1", icon: Factory },
+  packing: { code: "แพ็ค", label: "รอดำเนินการ", detail: "รายงานบรรจุที่ยังไม่ทำใบสรุป", href: "/packing-summary", icon: PackageOpen },
+  delivery: { code: "ส่ง", label: "ฉบับร่าง", detail: "ใบส่งสินค้าที่ยังไม่ส่งข้อมูล", href: "/delivery-orders", icon: Truck },
+};
+
+function QueueCard({
+  id, eyebrow, title, note, views, queues, tone, showAge = false,
+}: {
+  id: string;
+  eyebrow: string;
+  title: string;
+  note: React.ReactNode;
+  views: Partial<Record<QueueKey, QueueView>>;
+  queues: DashboardQueue[];
+  tone: "primary" | "success";
+  showAge?: boolean;
+}) {
+  const accent = tone === "primary" ? "text-(--primary-ink)" : "text-success";
+  return (
+    <Card role="region" aria-labelledby={id} className="h-full gap-0 rounded-3xl p-5 shadow-[0_8px_30px_rgba(24,56,90,0.06)] sm:p-6">
+      <div className="flex items-start justify-between gap-4 border-b pb-4">
+        <div>
+          <p className={cn("text-[11px] font-bold tracking-[0.2em] uppercase", accent)}>{eyebrow}</p>
+          <h3 id={id} className="mt-1.5 text-xl font-bold text-(--primary-ink)">{title}</h3>
+        </div>
+        {note}
+      </div>
+      <ul className="divide-y">
+        {queues.map((queue) => {
+          const view = views[queue.key]!;
+          return (
+            <li key={queue.key}>
+              <Link
+                href={view.href}
+                aria-label={`${view.code} ${view.label} ${queue.total} รายการ${showAge ? ` เริ่มล่าช้า ${queue.warning} เกินกำหนด ${queue.overdue}` : ""}`}
+                className="group grid grid-cols-[auto_1fr_auto] items-center gap-3 rounded-lg py-4 focus-visible:outline-2 focus-visible:outline-ring"
+              >
+                <span
+                  className={cn(
+                    "flex size-10 items-center justify-center rounded-xl transition-colors duration-200",
+                    accent,
+                    tone === "primary" ? "bg-primary/7 group-hover:bg-primary/12" : "bg-success/8 group-hover:bg-success/15",
+                  )}
+                >
+                  <view.icon className="size-4.5" aria-hidden="true" />
+                </span>
+                <span className="min-w-0">
+                  <span className="block text-sm font-bold text-(--primary-ink)">
+                    <span className={cn("mr-1.5", accent)}>{view.code}</span>
+                    {view.label}
+                  </span>
+                  <span className="mt-0.5 block text-xs text-muted-foreground">{view.detail}</span>
+                  {showAge && (
+                    <span className="mt-1.5 flex flex-wrap gap-x-3 gap-y-1 text-[11px] font-semibold">
+                      <span className="text-warning">เริ่มล่าช้า {queue.warning.toLocaleString("th-TH")}</span>
+                      <span className="text-danger">เกินกำหนด {queue.overdue.toLocaleString("th-TH")}</span>
+                    </span>
+                  )}
+                </span>
+                <span className="flex items-center gap-2">
+                  <span className="text-2xl font-bold text-(--primary-ink) tabular-nums">{queue.total.toLocaleString("th-TH")}</span>
+                  <ArrowUpRight
+                    className="size-4 text-muted-foreground/50 transition-transform duration-200 group-hover:text-(--primary-ink) motion-safe:group-hover:translate-x-0.5 motion-safe:group-hover:-translate-y-0.5"
+                    aria-hidden="true"
+                  />
+                </span>
+              </Link>
+            </li>
+          );
+        })}
+      </ul>
+    </Card>
+  );
+}
+
+export function WorkQueueCards({ queues }: { queues: DashboardQueue[] }) {
+  const buying = queues.filter((queue) => procurement[queue.key]);
+  const working = queues.filter((queue) => operations[queue.key]);
+  if (!queues.length) return null;
+  return (
+    <section aria-labelledby="current-queues-title" className="space-y-5">
+      <div>
+        <p className="text-xs font-bold tracking-[0.16em] text-muted-foreground">คิวงาน</p>
+        <h2 id="current-queues-title" className="mt-1 text-xl font-bold">สถานะจัดซื้อและหน้างาน</h2>
+        <p className="mt-1 text-sm text-muted-foreground">จำนวนรายการที่ยังต้องติดตามในแต่ละกระบวนการ</p>
+      </div>
+      <div className={cn("grid gap-5", buying.length > 0 && working.length > 0 && "xl:grid-cols-2")}>
+        {buying.length > 0 && (
+          <QueueCard
+            id="procurement-queue-title" eyebrow="Procurement flow" title="คิวงานจัดซื้อ" tone="primary"
+            note={<Badge variant="secondary" className="rounded-full px-3 py-1">ตามสิทธิ์ของคุณ</Badge>}
+            views={procurement} queues={buying}
+          />
+        )}
+        {working.length > 0 && (
+          <QueueCard
+            id="operations-queue-title" eyebrow="Operations flow" title="คิวหน้างาน" tone="success" showAge
+            note={<span className="text-right text-[11px] font-medium text-muted-foreground">SLA {WARNING_DAYS} วัน / {OVERDUE_DAYS} วัน</span>}
+            views={operations} queues={working}
+          />
+        )}
+      </div>
+    </section>
+  );
+}
