@@ -13,6 +13,12 @@ import {
   Pencil,
   Printer,
   Trash2,
+  ChevronDown,
+  Send,
+  CheckCircle2,
+  XCircle,
+  Ban,
+  FilePlus2,
 } from "lucide-react";
 import {
   DropdownMenu,
@@ -241,7 +247,7 @@ export function PRList() {
       render: (pr) => (
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
-            <Button
+            <Button className="h-9 gap-1.5 rounded-lg border-gray-200 px-3 text-xs font-medium hover:border-[#a3bd58]"
               ref={(button) => {
                 if (button) actionButtons.current.set(pr.id, button);
                 else actionButtons.current.delete(pr.id);
@@ -250,11 +256,17 @@ export function PRList() {
               size="sm"
               aria-label={`จัดการ ${pr.number}`}
             >
-              <Pencil className="size-3.5" aria-hidden="true" /> จัดการ
+              จัดการ
+              <ChevronDown className="size-3.5" aria-hidden="true" />
+
             </Button>
           </DropdownMenuTrigger>
 
-          <DropdownMenuContent align="end">
+          <DropdownMenuContent
+            align="end"
+            sideOffset={6}
+            className="min-w-50 rounded-xl p-1.5 shadow-lg"
+          >
             <DropdownMenuItem
               onSelect={() =>
                 afterMenu(pr.id, () =>
@@ -315,7 +327,12 @@ export function PRList() {
                     )
                   }
                 >
-                  {actionLabel[action]}
+                  {action === "submit" && <Send aria-hidden="true" />}
+                  {action === "approve" && <CheckCircle2 aria-hidden="true" />}
+                  {action === "reject" && <XCircle aria-hidden="true" />}
+                  {action === "cancel" && <Ban aria-hidden="true" />}
+                  {action === "close" && <CheckCircle2 aria-hidden="true" />}
+                  {action === "cancel" ? "ยกเลิก" : actionLabel[action]}
                 </DropdownMenuItem>
               ))}
             {pr.status === "draft" && (
@@ -339,6 +356,7 @@ export function PRList() {
                   )
                 }
               >
+                <FilePlus2 aria-hidden="true" />
                 สร้าง PO จาก PR
               </DropdownMenuItem>
             )}
