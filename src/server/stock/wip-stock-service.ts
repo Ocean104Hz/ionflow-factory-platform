@@ -354,7 +354,10 @@ function readWipMovementAmounts(
     }
     return [field, value] as const;
   });
-  const amounts = Object.fromEntries(entries) as Record<WipMovementField, string>;
+  const amounts = Object.fromEntries(entries) as Record<
+    WipMovementField,
+    string
+  >;
   if (
     /[1-9]/.test(amounts.transferred_out) &&
     WIP_TRANSFER_FIELDS.some((field) => /[1-9]/.test(amounts[field]))
@@ -970,7 +973,11 @@ function orderWipDailyMovements<T extends WipStockDailyMovement>(
   for (let index = 1; index < ordered.length; index += 1) {
     const previous = ordered[index - 1];
     const current = ordered[index];
-    if (!previous || !current || previous.document_date !== current.document_date)
+    if (
+      !previous ||
+      !current ||
+      previous.document_date !== current.document_date
+    )
       continue;
     const previousTime = wipDocumentCreationTime(previous.created_at);
     const currentTime = wipDocumentCreationTime(current.created_at);
@@ -1145,9 +1152,10 @@ export function calculateWipStockProjection(
     const organicDetailedTotals = emptyDetailedMovementTotals();
     for (const { source, movement } of history) {
       const amounts = readWipMovementAmounts(movement);
-      const aggregate = source === "ORGANIC"
-        ? aggregateOrganicMovement(item.id, amounts)
-        : amounts;
+      const aggregate =
+        source === "ORGANIC"
+          ? aggregateOrganicMovement(item.id, amounts)
+          : amounts;
       for (const field of WIP_LEGACY_MOVEMENT_FIELDS) {
         totals[field] = addWipAmount(item.id, totals[field], aggregate[field]);
         if (source === "ORGANIC") {
@@ -1224,6 +1232,125 @@ export async function readWipStockProjection(
   const verifiedInput = await withVerifiedRegistryMovements(db, input);
   const documents = await readWipStockDailyMovements(db, verifiedInput);
   return calculateWipStockProjection(verifiedInput, documents);
+}
+
+export type WipDocumentOpeningMap = ReadonlyMap<
+  string,
+  ReadonlyMap<ActiveWipItemId, string>
+>;
+
+/**
+ * คำนวณยอดยกมาที่ถูกต้องของทุกเอกสารในสายเวลาในรอบเดียว (Single-pass)
+ * ใช้สำหรับอัปเดต opening_balance ของเอกสารที่ได้รับผลกระทบเมื่อมีการสร้าง/แก้ไข/ลบย้อนหลัง
+ * ลำดับเหตุการณ์ตรงกับ calculateWipStockProjection: REGISTRY ในวันนั้น -> ORGANIC ตาม created_at
+ */
+export function calculateWipDocumentOpeningBalances(
+  input: WipStockProjectionInput,
+  documents: readonly WipStockDailyMovement[],
+): WipDocumentOpeningMap {
+  // ตรวจสอบความถูกต้องของสายเวลาและยอดติดลบทั้งสายก่อนเสมอ
+  calculateWipStockProjection(input, documents);
+
+  const registered =
+    input.registry === undefined
+      ? undefined
+      : readProjectionRegistry(input.registry);
+  const registeredById = new Map<string, WipRegisteredMasterItem>(
+    registered?.map((item) => [item.id, item]),
+  );
+
+  // ยอดคงเหลือปัจจุบันของแต่ละสินค้า เริ่มจาก opening ที่ยืนยันแล้ว
+  const running = new Map<ActiveWipItemId, string>();
+  for (const [id, amount] of Object.entries(input.openings)) {
+    if (amount !== undefined) {
+      running.set(
+        id as ActiveWipItemId,
+        calculateWipRunningBalance(id as ActiveWipItemId, amount, []),
+      );
+    }
+  }
+
+  // จัดกลุ่ม Registry initial movements ตามวันที่
+  const registryByDate = new Map<string, WipRegistryInitialMovement[]>();
+  for (const entry of input.registry_initial_movements ?? []) {
+    if (entry.date > input.through_date) continue;
+    const list = registryByDate.get(entry.date) ?? [];
+    list.push(entry);
+    registryByDate.set(entry.date, list);
+  }
+  const registryDates = [...registryByDate.keys()].sort();
+  let registryDateIndex = 0;
+
+  const applyRegistryThrough = (date: string) => {
+    while (
+      registryDateIndex < registryDates.length &&
+      registryDates[registryDateIndex]! <= date
+    ) {
+      const currentDate = registryDates[registryDateIndex]!;
+      for (const entry of registryByDate.get(currentDate) ?? []) {
+        const item = registeredById.get(entry.wip_item_id);
+        if (!item) continue;
+        const currentBalance = running.get(item.id);
+        if (currentBalance === undefined) continue;
+        const movement = aggregateRegistryMovement(item.id, entry.values);
+        running.set(
+          item.id,
+          calculateWipRunningBalance(item.id, currentBalance, [movement]),
+        );
+      }
+      registryDateIndex += 1;
+    }
+  };
+
+  const ordered = orderWipDailyMovements(documents);
+  const openingsByDocumentId = new Map<
+    string,
+    ReadonlyMap<ActiveWipItemId, string>
+  >();
+
+  for (const document of ordered) {
+    // รวมยอด REGISTRY ของวันก่อนหน้าและวันเดียวกันก่อนบันทึกยอดยกมาของเอกสารนี้
+    applyRegistryThrough(document.document_date);
+
+    const docOpenings = new Map<ActiveWipItemId, string>();
+    for (const row of document.rows) {
+      const live = registeredById.get(row.item_id);
+      if (live && live.opening_date > document.document_date) continue;
+
+      const currentBalance = running.get(row.item_id);
+      if (currentBalance === undefined) continue;
+
+      // บันทึกยอดยกมา ณ ก่อนเอกสารนี้
+      docOpenings.set(row.item_id, currentBalance);
+
+      // อัปเดตยอดคงเหลือหลังหัก/บวกรายการของเอกสารนี้
+      const amounts = readWipMovementAmounts(row);
+      running.set(
+        row.item_id,
+        calculateWipRunningBalance(row.item_id, currentBalance, [amounts]),
+      );
+    }
+
+    openingsByDocumentId.set(document.document_id, docOpenings);
+  }
+
+  return openingsByDocumentId;
+}
+
+/**
+ * อ่านเอกสารทั้งหมดภายใต้ Transaction เดียวกัน แล้วคืนค่ายอดยกมาที่ถูกต้องของทุกเอกสาร
+ * เรียกใช้ใน organic-documents.ts ภายใต้ WIP advisory lock ก่อน COMMIT
+ */
+export async function readWipDocumentOpeningBalances(
+  db: ReadOnlyQueries,
+  opening: WipStockDatabaseOpening,
+): Promise<WipDocumentOpeningMap> {
+  const input = await withVerifiedRegistryMovements(db, {
+    ...opening,
+    through_date: "9999-12-31",
+  });
+  const documents = await readWipStockDailyMovements(db, input);
+  return calculateWipDocumentOpeningBalances(input, documents);
 }
 /* ---------------- automatic WIP stock posting ---------------- */
 
@@ -1817,15 +1944,29 @@ export async function syncWipStockMovements(
   for (const [key, old] of stored) {
     const next = desired.get(key);
     if (next && sameWipLedgerDocument(old, next)) continue;
-    const cancelled = await db.query(
-      `UPDATE foliar_fertilizer.m_stock_documents
-       SET status = 'CANCELLED', updated_at = clock_timestamp()
-       WHERE id = $1::bigint AND source_group_code = $2 AND status = 'CONFIRMED'
+
+    // 1. ลบแถวลูกใน r_stock_document_lines ก่อน (กันติด FK ถ้าไม่ได้ตั้ง ON DELETE CASCADE)
+    //    ผูกเงื่อนไขให้ลบได้เฉพาะกลุ่ม stock_wip_ff_receiving_issuing และสถานะ CONFIRMED เท่านั้น
+    await db.query(
+      `DELETE FROM foliar_fertilizer.r_stock_document_lines AS l
+       USING foliar_fertilizer.m_stock_documents AS d
+       WHERE l.document_id = d.id
+         AND d.id = $1::bigint
+         AND d.source_group_code = $2
+         AND d.status = 'CONFIRMED'`,
+      [old.stockDocumentId, WIP_STOCK_LEDGER_GROUP_CODE],
+    );
+
+    // 2. ลบหัวเอกสารใน m_stock_documents
+    const deleted = await db.query(
+      `DELETE FROM foliar_fertilizer.m_stock_documents
+       WHERE id = $1::bigint
+         AND source_group_code = $2
+         AND status = 'CONFIRMED'
        RETURNING id::text AS id`,
       [old.stockDocumentId, WIP_STOCK_LEDGER_GROUP_CODE],
     );
-    if (cancelled.length !== 1)
-      throw new Error("WIP_STOCK_LEDGER_CANCEL_FAILED");
+    if (deleted.length !== 1) throw new Error("WIP_STOCK_LEDGER_DELETE_FAILED");
   }
   for (const [key, document] of desired) {
     const old = stored.get(key);
@@ -2121,7 +2262,8 @@ function projectVerifiedWipLedger(
     );
   } else {
     const index = ordered.findIndex(
-      (document) => document.document_id === selection.documentId &&
+      (document) =>
+        document.document_id === selection.documentId &&
         document.document_date === input.through_date,
     );
     if (index < 0) throw new Error("WIP_STOCK_DOCUMENT_NOT_FOUND");
