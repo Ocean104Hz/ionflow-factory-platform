@@ -75,6 +75,6 @@ export function PoForm({ doc, errors, onChange, onSave, onCancel, onPick, onNumb
       {errors.items && <p id="po-items" role="alert" className="mt-2 text-sm text-danger">{errors.items}</p>}
     </SectionCard>
     <SectionCard title="สรุปมูลค่า"><dl className="ml-auto grid w-full max-w-md grid-cols-2 gap-3 rounded-xl border bg-muted/20 p-4 text-sm"><dt>รวมมูลค่ารายการ</dt><dd className="text-right tabular-nums">{money(totals.subtotal)} {doc.currency_code}</dd><dt>รวมภาษี</dt><dd className="text-right tabular-nums">{money(totals.tax)} {doc.currency_code}</dd><dt className="border-t pt-3 font-semibold">ยอดรวมสุทธิ</dt><dd className="border-t pt-3 text-right text-lg font-semibold tabular-nums">{money(totals.total)} {doc.currency_code}</dd></dl></SectionCard>
-    <div className="sticky bottom-0 z-20 flex flex-wrap justify-end gap-2 border-t bg-background py-3"><Button type="button" variant="outline" onClick={onCancel}>{readOnly ? "ปิด" : "ยกเลิก"}</Button>{!readOnly && <><Button type="submit" variant="outline">บันทึกข้อมูล</Button><Button type="button" onClick={() => onSave(true)}>ส่งอนุมัติ</Button></>}</div>
+    <div className="sticky bottom-0 z-20 flex flex-wrap justify-end gap-2 border-t bg-background py-3"><Button type="button" variant="outline" onClick={onCancel}>{readOnly ? "ปิด" : "ยกเลิก"}</Button>{!readOnly && <><Button type="submit" variant="outline">บันทึกฉบับร่าง</Button><Button type="button" onClick={() => onSave(true)}>ส่งอนุมัติ</Button></>}</div>
   </form>;
 }
