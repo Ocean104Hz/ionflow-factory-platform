@@ -1,25 +1,144 @@
 import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import pg from "pg";
+import { getFactoryDbConfig } from "./factory-db-config.mjs";
 
-const password = process.env.FACTORY_DB_OWNER_PASSWORD;
-if (!password) throw new Error("กรุณาตั้ง FACTORY_DB_OWNER_PASSWORD ใน .env.local");
-if (process.env.NODE_ENV === "production")
-  throw new Error("สคริปต์นี้รองรับเฉพาะการรันผ่าน Cloud SQL Proxy ในเครื่อง");
+const args = process.argv.slice(2);
+
+const allowedMigrations = new Set([
+  "--access",
+  "--receiving-images",
+  "--sample-submission-log-attachments",
+  "--production-order-doc-no",
+  "--warehouse",
+  "--qc",
+  "--delivery-evidence",
+  "--sales-documents",
+  "--sales-hub",
+  "--packaging",
+  "--organic",
+  "--production-v1",
+  "--settings",
+]);
+const allowedFlags = new Set([
+  "--check",
+  "--confirm-target",
+]);
+
+for (const arg of args) {
+  if (!allowedMigrations.has(arg) && !allowedFlags.has(arg)) {
+    throw new Error(`Unknown migration argument: ${arg}`);
+  }
+}
+
+const selectedMigrations = args.filter(
+  (arg) => allowedMigrations.has(arg)
+);
+
+if (selectedMigrations.length !== 1) {
+  throw new Error("Exactly one migration must be selected");
+}
+
+if (new Set(args).size !== args.length) {
+  throw new Error("Duplicate migration arguments");
+}
+
+if (
+  selectedMigrations.length === 1 &&
+  args[0] !== selectedMigrations[0]
+) {
+  throw new Error("Migration name must be the first argument");
+}
+
+const checkOnly = process.argv.includes("--check");
+const confirmTarget = process.argv.includes("--confirm-target");
+
+if (checkOnly && confirmTarget) {
+  throw new Error(
+    "Cannot combine --check and --confirm-target"
+  );
+}
+
+if (!checkOnly && !confirmTarget) {
+  throw new Error(
+    "Use --check or --confirm-target explicitly"
+  );
+}
+
+
+const config = getFactoryDbConfig({
+  owner: true,
+});
+
+// Historical migration SQL is restricted to Nan.
+if (
+  config.connection.database !== "production" ||
+  config.schema !== "foliar_fertilizer" ||
+  config.connection.user !== "foliar_fertilizer_owner" ||
+  config.appUser !== "foliar_fertilizer_app" ||
+  config.connection.host !== "127.0.0.1" ||
+  config.connection.port !== 5433
+) {
+  throw new Error(
+    "Historical migrations are restricted to the approved Nan database"
+  );
+}
 
 const client = new pg.Client({
-  host: "127.0.0.1",
-  port: 5433,
-  database: "production",
-  user: "foliar_fertilizer_owner",
-  password,
+  ...config.connection,
   application_name: "foliar-access-migration",
-  ssl: false,
+  connectionTimeoutMillis: 5000,
+  options: checkOnly
+    ? "-c search_path=pg_catalog -c default_transaction_read_only=on"
+    : "-c search_path=pg_catalog",
 });
+
+
 
 try {
   await client.connect();
-  const prdMigration = process.argv[2] === "--production-order-doc-no";
+
+  if (checkOnly) {
+    await client.query("BEGIN READ ONLY");
+  }
+
+  const { rows: [identity] } = await client.query(
+    `
+    SELECT
+      current_database() AS db,
+      current_user AS role,
+      session_user AS session_role,
+      current_setting('transaction_read_only') AS read_only,
+      (
+        SELECT pg_get_userbyid(nspowner)
+        FROM pg_catalog.pg_namespace
+        WHERE nspname = $1
+      ) AS schema_owner
+    `,
+    [config.schema],
+  );
+
+  if (
+    !identity ||
+    identity.db !== config.connection.database ||
+    identity.role !== config.connection.user ||
+    identity.session_role !== config.connection.user ||
+    identity.schema_owner !== config.connection.user ||
+    identity.read_only !== (checkOnly ? "on" : "off")
+  ) {
+    throw new Error("Migration database target rejected");
+  }
+
+  console.log({
+    database: identity.db,
+    schema: config.schema,
+    role: identity.role,
+    mode: checkOnly ? "CHECK" : "APPLY",
+  });
+
+  const prdMigration =
+    process.argv[2] === "--production-order-doc-no";
+
 
   if (process.argv[2] === "--receiving-images") {
     const checkOnly = process.argv.includes("--check");
@@ -265,17 +384,39 @@ try {
       "SELECT to_regclass($1) IS NOT NULL AS applied",
       [`foliar_fertilizer.${migration[0]}`],
     );
-    if (exists.rows[0].applied) {
-      console.log(`Migration ${migration[1]} ถูกใช้งานแล้ว`);
+    if (checkOnly) {
+      console.log({
+        migration: migration[1],
+        applied: exists.rows[0].applied,
+        mode: "CHECK",
+      });
+
+      console.log("Check complete. No changes made.");
+
+    } else if (exists.rows[0].applied) {
+      console.log(
+        `Migration ${migration[1]} ถูกใช้งานแล้ว`
+      );
+
     } else {
       const sql = await readFile(
         resolve(`migrations/${migration[1]}.up.sql`),
-        "utf8",
+        "utf8"
       );
+
       await client.query(sql);
-      console.log(`ลง migration ${migration[1]} สำเร็จ`);
+
+      console.log(
+        `ลง migration ${migration[1]} สำเร็จ`
+      );
     }
   }
+  if (checkOnly) {
+    await client.query("COMMIT");
+  }
+} catch (error) {
+  await client.query("ROLLBACK").catch(() => undefined);
+  throw error;
 } finally {
   await client.end();
 }

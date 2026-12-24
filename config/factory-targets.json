@@ -1,0 +1,12 @@
+
+[
+  {
+    "database": "production",
+    "schema": "foliar_fertilizer",
+    "appUser": "foliar_fertilizer_app",
+    "owner": "foliar_fertilizer_owner",
+    "instance": "ionflow-data-prod:asia-southeast3:ionflow-central-postgres",
+    "localHost": "127.0.0.1",
+    "localPort": 5433
+  }
+]

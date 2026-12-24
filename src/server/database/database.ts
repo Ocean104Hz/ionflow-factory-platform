@@ -22,29 +22,25 @@ export interface ReadOnlyQueries {
 }
 export interface DevelopmentDatabase extends ReadOnlyQueries {
   readOnly<T>(work: (queries: ReadOnlyQueries) => Promise<T>): Promise<T>;
-  write<T>(
-    work: (queries: WriteQueries) => Promise<T>,
-  ): Promise<T>;
+  write<T>(work: (queries: WriteQueries) => Promise<T>): Promise<T>;
   close(): Promise<void>;
 }
 
 export interface WriteQueries {
-  query(
-    text: string,
-    values?: readonly SqlValue[],
-  ): Promise<DatabaseRow[]>;
+  query(text: string, values?: readonly SqlValue[]): Promise<DatabaseRow[]>;
 }
 
-async function verifyWriteClient(
+export async function verifyDatabaseClient(
   client: DriverClient,
   config: DatabaseConfig,
+  readOnly: boolean,
 ): Promise<void> {
   const result = await client.query(
     `
     SELECT (
       current_database() = $1
       AND current_user = $2
-      AND current_setting('transaction_read_only') = 'off'
+      AND current_setting('transaction_read_only') = $4
 
       AND has_schema_privilege(
         current_user, $3, 'USAGE'
@@ -84,11 +80,7 @@ async function verifyWriteClient(
       )
     ) AS valid
     `,
-    [
-      config.database,
-      config.user,
-      config.schema,
-    ],
+    [config.database, config.user, config.schema, readOnly ? "on" : "off"],
   );
 
   if (result.rows[0]?.valid !== true) {
@@ -102,13 +94,12 @@ export function createDevelopmentDatabase(
     new Pool(options),
 ): DevelopmentDatabase {
   // Revalidate caller-supplied config so the local proxy cannot be redirected elsewhere.
-  readDatabaseConfig({
+  config = readDatabaseConfig({
     NODE_ENV: process.env.NODE_ENV,
     FACTORY_DB_ENABLED: "true",
-    FACTORY_DB_INSTANCE_CONNECTION_NAME:
-      config.host.startsWith("/cloudsql/")
-        ? config.host.slice("/cloudsql/".length)
-        : undefined,
+    FACTORY_DB_INSTANCE_CONNECTION_NAME: config.host.startsWith("/cloudsql/")
+      ? config.host.slice("/cloudsql/".length)
+      : undefined,
     FACTORY_DB_HOST: config.host,
     FACTORY_DB_PORT: String(config.port),
     FACTORY_DB_NAME: config.database,
@@ -134,7 +125,7 @@ export function createDevelopmentDatabase(
       statement_timeout: config.statementTimeoutMillis,
       query_timeout: config.statementTimeoutMillis + 1000,
       lock_timeout: config.statementTimeoutMillis,
-      application_name: "foliar-fertilizer-app",
+      application_name: `${config.schema}-app`,
       ssl: false,
       options: "-c search_path=pg_catalog -c default_transaction_read_only=on",
     });
@@ -155,12 +146,18 @@ export function createDevelopmentDatabase(
     }
     let destroy = false;
     let stage: "query" | "commit" = "query";
-    let active = true;
+    let active = false;
     try {
       await client.query("BEGIN READ ONLY");
+
+      await verifyDatabaseClient(client, config, true);
+
       await client.query(
-        "SET LOCAL search_path TO pg_catalog, foliar_fertilizer",
+        `SET LOCAL search_path TO pg_catalog, "${config.schema}"`,
       );
+
+      active = true;
+
       const result = await work({
         async query(text, values = []) {
           if (!active || !text.trim())
@@ -169,10 +166,13 @@ export function createDevelopmentDatabase(
           return (await client.query(text, [...values])).rows;
         },
       });
+      active = false;
       stage = "commit";
       await client.query("COMMIT");
       return result;
     } catch (error: unknown) {
+      active = false;
+
       try {
         await client.query("ROLLBACK");
       } catch {
@@ -209,11 +209,9 @@ export function createDevelopmentDatabase(
     try {
       await client.query("BEGIN READ WRITE");
 
-      await client.query(
-        "SET LOCAL search_path TO pg_catalog",
-      );
+      await client.query("SET LOCAL search_path TO pg_catalog");
 
-      await verifyWriteClient(client, config);
+      await verifyDatabaseClient(client, config, false);
 
       active = true;
 
@@ -223,15 +221,12 @@ export function createDevelopmentDatabase(
             throw new BackendError("DB_QUERY_FAILED");
           }
 
-          return (
-            await client.query(text, [...values])
-          ).rows;
+          return (await client.query(text, [...values])).rows;
         },
       });
 
       active = false;
       stage = "commit";
-
       await client.query("COMMIT");
 
       return result;
@@ -270,14 +265,47 @@ export function createDevelopmentDatabase(
 
 const cache = globalThis as typeof globalThis & {
   factoryDevelopmentDatabase?: DevelopmentDatabase;
+  factoryDevelopmentDatabaseConfig?: DatabaseConfig;
 };
+
 export function getDevelopmentDatabase(): DevelopmentDatabase {
   const config = readDatabaseConfig();
-  return (cache.factoryDevelopmentDatabase ??=
-    createDevelopmentDatabase(config));
+
+  if (cache.factoryDevelopmentDatabase) {
+    const previous = cache.factoryDevelopmentDatabaseConfig;
+
+    if (
+      !previous ||
+      previous.host !== config.host ||
+      previous.port !== config.port ||
+      previous.database !== config.database ||
+      previous.schema !== config.schema ||
+      previous.user !== config.user ||
+      previous.password !== config.password ||
+      previous.max !== config.max ||
+      previous.connectionTimeoutMillis !== config.connectionTimeoutMillis ||
+      previous.idleTimeoutMillis !== config.idleTimeoutMillis ||
+      previous.statementTimeoutMillis !== config.statementTimeoutMillis
+    ) {
+      throw new BackendError("DB_CONFIG_INVALID");
+    }
+
+    return cache.factoryDevelopmentDatabase;
+  }
+
+  const db = createDevelopmentDatabase(config);
+
+  cache.factoryDevelopmentDatabase = db;
+  cache.factoryDevelopmentDatabaseConfig = config;
+
+  return db;
 }
+
 export async function closeDevelopmentDatabase() {
   const db = cache.factoryDevelopmentDatabase;
+
   delete cache.factoryDevelopmentDatabase;
+  delete cache.factoryDevelopmentDatabaseConfig;
+
   if (db) await db.close();
 }

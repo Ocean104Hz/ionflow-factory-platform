@@ -7,7 +7,7 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
-    "db:migrate:access": "node --env-file=.env.local scripts/migrate-foliar-access.mjs",
+    "db:migrate:access": "node --env-file=.env.local scripts/migrate-foliar-access.mjs --access",
     "db:migrate:purchasing": "node --env-file=.env.local scripts/migrate-foliar-access.mjs --settings",
     "db:migrate:production-v1": "node --env-file=.env.local scripts/migrate-foliar-access.mjs --production-v1",
     "db:migrate:organic": "node --env-file=.env.local scripts/migrate-foliar-access.mjs --organic",

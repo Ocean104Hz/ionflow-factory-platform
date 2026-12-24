@@ -1,4 +1,5 @@
 import "server-only";
+import { findFactoryDatabaseTarget } from "./factory-targets.ts";
 
 const messages = {
   DB_DISABLED: "ยังไม่เปิดใช้ฐานข้อมูล development",
@@ -23,8 +24,8 @@ export class BackendError extends Error {
 export interface DatabaseConfig {
   host: string;
   port: number;
-  database: "production";
-  schema: "foliar_fertilizer";
+  database: string;
+  schema: string;
   user: string;
   password: string;
   max: number;
@@ -39,33 +40,60 @@ export function readDatabaseConfig(
   const fail = (): never => {
     throw new BackendError("DB_CONFIG_INVALID");
   };
+
   const production = env.NODE_ENV === "production";
+
+  const database = env.FACTORY_DB_NAME ?? "";
+  const schema = env.FACTORY_DB_SCHEMA ?? "";
+
+  const identifierPattern = /^[a-z_][a-z0-9_]{0,62}$/;
+
+  if (!identifierPattern.test(database) || !identifierPattern.test(schema)) {
+    return fail();
+  }
+
+  const target = findFactoryDatabaseTarget(database, schema);
+
+  if (!target) {
+    return fail();
+  }
+
   const instance = env.FACTORY_DB_INSTANCE_CONNECTION_NAME ?? "";
+
   const host = production ? `/cloudsql/${instance}` : env.FACTORY_DB_HOST;
+
   const port = production ? 5432 : Number(env.FACTORY_DB_PORT);
-  if (
-    (production &&
-      instance !==
-        "ionflow-data-prod:asia-southeast3:ionflow-central-postgres") ||
-    (!production && host !== "127.0.0.1") ||
-    !host
-  )
+
+  if (!host) {
     return fail();
-  if (
-    (!production && env.FACTORY_DB_PORT !== "5433") ||
-    env.FACTORY_DB_NAME !== "production" ||
-    env.FACTORY_DB_SCHEMA !== "foliar_fertilizer"
-  )
-    return fail();
+  }
+
+  if (production) {
+    if (instance !== target.instance) {
+      return fail();
+    }
+  } else {
+    if (
+      host !== target.localHost ||
+      env.FACTORY_DB_PORT !== String(target.localPort) ||
+      port !== target.localPort
+    ) {
+      return fail();
+    }
+  }
+
   const user = env.FACTORY_DB_USER ?? "";
   const password = env.FACTORY_DB_PASSWORD ?? "";
+
   if (
-    !/^[a-z_][a-z0-9_]{0,62}$/.test(user) ||
-    user !== "foliar_fertilizer_app" ||
+    !identifierPattern.test(user) ||
+    user !== target.appUser ||
     !password ||
     password.includes("\0")
-  )
+  ) {
     return fail();
+  }
+
   function integer(key: string, fallback: number, min: number, max: number) {
     const raw = env[key] ?? String(fallback);
     if (!/^\d+$/.test(raw)) return fail();
@@ -77,8 +105,8 @@ export function readDatabaseConfig(
   return {
     host,
     port,
-    database: "production",
-    schema: "foliar_fertilizer",
+    database,
+    schema,
     user,
     password,
     max: integer("FACTORY_DB_POOL_MAX", 5, 1, 10),

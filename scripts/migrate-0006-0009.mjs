@@ -1,6 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
 import { resolve } from 'node:path';
+import { getFactoryDbConfig } from './factory-db-config.mjs';
 
 const SCHEMA = 'foliar_fertilizer';
 const OWNER = 'foliar_fertilizer_owner';
@@ -96,13 +97,35 @@ async function main() {
   }
   const apply = args[0] === '--apply';
   const plans = await loadPlans();
-  if (process.env.FACTORY_DB_HOST !== '127.0.0.1' || process.env.FACTORY_DB_PORT !== '5433' || process.env.FACTORY_DB_NAME !== 'production' || process.env.FACTORY_DB_SCHEMA !== SCHEMA || process.env.FACTORY_DB_USER !== APP) {
-    throw new Error('Unexpected Nan database configuration; expected local proxy, production, foliar_fertilizer');
+
+  const config = getFactoryDbConfig({
+    owner: apply,
+  });
+
+  if (
+    config.connection.database !== 'production' ||
+    config.schema !== SCHEMA ||
+    config.appUser !== APP ||
+    config.connection.user !== (apply ? OWNER : APP) ||
+    config.connection.host !== '127.0.0.1' ||
+    config.connection.port !== 5433
+  ) {
+    throw new Error(
+      'Historical migrations are restricted to the approved Nan database'
+    );
   }
-  const password = apply ? process.env.FACTORY_DB_OWNER_PASSWORD : process.env.FACTORY_DB_PASSWORD;
-  if (!password) throw new Error(apply ? 'Missing FACTORY_DB_OWNER_PASSWORD' : 'Missing FACTORY_DB_PASSWORD');
+
   const { default: pg } = await import('pg');
-  const client = new pg.Client({ host: '127.0.0.1', port: 5433, database: 'production', user: apply ? OWNER : APP, password, ssl: false, connectionTimeoutMillis: 5000, application_name: 'nan-migrations-0006-0009' });
+
+  const client = new pg.Client({
+    ...config.connection,
+    connectionTimeoutMillis: 5000,
+    application_name: 'nan-migrations-0006-0009',
+    options: apply
+      ? '-c search_path=pg_catalog'
+      : '-c search_path=pg_catalog -c default_transaction_read_only=on',
+  });
+
   try {
     await client.connect();
     const { rows: [identity] } = await client.query(`SELECT current_database() AS db, current_user AS role,
