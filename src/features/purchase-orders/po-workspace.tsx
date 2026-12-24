@@ -85,7 +85,11 @@ import {
 import { formatThaiDate } from "@/src/lib/date/thai-date";
 import { PoPreview } from "./po-preview";
 import { usePR } from "../purchase-requisitions/pr-provider";
-import { remainingQuantity } from "../purchase-requisitions/pr-domain";
+import {
+  remainingQuantity,
+  type PRCatalogItem,
+  type PRCatalogSource,
+} from "../purchase-requisitions/pr-domain";
 import { useMasterData } from "../master-data/master-provider";
 import {
   allowedActions,
@@ -132,6 +136,26 @@ function matchesStatus(doc: PurchaseOrder, status: string) {
     : doc.status === status;
 }
 
+function findActiveUnit(
+  rows: ReturnType<typeof useMasterData>["state"]["rows"],
+  unitText?: string,
+  unitRefId?: string,
+) {
+  const activeUnits = rows.filter((row) => row.kind === "units" && row.active);
+  if (unitRefId) {
+    const byId = activeUnits.find((row) => row.id === unitRefId);
+    if (byId) return byId;
+  }
+  const normalized = unitText?.trim();
+  if (!normalized) return undefined;
+  return activeUnits.find(
+    (row) =>
+      row.name === normalized ||
+      row.code === normalized ||
+      row.aliases.includes(normalized),
+  );
+}
+
 function localDay() {
   return new Intl.DateTimeFormat("en-CA", {
     timeZone: "Asia/Bangkok",
@@ -168,13 +192,16 @@ export function PurchaseOrdersWorkspace({
 }
 
 function PurchaseOrdersContent({ initialPr }: { initialPr: string }) {
-  const { pos: records, references, canApprove, savePO, actPO } = usePR();
+  const { pos: records, references, catalog, canApprove, savePO, actPO } = usePR();
   const { state } = useMasterData();
   const suppliers: MasterOption[] = state.rows.filter(
     (row) => row.kind === "suppliers" && row.active,
   );
   const warehouses: MasterOption[] = state.rows.filter(
     (row) => row.kind === "warehouses" && row.active,
+  );
+  const units: MasterOption[] = state.rows.filter(
+    (row) => row.kind === "units" && row.active,
   );
   const materials = state.rows
     .filter((row) => row.kind === "materials" && row.active)
@@ -203,11 +230,24 @@ function PurchaseOrdersContent({ initialPr }: { initialPr: string }) {
     const items = remaining
       .filter((line) => line.supplierCode === (remaining[0]?.supplierCode ?? ""))
       .map((line) => {
-        const material = materials.find((row) => row.code === line.code);
+        const prRefId = pr.masterRefs?.[`material:${line.id}`]?.id;
+        const catalogItem =
+          (prRefId
+            ? catalog.find(
+                (row) => row.id === prRefId && row.code === line.code,
+              )
+            : undefined) ?? catalog.find((row) => row.code === line.code);
+        const legacyMaterial = !catalogItem
+          ? materials.find(
+              (row) =>
+                (prRefId && row.id === prRefId && row.code === line.code) ||
+                row.code === line.code,
+            )
+          : undefined;
         return {
           ...blankItem(crypto.randomUUID()),
           request_ref_item_id: line.id,
-          raw_material_id: material?.id ?? "",
+          raw_material_id: catalogItem?.id ?? legacyMaterial?.id ?? "",
           material_code_snapshot: line.code,
           material_name_snapshot: line.name,
           specification: line.specification,
@@ -280,6 +320,10 @@ function PurchaseOrdersContent({ initialPr }: { initialPr: string }) {
       (action) =>
         canApprove || !["approve", "reject", "return_draft"].includes(action),
     );
+  const activeRow =
+    editor && picker?.rowId
+      ? editor.doc.items.find((r) => r.id === picker.rowId)
+      : undefined;
 
   function open(doc: PurchaseOrder, mode: Editor["mode"]) {
     const clone = structuredClone(doc);
@@ -399,13 +443,69 @@ function PurchaseOrdersContent({ initialPr }: { initialPr: string }) {
           }
         : picker.kind === "warehouse"
           ? { ...doc, warehouse_code: option.code, warehouse_name: option.name }
-          : {
-              ...doc,
-              items: doc.items.map((r) =>
-                r.id === picker.rowId ? withMaterial(r, option) : r,
-              ),
-            };
+          : picker.kind === "unit"
+            ? {
+                ...doc,
+                items: doc.items.map((r) =>
+                  r.id === picker.rowId ? { ...r, unit: option.name } : r,
+                ),
+              }
+            : {
+                ...doc,
+                items: doc.items.map((r) =>
+                  r.id === picker.rowId ? withMaterial(r, option) : r,
+                ),
+              };
     setEditor({ ...editor, doc: next });
+    setPicker(null);
+  }
+
+  function applyCatalogItem(entry: PRCatalogItem) {
+    if (!editor || !picker || picker.kind !== "material" || !picker.rowId)
+      return;
+    const matchedUnit =
+      entry.source === "stock_products"
+        ? findActiveUnit(state.rows, entry.unit, entry.unitRefId)
+        : undefined;
+    const option: MasterOption = {
+      id: entry.id,
+      code: entry.code,
+      name: entry.name,
+      unit: matchedUnit?.name ?? "",
+    };
+    setEditor({
+      ...editor,
+      doc: {
+        ...editor.doc,
+        items: editor.doc.items.map((r) =>
+          r.id === picker.rowId ? withMaterial(r, option) : r,
+        ),
+      },
+    });
+    setPicker(null);
+  }
+
+  function clearCatalogItem() {
+    if (!editor || !picker || picker.kind !== "material" || !picker.rowId)
+      return;
+    setEditor({
+      ...editor,
+      doc: {
+        ...editor.doc,
+        items: editor.doc.items.map((r) =>
+          r.id === picker.rowId
+            ? {
+                ...r,
+                raw_material_id: "",
+                material_code_snapshot: "",
+                material_name_snapshot: "",
+                specification: "",
+                unit: "",
+              }
+            : r,
+        ),
+      },
+    });
     setPicker(null);
   }
 
@@ -441,6 +541,15 @@ function PurchaseOrdersContent({ initialPr }: { initialPr: string }) {
     });
     setErrors({});
   }
+
+  const selectedMasterId =
+    picker?.kind === "supplier"
+      ? editor?.doc.supplier_id || undefined
+      : picker?.kind === "warehouse"
+        ? warehouses.find((row) => row.code === editor?.doc.warehouse_code)?.id
+        : picker?.kind === "unit" && activeRow?.unit
+          ? findActiveUnit(state.rows, activeRow.unit)?.id
+          : undefined;
 
   return (
     <div className="factory-itech-theme min-w-0 space-y-5">
@@ -976,18 +1085,32 @@ function PurchaseOrdersContent({ initialPr }: { initialPr: string }) {
           </div>
         </DialogContent>
       </Dialog>
-      {picker && picker.kind !== "pr" && (
-        <PoMasterPicker
-          kind={picker.kind}
-          options={
-            picker.kind === "supplier"
-              ? suppliers
-              : picker.kind === "warehouse"
-                ? warehouses
-                : materials
-          }
+      {picker &&
+        (picker.kind === "supplier" ||
+          picker.kind === "warehouse" ||
+          picker.kind === "unit") && (
+          <PoMasterPicker
+            kind={picker.kind}
+            options={
+              picker.kind === "supplier"
+                ? suppliers
+                : picker.kind === "warehouse"
+                  ? warehouses
+                  : units
+            }
+            selectedId={selectedMasterId}
+            onClose={() => setPicker(null)}
+            onSelect={applyMaster}
+          />
+        )}
+      {picker?.kind === "material" && (
+        <PoCatalogPicker
+          key={picker.rowId ?? "material"}
+          catalog={catalog}
+          selectedId={activeRow?.raw_material_id || undefined}
           onClose={() => setPicker(null)}
-          onSelect={applyMaster}
+          onSelect={applyCatalogItem}
+          onClear={clearCatalogItem}
         />
       )}
       {picker?.kind === "pr" && (
@@ -1065,26 +1188,120 @@ function PurchaseOrdersContent({ initialPr }: { initialPr: string }) {
 function PoMasterPicker({
   kind,
   options,
+  selectedId,
   onSelect,
   onClose,
 }: {
-  kind: Exclude<PickerKind, "pr">;
+  kind: "supplier" | "warehouse" | "unit";
   options: MasterOption[];
+  selectedId?: string;
   onSelect: (item: MasterOption) => void;
   onClose: () => void;
 }) {
   const label = {
     supplier: "ผู้ขาย",
     warehouse: "คลัง / Site",
-    material: "วัตถุดิบ",
+    unit: "หน่วยนับ",
   }[kind];
   return (
     <PurchasingPickerDialog
       title={`เลือก${label}`}
       description="ใช้รายการที่เปิดใช้งานจากการตั้งค่าระบบ"
       rows={options}
+      selectedId={selectedId}
       onSelect={onSelect}
       onClose={onClose}
+    />
+  );
+}
+
+function PoCatalogPicker({
+  catalog,
+  selectedId,
+  onSelect,
+  onClear,
+  onClose,
+}: {
+  catalog: PRCatalogItem[];
+  selectedId?: string;
+  onSelect: (entry: PRCatalogItem) => void;
+  onClear: () => void;
+  onClose: () => void;
+}) {
+  const [sourceFilter, setSourceFilter] = useState<"all" | PRCatalogSource>(
+    "all",
+  );
+  const rmCount = catalog.filter(
+    (entry) => entry.source === "stock_raw_material_codes",
+  ).length;
+  const productCount = catalog.filter(
+    (entry) => entry.source === "stock_products",
+  ).length;
+  const rows = catalog
+    .filter((entry) => sourceFilter === "all" || entry.source === sourceFilter)
+    .map((entry) => ({
+      id: entry.id,
+      code: entry.code,
+      name: entry.name,
+      detail:
+        entry.source === "stock_raw_material_codes"
+          ? `วัตถุดิบ RM · ${entry.categoryOrGroup}`
+          : `สต็อกสินค้า · ${entry.categoryOrGroup}${entry.unit ? ` · ${entry.unit}` : ""}`,
+      entry,
+    }));
+
+  return (
+    <PurchasingPickerDialog
+      title="เลือกสินค้า / วัตถุดิบ"
+      description="ดึงข้อมูลที่เปิดใช้งานจากทะเบียนรหัสวัตถุดิบ RM และสต็อกสินค้า"
+      rows={rows}
+      selectedId={selectedId}
+      onClose={onClose}
+      onClear={onClear}
+      onSelect={(row) => onSelect(row.entry)}
+      extraControls={
+        <div
+          className="flex shrink-0 flex-wrap items-center gap-2"
+          role="group"
+          aria-label="แหล่งข้อมูลสินค้า"
+        >
+          {(
+            [
+              { value: "all", label: "ทั้งหมด", count: catalog.length },
+              {
+                value: "stock_raw_material_codes",
+                label: "วัตถุดิบ RM",
+                count: rmCount,
+              },
+              {
+                value: "stock_products",
+                label: "สต็อกสินค้า",
+                count: productCount,
+              },
+            ] as const
+          ).map((tab) => (
+            <Button
+              key={tab.value}
+              type="button"
+              size="sm"
+              variant={sourceFilter === tab.value ? "default" : "outline"}
+              className="rounded-full"
+              onClick={() => setSourceFilter(tab.value)}
+            >
+              {tab.label}
+              <span
+                className={`ml-1.5 rounded-full px-1.5 text-xs tabular-nums ${
+                  sourceFilter === tab.value
+                    ? "bg-white/20 text-primary-foreground"
+                    : "bg-muted text-muted-foreground"
+                }`}
+              >
+                {tab.count.toLocaleString("th-TH")}
+              </span>
+            </Button>
+          ))}
+        </div>
+      }
     />
   );
 }

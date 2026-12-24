@@ -3,18 +3,19 @@
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { readFactoryCsrfToken } from "@/src/components/factory/use-settings-postgres";
 import type { AuditEntry } from "@/src/lib/mock-data/audit-log";
-import type { PR, PRAction } from "./pr-domain";
+import type { PR, PRAction, PRCatalogItem } from "./pr-domain";
 import type { PurchaseOrder, PoAction } from "../purchase-orders/po-domain";
 
 type User = { id: string; displayName: string; modules: readonly string[] };
 type Snapshot = {
   prs: PR[];
   pos: PurchaseOrder[];
-  references: Pick<PR, "id" | "number" | "warehouseCode" | "neededDate" | "items">[];
+  references: Pick<PR, "id" | "number" | "warehouseCode" | "neededDate" | "items" | "masterRefs">[];
+  catalog: PRCatalogItem[];
   audit: AuditEntry[];
   canApprove: boolean;
 };
-const empty: Snapshot = { prs: [], pos: [], references: [], audit: [], canApprove: false };
+const empty: Snapshot = { prs: [], pos: [], references: [], catalog: [], audit: [], canApprove: false };
 
 function usePurchasing(user: User) {
   const enabled = ["pr", "purchase_orders", "audit_log"].some((module) => user.modules.includes(module));
@@ -35,7 +36,10 @@ function usePurchasing(user: User) {
     });
     const result = await response.json().catch(() => null);
     if (!response.ok || !result?.ok) throw new Error(result?.message || "เชื่อมต่อระบบจัดซื้อไม่สำเร็จ");
-    return result as Snapshot & { createdId?: string };
+    return {
+      ...result,
+      catalog: Array.isArray(result.catalog) ? result.catalog : [],
+    } as Snapshot & { createdId?: string };
   }
 
   useEffect(() => {
