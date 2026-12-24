@@ -1,9 +1,9 @@
 "use client";
 
 import { ThaiDateInput } from "@/src/components/ui/thai-date-input";
-import { RowActionItem, RowActionMenu } from "@/src/components/factory/row-action-menu";
+import { DocumentHistoryActions } from "@/src/components/factory/row-action-menu";
 import { useState } from "react";
-import { Eye, Pencil, Printer, Search, Trash2 } from "lucide-react";
+import { Search } from "lucide-react";
 
 import { Button } from "@/src/components/ui/button";
 import { Input } from "@/src/components/ui/input";
@@ -163,26 +163,26 @@ export function OrganicExtractionMaterialLedgerHistory({
                 {labels.fromDate}
               </Label>
               <ThaiDateInput id="organic-extraction-ledger-history-from" type="date" value={draftFilters.from} aria-invalid={Boolean(filterError)} aria-describedby={
-                  filterError
-                    ? "organic-extraction-ledger-history-filter-error"
-                    : undefined
-                } onValueChange={(nanDateValue) => setDraftFilters((current) => ({
-                    ...current,
-                    from: nanDateValue,
-                  }))} />
+                filterError
+                  ? "organic-extraction-ledger-history-filter-error"
+                  : undefined
+              } onValueChange={(nanDateValue) => setDraftFilters((current) => ({
+                ...current,
+                from: nanDateValue,
+              }))} />
             </div>
             <div className="grid min-w-0 content-start gap-2">
               <Label htmlFor="organic-extraction-ledger-history-to">
                 {labels.toDate}
               </Label>
               <ThaiDateInput id="organic-extraction-ledger-history-to" type="date" value={draftFilters.to} aria-invalid={Boolean(filterError)} aria-describedby={
-                  filterError
-                    ? "organic-extraction-ledger-history-filter-error"
-                    : undefined
-                } onValueChange={(nanDateValue) => setDraftFilters((current) => ({
-                    ...current,
-                    to: nanDateValue,
-                  }))} />
+                filterError
+                  ? "organic-extraction-ledger-history-filter-error"
+                  : undefined
+              } onValueChange={(nanDateValue) => setDraftFilters((current) => ({
+                ...current,
+                to: nanDateValue,
+              }))} />
             </div>
             <div className="flex flex-wrap items-end gap-2 xl:flex-nowrap xl:justify-end">
               <Button type="submit" className="factory-itech-button-primary">
@@ -302,36 +302,19 @@ export function OrganicExtractionMaterialLedgerHistory({
               </span>
             ),
           },
+
           {
             key: "actions",
             label: labels.actions,
-            render: (sheet) => {
-              const date =
-                formatOrganicExtractionMaterialDate(sheet.document_date) ||
-                sheet.document_date;
-              const documentLabel = `${labels.doc} ${date} ${labels.identifier} ${sheet.id}`;
-
-              return (
-                <RowActionMenu appearance="itech">
-                  <RowActionItem type="button" aria-label={`${labels.view}${documentLabel}`} onClick={() => onView(sheet)}>
-                    <Eye className="size-4" aria-hidden="true" />
-                    {labels.view}
-                   รายละเอียด</RowActionItem>
-                  <RowActionItem type="button" aria-label={`${labels.preview}${documentLabel}`} onClick={() => onPrint(sheet)}>
-                    <Printer className="size-4" aria-hidden="true" />
-                    {labels.preview}
-                  พิมพ์</RowActionItem>
-                  <RowActionItem type="button" aria-label={`${labels.edit}${documentLabel}`} onClick={() => onEdit(sheet)}>
-                    <Pencil className="size-4" aria-hidden="true" />
-                    {labels.edit}
-                   </RowActionItem>
-                  <RowActionItem type="button" aria-label={`${labels.del}${documentLabel}`} onClick={() => onDelete(sheet)} className="w-full justify-start text-destructive">
-                    <Trash2 className="size-4" aria-hidden="true" />
-                    {labels.del}
-                   ลบ</RowActionItem>
-                </RowActionMenu>
-              );
-            },
+            render: (sheet) => (
+              <DocumentHistoryActions
+                label={`จัดการ ${sheet.id}`}
+                onView={() => onView(sheet)}
+                onPrint={() => onPrint(sheet)}
+                onEdit={() => onEdit(sheet)}
+                onDelete={() => onDelete(sheet)}
+              />
+            ),
           },
         ]}
         pagination={

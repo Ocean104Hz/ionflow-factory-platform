@@ -19,12 +19,10 @@ import {
   sortFinishedGoodsOrders,
   updateFinishedGoodsOrder,
 } from "./finished-goods-order-client";
-import { Eye, Pencil, Plus, Printer, Search, Trash2 } from "lucide-react";
+import { Plus, Search, Trash2 } from "lucide-react";
 import {
-  RowActionItem,
-  RowActionMenu,
+  DocumentHistoryActions,
 } from "@/src/components/factory/row-action-menu";
-import { ConfirmDialog } from "@/src/components/factory/confirm-dialog";
 import { FinishedGoodsOrderViewDialog } from "./finished-goods-order-document";
 
 import { FinishedGoodsOrderPrintPreview } from "./finished-goods-order-print-preview";
@@ -65,6 +63,16 @@ import {
   TableHeader,
   TableRow,
 } from "@/src/components/ui/table";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/src/components/ui/alert-dialog";
 
 type Item = {
   id: number;
@@ -150,6 +158,8 @@ export function FinishedGoodsOrderWorkspace() {
   const [pickerOpen, setPickerOpen] = useState(false);
   const [viewing, setViewing] = useState<FinishedGoodsOrder | null>(null);
   const [printOrder, setPrintOrder] = useState<FinishedGoodsOrder | null>(null);
+  const [deletingOrder, setDeletingOrder] =
+  useState<FinishedGoodsOrder | null>(null);
   // Set while an existing document is being edited. Its number and date stay as first issued.
   const [editing, setEditing] = useState<{
     id: string;
@@ -239,8 +249,8 @@ export function FinishedGoodsOrderWorkspace() {
       const key = norm(text);
       return key
         ? (units.find(
-            (unit) => norm(unit.name) === key || norm(unit.id) === key,
-          )?.id ?? "")
+          (unit) => norm(unit.name) === key || norm(unit.id) === key,
+        )?.id ?? "")
         : "";
     };
     const queue = [...materials];
@@ -514,64 +524,19 @@ export function FinishedGoodsOrderWorkspace() {
                 render: (row) => row.locationName,
               },
               { key: "reason", label: "เหตุผล", render: (row) => row.reason },
+
               {
                 key: "action",
                 label: "จัดการ",
                 render: (row) => (
-                  <RowActionMenu
-                    appearance="itech"
-                    containsDialog
+                  <DocumentHistoryActions
                     label={`จัดการ ${row.documentNumber}`}
-                  >
-                    <RowActionItem
-                      disabled={saving}
-                      title="ดูรายละเอียด"
-                      aria-label="ดูรายละเอียด"
-                      onClick={() => setViewing(row)}
-                    >
-                      <Eye className="size-4" />
-                      ดูรายละเอียด
-                    </RowActionItem>
-                    <RowActionItem
-                      disabled={saving}
-                      title="แก้ไข"
-                      aria-label="แก้ไข"
-                      onClick={() => startEdit(row)}
-                    >
-                      <Pencil className="size-4" />
-                      แก้ไข
-                    </RowActionItem>
-                    <RowActionItem
-                      disabled={saving}
-                      title="พิมพ์เอกสาร"
-                      aria-label="พิมพ์เอกสาร"
-                      onClick={() => handlePrintPreview(row)}
-                    >
-                      <Printer className="size-4" />
-                      พิมพ์เอกสาร
-                    </RowActionItem>
-                    <ConfirmDialog
-                      live
-                      title={`ลบ ${row.documentNumber}?`}
-                      description={
-                        row.stockPostings?.length
-                          ? "ลบเอกสารนี้อย่างถาวร และคืนยอดที่เคยเพิ่มหรือตัดในสต็อกสินค้า BIO กลับเป็นเหมือนก่อนบันทึก"
-                          : "ลบเอกสารนี้อย่างถาวร"
-                      }
-                      onConfirm={() => void removeRecord(row)}
-                      trigger={
-                        <RowActionItem
-                          disabled={saving}
-                          title="ลบเอกสาร"
-                          aria-label="ลบเอกสาร"
-                          className="w-full justify-start text-danger"
-                        >
-                          <Trash2 className="size-4" />
-                          ลบเอกสาร
-                        </RowActionItem>
-                      }
-                    />
-                  </RowActionMenu>
+                    disabled={saving}
+                    onView={() => setViewing(row)}
+                    onPrint={() => handlePrintPreview(row)}
+                    onEdit={() => startEdit(row)}
+                    onDelete={() => setDeletingOrder(row)}
+                  />
                 ),
               },
             ]}
@@ -932,11 +897,65 @@ export function FinishedGoodsOrderWorkspace() {
           </div>
         </fieldset>
       )}
+
+      <AlertDialog
+        open={deletingOrder !== null}
+        onOpenChange={(open) => {
+          if (!open) {
+            setDeletingOrder(null);
+          }
+        }}
+      >
+        <AlertDialogContent appearance="destructive">
+          <AlertDialogHeader>
+            <AlertDialogTitle>
+              ต้องการลบเอกสารนี้หรือไม่?
+            </AlertDialogTitle>
+
+            <AlertDialogDescription>
+              คุณกำลังจะลบเอกสารเลขที่{" "}
+              {deletingOrder?.documentNumber ?? ""}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+
+          <div className="space-y-2 text-center text-sm text-muted-foreground">
+            <p>เอกสารนี้จะถูกลบอย่างถาวร</p>
+
+            {!!deletingOrder?.stockPostings?.length && (
+              <p>
+                ระบบจะคืนยอดที่เคยเพิ่มหรือตัดในสต็อกสินค้า BIO
+                กลับเป็นเหมือนก่อนบันทึก
+              </p>
+            )}
+          </div>
+
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={saving}>
+              ยกเลิก
+            </AlertDialogCancel>
+
+            <AlertDialogAction
+              variant="destructive"
+              disabled={saving || !deletingOrder}
+              onClick={() => {
+                if (!deletingOrder || savingRef.current) return;
+
+                void removeRecord(deletingOrder);
+                setDeletingOrder(null);
+              }}
+            >
+              ลบเอกสาร
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
       <FinishedGoodsOrderViewDialog
         order={viewing}
         onClose={() => setViewing(null)}
         onPrint={handlePrintPreview}
       />
+
 
       {printOrder && (
         <FinishedGoodsOrderPrintPreview

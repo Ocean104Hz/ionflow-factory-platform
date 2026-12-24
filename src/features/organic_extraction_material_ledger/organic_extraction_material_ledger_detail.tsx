@@ -1,7 +1,7 @@
 "use client";
 
 import { Pencil, Printer, X } from "lucide-react";
-import { useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useReactToPrint } from "react-to-print";
 
 import { Button } from "@/src/components/ui/button";
@@ -55,7 +55,7 @@ const labels = {
   invalid: "กรุณาตรวจสอบข้อมูลตัวเลข",
   close: "ปิด",
   paper: "พรีวิวเอกสาร",
-  viewPreview: "พรีวิวก่อนพิมพ์",
+  viewPreview: "พิมพ์เอกสาร",
   formCode: "รหัสแบบฟอร์ม",
   docDate: "วันที่เอกสาร",
   updated: "อัปเดตล่าสุด",
@@ -119,7 +119,73 @@ const PRINT_PAGE_STYLE = `
   }
 `;
 
-export function OrganicExtractionMaterialLedgerDetail({
+
+function OrganicExtractionMaterialLedgerPrint({
+  sheet,
+  onFinish,
+}: {
+  sheet: OrganicExtractionMaterialLedgerSheet;
+  onFinish: () => void;
+}) {
+  const paperRef = useRef<HTMLDivElement>(null);
+  const startedRef = useRef(false);
+  const finishedRef = useRef(false);
+
+  const finish = useCallback(
+    (error?: string) => {
+      if (finishedRef.current) return;
+      finishedRef.current = true;
+
+      if (error) {
+        window.alert(error);
+      }
+
+      onFinish();
+    },
+    [onFinish],
+  );
+
+  const printDocument = useReactToPrint({
+    contentRef: paperRef,
+    documentTitle: ORGANIC_EXTRACTION_MATERIAL_LEDGER_TITLE,
+    pageStyle: PRINT_PAGE_STYLE,
+    onAfterPrint: () => finish(),
+    onPrintError: () =>
+      finish("ไม่สามารถพิมพ์เอกสารได้ กรุณาลองใหม่อีกครั้ง"),
+  });
+
+  useEffect(() => {
+    const frame = window.requestAnimationFrame(() => {
+      if (startedRef.current) return;
+
+      startedRef.current = true;
+
+      if (!paperRef.current) {
+        finish("ไม่พบเอกสารสำหรับพิมพ์");
+        return;
+      }
+
+      try {
+        printDocument();
+      } catch {
+        finish("ไม่สามารถเปิดหน้าต่างพิมพ์ได้");
+      }
+    });
+
+    return () => window.cancelAnimationFrame(frame);
+  }, [printDocument, finish]);
+
+  return (
+    <div hidden>
+      <div ref={paperRef} className="min-w-max print:min-w-0">
+        <OrganicExtractionMaterialLedgerPaper sheet={sheet} />
+      </div>
+    </div>
+  );
+}
+
+
+function OrganicExtractionMaterialLedgerReport({
   sheet,
   print,
   onClose,
@@ -128,8 +194,8 @@ export function OrganicExtractionMaterialLedgerDetail({
 }: Props) {
   const displayDate = sheet
     ? formatOrganicExtractionMaterialDate(sheet.document_date) ||
-      sheet.document_date ||
-      "-"
+    sheet.document_date ||
+    "-"
     : "-";
   const populatedCount = sheet
     ? sheet.rows.filter(hasOrganicExtractionMaterialQuantityEntry).length
@@ -480,4 +546,18 @@ export function OrganicExtractionMaterialLedgerDetail({
       </DialogContent>
     </Dialog>
   );
+}
+
+export function OrganicExtractionMaterialLedgerDetail(props: Props) {
+  if (props.print) {
+    return props.sheet ? (
+      <OrganicExtractionMaterialLedgerPrint
+        key={props.sheet.id}
+        sheet={props.sheet}
+        onFinish={props.onClose}
+      />
+    ) : null;
+  }
+
+  return <OrganicExtractionMaterialLedgerReport {...props} />;
 }

@@ -97,7 +97,7 @@ export async function readPackaging(user: AuthenticatedFactoryUser, kind: Packag
   // Summary lookup exposes only the report identity and display fields.
   const { rows: [data] } = await db.query<PackingSummaryData>(
     `SELECT
-       (SELECT COALESCE(jsonb_agg(payload ORDER BY payload->>'updatedAt' DESC), '[]') FROM foliar_fertilizer.packing_summaries) AS records,
+       (SELECT COALESCE(jsonb_agg(payload ORDER BY payload->>'updatedAt' DESC), '[]') FROM foliar_fertilizer.packing_summaries WHERE NOT payload ? 'deletedAt') AS records,
        (SELECT COALESCE(jsonb_agg(jsonb_build_object(
          'id', r.id, 'documentNumber', r.document_no, 'documentDate', r.payload->>'documentDate',
          'status', r.payload->>'status', 'linkedSummaryId', ref.summary_id
@@ -160,6 +160,23 @@ async function savePackagingReport(client: PoolClient, user: AuthenticatedFactor
   return saved;
 }
 
+/** The row stays so its issued number is never reused; the bumped updatedAt rejects stale edits. */
+async function deletePackingSummary(client: PoolClient, user: AuthenticatedFactoryUser, command: Record<string, unknown>) {
+  const { id, updatedAt } = fields(command, ["id", "updatedAt"]);
+  if (!uuid(id)) bad();
+  const { rows } = await client.query<{ payload: PackingSummary }>(
+    "SELECT payload FROM foliar_fertilizer.packing_summaries WHERE id=$1 AND NOT payload ? 'deletedAt'", [id],
+  );
+  const old = versioned({ id, updatedAt }, rows.map((row) => row.payload));
+  const deletedAt = new Date(Math.max(Date.now(), old ? Date.parse(old.updatedAt) + 1 : 0)).toISOString();
+  await client.query("DELETE FROM foliar_fertilizer.packing_summary_reports WHERE summary_id=$1", [id]);
+  await client.query(
+    "UPDATE foliar_fertilizer.packing_summaries SET payload=payload || $2::jsonb, actor_id=$3 WHERE id=$1",
+    [id, JSON.stringify({ deletedAt, updatedAt: deletedAt }), user.id],
+  );
+  return null;
+}
+
 async function savePackingSummary(client: PoolClient, user: AuthenticatedFactoryUser, command: Record<string, unknown>, input: PackingSummary) {
   const actor = user.id;
   if (input.id && !uuid(input.id)) bad();
@@ -210,10 +227,7 @@ export async function writePackaging(
 
   const command = obj(body);
 
-  if (
-    command.action !== "save" &&
-    !(kind === "packaging_report" && command.action === "delete")
-  ) {
+  if (command.action !== "save" && command.action !== "delete") {
     bad();
   }
 
@@ -234,12 +248,14 @@ export async function writePackaging(
     const result =
       kind === "packaging_report"
         ? await savePackagingReport(client, user, command)
-        : await savePackingSummary(
-            client,
-            user,
-            command,
-            parseSummary(command.document),
-          );
+        : command.action === "delete"
+          ? await deletePackingSummary(client, user, command)
+          : await savePackingSummary(
+              client,
+              user,
+              command,
+              parseSummary(command.document),
+            );
 
     await client.query("COMMIT");
 

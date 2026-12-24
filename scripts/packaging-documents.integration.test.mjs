@@ -51,6 +51,14 @@ test("packing documents persist and report ownership is exclusive", {
     assert.equal((await readPackaging(user, "packing_summary", client)).reports.find((row) => row.id === first.id).linkedSummaryId, null);
     const nextSummary = await summaries({ ...form, documentNo: `IT-${number + 1}`, reportIds: [first.id] });
     assert.ok(nextSummary.id);
+    const remove = (document) => writePackaging(user, "packing_summary", { action: "delete", id: document.id, updatedAt: document.updatedAt }, connect);
+    await assert.rejects(remove({ ...nextSummary, updatedAt: saved.updatedAt }), { status: 409 });
+    await remove(nextSummary);
+    const afterDelete = await readPackaging(user, "packing_summary", client);
+    assert.equal(afterDelete.records.some((row) => row.id === nextSummary.id), false);
+    assert.equal(afterDelete.reports.find((row) => row.id === first.id).linkedSummaryId, null);
+    await assert.rejects(remove(nextSummary), { status: 409 });
+    await assert.rejects(summaries(nextSummary), { status: 409 });
     await assert.rejects(writePackaging({ ...user, modules: [] }, "packing_summary", { action: "save", document: form }, connect), { status: 403 });
   } finally {
     await client.query("ROLLBACK");

@@ -85,7 +85,7 @@ function FinishedGoodsOrderForm({
     "border border-black px-1 py-1 text-center font-semibold";
 
   return (
-    <section className="flex min-h-[130mm] flex-col border border-black text-[10px] leading-tight">
+    <section className="flex min-h-[138mm] flex-col border border-black text-[10px] leading-tight">
       {/* Document heading */}
       <header className="space-y-1.5 border-b border-black px-2 py-[3mm] text-center font-bold">
         <p className="text-[13px]">
@@ -301,7 +301,7 @@ export function FinishedGoodsOrderPaper({
       {pages.map((page) => (
         <article
           key={page.offset}
-          className="mx-auto box-border flex min-h-[297mm] w-[210mm] flex-col gap-[6mm] bg-white p-[10mm] shadow-md print:m-0 print:min-h-0 print:w-[190mm] print:break-after-page print:p-0 print:shadow-none last:print:break-after-auto"
+          className="mx-auto box-border flex min-h-[148mm] w-[210mm] flex-col bg-white p-[5mm] shadow-md print:m-0 print:min-h-0 print:w-[200mm] print:break-after-page print:p-0 print:shadow-none last:print:break-after-auto"
         >
           {/* Top copy */}
           <FinishedGoodsOrderForm

@@ -313,34 +313,56 @@ export function OrganicExtractionMaterialLedgerWorkspace() {
         </AlertDialogContent>
       </AlertDialog>
 
+
       <AlertDialog
         open={deleteSheet !== null}
         onOpenChange={(open) => {
-          if (!open) {
+          if (!open && !busy) {
             setDeleteSheet(null);
           }
         }}
       >
-        <AlertDialogContent className="factory-itech-theme">
+        <AlertDialogContent appearance="destructive">
           <AlertDialogHeader>
             <AlertDialogTitle>
-              ต้องการลบบันทึกการรับ-จ่ายวัตถุดิบต้มสกัดนี้หรือไม่?
+              ต้องการลบเอกสารนี้หรือไม่?
             </AlertDialogTitle>
+
             <AlertDialogDescription>
-              เอกสารนี้จะไม่แสดงในประวัติ
+              คุณกำลังจะลบบันทึกการรับ-จ่ายวัตถุดิบต้มสกัด
+              {" "}
+              {deleteSheet?.id ?? ""}
             </AlertDialogDescription>
           </AlertDialogHeader>
+
+          <div className="space-y-2 text-center text-sm text-muted-foreground">
+            <p>เอกสารนี้จะไม่แสดงในประวัติ</p>
+          </div>
+
           <AlertDialogFooter>
-            <AlertDialogCancel>ยกเลิก</AlertDialogCancel>
+            <AlertDialogCancel disabled={busy}>
+              ยกเลิก
+            </AlertDialogCancel>
+
             <AlertDialogAction
-              disabled={busy || loading || Boolean(loadError)}
-              onClick={() => void handleDeleteConfirm()}
+              variant="destructive"
+              disabled={
+                busy ||
+                loading ||
+                Boolean(loadError) ||
+                !deleteSheet
+              }
+              onClick={(event) => {
+                event.preventDefault();
+                void handleDeleteConfirm();
+              }}
             >
-              ยืนยันการลบ
+              {busy ? "กำลังลบ..." : "ลบเอกสาร"}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
+
 
       <OrganicExtractionMaterialLedgerDetail
         sheet={activeSheet}
