@@ -16,8 +16,8 @@ import {
   actionLabel,
   actionRules,
   priorityLabel,
-  statusLabel,
   statusTone,
+  type PR,
   type PRAction,
 } from "./pr-domain";
 import {
@@ -28,6 +28,32 @@ import {
   PRTotals,
   prDate,
 } from "./pr-components";
+
+type DisplayPRStatus =
+  | "draft"
+  | "pending_approval"
+  | "approved"
+  | "rejected"
+  | "cancelled";
+
+function normalizeDisplayStatus(status: PR["status"]): DisplayPRStatus {
+  if (
+    status === "partial_po_created" ||
+    status === "fully_po_created" ||
+    status === "closed"
+  ) {
+    return "approved";
+  }
+  return status;
+}
+
+const displayStatusLabel: Record<DisplayPRStatus, string> = {
+  draft: "ร่าง",
+  pending_approval: "รออนุมัติ",
+  approved: "อนุมัติแล้ว",
+  rejected: "ไม่อนุมัติ",
+  cancelled: "ยกเลิก",
+};
 
 export function PRDetail({
   id,
@@ -40,23 +66,29 @@ export function PRDetail({
   onClose?: () => void;
   variant?: "page" | "dialog";
 }) {
-  const { records, act, remove, copy, loading, loadError, retry, canApprove } = usePR();
+  const { records, act, remove, copy, loading, loadError, retry, canApprove } =
+    usePR();
   const pr = records.find((row) => row.id === id);
   const router = useRouter();
   const [error, setError] = useState("");
   if (loading) return <p role="status">กำลังโหลดใบขอซื้อ…</p>;
-  if (loadError) return <div><p role="alert">{loadError}</p><Button onClick={retry}>ลองอีกครั้ง</Button></div>;
+  if (loadError)
+    return (
+      <div>
+        <p role="alert">{loadError}</p>
+        <Button onClick={retry}>ลองอีกครั้ง</Button>
+      </div>
+    );
   if (!pr)
     return (
       <div className="space-y-3">
-        <p role="alert">
-          ไม่พบใบขอซื้อ
-        </p>
+        <p role="alert">ไม่พบใบขอซื้อ</p>
         <Button asChild variant="outline">
           <Link href="/pr">กลับรายการ</Link>
         </Button>
       </div>
     );
+  const displayStatus = normalizeDisplayStatus(pr.status);
   const headerFields = [
     ["วันที่เอกสาร", prDate(pr.date)],
     ["ผู้ขอซื้อ", pr.requester],
@@ -79,15 +111,15 @@ export function PRDetail({
             <p className="text-xs font-medium tracking-wide text-muted-foreground uppercase">
               Purchase Requisition
             </p>
-            <h2 className="mt-1 break-words text-2xl font-semibold tracking-tight">
+            <h2 className="mt-1 wrap-break-word text-2xl font-semibold tracking-tight">
               {pr.number}
             </h2>
             <p className="mt-1 text-sm text-muted-foreground">
               รายละเอียดใบขอซื้อ · Rev. {pr.revision}
             </p>
           </div>
-          <StatusBadge tone={statusTone[pr.status]}>
-            {statusLabel[pr.status]}
+          <StatusBadge tone={statusTone[displayStatus]}>
+            {displayStatusLabel[displayStatus]}
           </StatusBadge>
         </div>
       ) : (
@@ -96,8 +128,8 @@ export function PRDetail({
           description={`รายละเอียดใบขอซื้อ · Rev. ${pr.revision}`}
           parent={onEdit ? undefined : { title: "รายการ PR", href: "/pr" }}
           actions={
-            <StatusBadge tone={statusTone[pr.status]}>
-              {statusLabel[pr.status]}
+            <StatusBadge tone={statusTone[displayStatus]}>
+              {displayStatusLabel[displayStatus]}
             </StatusBadge>
           }
         />
@@ -128,7 +160,9 @@ export function PRDetail({
           คัดลอกเป็นฉบับร่าง
         </Button>
         {(Object.keys(actionRules) as PRAction[])
-          .filter((action) => canApprove || !["approve", "reject"].includes(action))
+          .filter(
+            (action) => canApprove || !["approve", "reject"].includes(action),
+          )
           .filter((action) => actionRules[action].from.includes(pr.status))
           .map((action) => (
             <PRCommand
@@ -176,14 +210,20 @@ export function PRDetail({
         </p>
       )}
       <SectionCard
-        title={variant === "dialog" ? "ข้อมูลเอกสารและผู้ขอซื้อ" : "ข้อมูลหัวเอกสาร"}
+        title={
+          variant === "dialog" ? "ข้อมูลเอกสารและผู้ขอซื้อ" : "ข้อมูลหัวเอกสาร"
+        }
         contentClassName="min-w-0"
       >
         <InfoGrid>
           {headerFields.map(([label, value], index) => (
             <div
               key={label}
-              className={variant === "dialog" && index >= 10 ? "sm:col-span-2" : undefined}
+              className={
+                variant === "dialog" && index >= 10
+                  ? "sm:col-span-2"
+                  : undefined
+              }
             >
               <InfoRow label={label}>{value || "—"}</InfoRow>
             </div>
@@ -191,8 +231,14 @@ export function PRDetail({
         </InfoGrid>
       </SectionCard>
       <SectionCard title="รายการขอซื้อ">
-        <PRItemsTable pr={pr} variant={variant === "dialog" ? "detail" : "default"} />
-        <PRTotals pr={pr} variant={variant === "dialog" ? "detail" : "default"} />
+        <PRItemsTable
+          pr={pr}
+          variant={variant === "dialog" ? "detail" : "default"}
+        />
+        <PRTotals
+          pr={pr}
+          variant={variant === "dialog" ? "detail" : "default"}
+        />
       </SectionCard>
       <SectionCard
         title="PO ที่เกี่ยวข้อง"
@@ -210,10 +256,18 @@ export function PRDetail({
               key: "items",
               label: "รายการ / จำนวน",
               render: (po) => (
-                <span className={variant === "dialog" ? "block min-w-72 whitespace-normal break-words leading-relaxed" : undefined}>
+                <span
+                  className={
+                    variant === "dialog"
+                      ? "block min-w-72 whitespace-normal wrap-break-word leading-relaxed"
+                      : undefined
+                  }
+                >
                   {po.lines
                     .map((line) => {
-                      const item = pr.items.find((row) => row.id === line.itemId);
+                      const item = pr.items.find(
+                        (row) => row.id === line.itemId,
+                      );
                       return `${item?.name} ${line.quantity} ${item?.unit}`;
                     })
                     .join(" · ")}
@@ -233,9 +287,7 @@ export function PRDetail({
         subtitle="ผู้ดำเนินการจริงในโหมด พร้อมสถานะและค่าก่อน–หลัง"
       >
         {!pr.history.length ? (
-          <p className="text-sm text-muted-foreground">
-            ยังไม่มีเหตุการณ์
-          </p>
+          <p className="text-sm text-muted-foreground">ยังไม่มีเหตุการณ์</p>
         ) : (
           <ol className="space-y-4">
             {[...pr.history].reverse().map((event) => (
@@ -254,13 +306,16 @@ export function PRDetail({
                     timeZone: "Asia/Bangkok",
                   }).format(new Date(event.at))}
                 </p>
-                <p className="break-words text-sm leading-relaxed">
-                  {event.from ? statusLabel[event.from] : "เริ่มต้น"} →{" "}
-                  {statusLabel[event.to]}
+                <p className="wrap-break-word text-sm leading-relaxed">
+                  {event.from
+                    ? displayStatusLabel[normalizeDisplayStatus(event.from)]
+                    : "เริ่มต้น"}{" "}
+                  → {displayStatusLabel[normalizeDisplayStatus(event.to)]}
                   {event.note ? ` · ${event.note}` : ""}
                 </p>
                 {event.changes.length > 0 && (
-                  <FactoryDataTable variant="history"
+                  <FactoryDataTable
+                    variant="history"
                     rows={event.changes}
                     rowKey={(change) => change.field}
                     minWidth={600}

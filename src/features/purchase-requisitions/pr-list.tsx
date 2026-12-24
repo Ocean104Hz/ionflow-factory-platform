@@ -10,9 +10,15 @@ import {
   Search,
   Upload,
   Eye,
-  Pencil,
+  Edit3,
   Printer,
   Trash2,
+  ChevronDown,
+  Send,
+  CheckCircle2,
+  XCircle,
+  Ban,
+  FilePlus2,
 } from "lucide-react";
 import {
   DropdownMenu,
@@ -63,9 +69,7 @@ import {
   actionLabel,
   actionRules,
   filterPRs,
-
   quantitySummary,
-  statusLabel,
   statusTone,
   type PR,
   type PRAction,
@@ -80,12 +84,59 @@ import { PRPrintPreview } from "./pr-print-preview";
 import { purchasingDialogHeaderClass } from "../purchasing/purchasing-ui";
 import { Tabs, TabsList, TabsTrigger } from "@/src/components/ui/tabs";
 
+type DisplayPRStatus =
+  | "draft"
+  | "pending_approval"
+  | "approved"
+  | "rejected"
+  | "cancelled";
+
+function normalizeDisplayStatus(status: PR["status"]): DisplayPRStatus {
+  if (
+    status === "partial_po_created" ||
+    status === "fully_po_created" ||
+    status === "closed"
+  ) {
+    return "approved";
+  }
+  return status;
+}
+
+const displayStatusLabel: Record<DisplayPRStatus, string> = {
+  draft: "ร่าง",
+  pending_approval: "รออนุมัติ",
+  approved: "อนุมัติแล้ว",
+  rejected: "ไม่อนุมัติ",
+  cancelled: "ยกเลิก",
+};
+
+const statusTabs: Array<{ value: "all" | DisplayPRStatus; label: string }> = [
+  { value: "all", label: "ทั้งหมด" },
+  { value: "draft", label: "ร่าง" },
+  { value: "pending_approval", label: "รออนุมัติ" },
+  { value: "approved", label: "อนุมัติแล้ว" },
+  { value: "rejected", label: "ไม่อนุมัติ" },
+  { value: "cancelled", label: "ยกเลิก" },
+];
+
 const emptyFilters = { search: "", status: "all", from: "", to: "" };
 type RowOverlay =
   | { type: "workflow"; id: string; action: PRAction }
   | { type: "delete" | "create-po" | "print"; id: string };
+
 export function PRList() {
-  const { records, batch, act, copy, remove, loading, loadError, retry, canApprove, user } = usePR();
+  const {
+    records,
+    batch,
+    act,
+    copy,
+    remove,
+    loading,
+    loadError,
+    retry,
+    canApprove,
+    user,
+  } = usePR();
   const [draft, setDraft] = useState(emptyFilters);
   const [filters, setFilters] = useState(emptyFilters);
   const [page, setPage] = useState(1);
@@ -98,7 +149,11 @@ export function PRList() {
   >(null);
   const actionButtons = useRef(new Map<string, HTMLButtonElement>());
   const returnFocusId = useRef<string | null>(null);
-  const filtered = filterPRs(records, filters);
+  const filtered = filterPRs(records, { ...filters, status: "all" }).filter(
+    (pr) =>
+      filters.status === "all" ||
+      normalizeDisplayStatus(pr.status) === filters.status,
+  );
   const pages = Math.max(1, Math.ceil(filtered.length / Number(pageSize)));
   const currentPage = Math.min(page, pages);
   const visible = filtered.slice(
@@ -190,7 +245,14 @@ export function PRList() {
       key: "date",
       label: "วันที่เอกสาร",
       width: 180,
-      render: (pr, index) => <div className="space-y-1"><div>{prDate(pr.date)}</div><p className="text-xs text-muted-foreground">ลำดับ {(currentPage - 1) * Number(pageSize) + index + 1}</p></div>,
+      render: (pr, index) => (
+        <div className="space-y-1">
+          <div>{prDate(pr.date)}</div>
+          <p className="text-xs text-muted-foreground">
+            ลำดับ {(currentPage - 1) * Number(pageSize) + index + 1}
+          </p>
+        </div>
+      ),
     },
     {
       key: "number",
@@ -198,7 +260,13 @@ export function PRList() {
       width: 180,
       render: (pr) => (
         <div className="space-y-1">
-          <Button variant="link" className="h-auto px-0 text-base font-bold" onClick={() => setDocument({ mode: "view", id: pr.id })}>{pr.number}</Button>
+          <Button
+            variant="link"
+            className="h-auto px-0 text-base font-bold"
+            onClick={() => setDocument({ mode: "view", id: pr.id })}
+          >
+            {pr.number}
+          </Button>
           <p className="text-xs text-muted-foreground">เอกสารใบขอซื้อ</p>
         </div>
       ),
@@ -208,7 +276,12 @@ export function PRList() {
       label: "ผู้ขอซื้อ",
       width: 180,
       textOverflow: "wrap",
-      render: (pr) => <div className="space-y-1"><p>{pr.requester || "—"}</p><p className="text-xs text-muted-foreground">{pr.department}</p></div>,
+      render: (pr) => (
+        <div className="space-y-1">
+          <p>{pr.requester || "—"}</p>
+          <p className="text-xs text-muted-foreground">{pr.department}</p>
+        </div>
+      ),
     },
     {
       key: "warehouse",
@@ -221,40 +294,65 @@ export function PRList() {
       key: "items",
       label: "รายการสินค้า",
       width: 260,
-      render: (pr) => <span className="block truncate" title={pr.items.map(item => item.name).join(", ")}>{pr.items.map(item => item.name || "ยังไม่ระบุ").join(", ") || "—"}</span>,
+      render: (pr) => (
+        <span
+          className="block truncate"
+          title={pr.items.map((item) => item.name).join(", ")}
+        >
+          {pr.items.map((item) => item.name || "ยังไม่ระบุ").join(", ") || "—"}
+        </span>
+      ),
     },
     { key: "qty", label: "จำนวนแยกหน่วย", render: quantitySummary },
     {
       key: "status",
       label: "สถานะ",
-      render: (pr) => (
-        <StatusBadge tone={statusTone[pr.status]}>
-          {statusLabel[pr.status]}
-        </StatusBadge>
-      ),
+      render: (pr) => {
+        const displayStatus = normalizeDisplayStatus(pr.status);
+        return (
+          <StatusBadge tone={statusTone[displayStatus]}>
+            {displayStatusLabel[displayStatus]}
+          </StatusBadge>
+        );
+      },
     },
     { key: "needed", label: "กำหนดใช้", render: (pr) => prDate(pr.neededDate) },
-
     {
       key: "action",
       label: "จัดการ",
+      width: 112,
+      minWidth: 112,
       render: (pr) => (
-        <DropdownMenu>
+        <DropdownMenu modal={false}>
           <DropdownMenuTrigger asChild>
             <Button
               ref={(button) => {
                 if (button) actionButtons.current.set(pr.id, button);
                 else actionButtons.current.delete(pr.id);
               }}
+              type="button"
               variant="outline"
               size="sm"
               aria-label={`จัดการ ${pr.number}`}
+              className="h-9 gap-1.5 rounded-[10px] border-border bg-surface px-2.5 text-xs font-semibold text-primary transition-all duration-150 hover:bg-primary/5 data-[state=open]:border-[#a3bd58] data-[state=open]:bg-primary/5"
             >
-              <Pencil className="size-3.5" aria-hidden="true" /> จัดการ
+              จัดการ
+              <ChevronDown className="size-3.5" aria-hidden="true" />
             </Button>
           </DropdownMenuTrigger>
 
-          <DropdownMenuContent align="end">
+          <DropdownMenuContent
+            align="end"
+            sideOffset={6}
+            collisionPadding={8}
+            className="z-100 min-w-48 max-w-[calc(100vw-16px)] max-h-[60vh] overflow-y-auto rounded-xl border-border bg-surface p-1.5 shadow-[0_12px_30px_rgba(23,32,51,0.14)]
+              **:data-[slot=dropdown-menu-item]:gap-2.5
+              **:data-[slot=dropdown-menu-item]:rounded-lg
+              **:data-[slot=dropdown-menu-item]:px-3
+              **:data-[slot=dropdown-menu-item]:py-2.5
+              **:data-[slot=dropdown-menu-item]:text-sm
+              **:data-[slot=dropdown-menu-item]:cursor-pointer"
+          >
             <DropdownMenuItem
               onSelect={() =>
                 afterMenu(pr.id, () =>
@@ -262,9 +360,10 @@ export function PRList() {
                 )
               }
             >
-              <Eye aria-hidden="true" />
+              <Eye className="size-4" aria-hidden="true" />
               ดูรายละเอียด
             </DropdownMenuItem>
+
             <DropdownMenuItem
               onSelect={() =>
                 afterMenu(pr.id, async () => {
@@ -279,9 +378,10 @@ export function PRList() {
                 })
               }
             >
-              <Copy aria-hidden="true" />
-              คัดลอกเป็นฉบับร่าง
+              <Copy className="size-4" aria-hidden="true" />
+              คัดลอกเอกสาร
             </DropdownMenuItem>
+
             {["draft", "rejected"].includes(pr.status) && (
               <DropdownMenuItem
                 onSelect={() =>
@@ -290,10 +390,11 @@ export function PRList() {
                   )
                 }
               >
-                <Pencil aria-hidden="true" />
+                <Edit3 className="size-4" aria-hidden="true" />
                 แก้ไข
               </DropdownMenuItem>
             )}
+
             <DropdownMenuItem
               onSelect={() =>
                 afterMenu(pr.id, () =>
@@ -301,11 +402,16 @@ export function PRList() {
                 )
               }
             >
-              <Printer aria-hidden="true" />
-              พรีวิว / พิมพ์
+              <Printer className="size-4" aria-hidden="true" />
+              พิมพ์
             </DropdownMenuItem>
+
             {(Object.keys(actionRules) as PRAction[])
-              .filter((action) => (canApprove || !["approve", "reject"].includes(action)) && actionRules[action].from.includes(pr.status))
+              .filter(
+                (action) =>
+                  (canApprove || !["approve", "reject"].includes(action)) &&
+                  actionRules[action].from.includes(pr.status),
+              )
               .map((action) => (
                 <DropdownMenuItem
                   key={action}
@@ -315,9 +421,39 @@ export function PRList() {
                     )
                   }
                 >
-                  {actionLabel[action]}
+                  {action === "submit" && (
+                    <Send className="size-4" aria-hidden="true" />
+                  )}
+                  {action === "approve" && (
+                    <CheckCircle2 className="size-4" aria-hidden="true" />
+                  )}
+                  {action === "reject" && (
+                    <XCircle className="size-4" aria-hidden="true" />
+                  )}
+                  {action === "cancel" && (
+                    <Ban className="size-4" aria-hidden="true" />
+                  )}
+                  {action === "close" && (
+                    <CheckCircle2 className="size-4" aria-hidden="true" />
+                  )}
+                  {action === "cancel" ? "ยกเลิก" : actionLabel[action]}
                 </DropdownMenuItem>
               ))}
+
+            {user.modules.includes("purchase_orders") &&
+              ["approved", "partial_po_created"].includes(pr.status) && (
+                <DropdownMenuItem
+                  onSelect={() =>
+                    afterMenu(pr.id, () =>
+                      setRowOverlay({ type: "create-po", id: pr.id }),
+                    )
+                  }
+                >
+                  <FilePlus2 className="size-4" aria-hidden="true" />
+                  สร้าง PO
+                </DropdownMenuItem>
+              )}
+
             {pr.status === "draft" && (
               <DropdownMenuItem
                 variant="destructive"
@@ -327,19 +463,8 @@ export function PRList() {
                   )
                 }
               >
-                <Trash2 aria-hidden="true" />
-                ลบฉบับร่าง
-              </DropdownMenuItem>
-            )}
-            {user.modules.includes("purchase_orders") && ["approved", "partial_po_created"].includes(pr.status) && (
-              <DropdownMenuItem
-                onSelect={() =>
-                  afterMenu(pr.id, () =>
-                    setRowOverlay({ type: "create-po", id: pr.id }),
-                  )
-                }
-              >
-                สร้าง PO จาก PR
+                <Trash2 className="size-4" aria-hidden="true" />
+                ลบ
               </DropdownMenuItem>
             )}
           </DropdownMenuContent>
@@ -348,16 +473,26 @@ export function PRList() {
     },
   ];
   if (loading) return <p role="status">กำลังโหลดใบขอซื้อ…</p>;
-  if (loadError) return <div><p role="alert">{loadError}</p><Button onClick={retry}>ลองอีกครั้ง</Button></div>;
+  if (loadError)
+    return (
+      <div>
+        <p role="alert">{loadError}</p>
+        <Button onClick={retry}>ลองอีกครั้ง</Button>
+      </div>
+    );
   return (
     <div className="factory-itech-theme min-w-0 space-y-5">
       <Card className="gap-0 overflow-hidden rounded-2xl border bg-surface py-0 shadow-sm">
         <CardHeader className="gap-2 border-b px-5 py-4">
           <CardTitle className="flex items-center gap-3 text-lg font-semibold">
-            <span className="rounded-full bg-muted p-2"><ClipboardList className="size-4" aria-hidden="true" /></span>
+            <span className="rounded-full bg-muted p-2">
+              <ClipboardList className="size-4" aria-hidden="true" />
+            </span>
             ติดตามใบขอซื้อ
           </CardTitle>
-          <CardDescription>ติดตามสถานะเอกสาร PR และเตรียมข้อมูลสำหรับการสร้างใบสั่งซื้อ</CardDescription>
+          <CardDescription>
+            ติดตามสถานะเอกสาร PR และเตรียมข้อมูลสำหรับการสร้างใบสั่งซื้อ
+          </CardDescription>
         </CardHeader>
         <CardContent className="space-y-4 p-5">
           <form
@@ -373,29 +508,105 @@ export function PRList() {
             }}
           >
             <div className="flex min-w-[min(100%,260px)] flex-1 items-stretch overflow-hidden rounded-xl border bg-surface focus-within:ring-2 focus-within:ring-ring">
-              <Label htmlFor="pr-search" className="sr-only">ค้นหา PR</Label>
-              <Input id="pr-search" placeholder="เลขที่ PR / ผู้ขอซื้อ / คลัง [Enter]" value={draft.search} onChange={(event) => update("search", event.target.value)} className="h-11 min-w-0 flex-1 rounded-none border-0 bg-transparent shadow-none focus-visible:ring-0" />
-              <Button type="submit" className="factory-itech-button-primary h-11 w-12 shrink-0 rounded-none" disabled={invalidRange} aria-label="ค้นหา" title="ค้นหา"><Search aria-hidden="true" /></Button>
+              <Label htmlFor="pr-search" className="sr-only">
+                ค้นหา PR
+              </Label>
+              <Input
+                id="pr-search"
+                placeholder="เลขที่ PR / ผู้ขอซื้อ / คลัง [Enter]"
+                value={draft.search}
+                onChange={(event) => update("search", event.target.value)}
+                className="h-11 min-w-0 flex-1 rounded-none border-0 bg-transparent shadow-none focus-visible:ring-0"
+              />
+              <Button
+                type="submit"
+                className="factory-itech-button-primary h-11 w-12 shrink-0 rounded-none"
+                disabled={invalidRange}
+                aria-label="ค้นหา"
+                title="ค้นหา"
+              >
+                <Search aria-hidden="true" />
+              </Button>
             </div>
             <div className="flex h-11 items-center gap-2 rounded-xl border bg-surface px-3 text-sm">
-              <Label htmlFor="pr-page-size" className="text-xs text-muted-foreground">แสดง</Label>
-              <Select value={pageSize} onValueChange={(value) => { setPageSize(value); setPage(1); }}>
-                <SelectTrigger id="pr-page-size" className="h-9 w-20 border-0 shadow-none"><SelectValue /></SelectTrigger>
-                <SelectContent>{["5", "10", "20", "25", "50", "100"].map(value => <SelectItem key={value} value={value}>{value}</SelectItem>)}</SelectContent>
+              <Label
+                htmlFor="pr-page-size"
+                className="text-xs text-muted-foreground"
+              >
+                แสดง
+              </Label>
+              <Select
+                value={pageSize}
+                onValueChange={(value) => {
+                  setPageSize(value);
+                  setPage(1);
+                }}
+              >
+                <SelectTrigger
+                  id="pr-page-size"
+                  className="h-9 w-20 border-0 shadow-none"
+                >
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {["5", "10", "20", "25", "50", "100"].map((value) => (
+                    <SelectItem key={value} value={value}>
+                      {value}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
               </Select>
               <span className="text-xs text-muted-foreground">รายการ</span>
             </div>
-            <Button type="button" variant="outline" className="h-11 rounded-xl" onClick={() => { setDraft(emptyFilters); setFilters(emptyFilters); setPage(1); setSelected([]); }}><RotateCcw aria-hidden="true" />รีเซ็ต</Button>
+            <Button
+              type="button"
+              variant="outline"
+              className="h-11 rounded-xl"
+              onClick={() => {
+                setDraft(emptyFilters);
+                setFilters(emptyFilters);
+                setPage(1);
+                setSelected([]);
+              }}
+            >
+              <RotateCcw aria-hidden="true" />
+              รีเซ็ต
+            </Button>
           </form>
-          {invalidRange && <p role="alert" className="text-sm text-danger">วันที่สิ้นสุดต้องไม่น้อยกว่าวันเริ่มต้น</p>}
-          <Tabs value={filters.status} onValueChange={value => { setDraft(current => ({ ...current, status: value })); setFilters(current => ({ ...current, status: value })); setPage(1); setSelected([]); }}>
+          {invalidRange && (
+            <p role="alert" className="text-sm text-danger">
+              วันที่สิ้นสุดต้องไม่น้อยกว่าวันเริ่มต้น
+            </p>
+          )}
+          <Tabs
+            value={filters.status}
+            onValueChange={(value) => {
+              setDraft((current) => ({ ...current, status: value }));
+              setFilters((current) => ({ ...current, status: value }));
+              setPage(1);
+              setSelected([]);
+            }}
+          >
             <TabsList
               aria-label="สถานะใบขอซื้อ"
               className="factory-purchasing-tabs h-auto w-full flex-wrap justify-start gap-2 border-0 bg-transparent p-0"
             >
-              {[{ value: "all", label: "ทั้งหมด" }, ...Object.entries(statusLabel).map(([value, label]) => ({ value, label: value === "draft" ? "ร่าง" : label }))].map(tab => (
-                <TabsTrigger key={tab.value} value={tab.value} className="group h-10 flex-none gap-2 rounded-full border bg-muted/60 px-4 text-sm text-muted-foreground shadow-none data-[state=active]:border-primary data-[state=active]:bg-primary data-[state=active]:text-primary-foreground">
-                  {tab.label}<span className="rounded-full bg-background/80 px-2 py-0.5 text-xs tabular-nums group-data-[state=active]:bg-white/20 group-data-[state=active]:text-primary-foreground">{records.filter(row => tab.value === "all" || row.status === tab.value).length}</span>
+              {statusTabs.map((tab) => (
+                <TabsTrigger
+                  key={tab.value}
+                  value={tab.value}
+                  className="group h-10 flex-none gap-2 rounded-full border bg-muted/60 px-4 text-sm text-muted-foreground shadow-none data-[state=active]:border-primary data-[state=active]:bg-primary data-[state=active]:text-primary-foreground"
+                >
+                  {tab.label}
+                  <span className="rounded-full bg-background/80 px-2 py-0.5 text-xs tabular-nums group-data-[state=active]:bg-white/20 group-data-[state=active]:text-primary-foreground">
+                    {
+                      records.filter(
+                        (row) =>
+                          tab.value === "all" ||
+                          normalizeDisplayStatus(row.status) === tab.value,
+                      ).length
+                    }
+                  </span>
                 </TabsTrigger>
               ))}
             </TabsList>
@@ -405,52 +616,89 @@ export function PRList() {
       <Card className="gap-0 rounded-2xl border py-0 shadow-sm">
         <CardContent className="space-y-3 px-5 py-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <p className="text-sm text-muted-foreground">แสดง {filtered.length} รายการ</p>
+            <p className="text-sm text-muted-foreground">
+              แสดง {filtered.length} รายการ
+            </p>
             <div className="flex flex-wrap items-center gap-2">
-              <Button type="button" className="rounded-xl" disabled title="ยังไม่รองรับการนำเข้า Excel"><Upload aria-hidden="true" />นำเข้า Excel</Button>
-              <Button type="button" className="rounded-xl" disabled title="ยังไม่รองรับการดาวน์โหลด Excel"><Download aria-hidden="true" />นำออก Excel</Button>
-              <Button type="button" className="rounded-xl" onClick={() => setDocument({ mode: "new" })}>สร้าง</Button>
+              <Button
+                type="button"
+                className="rounded-xl"
+                disabled
+                title="ยังไม่รองรับการนำเข้า Excel"
+              >
+                <Upload aria-hidden="true" />
+                นำเข้า Excel
+              </Button>
+              <Button
+                type="button"
+                className="rounded-xl"
+                disabled
+                title="ยังไม่รองรับการดาวน์โหลด Excel"
+              >
+                <Download aria-hidden="true" />
+                นำออก Excel
+              </Button>
+              <Button
+                type="button"
+                className="rounded-xl"
+                onClick={() => setDocument({ mode: "new" })}
+              >
+                สร้าง
+              </Button>
             </div>
           </div>
-          {selectedRows.length > 0 && <div className="flex flex-wrap items-center gap-2 border-t pt-3">
-            <p className="text-xs text-muted-foreground">
-              {selectedRows.length
-                ? `เลือก ${selectedRows.length} ใบแล้ว`
-                : "ติ๊กช่องหน้าเอกสารเพื่อพิมพ์หรือดำเนินการหลายใบ"}{" "}
-              · พบ {filtered.length} ใบ
-            </p>
-            {selectedRows.length > 0 && (
-              <Button variant="ghost" size="sm" onClick={() => setSelected([])}>
-                ล้างการเลือก
-              </Button>
-            )}
-            {selectedRows.length > 0 &&
-              (
-                [
-                  ["submit", "ส่งอนุมัติ"],
-                  ["approve", "อนุมัติ"],
-                  ["reject", "ไม่อนุมัติ"],
-                  ["cancel", "ยกเลิก"],
-                ] as const
-              ).filter(([action]) => canApprove || !["approve", "reject"].includes(action)).map(([action, label]) => (
-                <PRCommand
-                  key={action}
-                  title={`${label}หลายใบ`}
-                  description={`ตรวจทุกใบก่อนเปลี่ยนข้อมูล หากมีใบใดทำไม่ได้จะไม่เปลี่ยนทั้งชุด · เลือก ${selectedRows.length} ใบ`}
-                  requiresReason={action === "reject" || action === "cancel"}
-                  trigger={
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      disabled={!selectedRows.length}
-                    >
-                      {label}ที่เลือก
-                    </Button>
-                  }
-                  onConfirm={(reason) => runBatch(action, reason)}
-                />
-              ))}
-          </div>}
+          {selectedRows.length > 0 && (
+            <div className="flex flex-wrap items-center gap-2 border-t pt-3">
+              <p className="text-xs text-muted-foreground">
+                {selectedRows.length
+                  ? `เลือก ${selectedRows.length} ใบแล้ว`
+                  : "ติ๊กช่องหน้าเอกสารเพื่อพิมพ์หรือดำเนินการหลายใบ"}{" "}
+                · พบ {filtered.length} ใบ
+              </p>
+              {selectedRows.length > 0 && (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => setSelected([])}
+                >
+                  ล้างการเลือก
+                </Button>
+              )}
+              {selectedRows.length > 0 &&
+                (
+                  [
+                    ["submit", "ส่งอนุมัติ"],
+                    ["approve", "อนุมัติ"],
+                    ["reject", "ไม่อนุมัติ"],
+                    ["cancel", "ยกเลิก"],
+                  ] as const
+                )
+                  .filter(
+                    ([action]) =>
+                      canApprove || !["approve", "reject"].includes(action),
+                  )
+                  .map(([action, label]) => (
+                    <PRCommand
+                      key={action}
+                      title={`${label}หลายใบ`}
+                      description={`ตรวจทุกใบก่อนเปลี่ยนข้อมูล หากมีใบใดทำไม่ได้จะไม่เปลี่ยนทั้งชุด · เลือก ${selectedRows.length} ใบ`}
+                      requiresReason={
+                        action === "reject" || action === "cancel"
+                      }
+                      trigger={
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          disabled={!selectedRows.length}
+                        >
+                          {label}ที่เลือก
+                        </Button>
+                      }
+                      onConfirm={(reason) => runBatch(action, reason)}
+                    />
+                  ))}
+            </div>
+          )}
           <p
             role="status"
             className={message ? "text-sm text-muted-foreground" : "sr-only"}
@@ -460,13 +708,20 @@ export function PRList() {
         </CardContent>
       </Card>
       <div className="min-w-0 [&_.factory-table]:rounded-[28px] [&_.factory-table]:shadow-sm **:data-[slot=table-container]:max-h-[min(65vh,660px)] **:data-[slot=table-container]:overflow-auto **:data-[slot=table-header]:sticky **:data-[slot=table-header]:top-0 **:data-[slot=table-header]:z-10 **:data-[slot=table-cell]:py-5">
-        <FactoryDataTable variant="history"
+        <FactoryDataTable
+          variant="history"
           columns={columns}
           rows={visible}
           rowKey={(pr) => pr.id}
           minWidth={1600}
           pagination={
-            <Pagination variant="history" page={currentPage} pageSize={Number(pageSize)} total={filtered.length} onChange={setPage} />
+            <Pagination
+              variant="history"
+              page={currentPage}
+              pageSize={Number(pageSize)}
+              total={filtered.length}
+              onChange={setPage}
+            />
           }
         />
       </div>
@@ -479,17 +734,34 @@ export function PRList() {
               {draft.from || draft.to ? " · ตั้งค่าแล้ว" : ""}
             </Button>
           </PopoverTrigger>
-          <PopoverContent align="end" className="max-w-[calc(100vw-2rem)] space-y-3">
+          <PopoverContent
+            align="end"
+            className="max-w-[calc(100vw-2rem)] space-y-3"
+          >
             <div className="grid gap-2">
               <Label htmlFor="pr-from">วันที่เริ่มต้น</Label>
-              <ThaiDateInput id="pr-from" type="date" value={draft.from} max={draft.to || undefined} onValueChange={(nanDateValue) => update("from", nanDateValue)} />
+              <ThaiDateInput
+                id="pr-from"
+                type="date"
+                value={draft.from}
+                max={draft.to || undefined}
+                onValueChange={(nanDateValue) => update("from", nanDateValue)}
+              />
             </div>
             <div className="grid gap-2">
               <Label htmlFor="pr-to">วันที่สิ้นสุด</Label>
-              <ThaiDateInput id="pr-to" type="date" value={draft.to} min={draft.from || undefined} onValueChange={(nanDateValue) => update("to", nanDateValue)} />
+              <ThaiDateInput
+                id="pr-to"
+                type="date"
+                value={draft.to}
+                min={draft.from || undefined}
+                onValueChange={(nanDateValue) => update("to", nanDateValue)}
+              />
             </div>
             {invalidRange && (
-              <p role="alert" className="text-sm text-danger">วันที่สิ้นสุดต้องไม่น้อยกว่าวันเริ่มต้น</p>
+              <p role="alert" className="text-sm text-danger">
+                วันที่สิ้นสุดต้องไม่น้อยกว่าวันเริ่มต้น
+              </p>
             )}
             <Button
               type="button"
@@ -505,8 +777,14 @@ export function PRList() {
             </Button>
           </PopoverContent>
         </Popover>
-        <PRPreview records={selectedRows.length ? selectedRows : filtered} mode="print" />
-        <PRPreview records={selectedRows.length ? selectedRows : filtered} mode="excel" />
+        <PRPreview
+          records={selectedRows.length ? selectedRows : filtered}
+          mode="print"
+        />
+        <PRPreview
+          records={selectedRows.length ? selectedRows : filtered}
+          mode="excel"
+        />
       </div>
       {rowOverlay?.type === "workflow" &&
         (() => {
@@ -591,13 +869,18 @@ export function PRList() {
                   ? `แก้ไขข้อมูลเอกสาร · Rev. ${dialogPR?.revision ?? "—"}`
                   : "ดูข้อมูลและประวัติเอกสาร"}
             </DialogDescription>
-            {document?.mode === "edit" && dialogPR && (
-              <div className="pt-1">
-                <StatusBadge tone={statusTone[dialogPR.status]}>
-                  {statusLabel[dialogPR.status]}
-                </StatusBadge>
-              </div>
-            )}
+            {document?.mode === "edit" &&
+              dialogPR &&
+              (() => {
+                const displayStatus = normalizeDisplayStatus(dialogPR.status);
+                return (
+                  <div className="pt-1">
+                    <StatusBadge tone={statusTone[displayStatus]}>
+                      {displayStatusLabel[displayStatus]}
+                    </StatusBadge>
+                  </div>
+                );
+              })()}
           </DialogHeader>
           {document?.mode === "new" ? (
             <PREditor
