@@ -200,7 +200,14 @@ function isRegistryText(value: unknown, max: number): value is string {
 function readRegisteredMasterItem(value: unknown): WipRegisteredMasterItem {
   if (!isRecord(value)) throw new Error("WIP_REGISTRY_INVALID_ITEM");
   const {
-    id, stock_item_id, code_new, code_old, name, unit, opening_date, ledger_line_no,
+    id,
+    stock_item_id,
+    code_new,
+    code_old,
+    name,
+    unit,
+    opening_date,
+    ledger_line_no,
   } = value;
   if (
     !isDatabaseItemId(stock_item_id) ||
@@ -220,7 +227,14 @@ function readRegisteredMasterItem(value: unknown): WipRegisteredMasterItem {
     throw new Error("WIP_REGISTRY_INVALID_ITEM");
   }
   return {
-    id, stock_item_id, code_new, code_old, name, unit, opening_date, ledger_line_no,
+    id,
+    stock_item_id,
+    code_new,
+    code_old,
+    name,
+    unit,
+    opening_date,
+    ledger_line_no,
   };
 }
 
@@ -288,15 +302,18 @@ function hasSameRowOrder(
   rows: readonly WipReceivingIssuingRow[],
   items: readonly WipSheetMasterItem[],
 ): boolean {
-  return rows.length === items.length && items.every(
-    (item, index) => rows[index]?.item_id === item.id,
+  return (
+    rows.length === items.length &&
+    items.every((item, index) => rows[index]?.item_id === item.id)
   );
 }
 
 function sameRegistryItems(left: unknown, right: unknown): boolean {
   try {
-    return JSON.stringify(readWipDocumentMasterItems(left)) ===
-      JSON.stringify(readWipDocumentMasterItems(right));
+    return (
+      JSON.stringify(readWipDocumentMasterItems(left)) ===
+      JSON.stringify(readWipDocumentMasterItems(right))
+    );
   } catch {
     return false;
   }
@@ -401,8 +418,7 @@ export function isValidWipDate(value: string): boolean {
   const date = new Date(`${value}T00:00:00Z`);
 
   return (
-    Number.isFinite(date.getTime()) &&
-    date.toISOString().slice(0, 10) === value
+    Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value
   );
 }
 
@@ -542,7 +558,9 @@ export function calculateWipClosingBalance(
       amount.units * BigInt(10) ** BigInt(decimalPlaces - amount.decimalPlaces),
   );
 
-  const totalIssued = values.slice(2).reduce((sum, value) => sum + value, BigInt(0));
+  const totalIssued = values
+    .slice(2)
+    .reduce((sum, value) => sum + value, BigInt(0));
   const remaining = values[0] + values[1] - totalIssued;
 
   return decimalToString(remaining, decimalPlaces);
@@ -556,8 +574,17 @@ export function validateWipSheet(
 ): WipErrors {
   const errors: WipErrors = {};
 
-  if (!isValidWipDate(sheet.document_date)) {
+  const hasValidDate = isValidWipDate(sheet.document_date);
+  if (!hasValidDate) {
     errors.document_date = "กรุณาระบุวันที่เอกสารให้ถูกต้อง";
+  }
+
+  if (typeof sheet.prepared_by !== "string") {
+    errors.prepared_by = "ชื่อผู้จัดทำไม่ถูกต้อง";
+  }
+
+  if (typeof sheet.checked_by !== "string") {
+    errors.checked_by = "ชื่อผู้ตรวจสอบไม่ถูกต้อง";
   }
 
   const masterItems = getWipSheetMasterItems(sheet);
@@ -567,7 +594,8 @@ export function validateWipSheet(
       const registered = readWipDocumentMasterItems(sheet.master_items);
       if (
         registered.length === 0 ||
-        registered.some((item) => item.opening_date > sheet.document_date)
+        (hasValidDate &&
+          registered.some((item) => item.opening_date > sheet.document_date))
       ) {
         errors.rows = "ไม่พบรายการ WIP ที่เปิดใช้งานในวันที่เอกสาร";
       }
@@ -575,14 +603,16 @@ export function validateWipSheet(
       errors.rows = "ข้อมูลทะเบียน WIP ไม่ถูกต้อง";
     }
   }
+
   if (
+    !errors.rows &&
     expectedMasterItems !== undefined &&
     !sameRegistryItems(sheet.master_items, expectedMasterItems)
   ) {
     errors.rows = "รายการ WIP ไม่ตรงกับทะเบียนที่ระบบยืนยัน กรุณาโหลดใหม่";
   }
 
-  if (sheet.rows.length !== masterItems.length) {
+  if (!errors.rows && sheet.rows.length !== masterItems.length) {
     errors.rows = `รายการ WIP ต้องตรงกับแบบฟอร์ม ${masterItems.length} แถว`;
   }
 
@@ -694,7 +724,8 @@ export function saveWipSheet(
       oldSheet.rows.some(
         (row, index) => row.item_id !== draft.rows[index]?.item_id,
       ) ||
-      ((oldSheet.master_items !== undefined || draft.master_items !== undefined) &&
+      ((oldSheet.master_items !== undefined ||
+        draft.master_items !== undefined) &&
         !sameRegistryItems(oldSheet.master_items, draft.master_items)))
   ) {
     throw new Error("ไม่สามารถเปลี่ยนรายการ WIP ของเอกสารเดิมได้");
@@ -714,8 +745,13 @@ export function saveWipSheet(
       ? {}
       : { master_items: readWipDocumentMasterItems(draft.master_items) }),
     id: draft.id || newId,
+    // รักษาเลขเอกสารเดิมไว้เสมอเมื่อเป็นการแก้ไข
+    ...(oldSheet && oldSheet.doc_no !== undefined
+      ? { doc_no: oldSheet.doc_no }
+      : {}),
     prepared_by: draft.prepared_by.trim(),
     checked_by: draft.checked_by.trim(),
+    // รักษาเวลาสร้างเดิมไว้เสมอเมื่อเป็นการแก้ไข
     created_at: oldSheet?.created_at || savedAt,
     updated_at: savedAt,
     rows: draft.rows.map((row) => ({
@@ -791,9 +827,20 @@ export function filterWipSheets(
       sheet.checked_by,
       ...sheet.rows.flatMap((row) => {
         const master = masterItems.find((item) => item.id === row.item_id);
-        const code = master && "code_new" in master &&
-          typeof master.code_new === "string" ? master.code_new : "";
-        return [getWipItemDisplayName(row.item_id, masterItems), code, row.remark];
+        const codeNew =
+          master && "code_new" in master && typeof master.code_new === "string"
+            ? master.code_new
+            : "";
+        const codeOld =
+          master && "code_old" in master && typeof master.code_old === "string"
+            ? master.code_old
+            : "";
+        return [
+          getWipItemDisplayName(row.item_id, masterItems),
+          codeNew,
+          codeOld,
+          row.remark,
+        ];
       }),
     ];
 

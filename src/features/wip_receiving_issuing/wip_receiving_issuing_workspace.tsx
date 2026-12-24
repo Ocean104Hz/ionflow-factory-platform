@@ -4,6 +4,8 @@ import { useEffect, useRef, useState } from "react";
 
 import { Button } from "@/src/components/ui/button";
 
+import { ConfirmDialog } from "@/src/components/factory/confirm-dialog";
+
 import {
   OrganicLoadStatus,
   useOrganicDocuments,
@@ -43,6 +45,8 @@ import {
   WIP_ADDITIONAL_ISSUE_FIELDS,
   WIP_MASTER_ITEMS,
   wipSavedDateKey,
+  getWipItemDisplayName,
+  getWipSheetMasterItems,
   type WipErrors,
   type WipItemId,
   type WipMasterItem,
@@ -170,9 +174,10 @@ function readDocumentOpening(
     return { status: "NOT_STARTED", documentDate, openingDate };
   }
   const mode = documentId === null ? "create" : "edit";
-  const basis = documentId === null
-    ? "AFTER_EXISTING_DOCUMENTS"
-    : "BEFORE_ORGANIC_DOCUMENT";
+  const basis =
+    documentId === null
+      ? "AFTER_EXISTING_DOCUMENTS"
+      : "BEFORE_ORGANIC_DOCUMENT";
   const documentCount = source.document_count;
   if (
     source.status !== "READY" ||
@@ -184,7 +189,7 @@ function readDocumentOpening(
     !Number.isSafeInteger(documentCount) ||
     documentCount < 0 ||
     (documentId !== null && documentCount === 0) ||
-    source.document_exists !== (documentCount > 0) ||
+    source.document_exists !== documentCount > 0 ||
     source.source !== "LEDGER" ||
     !Array.isArray(source.balances)
   ) {
@@ -343,7 +348,8 @@ function requestStockOpening(
       request: null,
       stock: {
         status: "error",
-        message: "ยังไม่รองรับการเปลี่ยนวันที่ของเอกสารเดิม กรุณากลับไปใช้วันที่เดิมก่อนบันทึก",
+        message:
+          "ยังไม่รองรับการเปลี่ยนวันที่ของเอกสารเดิม กรุณากลับไปใช้วันที่เดิมก่อนบันทึก",
       },
     };
   }
@@ -687,6 +693,153 @@ function stockOpeningErrors(state: WipDraftState): WipErrors {
 
 /* ---------------- component ---------------- */
 
+function countAffectedLaterDocuments(
+  records: readonly WipReceivingIssuingSheet[],
+  target: Pick<WipReceivingIssuingSheet, "id" | "document_date" | "created_at">,
+): number {
+  return records.filter((record) => {
+    if (target.id && record.id === target.id) return false;
+    if (record.document_date > target.document_date) return true;
+    if (
+      target.id &&
+      record.document_date === target.document_date &&
+      target.created_at &&
+      record.created_at > target.created_at
+    ) {
+      return true;
+    }
+    return false;
+  }).length;
+}
+
+function isBackdatedWipDocument(
+  records: readonly WipReceivingIssuingSheet[],
+  target: Pick<WipReceivingIssuingSheet, "id" | "document_date" | "created_at">,
+): boolean {
+  const today = wipSavedDateKey(new Date().toISOString());
+  return (
+    (Boolean(today) && target.document_date < today) ||
+    countAffectedLaterDocuments(records, target) > 0
+  );
+}
+
+type DeleteNegativeImpact = {
+  itemId: WipItemId;
+  itemName: string;
+  unit: string;
+  documentDate: string;
+  docNo: string;
+  nextBalance: string;
+};
+
+function isStrictlyAfterWipDoc(
+  target: Pick<WipReceivingIssuingSheet, "id" | "document_date" | "created_at">,
+  candidate: Pick<
+    WipReceivingIssuingSheet,
+    "id" | "document_date" | "created_at"
+  >,
+): boolean {
+  if (candidate.id === target.id) return false;
+  if (candidate.document_date !== target.document_date) {
+    return candidate.document_date > target.document_date;
+  }
+  const targetTime = Date.parse(target.created_at);
+  const candidateTime = Date.parse(candidate.created_at);
+  return (
+    Number.isFinite(targetTime) &&
+    Number.isFinite(candidateTime) &&
+    candidateTime > targetTime
+  );
+}
+
+/** หาสินค้าจุดแรกที่ยอดคงเหลือจะติดลบ หากลบเอกสาร target ออก */
+function findDeleteNegativeImpacts(
+  records: readonly WipReceivingIssuingSheet[],
+  target: WipReceivingIssuingSheet,
+): DeleteNegativeImpact[] {
+  const targetMaster = getWipSheetMasterItems(target);
+
+  // เก็บเฉพาะสินค้าที่เอกสารนี้ทำให้สต๊อกเพิ่มขึ้น (net > 0)
+  const removedPositiveNets = new Map<
+    WipItemId,
+    { net: string; itemName: string; unit: string }
+  >();
+
+  for (const row of target.rows) {
+    const net = calculateWipClosingBalance({ ...row, opening_balance: "0" });
+    if (!net || net === "0" || net.startsWith("-")) continue;
+
+    const master = targetMaster.find((item) => item.id === row.item_id);
+    removedPositiveNets.set(row.item_id, {
+      net,
+      itemName: getWipItemDisplayName(row.item_id, targetMaster),
+      unit: master?.unit ?? "",
+    });
+  }
+
+  if (removedPositiveNets.size === 0) return [];
+
+  // เรียงเอกสารที่ตามมาตามลำดับเวลา (วันที่ -> created_at -> id)
+  const laterDocs = records
+    .filter((doc) => isStrictlyAfterWipDoc(target, doc))
+    .sort((left, right) => {
+      const dateDiff = left.document_date.localeCompare(right.document_date);
+      if (dateDiff !== 0) return dateDiff;
+      const leftTime = Date.parse(left.created_at);
+      const rightTime = Date.parse(right.created_at);
+      if (Number.isFinite(leftTime) && Number.isFinite(rightTime)) {
+        return leftTime - rightTime;
+      }
+      return left.id.localeCompare(right.id);
+    });
+
+  const impacts: DeleteNegativeImpact[] = [];
+  const foundItemIds = new Set<WipItemId>();
+
+  for (const doc of laterDocs) {
+    if (foundItemIds.size === removedPositiveNets.size) break;
+    const docMaster = getWipSheetMasterItems(doc);
+
+    for (const row of doc.rows) {
+      if (foundItemIds.has(row.item_id)) continue;
+      const removed = removedPositiveNets.get(row.item_id);
+      if (!removed || !row.opening_balance.trim()) continue;
+
+      const currentClosing = calculateWipClosingBalance(row);
+      if (currentClosing === null) continue;
+
+      // ใช้ other_issues แทนเพื่อไม่ชนกับกฎ hasMixedWipTransfers
+      const nextClosing = currentClosing.startsWith("-")
+        ? currentClosing
+        : calculateWipClosingBalance({
+            item_id: row.item_id,
+            opening_balance: currentClosing,
+            received: "",
+            issued_for_production: "",
+            issued_as_product: "",
+            transferred_out: "",
+            other_issues: removed.net,
+            remark: "",
+          });
+
+      if (nextClosing?.startsWith("-")) {
+        const master = docMaster.find((item) => item.id === row.item_id);
+        impacts.push({
+          itemId: row.item_id,
+          itemName: removed.itemName,
+          unit: master?.unit ?? removed.unit,
+          documentDate: doc.document_date,
+          docNo: doc.doc_no ?? "",
+          nextBalance: nextClosing,
+        });
+        foundItemIds.add(row.item_id);
+      }
+    }
+  }
+
+  return impacts;
+}
+
 export function WipReceivingIssuingWorkspace() {
   /* ---------------- document state ---------------- */
 
@@ -720,8 +873,14 @@ export function WipReceivingIssuingWorkspace() {
   const [deleteSheet, setDeleteSheet] =
     useState<WipReceivingIssuingSheet | null>(null);
 
+  const [confirmSaveMode, setConfirmSaveMode] = useState<
+    "create-backdated" | "edit-backdated" | null
+  >(null);
+
   const [activeView, setActiveView] = useState<ActiveView | null>(null);
-  const [printSheet, setPrintSheet] = useState<WipReceivingIssuingSheet | null>(null);
+  const [printSheet, setPrintSheet] = useState<WipReceivingIssuingSheet | null>(
+    null,
+  );
 
   const errorSummaryRef = useRef<HTMLDivElement>(null);
   const operationLock = useRef(false);
@@ -773,8 +932,7 @@ export function WipReceivingIssuingWorkspace() {
             : `วันที่ ${formatWipDate(draft.document_date)} · บันทึกแล้ว ${stockReference.opening.documentCount.toLocaleString("th-TH")} ใบ · ${stockReference.opening.documentCount > 0 ? "ยอดยกมาหลังใบล่าสุด" : "ยอดยกมาก่อนใบแรก"} · ${draft.rows.length} รายการ`
           : "กรุณาเลือกวันที่เอกสารเพื่อโหลดทะเบียนและยอดยกมา"));
   const hasOpeningIssue =
-    stockReference.status === "error" ||
-    Object.keys(openingIssues).length > 0;
+    stockReference.status === "error" || Object.keys(openingIssues).length > 0;
 
   const hasUnsavedChanges = JSON.stringify(draft) !== baseline;
 
@@ -826,6 +984,41 @@ export function WipReceivingIssuingWorkspace() {
 
   /* ---------------- save ---------------- */
 
+  async function executeSave() {
+    if (
+      busy ||
+      operationLock.current ||
+      loading ||
+      loadError ||
+      waitingForOpening
+    )
+      return;
+
+    operationLock.current = true;
+    try {
+      const saved = await documents.save(
+        draft,
+        draft.id ? undefined : numberReservation?.id,
+      );
+      setDocumentState(initializeWipDraft(saved));
+
+      setErrors({});
+
+      setMessageKind("success");
+      setMessage("บันทึกใบรับ-จ่ายและปรับยอด Stock WIP เรียบร้อยแล้ว");
+
+      setTab("history");
+    } catch (error) {
+      setMessageKind("error");
+      setMessage(
+        error instanceof Error ? error.message : "ไม่สามารถบันทึกข้อมูลได้",
+      );
+      setDocumentState((previous) => requestStockOpening(previous, false));
+    } finally {
+      operationLock.current = false;
+    }
+  }
+
   async function handleSave() {
     if (
       busy ||
@@ -861,31 +1054,13 @@ export function WipReceivingIssuingWorkspace() {
       return;
     }
 
-    operationLock.current = true;
-    try {
-      const saved = await documents.save(
-        draft,
-        draft.id ? undefined : numberReservation?.id,
-      );
-      setDocumentState(initializeWipDraft(saved));
-
-      setErrors({});
-
-      setMessageKind("success");
-      setMessage("บันทึกใบรับ-จ่ายและปรับยอด Stock WIP เรียบร้อยแล้ว");
-
-      setTab("history");
-    } catch (error) {
-      setMessageKind("error");
-      setMessage(
-        error instanceof Error ? error.message : "ไม่สามารถบันทึกข้อมูลได้",
-      );
-      // Refresh the opening after a failed write (e.g. concurrent edits).
-      // Keep user-entered values; do not silently retry a mutation.
-      setDocumentState((previous) => requestStockOpening(previous, false));
-    } finally {
-      operationLock.current = false;
+    // กรณีสร้างหรือแก้ไขเอกสารย้อนหลัง ให้ยืนยันผ่าน ConfirmDialog ก่อนเสมอ
+    if (isBackdatedWipDocument(records, draft)) {
+      setConfirmSaveMode(draft.id ? "edit-backdated" : "create-backdated");
+      return;
     }
+
+    await executeSave();
   }
 
   /* ---------------- edit ---------------- */
@@ -1135,37 +1310,110 @@ export function WipReceivingIssuingWorkspace() {
 
       {/* Confirm Delete */}
 
-      <AlertDialog
-        open={deleteSheet !== null}
-        onOpenChange={(open) => {
-          if (!open) {
-            setDeleteSheet(null);
-          }
-        }}
-      >
-        <AlertDialogContent className="factory-itech-theme">
-          <AlertDialogHeader>
-            <AlertDialogTitle>ต้องการลบแบบบันทึกนี้หรือไม่?</AlertDialogTitle>
+      {/* Confirm Backdated Create / Edit */}
+      {(() => {
+        const affectedCount = countAffectedLaterDocuments(records, draft);
+        const isEdit = confirmSaveMode === "edit-backdated";
+        return (
+          <ConfirmDialog
+            live
+            open={confirmSaveMode !== null}
+            onOpenChange={(open) => {
+              if (!open) setConfirmSaveMode(null);
+            }}
+            title={
+              isEdit
+                ? "ยืนยันการแก้ไขเอกสารย้อนหลัง?"
+                : "ยืนยันการสร้างเอกสารย้อนหลัง?"
+            }
+            description={
+              deleteSheet
+                ? `เมื่อลบเอกสารลงวันที่ ${formatWipDate(deleteSheet.document_date)}${
+                    deleteSheet.doc_no ? ` (${deleteSheet.doc_no})` : ""
+                  } ระบบจะปรับยอด Stock WIP ตามรายการที่เหลือ${
+                    affectedCount > 0
+                      ? ` และคำนวณยอดยกมาของเอกสารที่ตามมา ${affectedCount.toLocaleString("th-TH")} ฉบับอัตโนมัติ`
+                      : ""
+                  } หากการลบทำให้สต๊อกติดลบ ระบบจะไม่อนุญาตให้ลบ และไม่สามารถเรียกคืนเอกสารที่ลบสำเร็จได้จากหน้านี้`
+                : ""
+            }
+            confirmLabel={isEdit ? "ยืนยันการแก้ไข" : "ยืนยันการบันทึก"}
+            onConfirm={() => {
+              setConfirmSaveMode(null);
+              void executeSave();
+            }}
+          />
+        );
+      })()}
 
-            <AlertDialogDescription>
-              เมื่อลบสำเร็จ เอกสารนี้จะไม่แสดงในประวัติ และระบบจะปรับยอด
-              Stock WIP ตามรายการที่เหลือ หากกระทบยอดยกมาของเอกสารที่บันทึกภายหลัง
-              ระบบจะไม่อนุญาตให้ลบ ไม่สามารถเรียกคืนเอกสารที่ลบสำเร็จได้จากหน้านี้
-            </AlertDialogDescription>
-          </AlertDialogHeader>
+      {/* Confirm Delete (รองรับทั้งลบปกติและลบย้อนหลัง) */}
+      {(() => {
+        const affectedCount = deleteSheet
+          ? countAffectedLaterDocuments(records, deleteSheet)
+          : 0;
+        const isBackdatedDelete = deleteSheet
+          ? isBackdatedWipDocument(records, deleteSheet)
+          : false;
+        const negativeImpacts = deleteSheet
+          ? findDeleteNegativeImpacts(records, deleteSheet)
+          : [];
+        const isBlocked = negativeImpacts.length > 0;
 
-          <AlertDialogFooter>
-            <AlertDialogCancel>ยกเลิก</AlertDialogCancel>
-
-            <AlertDialogAction
-              disabled={busy || loading || Boolean(loadError)}
-              onClick={() => void handleDeleteConfirm()}
-            >
-              ยืนยันการลบ
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+        return (
+          <ConfirmDialog
+            live
+            variant="destructive"
+            open={deleteSheet !== null}
+            onOpenChange={(open) => {
+              if (!open) setDeleteSheet(null);
+            }}
+            title={
+              isBlocked
+                ? "ลบเอกสารนี้ไม่ได้ (สต๊อกติดลบ)"
+                : isBackdatedDelete
+                  ? "ยืนยันการลบเอกสารย้อนหลัง?"
+                  : "ยืนยันการลบเอกสาร?"
+            }
+            description={
+              deleteSheet ? (
+                isBlocked ? (
+                  <span className="block space-y-2">
+                    <span className="block space-y-1">
+                      {negativeImpacts.map((impact) => (
+                        <span
+                          key={impact.itemId}
+                          className="block font-medium text-danger"
+                        >
+                          • {impact.itemName} ({impact.nextBalance}{" "}
+                          {impact.unit}) · วันที่{" "}
+                          {formatWipDate(impact.documentDate)}
+                          {impact.docNo ? ` (${impact.docNo})` : ""}
+                        </span>
+                      ))}
+                    </span>
+                   
+                  </span>
+                ) : (
+                  `ลบถาวรเอกสาร${deleteSheet.doc_no ? ` ${deleteSheet.doc_no}` : ""} วันที่ ${formatWipDate(deleteSheet.document_date)}${
+                    affectedCount > 0
+                      ? ` · ระบบจะคำนวณยอดยกมาให้เอกสารที่ตามมา ${affectedCount.toLocaleString("th-TH")} ฉบับอัตโนมัติ`
+                      : ""
+                  } (ไม่สามารถกู้คืนได้)`
+                )
+              ) : (
+                ""
+              )
+            }
+            cancelLabel={isBlocked ? "ปิด" : "ยกเลิก"}
+            confirmLabel="ยืนยันการลบ"
+            confirmDisabled={isBlocked || busy || loading || Boolean(loadError)}
+            onConfirm={() => {
+              if (isBlocked) return;
+              void handleDeleteConfirm();
+            }}
+          />
+        );
+      })()}
 
       {/* View saved document */}
 
@@ -1175,10 +1423,18 @@ export function WipReceivingIssuingWorkspace() {
         onEdit={handleEdit}
         onPrint={handlePrint}
       />
-      {printSheet && <WipReceivingIssuingPrint sheet={printSheet} onFinish={(error) => {
-        setPrintSheet(null);
-        if (error) { setMessageKind("error"); setMessage(error); }
-      }} />}
+      {printSheet && (
+        <WipReceivingIssuingPrint
+          sheet={printSheet}
+          onFinish={(error) => {
+            setPrintSheet(null);
+            if (error) {
+              setMessageKind("error");
+              setMessage(error);
+            }
+          }}
+        />
+      )}
     </div>
   );
 }

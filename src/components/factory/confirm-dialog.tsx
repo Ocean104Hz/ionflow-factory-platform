@@ -161,6 +161,7 @@ export function FormDialog({
     </Dialog>
   );
 }
+
 export function ConfirmDialog({
   title,
   description,
@@ -169,24 +170,33 @@ export function ConfirmDialog({
   live = false,
   variant = "default",
   confirmLabel,
+  cancelLabel = "ยกเลิก",
+  confirmDisabled = false,
+  open,
+  onOpenChange,
 }: {
   title: string;
-  description: string;
-  trigger: ReactNode;
+  description: ReactNode;
+  trigger?: ReactNode;
   onConfirm: () => void;
   live?: boolean;
   variant?: "default" | "destructive";
   confirmLabel?: string;
+  cancelLabel?: string;
+  confirmDisabled?: boolean;
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
 }) {
   const isDestructive = variant === "destructive";
 
   return (
-    <AlertDialog>
-      <AlertDialogTrigger asChild>
-        {trigger}
-      </AlertDialogTrigger>
+    <AlertDialog open={open} onOpenChange={onOpenChange}>
+      {trigger && <AlertDialogTrigger asChild>{trigger}</AlertDialogTrigger>}
 
-      <AlertDialogContent appearance={variant} className={isDestructive ? undefined : "bg-surface"}>
+      <AlertDialogContent
+        appearance={variant}
+        className={isDestructive ? undefined : "bg-surface"}
+      >
         <AlertDialogHeader>
           <AlertDialogTitle>{title}</AlertDialogTitle>
           <AlertDialogDescription>
@@ -195,9 +205,10 @@ export function ConfirmDialog({
           </AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>
-          <AlertDialogCancel>ยกเลิก</AlertDialogCancel>
+          <AlertDialogCancel>{cancelLabel}</AlertDialogCancel>
           <AlertDialogAction
             variant={isDestructive ? "destructive" : "default"}
+            disabled={confirmDisabled}
             onClick={onConfirm}
           >
             {confirmLabel ?? (isDestructive ? "ลบเอกสาร" : "ยืนยัน")}
