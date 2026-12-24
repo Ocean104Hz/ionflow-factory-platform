@@ -1,8 +1,3 @@
-
-export const MATERIAL_ISSUE_LOCATIONS = [
-  "โรงงานกาญ 2",
-] as const;
-
 export type MaterialIssueHeaderValues = {
   location: string;
   productName: string;

@@ -1,7 +1,9 @@
-
 import "server-only";
 
-import { consumeMaterialIssueNumber, DocumentNumberError } from "../document-number/service";
+import {
+  consumeMaterialIssueNumber,
+  DocumentNumberError,
+} from "../document-number/service";
 import type { AuthenticatedFactoryUser } from "../auth/auth-service";
 import { randomUUID } from "node:crypto";
 
@@ -19,7 +21,12 @@ import type {
   MaterialIssueHistoryRow,
 } from "./material-issue-types";
 
-const LOCATION = "โรงงานกาญ 2";
+import type { MasterRow } from "@/src/features/master-data/master-domain";
+import { parseSettingsMaster } from "../settings-postgres";
+import { MaterialIssueValidationError } from "./material-issue-validation";
+
+// [เพิ่ม] ค่าคงที่สำหรับ kind ของสถานที่ใน settings_masters
+const SITE_KIND = "sites";
 
 const HEADER_COLUMNS = `
   id,
@@ -50,6 +57,15 @@ const ITEM_COLUMNS = `
   additional_quantity::text AS additional_quantity
 `;
 
+// [เพิ่ม] โครงสร้างแถวที่อ่านจาก foliar_fertilizer.settings_masters
+type SiteMasterRecord = {
+  id: string;
+  kind: string;
+  code: string;
+  payload: unknown;
+  version: string;
+};
+
 export interface MaterialIssueActor {
   id: string;
   displayName: string;
@@ -57,12 +73,135 @@ export interface MaterialIssueActor {
 
 export class MaterialIssueConflictError extends Error {
   constructor() {
-    super(
-      "เอกสารถูกแก้ไขหรือถูกลบแล้ว กรุณาโหลดข้อมูลใหม่",
-    );
+    super("เอกสารถูกแก้ไขหรือถูกลบแล้ว กรุณาโหลดข้อมูลใหม่");
 
     this.name = "MaterialIssueConflictError";
   }
+}
+
+// ==========================================
+// [เพิ่ม] MASTER: ตรวจสอบสถานที่จาก settings_masters
+// ==========================================
+
+function normalizeSiteName(value: string): string {
+  return value.trim().toLocaleLowerCase("th");
+}
+
+function hasInvalidCharacters(value: string): boolean {
+  for (const character of value) {
+    const code = character.codePointAt(0);
+    if (
+      code !== undefined &&
+      (code <= 0x1f || code === 0x7f || (code >= 0xd800 && code <= 0xdfff))
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function isValidSiteName(value: unknown): value is string {
+  return (
+    typeof value === "string" &&
+    value.trim().length > 0 &&
+    value.trim().length <= 100 &&
+    !hasInvalidCharacters(value)
+  );
+}
+
+/** ใช้ transaction lock เดียวกับ settings master writer และ stock-unit-master */
+async function lockSettingsMasters(
+  queries: MaterialIssueQueries,
+): Promise<void> {
+  await queries.query("SELECT pg_catalog.pg_advisory_xact_lock(20261125, 1)");
+}
+
+async function resolveActiveSiteName(
+  queries: MaterialIssueQueries,
+  sourceName: string,
+): Promise<string> {
+  const trimmed = sourceName.trim();
+  if (!isValidSiteName(trimmed)) {
+    throw new MaterialIssueValidationError(
+      "สถานที่ต้องไม่ว่างและมีความยาวไม่เกิน 100 ตัวอักษร",
+    );
+  }
+
+  const result = await queries.query<SiteMasterRecord>(
+    `
+      SELECT id, kind, code, payload, version::text AS version
+      FROM foliar_fertilizer.settings_masters
+      WHERE kind = $1
+      ORDER BY id
+    `,
+    [SITE_KIND],
+  );
+
+  const ids = new Set<string>();
+  const codes = new Set<string>();
+  const byName = new Map<string, MasterRow[]>();
+
+  for (const record of result.rows) {
+    let row: MasterRow;
+    try {
+      row = parseSettingsMaster(record.payload);
+    } catch {
+      throw new MaterialIssueValidationError(
+        "ข้อมูล Master สถานที่ไม่ถูกต้อง กรุณาตรวจสอบข้อมูลตั้งค่า",
+      );
+    }
+
+    if (
+      row.kind !== SITE_KIND ||
+      record.kind !== SITE_KIND ||
+      row.id !== record.id ||
+      row.code !== record.code ||
+      typeof row.code !== "string" ||
+      row.code.trim().length === 0 ||
+      !isValidSiteName(row.name) ||
+      row.aliases.some((alias) => !isValidSiteName(alias)) ||
+      typeof record.version !== "string" ||
+      !/^[1-9]\d*$/.test(record.version) ||
+      ids.has(row.id) ||
+      codes.has(normalizeSiteName(row.code))
+    ) {
+      throw new MaterialIssueValidationError(
+        "ข้อมูล Master สถานที่ไม่ถูกต้อง กรุณาตรวจสอบข้อมูลตั้งค่า",
+      );
+    }
+
+    ids.add(row.id);
+    codes.add(normalizeSiteName(row.code));
+
+    const keys = new Set([row.name, ...row.aliases].map(normalizeSiteName));
+    for (const key of keys) {
+      const matches = byName.get(key) ?? [];
+      matches.push(row);
+      byName.set(key, matches);
+    }
+  }
+
+  const matches = byName.get(normalizeSiteName(trimmed)) ?? [];
+  if (matches.length > 1) {
+    throw new MaterialIssueValidationError(
+      `สถานที่ "${trimmed}" ตรงกับข้อมูลตั้งค่าหลายรายการ กรุณาตรวจสอบชื่อและ aliases`,
+    );
+  }
+
+  const site = matches[0];
+  if (!site) {
+    throw new MaterialIssueValidationError(
+      `ไม่พบสถานที่ "${trimmed}" ในข้อมูลตั้งค่า กรุณาเลือกสถานที่จากรายการ`,
+    );
+  }
+
+  if (!site.active) {
+    throw new MaterialIssueValidationError(
+      `สถานที่ "${trimmed}" ถูกปิดใช้งาน กรุณาตรวจสอบข้อมูลตั้งค่า`,
+    );
+  }
+
+  return site.name;
 }
 
 function mapMaterialIssueRecord(
@@ -89,8 +228,7 @@ function mapMaterialIssueRecord(
       quantity: item.quantity,
       unit: item.unit_snapshot,
       damagedQuantity: item.damaged_quantity ?? "",
-      additionalQuantity:
-        item.additional_quantity ?? "",
+      additionalQuantity: item.additional_quantity ?? "",
     })),
 
     signers: {
@@ -127,37 +265,30 @@ async function findMaterialIssueItems(
 export async function findMaterialIssueById(
   id: string,
 ): Promise<MaterialIssueRecord | null> {
-  return withMaterialIssueReadTransaction(
-    async (queries) => {
-      const result = await queries.query<
-        MaterialIssueHeaderRow &
-          Record<string, unknown>
-      >(
-        `
+  return withMaterialIssueReadTransaction(async (queries) => {
+    const result = await queries.query<
+      MaterialIssueHeaderRow & Record<string, unknown>
+    >(
+      `
           SELECT ${HEADER_COLUMNS}
           FROM foliar_fertilizer.m_material_issues
           WHERE id = $1
-            AND location_snapshot = $2
             AND archived_at IS NULL
           LIMIT 1
         `,
-        [id, LOCATION],
-      );
+      [id], // [แก้] ถอดเงื่อนไข location_snapshot และ LOCATION ออก
+    );
 
-      const header = result.rows[0];
+    const header = result.rows[0];
 
-      if (!header) {
-        return null;
-      }
+    if (!header) {
+      return null;
+    }
 
-      const items = await findMaterialIssueItems(
-        queries,
-        header.id,
-      );
+    const items = await findMaterialIssueItems(queries, header.id);
 
-      return mapMaterialIssueRecord(header, items);
-    },
-  );
+    return mapMaterialIssueRecord(header, items);
+  });
 }
 
 // ==========================================
@@ -178,73 +309,54 @@ export async function findMaterialIssues(
     throw new Error("INVALID_PAGINATION");
   }
 
-  return withMaterialIssueReadTransaction(
-    async (queries) => {
-      const headers = await queries.query<
-        MaterialIssueHeaderRow &
-          Record<string, unknown>
-      >(
-        `
+  return withMaterialIssueReadTransaction(async (queries) => {
+    const headers = await queries.query<
+      MaterialIssueHeaderRow & Record<string, unknown>
+    >(
+      `
           SELECT ${HEADER_COLUMNS}
           FROM foliar_fertilizer.m_material_issues
           WHERE archived_at IS NULL
-            AND location_snapshot = $1
           ORDER BY document_date DESC, id DESC
-          LIMIT $2 OFFSET $3
+          LIMIT $1 OFFSET $2
         `,
-        [LOCATION, limit, offset],
-      );
+      [limit, offset], // [แก้] ถอด LOCATION และปรับ $2,$3 -> $1,$2
+    );
 
-      if (headers.rows.length === 0) {
-        return [];
-      }
+    if (headers.rows.length === 0) {
+      return [];
+    }
 
-      const ids = headers.rows.map(
-        (header) => header.id,
-      );
+    const ids = headers.rows.map((header) => header.id);
 
-      const placeholders = ids
-        .map((_, index) => `$${index + 1}`)
-        .join(", ");
+    const placeholders = ids.map((_, index) => `$${index + 1}`).join(", ");
 
-      const items = await queries.query<
-        MaterialIssueItemRow &
-          Record<string, unknown>
-      >(
-        `
+    const items = await queries.query<
+      MaterialIssueItemRow & Record<string, unknown>
+    >(
+      `
           SELECT ${ITEM_COLUMNS}
           FROM foliar_fertilizer.r_material_issue_items
           WHERE material_issue_id IN (${placeholders})
           ORDER BY material_issue_id, line_no ASC
         `,
-        ids,
-      );
+      ids,
+    );
 
-      const groupedItems = new Map<
-        string,
-        MaterialIssueItemRow[]
-      >();
+    const groupedItems = new Map<string, MaterialIssueItemRow[]>();
 
-      for (const item of items.rows) {
-        const rows =
-          groupedItems.get(item.material_issue_id) ?? [];
+    for (const item of items.rows) {
+      const rows = groupedItems.get(item.material_issue_id) ?? [];
 
-        rows.push(item);
+      rows.push(item);
 
-        groupedItems.set(
-          item.material_issue_id,
-          rows,
-        );
-      }
+      groupedItems.set(item.material_issue_id, rows);
+    }
 
-      return headers.rows.map((header) =>
-        mapMaterialIssueRecord(
-          header,
-          groupedItems.get(header.id) ?? [],
-        ),
-      );
-    },
-  );
+    return headers.rows.map((header) =>
+      mapMaterialIssueRecord(header, groupedItems.get(header.id) ?? []),
+    );
+  });
 }
 
 // ==========================================
@@ -254,13 +366,11 @@ export async function findMaterialIssues(
 export async function findMaterialIssueHistory(
   documentId: string,
 ): Promise<MaterialIssueHistoryRow[]> {
-  return withMaterialIssueReadTransaction(
-    async (queries) => {
-      const result = await queries.query<
-        MaterialIssueHistoryRow &
-          Record<string, unknown>
-      >(
-        `
+  return withMaterialIssueReadTransaction(async (queries) => {
+    const result = await queries.query<
+      MaterialIssueHistoryRow & Record<string, unknown>
+    >(
+      `
           SELECT
             h.id::text AS id,
             h.material_issue_id,
@@ -279,17 +389,15 @@ export async function findMaterialIssueHistory(
             ON m.id = h.material_issue_id
 
           WHERE h.material_issue_id = $1
-            AND m.location_snapshot = $2
 
           ORDER BY h.record_version DESC
           LIMIT 100
         `,
-        [documentId, LOCATION],
-      );
+      [documentId], // [แก้] ถอด AND m.location_snapshot = $2 และ LOCATION ออก
+    );
 
-      return result.rows;
-    },
-  );
+    return result.rows;
+  });
 }
 
 // ==========================================
@@ -397,23 +505,28 @@ export async function createMaterialIssue(
   reservationId: unknown,
   transaction = withMaterialIssueWriteTransaction,
 ): Promise<MaterialIssueRecord> {
-  if (input.header.location !== LOCATION) {
-    throw new Error("INVALID_MATERIAL_ISSUE_LOCATION");
-  }
+  // [แก้] ถอด if (input.header.location !== LOCATION) ออก แล้วมาเช็กใน transaction ด้านล่าง
+  return transaction(async (queries) => {
+    // [เพิ่ม] ล็อกและเช็กสถานที่จาก settings_masters ก่อนตัดเลขเอกสาร
+    await lockSettingsMasters(queries);
+    const location = await resolveActiveSiteName(
+      queries,
+      input.header.location,
+    );
 
-  return transaction(
-    async (queries) => {
-      const uuid = randomUUID();
-      const documentId = `mi-${uuid}`;
-      await consumeMaterialIssueNumber(queries, user, {
-        reservationId, documentNo, date: input.header.issueDate, documentId: uuid,
-      });
+    const uuid = randomUUID();
+    const documentId = `mi-${uuid}`;
+    await consumeMaterialIssueNumber(queries, user, {
+      reservationId,
+      documentNo,
+      date: input.header.issueDate,
+      documentId: uuid,
+    });
 
-      const result = await queries.query<
-        MaterialIssueHeaderRow &
-          Record<string, unknown>
-      >(
-        `
+    const result = await queries.query<
+      MaterialIssueHeaderRow & Record<string, unknown>
+    >(
+      `
           INSERT INTO foliar_fertilizer.m_material_issues (
             id,
             document_number,
@@ -434,55 +547,44 @@ export async function createMaterialIssue(
 
           RETURNING ${HEADER_COLUMNS}
         `,
-        [
-          documentId,
-          documentNo,
-          input.header.issueDate,
-          input.header.location,
-          input.header.productName,
-          input.header.quantity,
-          input.header.department,
-          input.signers.requestedBy,
-          input.signers.issuedBy,
-          input.signers.inspectedBy,
-        ],
-      );
-
-      const header = result.rows[0];
-
-      if (!header) {
-        throw new Error("CREATE_MATERIAL_ISSUE_FAILED");
-      }
-
-      await insertMaterialIssueItems(
-        queries,
+      [
         documentId,
-        input.items,
-      );
+        documentNo,
+        input.header.issueDate,
+        location, // [แก้] ใช้ค่า site.name ที่ตรวจสอบแล้ว
+        input.header.productName,
+        input.header.quantity,
+        input.header.department,
+        input.signers.requestedBy,
+        input.signers.issuedBy,
+        input.signers.inspectedBy,
+      ],
+    );
 
-      const items = await findMaterialIssueItems(
-        queries,
-        documentId,
-      );
+    const header = result.rows[0];
 
-      const record = mapMaterialIssueRecord(
-        header,
-        items,
-      );
+    if (!header) {
+      throw new Error("CREATE_MATERIAL_ISSUE_FAILED");
+    }
 
-      await insertMaterialIssueHistory(
-        queries,
-        documentId,
-        header.version,
-        "created",
-        actor,
-        null,
-        record,
-      );
+    await insertMaterialIssueItems(queries, documentId, input.items);
 
-      return record;
-    },
-  );
+    const items = await findMaterialIssueItems(queries, documentId);
+
+    const record = mapMaterialIssueRecord(header, items);
+
+    await insertMaterialIssueHistory(
+      queries,
+      documentId,
+      header.version,
+      "created",
+      actor,
+      null,
+      record,
+    );
+
+    return record;
+  });
 }
 
 // ==========================================
@@ -495,8 +597,7 @@ async function lockMaterialIssue(
   version: string,
 ): Promise<MaterialIssueHeaderRow> {
   const result = await queries.query<
-    MaterialIssueHeaderRow &
-      Record<string, unknown>
+    MaterialIssueHeaderRow & Record<string, unknown>
   >(
     `
       SELECT ${HEADER_COLUMNS}
@@ -504,12 +605,11 @@ async function lockMaterialIssue(
 
       WHERE id = $1
         AND version = $2::bigint
-        AND location_snapshot = $3
         AND archived_at IS NULL
 
       FOR UPDATE
     `,
-    [id, version, LOCATION],
+    [id, version], // [แก้] ถอด AND location_snapshot = $3 และ LOCATION ออก
   );
 
   const header = result.rows[0];
@@ -533,42 +633,35 @@ export async function updateMaterialIssue(
   documentNo: string,
   transaction = withMaterialIssueWriteTransaction,
 ): Promise<MaterialIssueRecord> {
-  if (input.header.location !== LOCATION) {
-    throw new Error("INVALID_MATERIAL_ISSUE_LOCATION");
-  }
+  // [แก้] ถอด if (input.header.location !== LOCATION) ออก
+  return transaction(async (queries) => {
+    // [เพิ่ม] ล็อก master ก่อนล็อกแถวเอกสาร
+    await lockSettingsMasters(queries);
 
-  return transaction(
-    async (queries) => {
-      const previousHeader =
-        await lockMaterialIssue(
-          queries,
-          id,
-          version,
-        );
+    const previousHeader = await lockMaterialIssue(queries, id, version);
 
-      if (documentNo !== previousHeader.document_number) {
-        throw new DocumentNumberError(409, "ไม่สามารถเปลี่ยนเลขเอกสารเดิมได้");
-      }
-      const previousItems =
-        await findMaterialIssueItems(
-          queries,
-          id,
-        );
+    if (documentNo !== previousHeader.document_number) {
+      throw new DocumentNumberError(409, "ไม่สามารถเปลี่ยนเลขเอกสารเดิมได้");
+    }
 
-      const before = mapMaterialIssueRecord(
-        previousHeader,
-        previousItems,
-      );
+    // [เพิ่ม] ถ้าไม่ได้เปลี่ยนสถานที่ ให้คงค่าเดิมไว้ได้สำหรับเอกสารเก่า
+    const location =
+      input.header.location === previousHeader.location_snapshot
+        ? previousHeader.location_snapshot
+        : await resolveActiveSiteName(queries, input.header.location);
 
-      const result = await queries.query<
-        MaterialIssueHeaderRow &
-          Record<string, unknown>
-      >(
-        `
+    const previousItems = await findMaterialIssueItems(queries, id);
+
+    const before = mapMaterialIssueRecord(previousHeader, previousItems);
+
+    const result = await queries.query<
+      MaterialIssueHeaderRow & Record<string, unknown>
+    >(
+      `
           UPDATE foliar_fertilizer.m_material_issues
 
           SET
-            document_number = $12,
+            document_number = $11,
             document_date = $2,
             location_snapshot = $3,
             product_name_snapshot = $4,
@@ -583,70 +676,57 @@ export async function updateMaterialIssue(
 
           WHERE id = $1
             AND version = $10::bigint
-            AND location_snapshot = $11
             AND archived_at IS NULL
 
           RETURNING ${HEADER_COLUMNS}
         `,
-        [
-          id,
-          input.header.issueDate,
-          input.header.location,
-          input.header.productName,
-          input.header.quantity,
-          input.header.department,
-          input.signers.requestedBy,
-          input.signers.issuedBy,
-          input.signers.inspectedBy,
-          version,
-          LOCATION,
-          documentNo,
-        ],
-      );
+      [
+        id, // $1
+        input.header.issueDate, // $2
+        location, // $3 [แก้] ใช้ค่าที่ตรวจสอบแล้ว
+        input.header.productName, // $4
+        input.header.quantity, // $5
+        input.header.department, // $6
+        input.signers.requestedBy, // $7
+        input.signers.issuedBy, // $8
+        input.signers.inspectedBy, // $9
+        version, // $10
+        documentNo, // $11 [แก้] ลบ LOCATION ออกแล้วขยับจาก $12 -> $11
+      ],
+    );
 
-      const header = result.rows[0];
+    const header = result.rows[0];
 
-      if (!header) {
-        throw new MaterialIssueConflictError();
-      }
+    if (!header) {
+      throw new MaterialIssueConflictError();
+    }
 
-      await queries.query(
-        `
+    await queries.query(
+      `
           DELETE FROM foliar_fertilizer.r_material_issue_items
           WHERE material_issue_id = $1
         `,
-        [id],
-      );
+      [id],
+    );
 
-      await insertMaterialIssueItems(
-        queries,
-        id,
-        input.items,
-      );
+    await insertMaterialIssueItems(queries, id, input.items);
 
-      const items = await findMaterialIssueItems(
-        queries,
-        id,
-      );
+    const items = await findMaterialIssueItems(queries, id);
 
-      const after = mapMaterialIssueRecord(
-        header,
-        items,
-      );
+    const after = mapMaterialIssueRecord(header, items);
 
-      await insertMaterialIssueHistory(
-        queries,
-        id,
-        header.version,
-        "updated",
-        actor,
-        before,
-        after,
-      );
+    await insertMaterialIssueHistory(
+      queries,
+      id,
+      header.version,
+      "updated",
+      actor,
+      before,
+      after,
+    );
 
-      return after;
-    },
-  );
+    return after;
+  });
 }
 
 // ==========================================
@@ -659,30 +739,17 @@ export async function deleteMaterialIssue(
   actor: MaterialIssueActor,
   transaction = withMaterialIssueWriteTransaction,
 ): Promise<void> {
-  await transaction(
-    async (queries) => {
-      const previousHeader =
-        await lockMaterialIssue(
-          queries,
-          id,
-          version,
-        );
+  await transaction(async (queries) => {
+    const previousHeader = await lockMaterialIssue(queries, id, version);
 
-      const previousItems =
-        await findMaterialIssueItems(
-          queries,
-          id,
-        );
+    const previousItems = await findMaterialIssueItems(queries, id);
 
-      const before = mapMaterialIssueRecord(
-        previousHeader,
-        previousItems,
-      );
+    const before = mapMaterialIssueRecord(previousHeader, previousItems);
 
-      const result = await queries.query<{
-        version: string;
-      }>(
-        `
+    const result = await queries.query<{
+      version: string;
+    }>(
+      `
           UPDATE foliar_fertilizer.m_material_issues
 
           SET
@@ -692,29 +759,27 @@ export async function deleteMaterialIssue(
 
           WHERE id = $1
             AND version = $2::bigint
-            AND location_snapshot = $3
             AND archived_at IS NULL
 
           RETURNING version::text AS version
         `,
-        [id, version, LOCATION],
-      );
+      [id, version], // [แก้] ถอด AND location_snapshot = $3 และ LOCATION ออก
+    );
 
-      const row = result.rows[0];
+    const row = result.rows[0];
 
-      if (!row) {
-        throw new MaterialIssueConflictError();
-      }
+    if (!row) {
+      throw new MaterialIssueConflictError();
+    }
 
-      await insertMaterialIssueHistory(
-        queries,
-        id,
-        row.version,
-        "archived",
-        actor,
-        before,
-        null,
-      );
-    },
-  );
+    await insertMaterialIssueHistory(
+      queries,
+      id,
+      row.version,
+      "archived",
+      actor,
+      before,
+      null,
+    );
+  });
 }
