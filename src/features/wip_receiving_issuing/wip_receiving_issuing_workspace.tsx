@@ -1378,7 +1378,6 @@ export function WipReceivingIssuingWorkspace() {
               deleteSheet ? (
                 isBlocked ? (
                   <span className="block space-y-2">
-      
                     <span className="block space-y-1">
                       {negativeImpacts.map((impact) => (
                         <span
