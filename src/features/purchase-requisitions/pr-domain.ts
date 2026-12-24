@@ -22,6 +22,16 @@ export type PRItem = {
   remarks: string;
   orderedQuantity: number;
 };
+export type PRCatalogSource = "stock_raw_material_codes" | "stock_products";
+export type PRCatalogItem = {
+  id: string;
+  source: PRCatalogSource;
+  code: string;
+  name: string;
+  categoryOrGroup: string;
+  unit?: string;
+  unitRefId?: string;
+};
 export type PRChange = { field: string; before: string; after: string };
 export type PREvent = {
   id: string;
@@ -352,7 +362,7 @@ export function validatePR(pr: PR, submit = true): string | null {
         ((item.supplierCode || item.supplierName) &&
           !(
             pr.masterRefs?.[`supplier:${item.id}`]?.value ===
-              item.supplierCode &&
+            item.supplierCode &&
             pr.masterRefs[`supplier:${item.id}`].name === item.supplierName
           ) &&
           !prSuppliers.some(
@@ -382,16 +392,16 @@ export function validatePR(pr: PR, submit = true): string | null {
 }
 export type PRAction = "submit" | "approve" | "reject" | "cancel" | "close";
 export const actionRules: Record<PRAction, { from: PRStatus[]; to: PRStatus }> =
-  {
-    submit: { from: ["draft", "rejected"], to: "pending_approval" },
-    approve: { from: ["pending_approval"], to: "approved" },
-    reject: { from: ["pending_approval"], to: "rejected" },
-    cancel: {
-      from: ["draft", "pending_approval", "approved", "partial_po_created"],
-      to: "cancelled",
-    },
-    close: { from: ["fully_po_created"], to: "closed" },
-  };
+{
+  submit: { from: ["draft", "rejected"], to: "pending_approval" },
+  approve: { from: ["pending_approval"], to: "approved" },
+  reject: { from: ["pending_approval"], to: "rejected" },
+  cancel: {
+    from: ["draft", "pending_approval", "approved", "partial_po_created"],
+    to: "cancelled",
+  },
+  close: { from: ["fully_po_created"], to: "closed" },
+};
 export function eventFor(
   pr: PR,
   action: string,
@@ -472,7 +482,7 @@ export function createDemoPO(
         line.quantity < 0 ||
         qty(line.quantity) !== line.quantity ||
         line.quantity >
-          remainingQuantity(pr.items.find((item) => item.id === line.itemId)!),
+        remainingQuantity(pr.items.find((item) => item.id === line.itemId)!),
     )
   )
     throw new Error(
@@ -587,6 +597,28 @@ export function prChanges(before: PR, after: PR): PRChange[] {
   return changes;
 }
 export function copyPR(pr: PR): PR {
+  const masterRefs: NonNullable<PR["masterRefs"]> = {};
+  for (const [key, value] of Object.entries(pr.masterRefs ?? {})) {
+    if (
+      !key.startsWith("material:") &&
+      !key.startsWith("unit:") &&
+      !key.startsWith("supplier:")
+    ) {
+      masterRefs[key] = structuredClone(value);
+    }
+  }
+  const items = pr.items.map((item) => {
+    const id = crypto.randomUUID();
+    for (const prefix of ["material", "unit", "supplier"] as const) {
+      const existing = pr.masterRefs?.[`${prefix}:${item.id}`];
+      if (existing) masterRefs[`${prefix}:${id}`] = structuredClone(existing);
+    }
+    return {
+      ...item,
+      id,
+      orderedQuantity: 0,
+    };
+  });
   return {
     ...structuredClone(pr),
     id: "",
@@ -596,11 +628,8 @@ export function copyPR(pr: PR): PR {
     history: [],
     purchaseOrders: [],
     referenceNo: pr.number,
-    items: pr.items.map((item) => ({
-      ...item,
-      id: crypto.randomUUID(),
-      orderedQuantity: 0,
-    })),
+    masterRefs,
+    items,
   };
 }
 export function nextPRNumber(records: PR[], date: string) {

@@ -62,10 +62,10 @@ test("PR row menu reuses existing commands and opens dialogs after the menu clos
 
   for (const token of [
     "DropdownMenu",
-    '<Pencil className="size-3.5" aria-hidden="true" /> จัดการ',
+    '<ChevronDown className="size-3.5" aria-hidden="true" />',
     "ดูรายละเอียด",
-    "คัดลอกเป็นฉบับร่าง",
-    "พรีวิว / พิมพ์",
+    "คัดลอกเอกสาร",
+    "พิมพ์",
     "actionRules[action].from.includes(pr.status)",
     'requiresReason={action === "reject" || action === "cancel"}',
     'rowOverlay?.type === "delete"',
