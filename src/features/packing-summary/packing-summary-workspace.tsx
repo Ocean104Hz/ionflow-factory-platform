@@ -3,7 +3,7 @@
 import { useMemo, useState } from "react";
 import { DocumentNumberGeneratorDialog } from "@/src/components/factory/document-number-generator";
 import type { NumberReservation } from "@/src/lib/document-number/contract";
-import { Plus, Trash2, Upload, PackageSearch, Link2 } from "lucide-react";
+import { Plus, Trash2, Upload, PackageSearch } from "lucide-react";
 import {
   DocumentViewActions,
   PageHeader,
@@ -15,7 +15,7 @@ import {
 import { Button } from "@/src/components/ui/button";
 import { Input } from "@/src/components/ui/input";
 import { Label } from "@/src/components/ui/label";
-import { Checkbox } from "@/src/components/ui/checkbox";
+// import { Checkbox } from "@/src/components/ui/checkbox";
 import {
   Dialog,
   DialogContent,
@@ -42,6 +42,7 @@ import ThaiBuddhistDatePicker from "@/src/components/ui/thai-buddhist-date-picke
 import { formatThaiDate } from "@/src/lib/date/thai-date";
 import type {
   PackingItem,
+  PackingStockProductOption,
   PackingSummary,
   PackingSummaryData,
 } from "./packing-summary-domain";
@@ -49,6 +50,7 @@ import { MasterSelect } from "@/src/features/master-data/master-select";
 import { exportPackingSummaryExcel } from "./packing-summary-excel";
 import { PackingSummaryPrintPreview } from "./packing-summary-print-preview";
 import { PackingSummaryRowActions } from "./packing-summary-row-actions";
+import { PackingSummaryStockProductModal } from "./packing-summary-stock-product-modal";
 
 function emptyItem(id = crypto.randomUUID()): PackingItem {
   return {
@@ -58,7 +60,27 @@ function emptyItem(id = crypto.randomUUID()): PackingItem {
     quantity: "",
     unit: "",
     remark: "",
+    stockItemId: null,
+    productCode: null,
+    stockPeriod: null,
+    unitRef: null,
   };
+}
+
+function isBlankItem(item: PackingItem): boolean {
+  return (
+    [
+      item.productName,
+      item.sizeKg,
+      item.quantity,
+      item.unit,
+      item.remark,
+    ].every((value) => !value.trim()) &&
+    !item.stockItemId &&
+    !item.productCode &&
+    !item.stockPeriod &&
+    !item.unitRef
+  );
 }
 
 const blankSigners = {
@@ -102,7 +124,9 @@ export function PackingSummaryWorkspace() {
   const [tab, setTab] = useState("history");
   const [notice, setNotice] = useState("");
   const [saveError, setSaveError] = useState("");
-  const [selectReports, setSelectReports] = useState(false);
+  // const [selectReports, setSelectReports] = useState(false);
+  // null = ปิด, "__new" = เพิ่มแถวใหม่ (หรือเติมแถวแรกถ้าว่าง), string = แก้แถวที่มี id นั้น
+  const [pickerTargetId, setPickerTargetId] = useState<string | null>(null);
   const [search, setSearch] = useState("");
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
@@ -112,10 +136,10 @@ export function PackingSummaryWorkspace() {
   const reports = data?.reports ?? [];
   const nameFor = (id: string) =>
     reports.find((report) => report.id === id)?.documentNumber ?? id;
-  const available = reports.filter(
-    (report) =>
-      !report.linkedSummaryId || report.linkedSummaryId === editing?.id,
-  );
+  // const available = reports.filter(
+  //   (report) =>
+  //     !report.linkedSummaryId || report.linkedSummaryId === editing?.id,
+  // );
   const filtered = (data?.records ?? []).filter(
     (record) =>
       (!from || record.date >= from) &&
@@ -134,9 +158,14 @@ export function PackingSummaryWorkspace() {
     page,
     Math.max(1, Math.ceil(filtered.length / pageSize)),
   );
+  const pickerTargetItem =
+    pickerTargetId && pickerTargetId !== "__new"
+      ? items.find((item) => item.id === pickerTargetId)
+      : undefined;
 
   function open(record: PackingSummary | null) {
     setNumberReservation(null);
+    setPickerTargetId(null);
     setEditing(record);
     setLocation(record?.location ?? "");
     setDate(record?.date ?? "");
@@ -147,6 +176,34 @@ export function PackingSummaryWorkspace() {
     setNotice("");
     setSaveError("");
     setTab("form");
+  }
+
+  function handleSelectStockProduct(product: PackingStockProductOption) {
+    const patch: Partial<PackingItem> = {
+      productName: product.name.trim(),
+      unit: product.unit ?? "",
+      stockItemId: product.itemId,
+      productCode: product.code,
+      stockPeriod: product.periodDate,
+      unitRef: product.unitRef ?? null,
+    };
+
+    if (pickerTargetId === "__new") {
+      setItems((current) => {
+        if (current.length === 1 && isBlankItem(current[0])) {
+          return [{ ...current[0], ...patch }];
+        }
+        return [...current, { ...emptyItem(), ...patch }];
+      });
+    } else if (pickerTargetId) {
+      setItems((current) =>
+        current.map((item) =>
+          item.id === pickerTargetId ? { ...item, ...patch } : item,
+        ),
+      );
+    }
+
+    setPickerTargetId(null);
   }
 
   async function save() {
@@ -242,9 +299,14 @@ export function PackingSummaryWorkspace() {
   }
 
   function removeItem(id: string) {
-    setItems((current) =>
-      current.length > 1 ? current.filter((item) => item.id !== id) : current,
-    );
+    setItems((current) => {
+      if (current.length > 1) {
+        return current.filter((item) => item.id !== id);
+      }
+      return current.map((item) =>
+        item.id === id ? emptyItem(item.id) : item,
+      );
+    });
   }
 
   return (
@@ -343,7 +405,7 @@ export function PackingSummaryWorkspace() {
                         </Button>
                       </div>
                     </div>
-
+{/* 
                     <div className="space-y-2 md:col-span-3">
                       <Label htmlFor="pack-report-refs">
                         อ้างอิงเอกสาร ใบรายงานการบรรจุปุ๋ยอินทรีย์
@@ -374,7 +436,7 @@ export function PackingSummaryWorkspace() {
                           ล้างการผูก
                         </Button>
                       </div>
-                    </div>
+                    </div> */}
                   </div>
                 </SectionCard>
 
@@ -397,11 +459,12 @@ export function PackingSummaryWorkspace() {
                         type="button"
                         variant="outline"
                         size="sm"
-                        disabled
-                        title="รอเชื่อมคลังวัตถุดิบ"
+                        disabled={loading || Boolean(error)}
+                        title="เลือกสินค้าจากสต๊อกสินค้า"
+                        onClick={() => setPickerTargetId("__new")}
                       >
                         <PackageSearch className="size-4" />
-                        เลือกจากสต๊อกวัตถุดิบ
+                        เลือกจากสต๊อกสินค้า
                       </Button>
                     </div>
                   }
@@ -441,16 +504,34 @@ export function PackingSummaryWorkspace() {
                               {index + 1}
                             </td>
                             <td className="min-w-64 p-2">
-                              <Input
-                                aria-label={`สินค้า ${index + 1}`}
-                                value={item.productName}
-                                onChange={(e) =>
-                                  updateItem(item.id, {
-                                    productName: e.target.value,
-                                  })
-                                }
-                                placeholder="รายการสินค้า"
-                              />
+                              <div className="flex items-center gap-1.5">
+                                <Input
+                                  aria-label={`สินค้า ${index + 1}`}
+                                  value={item.productName}
+                                  onChange={(e) =>
+                                    updateItem(item.id, {
+                                      productName: e.target.value,
+                                      stockItemId: null,
+                                      productCode: null,
+                                      stockPeriod: null,
+                                    })
+                                  }
+                                  placeholder="รายการสินค้า"
+                                  className="min-w-0 flex-1"
+                                />
+                                <Button
+                                  type="button"
+                                  size="icon"
+                                  variant="outline"
+                                  className="shrink-0"
+                                  disabled={loading || Boolean(error)}
+                                  title="เลือกจากสต๊อกสินค้า"
+                                  aria-label={`เลือกสินค้าจากสต๊อกแถว ${index + 1}`}
+                                  onClick={() => setPickerTargetId(item.id)}
+                                >
+                                  <PackageSearch className="size-4" />
+                                </Button>
+                              </div>
                             </td>
 
                             <td className="min-w-28 p-2">
@@ -492,6 +573,7 @@ export function PackingSummaryWorkspace() {
                                 onChange={(e) =>
                                   updateItem(item.id, {
                                     unit: e.target.value,
+                                    unitRef: null,
                                   })
                                 }
                                 placeholder="เช่น ใบ"
@@ -517,9 +599,20 @@ export function PackingSummaryWorkspace() {
                                 size="icon"
                                 variant="outline"
                                 className="text-destructive"
-                                disabled={items.length === 1}
+                                disabled={
+                                  items.length === 1 && isBlankItem(item)
+                                }
                                 onClick={() => removeItem(item.id)}
-                                aria-label={`ลบรายการ ${index + 1}`}
+                                title={
+                                  items.length === 1
+                                    ? "ล้างข้อมูลรายการนี้"
+                                    : "ลบรายการ"
+                                }
+                                aria-label={
+                                  items.length === 1
+                                    ? `ล้างข้อมูลรายการ ${index + 1}`
+                                    : `ลบรายการ ${index + 1}`
+                                }
                               >
                                 <Trash2 className="size-4" />
                               </Button>
@@ -691,7 +784,7 @@ export function PackingSummaryWorkspace() {
           </div>
         )}
       </div>
-      <Dialog open={selectReports} onOpenChange={setSelectReports}>
+      {/* <Dialog open={selectReports} onOpenChange={setSelectReports}>
         <DialogContent className="sm:max-w-xl">
           <DialogHeader>
             <DialogTitle>ผูกกับใบรายงานการบรรจุ</DialogTitle>
@@ -732,7 +825,7 @@ export function PackingSummaryWorkspace() {
             ตกลง
           </Button>
         </DialogContent>
-      </Dialog>
+      </Dialog> */}
       <Dialog
         open={view !== null}
         onOpenChange={(open) => {
@@ -823,7 +916,8 @@ export function PackingSummaryWorkspace() {
                 {
                   key: "date",
                   label: "วันที่",
-                  render: (report) => formatThaiDate(report.documentDate) || "—",
+                  render: (report) =>
+                    formatThaiDate(report.documentDate) || "—",
                 },
                 {
                   key: "status",
@@ -900,6 +994,16 @@ export function PackingSummaryWorkspace() {
           setNumberOpen(false);
         }}
       />
+      {pickerTargetId !== null && (
+        <PackingSummaryStockProductModal
+          key={pickerTargetId}
+          documentDate={date}
+          selectedItemId={pickerTargetItem?.stockItemId ?? null}
+          selectedProductName={pickerTargetItem?.productName ?? ""}
+          onSelect={handleSelectStockProduct}
+          onClose={() => setPickerTargetId(null)}
+        />
+      )}
     </div>
   );
 }
