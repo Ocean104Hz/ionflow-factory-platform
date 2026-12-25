@@ -1,4 +1,5 @@
 import type { MasterReferences } from "@/src/features/master-data/master-domain";
+
 export const productTypes = {
   FINISHED_GOOD: "สินค้าสำเร็จรูป",
   SEMI_FINISHED: "สินค้ากึ่งสำเร็จรูป",
@@ -6,13 +7,64 @@ export const productTypes = {
   SUB_MATERIAL: "วัสดุย่อย",
   OTHER: "อื่นๆ",
 } as const;
+
 export const formulaStatuses = {
   DRAFT: "ร่าง",
   ACTIVE: "ใช้งาน",
   INACTIVE: "ยกเลิกใช้",
 } as const;
+
+export const stockIngredientSources = {
+  raw_material_code: "ทะเบียนรหัสวัตถุดิบ RM",
+  customer_material: "วัสดุคงเหลือลูกค้า",
+  remaining_material_ff: "วัสดุคงเหลือ",
+} as const;
+
 export type ProductType = keyof typeof productTypes;
 export type FormulaStatus = keyof typeof formulaStatuses;
+export type StockIngredientSource = keyof typeof stockIngredientSources;
+
+export type StockIngredientOption = {
+  id: string;
+  source: StockIngredientSource;
+  code: string;
+  name: string;
+  unit: string;
+  detail: string;
+};
+
+export const stockMasterSources = {
+  stock_products: "สต๊อกสินค้า",
+  stock_products_bio: "สต๊อกสินค้า BIO",
+  stock_wip_ff: "สต๊อก WIP",
+  stock_rm_ff: "สต๊อก RM",
+} as const;
+
+export type StockMasterSource = keyof typeof stockMasterSources;
+
+export type StockMasterOption = {
+  id: string;
+  source: StockMasterSource;
+  code: string;
+  name: string;
+  unit: string;
+  detail: string;
+};
+
+const stockIdPrefixes: Record<StockIngredientSource, string> = {
+  raw_material_code: "rm-code:",
+  customer_material: "cust-mat:",
+  remaining_material_ff: "rem-mat:",
+};
+
+export function isStockIngredientSource(
+  value: unknown,
+): value is StockIngredientSource {
+  return (
+    typeof value === "string" && Object.hasOwn(stockIngredientSources, value)
+  );
+}
+
 export type Master = {
   masterRefs?: MasterReferences;
   id: string;
@@ -32,12 +84,27 @@ export type Master = {
   updatedAt: string;
   updatedBy: string;
 };
+
 export type Component = {
   materialId: string;
   quantity: number;
   unit: string;
   remarks: string;
+  materialCode?: string;
+  materialName?: string;
+  materialSource?: StockIngredientSource;
 };
+
+export function isStockIngredientComponent(item: Component): boolean {
+  if (!item.materialSource || !isStockIngredientSource(item.materialSource)) {
+    return false;
+  }
+  if (!item.materialId.startsWith(stockIdPrefixes[item.materialSource])) {
+    return false;
+  }
+  return Boolean(item.materialCode?.trim() || item.materialName?.trim());
+}
+
 export type Formula = {
   masterRefs?: MasterReferences;
   id: string;
@@ -56,13 +123,16 @@ export type Formula = {
   updatedAt: string;
   history: { at: string; actor: string; action: string }[];
 };
+
 export type BOMState = { masters: Master[]; formulas: Formula[] };
 export type FieldErrors = Record<string, string>;
+
 export class BOMValidationError extends Error {
   constructor(public fields: FieldErrors) {
     super(Object.values(fields)[0]);
   }
 }
+
 const normal = (v: string) => v.trim().toUpperCase();
 export const canHaveFormula = (m: Master) =>
   m.type !== "RAW_MATERIAL" && m.type !== "SUB_MATERIAL";
@@ -71,6 +141,7 @@ const has = (o: object, key: string) => Object.hasOwn(o, key);
 const check = (errors: FieldErrors) => {
   if (Object.keys(errors).length) throw new BOMValidationError(errors);
 };
+
 export const blankMaster = (): Master => ({
   id: "",
   code: "",
@@ -89,6 +160,7 @@ export const blankMaster = (): Master => ({
   updatedAt: "",
   updatedBy: "",
 });
+
 export const blankFormula = (master: Master): Formula => ({
   id: "",
   masterId: master.id,
@@ -125,6 +197,7 @@ export function masterErrors(state: BOMState, row: Master): FieldErrors {
     errors.defaultFormulaId = "เปลี่ยนสูตรเริ่มต้นผ่านคำสั่งเลือกสูตรเท่านั้น";
   return errors;
 }
+
 export function formulaErrors(
   state: BOMState,
   row: Formula,
@@ -144,7 +217,7 @@ export function formulaErrors(
     (!/^\d{4}-\d{2}-\d{2}$/.test(row.effectiveDate) ||
       !Number.isFinite(Date.parse(row.effectiveDate)) ||
       new Date(row.effectiveDate).toISOString().slice(0, 10) !==
-        row.effectiveDate)
+      row.effectiveDate)
   )
     errors.effectiveDate = "วันที่เริ่มใช้ไม่ถูกต้อง";
   if (
@@ -172,9 +245,14 @@ export function formulaErrors(
     const seen = new Set<string>();
     row[group].forEach((item, i) => {
       const key = `${group}.${i}`;
+      const validMaster =
+        state.masters.some((m) => m.id === item.materialId) &&
+        item.materialId !== row.masterId;
+      const validStockIngredient =
+        group === "ingredients" && isStockIngredientComponent(item);
       if (
-        !state.masters.some((m) => m.id === item.materialId) ||
-        item.materialId === row.masterId
+        item.materialId === row.masterId ||
+        (!validMaster && !validStockIngredient)
       )
         errors[key] =
           "ไม่พบวัตถุดิบ หรือใช้สินค้าต้นทางเป็นส่วนประกอบของตัวเองไม่ได้";
@@ -188,6 +266,7 @@ export function formulaErrors(
   }
   return errors;
 }
+
 export function saveMaster(
   state: BOMState,
   draft: Master,
@@ -217,6 +296,7 @@ export function saveMaster(
       : [row, ...state.masters],
   };
 }
+
 export function saveFormula(
   state: BOMState,
   draft: Formula,
@@ -253,15 +333,15 @@ export function saveFormula(
     masters: state.masters.map((m) =>
       m.id === row.masterId
         ? {
-            ...m,
-            defaultFormulaId: setDefault
-              ? row.id
-              : m.defaultFormulaId === row.id
-                ? null
-                : m.defaultFormulaId,
-            updatedAt: at,
-            updatedBy: "ผู้ใช้งานสาธิต",
-          }
+          ...m,
+          defaultFormulaId: setDefault
+            ? row.id
+            : m.defaultFormulaId === row.id
+              ? null
+              : m.defaultFormulaId,
+          updatedAt: at,
+          updatedBy: "ผู้ใช้งานสาธิต",
+        }
         : m,
     ),
     formulas: old
@@ -269,6 +349,7 @@ export function saveFormula(
       : [row, ...state.formulas],
   };
 }
+
 export function selectDefault(
   state: BOMState,
   masterId: string,
@@ -290,34 +371,35 @@ export function selectDefault(
     formulas: state.formulas.map((f) =>
       f.id === formulaId || f.id === master.defaultFormulaId
         ? {
-            ...f,
-            updatedAt: at,
-            history: [
-              ...f.history,
-              {
-                at,
-                actor: "ผู้ใช้งานสาธิต",
-                action:
-                  f.id === formulaId
-                    ? "เลือกเป็นสูตรเริ่มต้น"
-                    : "ยกเลิกสูตรเริ่มต้น",
-              },
-            ],
-          }
+          ...f,
+          updatedAt: at,
+          history: [
+            ...f.history,
+            {
+              at,
+              actor: "ผู้ใช้งานสาธิต",
+              action:
+                f.id === formulaId
+                  ? "เลือกเป็นสูตรเริ่มต้น"
+                  : "ยกเลิกสูตรเริ่มต้น",
+            },
+          ],
+        }
         : f,
     ),
     masters: state.masters.map((m) =>
       m.id === masterId
         ? {
-            ...m,
-            defaultFormulaId: formulaId,
-            updatedAt: at,
-            updatedBy: "ผู้ใช้งานสาธิต",
-          }
+          ...m,
+          defaultFormulaId: formulaId,
+          updatedAt: at,
+          updatedBy: "ผู้ใช้งานสาธิต",
+        }
         : m,
     ),
   };
 }
+
 export function deleteMaster(state: BOMState, id: string): BOMState {
   if (!state.masters.some((m) => m.id === id))
     throw new Error("ไม่พบข้อมูลหลัก");
@@ -333,6 +415,7 @@ export function deleteMaster(state: BOMState, id: string): BOMState {
     );
   return { ...state, masters: state.masters.filter((m) => m.id !== id) };
 }
+
 export function deleteFormula(
   state: BOMState,
   id: string,
@@ -351,9 +434,12 @@ export function deleteFormula(
     formulas: state.formulas.filter((f) => f.id !== id),
   };
 }
+
 export type ImportRow = { key: string } & (
-  { kind: "master"; data: Master } | { kind: "formula"; data: Formula }
+  | { kind: "master"; data: Master }
+  | { kind: "formula"; data: Formula }
 );
+
 export function importRows(
   state: BOMState,
   rows: ImportRow[],
@@ -373,6 +459,7 @@ export function importRows(
   }
   return next;
 }
+
 export function importFeedback(
   state: BOMState,
   rows: ImportRow[],
