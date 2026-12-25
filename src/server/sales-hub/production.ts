@@ -1,5 +1,6 @@
 import "server-only";
 import type { PoolClient } from "pg";
+import type { ProductionOrder } from "../../lib/mock-data/index.ts";
 import { getFactoryDatabasePool } from "../auth/access-repository.ts";
 import type { ProductionSnapshot } from "../production-orders-postgres.ts";
 import { appendOrderEvent, hubTransaction, type HubOrderRow } from "./repository.ts";
@@ -16,12 +17,63 @@ const titles: Record<string, string> = {
   DRIVER_INFORMATION_UPDATED: "อัปเดตข้อมูลคนขับจาก Sales Hub",
 };
 
+function maskNationalId(value: string | null | undefined): string {
+  if (!value) return "ปกปิดข้อมูล";
+  const digits = value.replace(/\D/g, "");
+  if (digits.length === 13) {
+    return `x-xxxx-xxxx${digits[9]}-${digits.slice(10, 12)}-${digits[12]}`;
+  }
+  if (digits.length >= 4) return `••••${digits.slice(-4)}`;
+  return "ปกปิดข้อมูล";
+}
+
+function enrichHubOrder(row: HubOrderRow): ProductionOrder {
+  const payload = row.command?.payload;
+  const commandItems = Array.isArray(payload?.items) ? payload.items : [];
+  const docItems = Array.isArray(row.document.items) ? row.document.items : [];
+  return {
+    ...row.document,
+    companyCode: row.command?.sourceCompany?.code ?? null,
+    customerPhone: payload?.customer?.phone ?? null,
+    recipient: payload?.recipient
+      ? {
+          name: payload.recipient.name ?? null,
+          phone: payload.recipient.phone ?? null,
+          address: payload.recipient.address ?? null,
+        }
+      : null,
+    driver: payload?.driver
+      ? {
+          name: payload.driver.name ?? null,
+          phone: payload.driver.phone ?? null,
+          nationalIdMasked: maskNationalId(payload.driver.nationalId),
+          licensePlate: payload.driver.licensePlate ?? null,
+        }
+      : null,
+    items: docItems.map((item, index) => {
+      const cmdItem = commandItems[index];
+      const matches =
+        cmdItem &&
+        cmdItem.productName === item.name &&
+        (cmdItem.sku ?? "") === item.sku;
+      return {
+        ...item,
+        hubProductId: matches ? (cmdItem.hubProductId ?? null) : null,
+        productionDepartment: matches
+          ? (cmdItem.productionDepartment ?? null)
+          : null,
+        lotNo: matches ? (cmdItem.lotNo ?? null) : null,
+      };
+    }),
+  };
+}
+
 export async function readHubOrders(): Promise<ProductionSnapshot> {
   const { rows } = await getFactoryDatabasePool().query<HubOrderRow & { events: ProductionSnapshot["history"][string] }>(
     "SELECT o.*, (SELECT jsonb_agg(jsonb_build_object('title',e.envelope->>'event_type','at',e.envelope->>'occurred_at','description',coalesce(e.envelope#>>'{payload,reason}','')) ORDER BY e.sequence DESC) FROM foliar_fertilizer.hub_events e WHERE e.order_id=o.id) AS events FROM foliar_fertilizer.hub_orders o ORDER BY o.updated_at DESC, o.id",
   );
   return {
-    orders: rows.map(row => row.document),
+    orders: rows.map(enrichHubOrder),
     versions: Object.fromEntries(rows.map(row => [row.id, `hub:${row.document.updated}`])),
     history: Object.fromEntries(rows.map(row => [row.id, (row.events ?? []).map(event => ({ ...event, title: titles[event.title] ?? event.title }))])),
   };

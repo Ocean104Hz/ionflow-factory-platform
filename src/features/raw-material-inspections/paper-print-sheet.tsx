@@ -19,6 +19,7 @@ export const paperPrintStyles = `
 .qc-print-sheet tr{break-inside:avoid}
 .qc-print-sheet td{height:5mm}
 .qc-print-sheet td:first-child{font-weight:600}
+.qc-print-sheet .material-name{font-size:6.8pt;line-height:1.15}
 .qc-print-sheet th::before,.qc-print-sheet td::before{content:"";position:absolute;top:0;left:0;width:100%;height:1px;border-top:1px solid #000;transform:scaleY(.5);transform-origin:top left;pointer-events:none}
 .qc-print-sheet th::after,.qc-print-sheet td::after{content:"";position:absolute;top:0;right:0;width:1px;height:100%;border-right:1px solid #000;transform:scaleX(.5);transform-origin:top right;pointer-events:none}
 .qc-print-sheet tbody tr+tr td::before{border-top-style:dotted}
@@ -37,36 +38,126 @@ export const paperPrintPageStyle = `@page{size:228.6mm 139.7mm;margin:9mm 24.3mm
 html,body{margin:0!important;padding:0!important;background:#fff;color:#000}
 ${paperPrintStyles}`;
 
-export function PaperPrintSheet({ record, factoryName, contentRef }: {
+export function PaperPrintSheet({
+  record,
+  factoryName,
+  contentRef,
+}: {
   record: PaperRecord;
   factoryName: string;
   contentRef?: Ref<HTMLDivElement>;
 }) {
-  const siteName = factoryName === "Ionflow Factory" ? "โรงงานกาญจนบุรี 2" : factoryName;
-  const rows = Array.from({ length: 10 }, (_, index) => {
-    const row = record.lines.find(line => line.lineNo === index + 1);
-    return row ? [row.materialCode, row.supplierCode, row.quantity, row.unit,
-      ...paperChecks.map(check => paperResults.find(result => result.value === row[check.key])?.symbol ?? ""), row.note] : Array<string>(9).fill("");
-  });
+  const siteName =
+    factoryName === "Ionflow Factory" ? "โรงงานกาญจนบุรี 2" : factoryName;
+  const rows = Array.from({ length: 10 }, (_, index) =>
+    record.lines.find((line) => line.lineNo === index + 1),
+  );
   return (
     <div ref={contentRef} className="qc-print-sheet" lang="th">
-      <svg className="sheet-frame" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg">
-        <rect x="0" y="0" width="100%" height="100%" fill="none" stroke="#000" strokeWidth={0.5} />
+      <svg
+        className="sheet-frame"
+        aria-hidden="true"
+        focusable="false"
+        xmlns="http://www.w3.org/2000/svg"
+      >
+        <rect
+          x="0"
+          y="0"
+          width="100%"
+          height="100%"
+          fill="none"
+          stroke="#000"
+          strokeWidth={0.5}
+        />
       </svg>
       <div className="heading">
         <p>บริษัท ไอออนิค จำกัด</p>
         <p>{siteName}</p>
         <h1>ใบตรวจรับวัตถุดิบ/รับเข้าวัตถุดิบ</h1>
       </div>
-      <header className="metadata"><span>เอกสารเลขที่ <b>{record.number}</b></span><span>วันที่ <b>{formatThaiDate(record.date)}</b></span></header>
+      <header className="metadata">
+        <span>
+          เอกสารเลขที่ <b>{record.number}</b>
+        </span>
+        <span>
+          วันที่ <b>{formatThaiDate(record.date)}</b>
+        </span>
+      </header>
       <table>
-        <colgroup><col style={{ width: "7%" }}/><col style={{ width: "15.5%" }}/><col style={{ width: "11%" }}/><col style={{ width: "15%" }}/><col style={{ width: "8%" }}/><col span={4} style={{ width: "8.125%" }}/><col style={{ width: "11%" }}/></colgroup>
-        <thead><tr><th rowSpan={2}>ลำดับ</th><th rowSpan={2}>รหัสวัตถุดิบ</th><th rowSpan={2}>รหัส Supplier</th><th rowSpan={2}>จำนวน</th><th rowSpan={2}>หน่วย</th><th colSpan={4}>การตรวจสอบคุณภาพ</th><th rowSpan={2}>หมายเหตุ</th></tr><tr>{paperChecks.map(check => <th key={check.key}>{check.label}</th>)}</tr></thead>
-        <tbody>{rows.map((fields, index) => <tr key={index}><td>{index + 1}</td>{fields.map((value, field) => <td key={field}>{value}</td>)}</tr>)}</tbody>
+        <colgroup>
+          <col style={{ width: "7%" }} />
+          <col style={{ width: "15.5%" }} />
+          <col style={{ width: "11%" }} />
+          <col style={{ width: "15%" }} />
+          <col style={{ width: "8%" }} />
+          {paperChecks.map((check) => (
+            <col key={check.key} style={{ width: "8.125%" }} />
+          ))}
+          <col style={{ width: "11%" }} />
+        </colgroup>
+        <thead>
+          <tr>
+            <th rowSpan={2}>ลำดับ</th>
+            <th rowSpan={2}>รหัสวัตถุดิบ</th>
+            <th rowSpan={2}>รหัส Supplier</th>
+            <th rowSpan={2}>จำนวน</th>
+            <th rowSpan={2}>หน่วย</th>
+            <th colSpan={4}>การตรวจสอบคุณภาพ</th>
+            <th rowSpan={2}>หมายเหตุ</th>
+          </tr>
+          <tr>
+            {paperChecks.map((check) => (
+              <th key={check.key}>{check.label}</th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((row, index) => (
+            <tr key={index}>
+              <td>{index + 1}</td>
+              <td>
+                {row ? (
+                  <>
+                    <div>{row.materialCode}</div>
+                    {row.materialName && (
+                      <div className="material-name">{row.materialName}</div>
+                    )}
+                  </>
+                ) : (
+                  ""
+                )}
+              </td>
+              <td>{row?.supplierCode ?? ""}</td>
+              <td>{row?.quantity ?? ""}</td>
+              <td>{row?.unit ?? ""}</td>
+              {paperChecks.map((check) => (
+                <td key={check.key}>
+                  {row
+                    ? (paperResults.find(
+                        (result) => result.value === row[check.key],
+                      )?.symbol ?? "")
+                    : ""}
+                </td>
+              ))}
+              <td>{row?.note ?? ""}</td>
+            </tr>
+          ))}
+        </tbody>
       </table>
       <footer className="footer">
-        <div className="legend"><span>/ &nbsp; = &nbsp; ผ่าน</span><span>O &nbsp; = &nbsp; ยอมรับได้</span><span>X &nbsp; = &nbsp; ไม่ผ่าน</span></div>
-        <div className="signatures"><span className="signature">ผู้รับ <i/></span><span className="signature">ผู้ตรวจสอบ <i/></span></div>
+        <div className="legend">
+          <span>/ &nbsp; = &nbsp; ผ่าน</span>
+          <span>O &nbsp; = &nbsp; ยอมรับได้</span>
+          <span>X &nbsp; = &nbsp; ไม่ผ่าน</span>
+        </div>
+        <div className="signatures">
+          <span className="signature">
+            ผู้รับ <i />
+          </span>
+          <span className="signature">
+            ผู้ตรวจสอบ <i />
+          </span>
+        </div>
         <div className="form-code">FR-P2-03/Rev.02</div>
       </footer>
     </div>
