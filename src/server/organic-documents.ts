@@ -14,7 +14,6 @@ import {
   WIP_LEGACY_MASTER_ITEMS,
   WIP_PREVIOUS_MASTER_ITEMS,
   blankWipSheet,
-  calculateWipClosingBalance,
   isValidWipQuantity,
   readWipDocumentMasterItems,
   readWipRegistryMasterItems,
@@ -25,6 +24,7 @@ import {
   type WipRegisteredMasterItem,
   type WipSheetLayout,
 } from "../features/wip_receiving_issuing/wip_receiving_issuing_domain.ts";
+
 import {
   blankOrganicRawMaterialSheet,
   saveOrganicRawMaterialSheet,
@@ -50,12 +50,11 @@ import type { ReadOnlyQueries, WriteQueries } from "./database/database.ts";
 import {
   calculateWipRunningBalance,
   ensureWipStockOpening,
-  readWipStockDailyMovements,
+  readWipDocumentOpeningBalances,
   readWipStockDocumentOpeningProjection,
   readWipStockDatabaseOpening,
   syncWipStockMovements,
   type WipStockDatabaseOpening,
-  type WipStockDailyMovement,
 } from "./stock/wip-stock-service.ts";
 import { WipRegistryError } from "./stock/wip-stock-registry.ts";
 
@@ -456,7 +455,7 @@ function assertWipStockChangeDate(
   if (date < opening.opening_date) {
     throw new OrganicDocumentError(
       409,
-      "ไม่สามารถแก้ไขหรือลบเอกสารก่อนวันเริ่มนับสต๊อก WIP ได้",
+      "ไม่สามารถสร้าง แก้ไข หรือลบเอกสารก่อนวันเริ่มนับสต๊อก WIP ได้",
     );
   }
 }
@@ -585,103 +584,82 @@ function nextWipDocumentSaveTime(
   return date.toISOString();
 }
 
-/** Net movement of a source document, not its submitted opening. A negative
- * net is valid here (issues exceed receipts); the ledger validates actual
- * running balances independently. Use the existing exact decimal formula.
+/**
+ * คำนวณและอัปเดต opening_balance ของเอกสาร WIP ที่ได้รับผลกระทบอัตโนมัติ
+ * เรียกใช้หลัง syncWipStockMovements และก่อน COMMIT ภายใต้ WIP advisory lock
+ * - รักษา doc_no, created_at, master_items และยอดรับ-จ่ายเดิมทั้งหมด
+ * - อัปเดตเฉพาะเอกสารที่ยอดยกมาเปลี่ยนจริง
  */
-function wipDocumentNetAmounts(
-  sheet: WipReceivingIssuingSheet | undefined,
-): ReadonlyMap<string, string> {
-  const amounts = new Map<string, string>();
-  for (const row of sheet?.rows ?? []) {
-    const net = calculateWipClosingBalance({ ...row, opening_balance: "0" });
-    if (net === null || amounts.has(row.item_id)) {
-      throw new OrganicDocumentError(409, "ข้อมูลรับ-จ่าย WIP ไม่ถูกต้อง");
-    }
-    amounts.set(row.item_id, net);
-  }
-  return amounts;
-}
-
-function wipDocumentPrecedes(
-  sheet: WipReceivingIssuingSheet | undefined,
-  other: WipStockDailyMovement,
-): boolean {
-  if (!sheet) return false;
-  if (sheet.document_date !== other.document_date) {
-    return sheet.document_date < other.document_date;
-  }
-  const left = wipCreationTime(sheet.created_at);
-  const right = wipCreationTime(other.created_at);
-  if (left === right) {
-    throw new OrganicDocumentError(
-      409,
-      "พบลำดับเอกสาร WIP ซ้ำกัน กรุณาแจ้งผู้ดูแลระบบ",
-    );
-  }
-  return left < right;
-}
-
-/** Interim fail-closed policy: do not rewrite previously saved openings or
- * silently leave a later document with a changed opening. If a new, edited,
- * moved or deleted document changes the net contribution before another
- * document containing the affected item, reject the change. The operator can
- * still edit notes or other changes with unchanged contributions, and the
- * last document can still be edited/deleted subject to full ledger checks.
- * Call before mutation under the same WIP lock. Other document kinds do not
- * use this check. A future approved historical-correction flow can replace it.
- */
-async function assertWipDownstreamOpeningsUnchanged(
-  db: ReadOnlyQueries,
+async function recalculateAffectedWipOpenings(
+  client: PoolClient,
+  stockQueries: ReadOnlyQueries,
   opening: WipStockOpening,
-  previous: WipReceivingIssuingSheet | undefined,
-  saved: WipReceivingIssuingSheet | undefined,
+  user: AuthenticatedFactoryUser,
+  excludeDocumentId?: string,
 ): Promise<void> {
-  const oldAmounts = wipDocumentNetAmounts(previous);
-  const newAmounts = wipDocumentNetAmounts(saved);
-  const affected = new Set([...oldAmounts.keys(), ...newAmounts.keys()]);
-  const hasNonzero = [...affected].some(
-    (id) =>
-      (oldAmounts.get(id) ?? "0") !== "0" ||
-      (newAmounts.get(id) ?? "0") !== "0",
+  const openingsByDocId = await readWipDocumentOpeningBalances(
+    stockQueries,
+    opening,
   );
-  if (!hasNonzero) return;
-  if (
-    previous &&
-    saved &&
-    previous.document_date === saved.document_date &&
-    previous.created_at === saved.created_at &&
-    [...affected].every(
-      (id) => (oldAmounts.get(id) ?? "0") === (newAmounts.get(id) ?? "0"),
-    )
-  ) {
-    return;
-  }
 
-  const documents = await readWipStockDailyMovements(db, {
-    ...opening,
-    through_date: "9999-12-31",
-  });
-  for (const document of documents) {
-    if (
-      document.document_id === previous?.id ||
-      document.document_id === saved?.id
-    )
-      continue;
-    const oldBefore = wipDocumentPrecedes(previous, document);
-    const newBefore = wipDocumentPrecedes(saved, document);
-    if (!oldBefore && !newBefore) continue;
-    const changesOpening = document.rows.some(
-      ({ item_id: id }) =>
-        (oldBefore ? (oldAmounts.get(id) ?? "0") : "0") !==
-        (newBefore ? (newAmounts.get(id) ?? "0") : "0"),
+  const activeRows = await client.query<{ payload: SheetIdentity }>(
+    `SELECT payload
+     FROM foliar_fertilizer.organic_documents
+     WHERE kind = 'wip_receiving_issuing'
+       AND deleted_at IS NULL
+       AND document_date >= $1::date
+     ORDER BY document_date ASC, payload->>'created_at' ASC NULLS LAST, id ASC`,
+    [opening.opening_date],
+  );
+
+  for (const row of activeRows.rows) {
+    const doc = parseWipSheet(row.payload);
+    if (doc.id === excludeDocumentId) continue;
+
+    const expectedByItem = openingsByDocId.get(doc.id);
+    if (!expectedByItem) continue;
+
+    let changed = false;
+    const nextRows = doc.rows.map((itemRow) => {
+      const expected = expectedByItem.get(itemRow.item_id);
+      if (expected === undefined) return itemRow;
+
+      const currentNormalized =
+        itemRow.opening_balance.trim() === ""
+          ? null
+          : calculateWipRunningBalance(
+              itemRow.item_id,
+              itemRow.opening_balance,
+              [],
+            );
+
+      if (currentNormalized === expected) return itemRow;
+
+      changed = true;
+      return { ...itemRow, opening_balance: expected };
+    });
+
+    if (!changed) continue;
+
+    const nextUpdatedAt = new Date(
+      Math.max(Date.now(), Date.parse(doc.updated_at) + 1),
+    ).toISOString();
+
+    const updatedDoc: WipReceivingIssuingSheet = {
+      ...doc,
+      // รักษาเลขเอกสารและเวลาสร้างเดิมไว้เสมอ
+      ...(doc.doc_no !== undefined ? { doc_no: doc.doc_no } : {}),
+      created_at: doc.created_at,
+      updated_at: nextUpdatedAt,
+      rows: nextRows,
+    };
+
+    await client.query(
+      `UPDATE foliar_fertilizer.organic_documents
+       SET payload = $2, actor_id = $3, updated_at = $4
+       WHERE id = $1 AND deleted_at IS NULL`,
+      [doc.id, JSON.stringify(updatedDoc), user.id, nextUpdatedAt],
     );
-    if (changesOpening) {
-      throw new OrganicDocumentError(
-        409,
-        `รายการนี้จะทำให้ยอดยกมาของเอกสาร WIP ที่บันทึกภายหลัง (${document.document_date}) เปลี่ยนแปลง ระบบยังไม่ปรับยอดในเอกสารเดิมอัตโนมัติ กรุณาตรวจสอบประวัติก่อนแก้ไข`,
-      );
-    }
   }
 }
 
@@ -870,22 +848,30 @@ export async function writeOrganicDocument(
       if (draft) assertWipStockChangeDate(stockOpening, documentDate);
     }
     if (!draft) {
-      if (stockOpening && previousWip) {
-        await assertWipDownstreamOpeningsUnchanged(
-          stockQueries,
-          stockOpening,
-          previousWip,
-          undefined,
+      if (kind === "wip_receiving_issuing") {
+        const deleted = await client.query(
+          `DELETE FROM foliar_fertilizer.organic_documents
+           WHERE id = $1 AND kind = $2 AND deleted_at IS NULL
+           RETURNING id`,
+          [id, kind],
+        );
+        if (deleted.rows.length !== 1) throw stale();
+      } else {
+        await client.query(
+          "UPDATE foliar_fertilizer.organic_documents SET deleted_at=clock_timestamp(), actor_id=$2 WHERE id=$1",
+          [id, user.id],
         );
       }
-      await client.query(
-        "UPDATE foliar_fertilizer.organic_documents SET deleted_at=clock_timestamp(), actor_id=$2 WHERE id=$1",
-        [id, user.id],
-      );
       if (stockOpening) {
-        // Sync checks the entire timeline before cancelling/reposting organic ledger rows.
-        // Registry-origin postings remain untouched.
+        // ตรวจสอบสต๊อกติดลบทั้งสายและอัปเดต Ledger
         await syncWipStockMovements(stockQueries, stockOpening);
+        // อัปเดตยอดยกมาของเอกสารที่ได้รับผลกระทบอัตโนมัติ
+        await recalculateAffectedWipOpenings(
+          client,
+          stockQueries,
+          stockOpening,
+          user,
+        );
       }
       await client.query("COMMIT");
       return null;
@@ -918,14 +904,7 @@ export async function writeOrganicDocument(
         })()
       : definition.save(records, draft, newId, savedAt);
     const savedWip = stockOpening ? parseWipSheet(saved) : undefined;
-    if (stockOpening && savedWip) {
-      await assertWipDownstreamOpeningsUnchanged(
-        stockQueries,
-        stockOpening,
-        previousWip,
-        savedWip,
-      );
-    }
+
     if (kind === "wip_receiving_issuing") {
       const documentNo = "doc_no" in saved ? saved.doc_no : undefined;
       if (previous) {
@@ -956,11 +935,20 @@ export async function writeOrganicDocument(
          actor_id=EXCLUDED.actor_id, updated_at=EXCLUDED.updated_at`,
       [saved.id, kind, documentDate, JSON.stringify(saved), user.id, savedAt],
     );
+
     if (stockOpening && savedWip) {
-      // The verified opening reader requires the organic ledger to match the
-      // tentative source document. Synchronize first, then verify before COMMIT.
+      // 1. ตรวจสอบสต๊อกติดลบทั้งสายและ Sync Ledger
       await syncWipStockMovements(stockQueries, stockOpening);
+      // 2. ยืนยันยอดยกมาของเอกสารใบนี้เอง
       await validateWipDocumentOpening(stockQueries, stockOpening, savedWip);
+      // 3. คำนวณและอัปเดตยอดยกมาของเอกสารที่ตามมาทั้งหมดอัตโนมัติ
+      await recalculateAffectedWipOpenings(
+        client,
+        stockQueries,
+        stockOpening,
+        user,
+        saved.id,
+      );
     }
     await client.query("COMMIT");
     return saved;
