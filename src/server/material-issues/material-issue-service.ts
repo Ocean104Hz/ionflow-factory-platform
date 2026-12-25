@@ -69,21 +69,19 @@ function readDocumentNo(value: unknown): string {
     return value;
 }
 
-function validateScopedInput(payload: unknown) {
-    const input = validateMaterialIssueInput(payload);
-    if (input.header.location !== "โรงงานกาญ 2") {
-        throw new MaterialIssueValidationError("สถานที่ไม่อยู่ในขอบเขตที่รองรับ");
-    }
-    return input;
-}
-
 // CREATE
 export async function saveMaterialIssue(payload: unknown): Promise<MaterialIssueRecord> {
     const user = await requireMaterialIssueUser();
     const body = readPayload(payload);
     const documentNo = readDocumentNo(body.documentNo);
-    const input = validateScopedInput(body);
-    return createMaterialIssue(input, documentNo, { id: user.id, displayName: user.displayName }, user, body.reservationId);
+    const input = validateMaterialIssueInput(body);
+    return createMaterialIssue(
+        input,
+        documentNo,
+        { id: user.id, displayName: user.displayName },
+        user,
+        body.reservationId,
+    );
 }
 
 // READ ALL
@@ -109,8 +107,14 @@ export async function editMaterialIssue(id: string, payload: unknown): Promise<M
     const body = readPayload(payload);
     const version = readVersion(body.version);
     const documentNo = readDocumentNo(body.documentNo);
-    const input = validateScopedInput(body);
-    return updateMaterialIssue(id, version, input, { id: user.id, displayName: user.displayName }, documentNo);
+    const input = validateMaterialIssueInput(body);
+    return updateMaterialIssue(
+        id,
+        version,
+        input,
+        { id: user.id, displayName: user.displayName },
+        documentNo,
+    );
 }
 
 // DELETE
