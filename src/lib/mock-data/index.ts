@@ -25,14 +25,19 @@ export interface OrderItem {
   unit: string;
   price: number;
   note: string;
+  hubProductId?: string | null;
+  productionDepartment?: string | null;
+  lotNo?: string | null;
 }
 export interface ProductionOrder {
   id: string;
   number: string;
   salesOrder: string;
   company: string;
+  companyCode?: string | null;
   customer: string;
   customerCode: string;
+  customerPhone?: string | null;
   source: Source;
   date: string;
   received: string;
@@ -59,6 +64,17 @@ export interface ProductionOrder {
     decision: string;
     by: string;
     decidedAt: string;
+  } | null;
+  recipient?: {
+    name: string | null;
+    phone: string | null;
+    address: string | null;
+  } | null;
+  driver?: {
+    name: string | null;
+    phone: string | null;
+    nationalIdMasked: string;
+    licensePlate: string | null;
   } | null;
   items: OrderItem[];
   note: string;
