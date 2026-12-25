@@ -2,6 +2,7 @@ import { Suspense } from "react";
 import { connection } from "next/server";
 import { Login } from "@/src/features/login/login";
 import { LoadingState } from "@/src/components/factory/patterns";
+
 export const metadata = { title: "Login" };
 export default function Page() {
   return (
