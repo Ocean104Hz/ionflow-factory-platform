@@ -2,6 +2,7 @@
 import { SelectField } from "@/src/components/factory/patterns";
 import { choices, type MasterSnapshot } from "./master-domain";
 import { useMasterData } from "./master-provider";
+
 export function MasterSelect({
   kind,
   label,
@@ -9,6 +10,7 @@ export function MasterSelect({
   onChange,
   reference,
   code = false,
+  showCode = true,
   filter,
   optional = true,
 }: {
@@ -18,6 +20,7 @@ export function MasterSelect({
   reference?: MasterSnapshot;
   onChange: (value: string, ref?: MasterSnapshot) => void;
   code?: boolean;
+  showCode?: boolean;
   filter?: (id: string) => boolean;
   optional?: boolean;
 }) {
@@ -60,15 +63,30 @@ export function MasterSelect({
         options={[
           {
             value: "__none",
-            label: loading ? "กำลังโหลดข้อมูลหลัก…" : optional ? "ไม่ระบุ / เลือกข้อมูล" : "เลือกข้อมูล",
+            label: loading
+              ? "กำลังโหลดข้อมูลหลัก…"
+              : optional
+                ? "ไม่ระบุ / เลือกข้อมูล"
+                : "เลือกข้อมูล",
           },
           ...(stale
             ? [{ value: "__existing", label: `${value} (ค่าเดิม)` }]
             : []),
-          ...rows.map((r) => ({ value: r.id, label: `${r.code} · ${r.name}` })),
+          ...rows.map((r) => ({
+            value: r.id,
+            label: showCode
+              ? `${r.code} · ${r.name}`
+              : code
+                ? r.code
+                : r.name,
+          })),
         ]}
       />
-      {loadError && <p role="alert" className="text-xs text-destructive">{loadError}</p>}
+      {loadError && (
+        <p role="alert" className="text-xs text-destructive">
+          {loadError}
+        </p>
+      )}
       {stale && (
         <p className="text-xs text-muted-foreground">
           เก็บค่าเดิมไว้ · อาจเปลี่ยนชื่อ ปิดใช้งาน หรือยังไม่จับคู่
