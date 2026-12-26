@@ -19,6 +19,7 @@ import {
   productTypes,
   formulaStatuses,
   canHaveFormula,
+  isStockIngredientComponent,
   type Master,
   type Formula,
   type Component,
@@ -104,7 +105,7 @@ function BOMManufacturedFormulaList({ master, onNewFormula, onViewFormula, onEdi
       <aside className="min-w-0 rounded-2xl border border-slate-200 bg-white p-5">
         <div className="flex items-start justify-between"><span className="flex h-12 w-12 items-center justify-center rounded-2xl bg-emerald-100 text-emerald-700"><Box className="h-6 w-6" /></span></div>
         <p className="mt-4 text-xs font-semibold uppercase tracking-wider text-slate-400">สูตรของสินค้า</p>
-        <h3 className="mt-1 break-words text-lg font-black text-primary">{master.name}</h3>
+        <h3 className="mt-1 wrap-break-word text-lg font-black text-primary">{master.name}</h3>
         <div className="mt-4 space-y-2.5 text-sm">
           {[
             ["รหัสสินค้า", master.code],
@@ -114,7 +115,7 @@ function BOMManufacturedFormulaList({ master, onNewFormula, onViewFormula, onEdi
             ["จำนวนสูตร", `${formulas.length} สูตร`],
             ["สูตรค่าเริ่มต้น", defaultFormula?.code || "ยังไม่กำหนด"],
             ["ผู้แก้ไขล่าสุด", master.updatedBy || "-"],
-          ].map(([label, value]) => <div key={label} className="grid grid-cols-[104px_minmax(0,1fr)] gap-2"><span className="text-slate-400">{label}</span><span className="min-w-0 break-words font-medium text-slate-700">{value}</span></div>)}
+          ].map(([label, value]) => <div key={label} className="grid grid-cols-[104px_minmax(0,1fr)] gap-2"><span className="text-slate-400">{label}</span><span className="min-w-0 wrap-break-word font-medium text-slate-700">{value}</span></div>)}
         </div>
       </aside>
       <section className="min-w-0 overflow-hidden rounded-2xl border border-slate-200 bg-white">
@@ -127,7 +128,7 @@ function BOMManufacturedFormulaList({ master, onNewFormula, onViewFormula, onEdi
         </div>
         {error ? <div role="alert" className="flex items-center justify-between gap-3 border-b border-rose-100 bg-rose-50 px-5 py-3 text-xs font-semibold text-rose-700"><span>{error}</span><button type="button" onClick={() => setError("")} aria-label="ปิดข้อผิดพลาด"><X className="h-4 w-4" /></button></div> : null}
         {formulas.length ? (
-          <div className="min-w-0 [&>.factory-table]:rounded-none [&>.factory-table]:border-0 [&>.factory-table]:shadow-none [&>.factory-table>div:first-child]:border-slate-100 [&>.factory-table>div:first-child]:bg-white [&>.factory-table>div:first-child]:px-4 [&>.factory-table>div:first-child]:py-3 [&>.factory-table>div:first-child_button]:rounded-xl [&>.factory-table>div:first-child_button]:shadow-none [&_[data-slot=table-container]]:max-h-[24.375rem] [&_[data-slot=table-container]]:overflow-auto [&_thead]:sticky [&_thead]:top-0 [&_thead]:z-10 [&_tbody_tr]:h-16 [&_tbody_tr]:bg-white! [&_tbody_tr:hover]:bg-slate-50! [&_tbody_tr[data-state=selected]]:bg-emerald-50! [&_tbody_tr[data-state=selected]]:shadow-[inset_4px_0_0_#10b981] [&_td]:py-3 [&_td]:text-sm [&_th[data-column-key=actions]]:text-right">
+          <div className="min-w-0 [&>.factory-table]:rounded-none [&>.factory-table]:border-0 [&>.factory-table]:shadow-none [&>.factory-table>div:first-child]:border-slate-100 [&>.factory-table>div:first-child]:bg-white [&>.factory-table>div:first-child]:px-4 [&>.factory-table>div:first-child]:py-3 [&>.factory-table>div:first-child_button]:rounded-xl [&>.factory-table>div:first-child_button]:shadow-none **:data-[slot=table-container]:max-h-97.5 **:data-[slot=table-container]:overflow-auto [&_thead]:sticky [&_thead]:top-0 [&_thead]:z-10 [&_tbody_tr]:h-16 [&_tbody_tr]:bg-white! [&_tbody_tr:hover]:bg-slate-50! [&_tbody_tr[data-state=selected]]:bg-emerald-50! [&_tbody_tr[data-state=selected]]:shadow-[inset_4px_0_0_#10b981] [&_td]:py-3 [&_td]:text-sm [&_th[data-column-key=actions]]:text-right">
             <FactoryDataTable variant="history" columns={columns} rows={visibleFormulas} rowKey={(formula) => formula.id} rowState={(formula) => formula.id === master.defaultFormulaId ? "selected" : undefined} minWidth={1176} />
           </div>
         ) : <div className="flex flex-col items-center px-5 py-12 text-center"><span className="flex h-14 w-14 items-center justify-center rounded-2xl bg-amber-50 text-amber-600"><FilePlus2 className="h-6 w-6" /></span><h4 className="mt-4 font-bold text-primary">รายการนี้ยังไม่มีสูตร</h4><p className="mt-1 text-sm text-slate-500">เพิ่มสูตรแรกเพื่อกำหนดส่วนประกอบการผลิต</p></div>}
@@ -312,14 +313,18 @@ export function BOMFormulaDetail({
         label: "รหัสวัสดุ",
         render: (r) =>
           state.masters.find((m) => m.id === r.materialId)?.code ??
-          "ไม่พบวัสดุ",
+          (isStockIngredientComponent(r)
+            ? r.materialCode || "—"
+            : "ไม่พบวัสดุ"),
       },
       {
         key: "name",
         label: "ชื่อวัสดุ",
         render: (r) =>
           state.masters.find((m) => m.id === r.materialId)?.name ??
-          "อ้างอิงไม่ถูกต้อง",
+          (isStockIngredientComponent(r)
+            ? r.materialName || "—"
+            : "อ้างอิงไม่ถูกต้อง"),
       },
       {
         key: "quantity",

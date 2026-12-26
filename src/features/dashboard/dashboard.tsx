@@ -64,6 +64,7 @@ function overviewCards({ totals }: DashboardData): SectionCardItem[] {
       value: totals.producedLitres !== null ? `${number(totals.producedLitres)} ลิตร` : `${number(totals.packedTon ?? 0)} ตัน`,
       detail: [
         totals.productionReports !== null ? `${number(totals.productionReports)} รายงานการผลิต` : "จากใบสรุปการบรรจุ",
+        totals.otherUnitReports ? `ไม่รวม ${number(totals.otherUnitReports)} รายงานที่ไม่ใช่ลิตร` : "",
         totals.producedLitres !== null && totals.packedTon !== null ? `บรรจุแล้ว ${number(totals.packedTon)} ลิตร` : "",
       ].filter(Boolean).join(" · "),
       icon: Factory,

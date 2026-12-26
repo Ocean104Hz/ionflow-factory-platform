@@ -1,13 +1,35 @@
 import "server-only";
+import { createHash } from "node:crypto";
 import type { PoolClient } from "pg";
 import { getFactoryDatabasePool } from "./auth/access-repository.ts";
 import { requireFactoryModule, type AuthenticatedFactoryUser } from "./auth/auth-service.ts";
 import { consumeNumber, DocumentNumberError } from "./document-number/service.ts";
 import { loadMasters } from "./factory-masters.ts";
-import { blankMaster, deleteFormula, deleteMaster, saveFormula, saveMaster, selectDefault, type BOMState, type Formula, type Master } from "../features/bom/bom-domain.ts";
+import { MaterialStockError, moveMaterialStock } from "./production-rm-stock.ts";
+import {
+  blankMaster,
+  deleteFormula,
+  deleteMaster,
+  componentSources,
+  isStockIngredientComponent,
+  saveFormula,
+  saveMaster,
+  selectDefault,
+  stockIngredientSources,
+  stockMasterSources,
+  type BOMState,
+  type Formula,
+  type Master,
+  type StockIngredientOption,
+  type StockIngredientSource,
+  type StockMasterOption,
+  type StockMasterSource,
+} from "../features/bom/bom-domain.ts";
 import { validDay } from "../features/purchase-orders/po-domain.ts";
+import { isManualMaterial } from "../features/product-production-orders-v1/order-materials.ts";
+import { outputUnitOf, plannedOutput } from "../features/product-production-orders-v1/order-unit.ts";
 import type { ProductionOrderV1 } from "../features/product-production-orders-v1/types";
-import { newProductionReport, saveProductionReport, type ProductionFormulaSheet, type ProductionReport } from "../features/production-flow/production-flow-domain.ts";
+import { newProductionReport, saveProductionReport, type FormulaMaterialSnapshot, type ProductionFormulaSheet, type ProductionReport } from "../features/production-flow/production-flow-domain.ts";
 import type { ReceiptDocumentV1 } from "../features/production-receipts-v1/production-receipt-v1-types";
 
 export const productionModules = {
@@ -31,6 +53,425 @@ function str(input: unknown, max = 1000): string {
 }
 function fields<K extends string>(input: Record<string, unknown>, keys: readonly K[]): Record<K, string> {
   return Object.fromEntries(keys.map((key) => [key, str(input[key] ?? "")])) as Record<K, string>;
+}
+
+function stockIngredientHash(code: string, name: string): string {
+  return createHash("sha256")
+    .update(JSON.stringify([code.trim().toUpperCase(), name.trim().toUpperCase()]))
+    .digest("hex")
+    .slice(0, 16);
+}
+
+const stockSourceOrder: Record<StockIngredientSource, number> = {
+  raw_material_code: 0,
+  customer_material: 1,
+  remaining_material_ff: 2,
+};
+
+async function loadStockIngredientOptions(client: PoolClient): Promise<StockIngredientOption[]> {
+  const rawCodes = await client.query<{
+    code: string;
+    name: string;
+    category_code: string;
+    category_name: string;
+  }>(`
+    SELECT
+      BTRIM(code) AS code,
+      BTRIM(name) AS name,
+      BTRIM(category_code) AS category_code,
+      BTRIM(category_name) AS category_name
+    FROM foliar_fertilizer.m_stock_raw_material_codes
+    WHERE is_active = true
+    ORDER BY category_code, code
+  `);
+
+  const customerMaterials = await client.query<{
+    code: string;
+    name: string;
+    unit: string;
+    category: string;
+    customer: string;
+  }>(`
+    SELECT DISTINCT ON (
+      UPPER(BTRIM(COALESCE(l.source_data->'item'->>'code', ''))),
+      UPPER(BTRIM(COALESCE(l.source_data->'item'->>'description', '')))
+    )
+      BTRIM(COALESCE(l.source_data->'item'->>'code', '')) AS code,
+      BTRIM(COALESCE(l.source_data->'item'->>'description', '')) AS name,
+      BTRIM(COALESCE(l.source_data->'item'->>'unit', '')) AS unit,
+      BTRIM(COALESCE(l.source_data->'item'->>'material_type', '')) AS category,
+      BTRIM(COALESCE(l.source_data->'item'->>'sales_customer', '')) AS customer
+    FROM foliar_fertilizer.m_stock_documents d
+    JOIN foliar_fertilizer.r_stock_document_lines l ON l.document_id = d.id
+    WHERE d.document_type = 'SNAPSHOT'
+      AND d.status = 'CONFIRMED'
+      AND left(d.source_group_code, length('stock_customer_materials:')) = 'stock_customer_materials:'
+      AND d.customer_id IS NULL
+      AND l.item_id IS NULL
+      AND l.owner_kind = 'UNKNOWN'
+      AND l.owner_customer_id IS NULL
+      AND json_typeof(l.source_data) = 'object'
+      AND json_typeof(l.source_data->'item') = 'object'
+      AND (
+        BTRIM(COALESCE(l.source_data->'item'->>'code', '')) <> ''
+        OR BTRIM(COALESCE(l.source_data->'item'->>'description', '')) <> ''
+      )
+    ORDER BY
+      UPPER(BTRIM(COALESCE(l.source_data->'item'->>'code', ''))),
+      UPPER(BTRIM(COALESCE(l.source_data->'item'->>'description', ''))),
+      d.document_date DESC NULLS LAST,
+      l.updated_at DESC,
+      l.id DESC
+  `);
+
+  const remainingMaterials = await client.query<{
+    code: string;
+    name: string;
+    unit: string;
+    category: string;
+  }>(`
+    SELECT DISTINCT ON (
+      UPPER(BTRIM(COALESCE(i.item_code, ''))),
+      UPPER(BTRIM(i.name))
+    )
+      BTRIM(COALESCE(i.item_code, '')) AS code,
+      BTRIM(i.name) AS name,
+      BTRIM(COALESCE(i.stock_unit, '')) AS unit,
+      BTRIM(COALESCE(i.item_group, '')) AS category
+    FROM foliar_fertilizer.m_stock_documents d
+    JOIN foliar_fertilizer.r_stock_document_lines l ON l.document_id = d.id
+    JOIN foliar_fertilizer.m_stock_items i ON i.id = l.item_id
+    WHERE d.document_type = 'SNAPSHOT'
+      AND d.status = 'CONFIRMED'
+      AND (
+        d.source_group_code = 'stock_remaining_materials_ff'
+        OR left(d.source_group_code, length('stock_remaining_materials_ff:')) = 'stock_remaining_materials_ff:'
+      )
+      AND i.item_type = 'PACKAGING'
+      AND i.is_active = true
+      AND l.owner_kind = 'COMPANY'
+      AND (
+        BTRIM(COALESCE(i.item_code, '')) <> ''
+        OR BTRIM(i.name) <> ''
+      )
+    ORDER BY
+      UPPER(BTRIM(COALESCE(i.item_code, ''))),
+      UPPER(BTRIM(i.name)),
+      d.document_date DESC NULLS LAST,
+      l.updated_at DESC,
+      l.id DESC
+  `);
+
+  const options: StockIngredientOption[] = [
+    ...rawCodes.rows.map((row) => ({
+      id: `rm-code:${row.code}`,
+      source: "raw_material_code" as const,
+      code: row.code,
+      name: row.name,
+      unit: "",
+      detail: [
+        stockIngredientSources.raw_material_code,
+        row.category_code && row.category_name
+          ? `${row.category_code} ${row.category_name}`
+          : row.category_name || row.category_code,
+      ]
+        .filter(Boolean)
+        .join(" · "),
+    })),
+    ...customerMaterials.rows.map((row) => ({
+      id: `cust-mat:${stockIngredientHash(row.code, row.name)}`,
+      source: "customer_material" as const,
+      code: row.code,
+      name: row.name,
+      unit: row.unit,
+      detail: [
+        stockIngredientSources.customer_material,
+        row.category,
+        row.customer,
+        row.unit,
+      ]
+        .filter(Boolean)
+        .join(" · "),
+    })),
+    ...remainingMaterials.rows.map((row) => ({
+      id: `rem-mat:${stockIngredientHash(row.code, row.name)}`,
+      source: "remaining_material_ff" as const,
+      code: row.code,
+      name: row.name,
+      unit: row.unit,
+      detail: [
+        stockIngredientSources.remaining_material_ff,
+        row.category,
+        row.unit,
+      ]
+        .filter(Boolean)
+        .join(" · "),
+    })),
+  ];
+
+  return options.sort((left, right) => {
+    const orderDiff = stockSourceOrder[left.source] - stockSourceOrder[right.source];
+    if (orderDiff !== 0) return orderDiff;
+    if (!!left.code !== !!right.code) return left.code ? -1 : 1;
+    const codeDiff = left.code.localeCompare(right.code, "th");
+    if (codeDiff !== 0) return codeDiff;
+    return left.name.localeCompare(right.name, "th");
+  });
+}
+
+const stockMasterSourceOrder: Record<StockMasterSource, number> = {
+  stock_products: 0,
+  stock_products_bio: 1,
+  stock_wip_ff: 2,
+  stock_rm_ff: 3,
+};
+
+async function loadStockMasterOptions(
+  client: PoolClient,
+): Promise<StockMasterOption[]> {
+  const products = await client.query<{
+    code: string;
+    name: string;
+    unit: string;
+    category: string;
+  }>(`
+    SELECT DISTINCT ON (
+      UPPER(BTRIM(COALESCE(i.item_code, ''))),
+      UPPER(BTRIM(i.name))
+    )
+      BTRIM(COALESCE(i.item_code, '')) AS code,
+      BTRIM(i.name) AS name,
+      BTRIM(COALESCE(i.stock_unit, '')) AS unit,
+      BTRIM(COALESCE(i.item_group, '')) AS category
+    FROM foliar_fertilizer.m_stock_items i
+    JOIN foliar_fertilizer.r_stock_document_lines l ON l.item_id = i.id
+    JOIN foliar_fertilizer.m_stock_documents d ON d.id = l.document_id
+    WHERE i.item_type = 'FG'
+      AND i.is_active = true
+      AND l.owner_kind = 'COMPANY'
+      AND d.document_type = 'SNAPSHOT'
+      AND d.status = 'CONFIRMED'
+      AND (
+        BTRIM(COALESCE(i.item_code, '')) <> ''
+        OR BTRIM(i.name) <> ''
+      )
+    ORDER BY
+      UPPER(BTRIM(COALESCE(i.item_code, ''))),
+      UPPER(BTRIM(i.name)),
+      d.document_date DESC NULLS LAST,
+      l.updated_at DESC,
+      l.id DESC
+  `);
+
+  const bioProducts = await client.query<{
+    code: string;
+    name: string;
+    unit: string;
+    category: string;
+  }>(`
+    SELECT DISTINCT ON (
+      UPPER(BTRIM(COALESCE(l.source_data->'item'->'code'->>'text', ''))),
+      UPPER(BTRIM(COALESCE(l.source_data->'item'->'name'->>'text', '')))
+    )
+      BTRIM(COALESCE(l.source_data->'item'->'code'->>'text', '')) AS code,
+      BTRIM(COALESCE(l.source_data->'item'->'name'->>'text', '')) AS name,
+      BTRIM(COALESCE(l.source_data->'item'->'unit'->>'text', '')) AS unit,
+      BTRIM(COALESCE(l.source_data->'item'->'group'->>'text', '')) AS category
+    FROM foliar_fertilizer.m_stock_documents d
+    JOIN foliar_fertilizer.r_stock_document_lines l ON l.document_id = d.id
+    WHERE d.document_type = 'SNAPSHOT'
+      AND d.status = 'CONFIRMED'
+      AND left(d.source_group_code, length('stock_products_bio:stock:')) = 'stock_products_bio:stock:'
+      AND d.customer_id IS NULL
+      AND l.item_id IS NULL
+      AND l.owner_kind = 'UNKNOWN'
+      AND l.owner_customer_id IS NULL
+      AND json_typeof(l.source_data) = 'object'
+      AND l.source_data->>'kind' = 'stock'
+      AND json_typeof(l.source_data->'item') = 'object'
+      AND (
+        BTRIM(COALESCE(l.source_data->'item'->'code'->>'text', '')) <> ''
+        OR BTRIM(COALESCE(l.source_data->'item'->'name'->>'text', '')) <> ''
+      )
+    ORDER BY
+      UPPER(BTRIM(COALESCE(l.source_data->'item'->'code'->>'text', ''))),
+      UPPER(BTRIM(COALESCE(l.source_data->'item'->'name'->>'text', ''))),
+      d.document_date DESC NULLS LAST,
+      l.updated_at DESC,
+      l.id DESC
+  `);
+
+  const wipItems = await client.query<{
+    code: string;
+    name: string;
+    unit: string;
+    code_old: string;
+  }>(`
+    SELECT DISTINCT ON (
+      UPPER(BTRIM(COALESCE(i.item_code, ''))),
+      UPPER(BTRIM(COALESCE(
+        CASE WHEN json_typeof(l.source_data) = 'object'
+          THEN NULLIF(BTRIM(l.source_data->>'item_name'), '')
+        END,
+        i.name
+      )))
+    )
+      BTRIM(COALESCE(i.item_code, '')) AS code,
+      BTRIM(COALESCE(
+        CASE WHEN json_typeof(l.source_data) = 'object'
+          THEN NULLIF(BTRIM(l.source_data->>'item_name'), '')
+        END,
+        i.name
+      )) AS name,
+      BTRIM(COALESCE(i.stock_unit, '')) AS unit,
+      BTRIM(COALESCE(i.legacy_code, '')) AS code_old
+    FROM foliar_fertilizer.m_stock_documents d
+    JOIN foliar_fertilizer.r_stock_document_lines l ON l.document_id = d.id
+    JOIN foliar_fertilizer.m_stock_items i ON i.id = l.item_id
+    WHERE d.status = 'CONFIRMED'
+      AND i.item_type = 'WIP'
+      AND i.is_active = true
+      AND l.owner_kind = 'COMPANY'
+      AND (
+        (d.document_type = 'SNAPSHOT' AND d.source_group_code IN ('stock_wip_ff_year', 'stock_wip_ff_month'))
+        OR d.document_type = 'OPENING'
+      )
+      AND (
+        BTRIM(COALESCE(i.item_code, '')) <> ''
+        OR BTRIM(COALESCE(
+          CASE WHEN json_typeof(l.source_data) = 'object'
+            THEN NULLIF(BTRIM(l.source_data->>'item_name'), '')
+          END,
+          i.name
+        )) <> ''
+      )
+    ORDER BY
+      UPPER(BTRIM(COALESCE(i.item_code, ''))),
+      UPPER(BTRIM(COALESCE(
+        CASE WHEN json_typeof(l.source_data) = 'object'
+          THEN NULLIF(BTRIM(l.source_data->>'item_name'), '')
+        END,
+        i.name
+      ))),
+      (BTRIM(COALESCE(i.stock_unit, '')) <> '') DESC,
+      d.document_date DESC NULLS LAST,
+      l.updated_at DESC,
+      l.id DESC
+  `);
+
+  const rmItems = await client.query<{
+    code: string;
+    name: string;
+    unit: string;
+  }>(`
+    SELECT DISTINCT ON (
+      UPPER(BTRIM(COALESCE(i.item_code, ''))),
+      UPPER(BTRIM(COALESCE(
+        CASE WHEN json_typeof(l.source_data) = 'object'
+          THEN l.source_data->>'item_name'
+        END,
+        ''
+      )))
+    )
+      BTRIM(COALESCE(i.item_code, '')) AS code,
+      BTRIM(COALESCE(
+        CASE WHEN json_typeof(l.source_data) = 'object'
+          THEN l.source_data->>'item_name'
+        END,
+        ''
+      )) AS name,
+      BTRIM(COALESCE(i.stock_unit, '')) AS unit
+    FROM foliar_fertilizer.m_stock_documents d
+    JOIN foliar_fertilizer.r_stock_document_lines l ON l.document_id = d.id
+    JOIN foliar_fertilizer.m_stock_items i ON i.id = l.item_id
+    WHERE d.document_type = 'SNAPSHOT'
+      AND d.source_group_code IN ('stock_rm_ff_year', 'stock_rm_ff_month')
+      AND d.status = 'CONFIRMED'
+      AND i.item_type = 'RM'
+      AND i.is_active = true
+      AND l.owner_kind = 'COMPANY'
+      AND (
+        BTRIM(COALESCE(i.item_code, '')) <> ''
+        OR BTRIM(COALESCE(
+          CASE WHEN json_typeof(l.source_data) = 'object'
+            THEN l.source_data->>'item_name'
+          END,
+          ''
+        )) <> ''
+      )
+    ORDER BY
+      UPPER(BTRIM(COALESCE(i.item_code, ''))),
+      UPPER(BTRIM(COALESCE(
+        CASE WHEN json_typeof(l.source_data) = 'object'
+          THEN l.source_data->>'item_name'
+        END,
+        ''
+      ))),
+      d.document_date DESC NULLS LAST,
+      l.updated_at DESC,
+      l.id DESC
+  `);
+
+  const options: StockMasterOption[] = [
+    ...products.rows.map((row) => ({
+      id: `fg:${stockIngredientHash(row.code, row.name)}`,
+      source: "stock_products" as const,
+      code: row.code,
+      name: row.name,
+      unit: row.unit,
+      detail: [stockMasterSources.stock_products, row.category, row.unit]
+        .filter(Boolean)
+        .join(" · "),
+    })),
+    ...bioProducts.rows.map((row) => ({
+      id: `bio:${stockIngredientHash(row.code, row.name)}`,
+      source: "stock_products_bio" as const,
+      code: row.code,
+      name: row.name,
+      unit: row.unit,
+      detail: [stockMasterSources.stock_products_bio, row.category, row.unit]
+        .filter(Boolean)
+        .join(" · "),
+    })),
+    ...wipItems.rows.map((row) => ({
+      id: `wip:${stockIngredientHash(row.code, row.name)}`,
+      source: "stock_wip_ff" as const,
+      code: row.code,
+      name: row.name,
+      unit: row.unit,
+      detail: [
+        stockMasterSources.stock_wip_ff,
+        row.code_old ? `รหัสเดิม: ${row.code_old}` : "",
+        row.unit,
+      ]
+        .filter(Boolean)
+        .join(" · "),
+    })),
+    ...rmItems.rows.map((row) => ({
+      id: `rm-ff:${stockIngredientHash(row.code, row.name)}`,
+      source: "stock_rm_ff" as const,
+      code: row.code,
+      name: row.name,
+      unit: row.unit,
+      detail: [
+        stockMasterSources.stock_rm_ff,
+        !row.name ? "ไม่มีชื่อรายการในต้นฉบับ" : "",
+        row.unit,
+      ]
+        .filter(Boolean)
+        .join(" · "),
+    })),
+  ];
+
+  return options.sort((left, right) => {
+    const orderDiff =
+      stockMasterSourceOrder[left.source] - stockMasterSourceOrder[right.source];
+    if (orderDiff !== 0) return orderDiff;
+    if (!!left.code !== !!right.code) return left.code ? -1 : 1;
+    const codeDiff = left.code.localeCompare(right.code, "th");
+    if (codeDiff !== 0) return codeDiff;
+    return left.name.localeCompare(right.name, "th");
+  });
 }
 
 async function storedBOM(client: PoolClient): Promise<BOMState> {
@@ -69,23 +510,31 @@ function ensureEditorTimestamp(old: { updatedAt: string } | undefined, incoming:
   if (old && old.updatedAt !== incoming) stale();
 }
 
-async function updateBOM(client: PoolClient, user: AuthenticatedFactoryUser, command: Record<string, unknown>): Promise<{ state: BOMState; savedId?: string }> {
+async function updateBOM(
+  client: PoolClient,
+  user: AuthenticatedFactoryUser,
+  command: Record<string, unknown>,
+  includeStockOptions = true,
+): Promise<{ state: BOMState; savedId?: string; ingredientOptions?: StockIngredientOption[] }> {
   if (command.action === "import-batch") {
     const commands = command.commands;
     if (!Array.isArray(commands) || commands.length < 1 || commands.length > 100) invalid("นำเข้าได้ 1–100 รายการต่อครั้ง");
-    let result: { state: BOMState; savedId?: string } | undefined;
+    let result: { state: BOMState; savedId?: string; ingredientOptions?: StockIngredientOption[] } | undefined;
     for (const value of commands) {
       const item = obj(value);
       if (item.action !== "master" && item.action !== "formula") invalid("ประเภทการนำเข้าไม่ถูกต้อง");
       const row = obj(item.row);
       if (row.id !== "") invalid("นำเข้าสร้างรายการใหม่เท่านั้น");
       if (item.action === "formula" && item.default !== false) invalid("กำหนดสูตรเริ่มต้นผ่านหน้าจัดการสูตร");
-      result = await updateBOM(client, user, item);
+      result = await updateBOM(client, user, item, false);
     }
     if (!result) invalid();
-    return result;
+    return includeStockOptions
+      ? { ...result, ingredientOptions: await loadStockIngredientOptions(client) }
+      : result;
   }
   const state = await productionBOM(client);
+  let stockOptions: StockIngredientOption[] | undefined;
   const at = new Date().toISOString();
   const id = crypto.randomUUID();
   let next: BOMState;
@@ -105,23 +554,50 @@ async function updateBOM(client: PoolClient, user: AuthenticatedFactoryUser, com
       const input = fields(raw, ["id", "masterId", "code", "name", "version", "status", "unit", "effectiveDate", "notes"]);
       const old = state.formulas.find((row) => row.id === input.id);
       ensureEditorTimestamp(old, raw.updatedAt);
-      function components(value: unknown) {
+      stockOptions = await loadStockIngredientOptions(client);
+      const stockById = new Map(stockOptions.map((item) => [item.id, item]));
+      function components(value: unknown, group: "ingredients" | "packaging") {
         if (!Array.isArray(value) || value.length > 200) invalid();
         return value.map((entry) => {
           const row = obj(entry);
           const data = fields(row, ["materialId", "unit", "remarks"]);
           if (typeof row.quantity !== "number") invalid();
           const material = state.masters.find((item) => item.id === data.materialId);
-          if (material?.usageType === "ปิดใช้งาน" &&
+          if (material) {
+            if (material.usageType === "ปิดใช้งาน" &&
               ![...(old?.ingredients ?? []), ...(old?.packaging ?? [])].some((item) => item.materialId === material.id)) invalid("เลือกวัตถุดิบที่เปิดใช้งาน");
-          return { ...data, quantity: row.quantity };
+            return { ...data, quantity: row.quantity };
+          }
+          const live = stockById.get(data.materialId);
+          if (live && componentSources[group].includes(live.source)) {
+            return {
+              ...data,
+              quantity: row.quantity,
+              materialCode: live.code,
+              materialName: live.name,
+              materialSource: live.source,
+            };
+          }
+          const previous = old?.[group].find((item) => item.materialId === data.materialId);
+          if (previous && isStockIngredientComponent(previous)) {
+            return {
+              ...data,
+              quantity: row.quantity,
+              materialCode: previous.materialCode,
+              materialName: previous.materialName,
+              materialSource: previous.materialSource,
+            };
+          }
+          const label = group === "packaging" ? "บรรจุภัณฑ์" : "วัตถุดิบ";
+          invalid(`ไม่พบ${label}ที่เลือก หรือ${label}ถูกปิดใช้งาน`);
         });
       }
       if (typeof raw.batchSize !== "number") invalid();
       savedId = input.id || id;
       next = saveFormula(state, {
         ...input, status: input.status as Formula["status"], batchSize: raw.batchSize, createdAt: "", updatedAt: "", history: [],
-        ingredients: components(raw.ingredients), packaging: components(raw.packaging),
+        ingredients: components(raw.ingredients, "ingredients"),
+        packaging: components(raw.packaging, "packaging"),
       }, command.default === true, savedId, at);
     } else if (action === "default") {
       next = selectDefault(state, str(command.masterId), command.formulaId === null ? null : str(command.formulaId), at);
@@ -146,7 +622,13 @@ async function updateBOM(client: PoolClient, user: AuthenticatedFactoryUser, com
     "INSERT INTO foliar_fertilizer.production_bom (id,payload) VALUES (true,$1) ON CONFLICT (id) DO UPDATE SET payload=EXCLUDED.payload",
     [JSON.stringify(stored)],
   );
-  return { state: { ...stored, masters: [...stored.masters, ...next.masters.filter((row) => row.id.startsWith("settings-"))] }, savedId };
+  return {
+    state: { ...stored, masters: [...stored.masters, ...next.masters.filter((row) => row.id.startsWith("settings-"))] },
+    savedId,
+    ...(includeStockOptions
+      ? { ingredientOptions: stockOptions ?? (await loadStockIngredientOptions(client)) }
+      : {}),
+  };
 }
 
 async function listDocuments<T>(client: PoolClient, kind: Exclude<ProductionArea, "bom">): Promise<T[]> {
@@ -210,7 +692,7 @@ async function nextPrdCandidate(client: PoolClient, date: string) {
   `, [yy, mm, prefix]);
   const seq = Number(result.rows[0]?.seq);
   if (!Number.isSafeInteger(seq) || seq < 1 || seq > 2147483647) invalid("ไม่สามารถสร้างลำดับ PRD ได้");
-  return { docNo: prefix + String(seq).padStart(3,"0"), yy, mm, seq };
+  return { docNo: prefix + String(seq).padStart(3, "0"), yy, mm, seq };
 }
 
 async function reservePrdNumber(client: PoolClient, user: AuthenticatedFactoryUser, date: string, expected: string) {
@@ -219,7 +701,7 @@ async function reservePrdNumber(client: PoolClient, user: AuthenticatedFactoryUs
   await client.query(`INSERT INTO foliar_fertilizer.production_order_doc_no_counters (prefix,yy,mm,last_seq)
     VALUES ('PRD',$1,$2,$3) ON CONFLICT (prefix,yy,mm) DO UPDATE
     SET last_seq=greatest(production_order_doc_no_counters.last_seq,EXCLUDED.last_seq), updated_at=now()`,
-    [candidate.yy,candidate.mm,candidate.seq]);
+    [candidate.yy, candidate.mm, candidate.seq]);
   const id = crypto.randomUUID();
   const result = await client.query<{ expires_at: Date }>(`INSERT INTO foliar_fertilizer.production_order_doc_no_reservations
     (id,doc_no,prefix,yy,mm,seq,reserved_by,reserved_at,expires_at)
@@ -227,9 +709,9 @@ async function reservePrdNumber(client: PoolClient, user: AuthenticatedFactoryUs
     ON CONFLICT (doc_no) DO UPDATE SET id=EXCLUDED.id,reserved_by=EXCLUDED.reserved_by,
       reserved_at=EXCLUDED.reserved_at,expires_at=EXCLUDED.expires_at,updated_at=now()
     WHERE production_order_doc_no_reservations.status='reserved' AND production_order_doc_no_reservations.expires_at<=now()
-    RETURNING expires_at`, [id,candidate.docNo,candidate.yy,candidate.mm,candidate.seq,user.id]);
-  if (!result.rows[0]) throw new ProductionError(409,"เลข PRD ถูกจองแล้ว กรุณาลองใหม่");
-  return { reserved: true as const, reservation: { ...candidate, reservationId:id, expiresAt:result.rows[0].expires_at.toISOString() } };
+    RETURNING expires_at`, [id, candidate.docNo, candidate.yy, candidate.mm, candidate.seq, user.id]);
+  if (!result.rows[0]) throw new ProductionError(409, "เลข PRD ถูกจองแล้ว กรุณาลองใหม่");
+  return { reserved: true as const, reservation: { ...candidate, reservationId: id, expiresAt: result.rows[0].expires_at.toISOString() } };
 }
 
 async function requirePrdReservation(client: PoolClient, user: AuthenticatedFactoryUser, date: string, reservationId: string) {
@@ -240,8 +722,8 @@ async function requirePrdReservation(client: PoolClient, user: AuthenticatedFact
     AND NOT EXISTS (SELECT 1 FROM foliar_fertilizer.document_number_reservations shared
       WHERE shared.document_type='product_production_orders_v1' AND (shared.document_no=r.doc_no OR
         (shared.period_key='20'||r.yy||r.mm AND shared.sequence=r.seq)))
-    FOR UPDATE`, [reservationId,user.id,date.slice(2,4),date.slice(5,7)]);
-  if (!result.rows[0]) throw new ProductionError(409,"เลข PRD ไม่สามารถใช้ได้ กรุณาล้างเลขและสร้างใหม่");
+    FOR UPDATE`, [reservationId, user.id, date.slice(2, 4), date.slice(5, 7)]);
+  if (!result.rows[0]) throw new ProductionError(409, "เลข PRD ไม่สามารถใช้ได้ กรุณาล้างเลขและสร้างใหม่");
   return result.rows[0].doc_no;
 }
 
@@ -278,11 +760,51 @@ async function updateStoredOrder(client: PoolClient, user: AuthenticatedFactoryU
 
 async function deleteOrder(client: PoolClient, user: AuthenticatedFactoryUser, command: Record<string, unknown>) {
   const order = await manageableOrder(client, command);
+  const stock = await orderStock(client, order.date, [], order);
   // Keep both the original document number and its used reservation forever.
   await updateStoredOrder(client, user, {
-    ...order, revision: crypto.randomUUID(), deletedAt: new Date().toISOString(), deletedBy: user.id,
+    ...order, ...stock, revision: crypto.randomUUID(), deletedAt: new Date().toISOString(), deletedBy: user.id,
   });
   return { id: order.id, documentNumber: order.documentNumber };
+}
+
+/** Only the raw materials of an order leave stock; its packaging does not. */
+async function orderStock(client: PoolClient, date: string, materials: FormulaMaterialSnapshot[], previous?: ManagedProductionOrder) {
+  try {
+    return await moveMaterialStock(client, date, materials, previous?.stockPostings);
+  } catch (error) {
+    if (error instanceof MaterialStockError) throw new ProductionError(409, error.message);
+    throw error;
+  }
+}
+
+/** The form may change the formula's materials for one order. The BOM itself is never changed here. */
+async function orderMaterials(client: PoolClient, input: unknown, base: FormulaMaterialSnapshot[]): Promise<FormulaMaterialSnapshot[]> {
+  if (input === undefined) return base;
+  if (!Array.isArray(input) || input.length < 1 || input.length > 100) invalid("ใบสั่งผลิตต้องมีวัตถุดิบ 1–100 รายการ");
+  const rows = input.map((entry) => {
+    const raw = obj(entry);
+    const row = fields(raw, ["materialId", "code", "name", "unit"]);
+    const quantity = raw.quantity;
+    if (typeof quantity !== "number" || !Number.isFinite(quantity) || quantity <= 0 || quantity > 1e12)
+      invalid("ปริมาณวัตถุดิบต้องเป็นตัวเลขที่มากกว่า 0");
+    if (!row.materialId || !row.unit) invalid("กรุณาระบุวัตถุดิบและหน่วยให้ครบ");
+    return { ...row, quantity };
+  });
+  if (new Set(rows.map((row) => row.materialId)).size !== rows.length) invalid("วัตถุดิบในใบสั่งผลิตซ้ำ");
+  const known = new Map(base.map((item) => [item.materialId, item]));
+  const needsStock = rows.some((row) => !known.has(row.materialId) && !isManualMaterial(row.materialId));
+  const stock = new Map(needsStock ? (await loadStockIngredientOptions(client)).map((item) => [item.id, item]) : []);
+  return rows.map(({ materialId, code, name, unit, quantity }) => {
+    // Codes and names of known materials come from the server, not from the browser.
+    const source = known.get(materialId);
+    if (source) return { ...source, unit, quantity };
+    const option = stock.get(materialId);
+    if (option) return { materialId, code: option.code, name: option.name, unit, quantity, remarks: "" };
+    if (!isManualMaterial(materialId) || materialId.length > 60) invalid("ไม่พบวัตถุดิบที่เลือก กรุณาเลือกใหม่");
+    if (!name) invalid("กรุณาระบุชื่อวัตถุดิบ");
+    return { materialId, code, name, unit, quantity, remarks: "" };
+  });
 }
 
 async function createOrder(client: PoolClient, user: AuthenticatedFactoryUser, input: unknown, previous?: ManagedProductionOrder): Promise<ManagedProductionOrder> {
@@ -315,12 +837,14 @@ async function createOrder(client: PoolClient, user: AuthenticatedFactoryUser, i
     const sheet: ProductionFormulaSheet = {
       ...previous.sheet, orderDate: head.date,
       lines: ratio === 1 ? previous.sheet.lines : previous.sheet.lines.map((line) => ({
-        ...line, plannedQuantity: amount, batchCount: scale(line.batchCount),
+        ...line, plannedQuantity: plannedOutput(ratio, line.plannedQuantity), batchCount: scale(line.batchCount),
         ingredients: line.ingredients.map((item) => ({ ...item, quantity: scale(item.quantity) })),
         packaging: line.packaging.map((item) => ({ ...item, quantity: scale(item.quantity) })),
       })),
     };
-    const order = { ...previous, ...head, sheet, rows, signers, revision: crypto.randomUUID() };
+    sheet.lines = [{ ...sheet.lines[0], ingredients: await orderMaterials(client, raw.materials, sheet.lines[0].ingredients) }];
+    const stock = await orderStock(client, head.date, sheet.lines[0].ingredients, previous);
+    const order = { ...previous, ...head, ...stock, sheet, rows, signers, revision: crypto.randomUUID() };
     await updateStoredOrder(client, user, order);
     return order;
   }
@@ -328,16 +852,36 @@ async function createOrder(client: PoolClient, user: AuthenticatedFactoryUser, i
   const formula = bom.formulas.find((item) => item.id === head.formulaId && item.status === "ACTIVE");
   const product = bom.masters.find((item) => item.id === formula?.masterId);
   if (!formula || !product) invalid("กรุณาเลือกสูตร BOM ที่เปิดใช้งาน");
-  const unit = formula.unit.trim().toLowerCase();
-  const kilograms = ["kg", "กก.", "กก", "กิโลกรัม"].includes(unit);
-  if (!kilograms && !["t", "ton", "tonne", "ตัน"].includes(unit)) invalid("สูตร BOM ต้องใช้หน่วยกิโลกรัมหรือตัน");
-  const batchCount = (kilograms ? amount * 1000 : amount) / formula.batchSize;
+  const plannedUnit = outputUnitOf(formula.unit);
+  if (!plannedUnit) invalid("สูตร BOM ยังไม่ได้ระบุหน่วย");
+  // The amount multiplies the formula; reports are checked against the output it stands for.
+  const batchCount = amount;
+  const plannedQuantity = plannedOutput(amount, formula.batchSize);
+  if (!Number.isFinite(plannedQuantity)) invalid("ปริมาณการผลิตสูงเกินขอบเขตที่รองรับ");
+  const needsStock = [...formula.ingredients, ...formula.packaging].some((item) => isStockIngredientComponent(item));
+  const stockById = needsStock
+    ? new Map((await loadStockIngredientOptions(client)).map((item) => [item.id, item]))
+    : new Map<string, StockIngredientOption>();
   const snapshot = (items: Formula["ingredients"]) => items.map((item) => {
     const material = bom.masters.find((row) => row.id === item.materialId);
-    if (!material || material.usageType === "ปิดใช้งาน") invalid("สูตรมีวัตถุดิบที่ยังไม่เปิดใช้งาน");
-    const quantity = item.quantity * batchCount;
-    if (!Number.isFinite(quantity)) invalid("ปริมาณวัตถุดิบตามสูตรสูงเกินขอบเขตที่รองรับ");
-    return { ...item, code: material.code, name: material.name, quantity };
+    if (material) {
+      if (material.usageType === "ปิดใช้งาน") invalid("สูตรมีวัตถุดิบที่ยังไม่เปิดใช้งาน");
+      const quantity = item.quantity * batchCount;
+      if (!Number.isFinite(quantity)) invalid("ปริมาณวัตถุดิบตามสูตรสูงเกินขอบเขตที่รองรับ");
+      return { ...item, code: material.code, name: material.name, quantity };
+    }
+    if (isStockIngredientComponent(item)) {
+      const live = stockById.get(item.materialId);
+      const quantity = item.quantity * batchCount;
+      if (!Number.isFinite(quantity)) invalid("ปริมาณวัตถุดิบตามสูตรสูงเกินขอบเขตที่รองรับ");
+      return {
+        ...item,
+        code: live?.code ?? item.materialCode ?? "",
+        name: live?.name ?? item.materialName ?? "",
+        quantity,
+      };
+    }
+    invalid("สูตรมีวัตถุดิบที่ยังไม่เปิดใช้งาน");
   });
   const id = previous?.id ?? crypto.randomUUID();
   const reservationId = previous ? "" : (typeof raw.numberReservationId === "string" ? str(raw.numberReservationId, 36) : str(raw.reservationId, 36));
@@ -348,12 +892,15 @@ async function createOrder(client: PoolClient, user: AuthenticatedFactoryUser, i
     id, orderId: id, orderNumber: number, orderDate: head.date, issuedAt: at, issuedBy: user.displayName,
     lines: [{
       orderLineId: id, inventoryItemId: "", productCode: product.code, productName: product.name, lot: "",
-      plannedQuantity: amount, plannedUnit: "ตัน", formulaId: formula.id, formulaCode: formula.code,
+      plannedQuantity, plannedUnit, formulaId: formula.id, formulaCode: formula.code,
       formulaName: formula.name, formulaVersion: formula.version, batchSize: formula.batchSize,
-      batchUnit: formula.unit, batchCount, ingredients: snapshot(formula.ingredients), packaging: snapshot(formula.packaging),
+      batchUnit: formula.unit, batchCount,
+      ingredients: await orderMaterials(client, raw.materials, snapshot(formula.ingredients)),
+      packaging: snapshot(formula.packaging),
     }],
   };
-  const order = { ...head, id, documentNumber: number, sheet, rows, signers, createdAt: previous?.createdAt ?? at, revision: crypto.randomUUID() };
+  const stock = await orderStock(client, head.date, sheet.lines[0].ingredients, previous);
+  const order = { ...head, ...stock, id, documentNumber: number, sheet, rows, signers, createdAt: previous?.createdAt ?? at, revision: crypto.randomUUID() };
   if (previous) {
     await updateStoredOrder(client, user, order);
     return order;
@@ -364,8 +911,8 @@ async function createOrder(client: PoolClient, user: AuthenticatedFactoryUser, i
   await writeDocument(client, user, "order", id, number, head.date, null, order);
   const used = centralReservationId ? null : await client.query(`UPDATE foliar_fertilizer.production_order_doc_no_reservations
     SET status='used',used_at=now(),production_order_id=$2,updated_at=now()
-    WHERE id=$1 AND reserved_by=$3 AND status='reserved'`, [reservationId,id,user.id]);
-  if (used && used.rowCount !== 1) throw new ProductionError(409,"ไม่สามารถยืนยันการใช้เลข PRD ได้");
+    WHERE id=$1 AND reserved_by=$3 AND status='reserved'`, [reservationId, id, user.id]);
+  if (used && used.rowCount !== 1) throw new ProductionError(409, "ไม่สามารถยืนยันการใช้เลข PRD ได้");
   return order;
 }
 
@@ -396,7 +943,7 @@ async function createReceipt(client: PoolClient, user: AuthenticatedFactoryUser,
   const p1Items = items("p1Items"), p2Items = items("p2Items"), moldingItems = items("moldingItems");
   const all = [...p1Items, ...p2Items, ...moldingItems];
   if (!all.length || new Set(all.map((row) => row.id)).size !== all.length) invalid("กรุณาเพิ่มรายการรับยอดผลิตอย่างน้อย 1 รายการ");
-  const documentNumber = typeof raw.documentNumber === "string" ? str(raw.documentNumber,100) : await numberFor(client, "receipt", "PRV", header.documentDate);
+  const documentNumber = typeof raw.documentNumber === "string" ? str(raw.documentNumber, 100) : await numberFor(client, "receipt", "PRV", header.documentDate);
   const reservationId = typeof raw.reservationId === "string" ? raw.reservationId : "";
   const doc = {
     ...header, id: crypto.randomUUID(), orderId: order.id, productionOrderNumber: order.documentNumber,
@@ -426,7 +973,7 @@ async function updateReport(client: PoolClient, user: AuthenticatedFactoryUser, 
   if (previous?.status === "RECORDED" && status === "DRAFT") invalid("รายงานที่บันทึกแล้วกลับเป็นฉบับร่างไม่ได้");
   if (fieldsToSave.reportDate && !validDay(fieldsToSave.reportDate)) invalid("วันที่รายงานไม่ถูกต้อง");
   if (!(raw.goodQuantity === null || typeof raw.goodQuantity === "number") ||
-      !(raw.wasteQuantity === null || typeof raw.wasteQuantity === "number") || !Array.isArray(raw.materials)) invalid();
+    !(raw.wasteQuantity === null || typeof raw.wasteQuantity === "number") || !Array.isArray(raw.materials)) invalid();
   const submitted = raw.materials.map(obj);
   const day = fieldsToSave.reportDate || order.date;
   const number = previous?.documentNumber ?? str(fieldsToSave.documentNumber, 100);
@@ -459,9 +1006,21 @@ export function readProduction(user: AuthenticatedFactoryUser, area: ProductionA
       const state = await productionBOM(client);
       if (!user.modules.includes(productionModules.bom)) {
         const formulas = state.formulas.filter((row) => row.status === "ACTIVE");
-        return { state: { formulas, masters: state.masters.filter((row) => formulas.some((formula) => formula.masterId === row.id)) } };
+        return {
+          state: {
+            formulas,
+            masters: state.masters.filter((row) =>
+              formulas.some((formula) => formula.masterId === row.id ||
+                [...formula.ingredients, ...formula.packaging].some((item) => item.materialId === row.id)),
+            ),
+          },
+          ingredientOptions: [] as StockIngredientOption[],
+          masterOptions: [] as StockMasterOption[],
+        };
       }
-      return { state };
+      const ingredientOptions = await loadStockIngredientOptions(client);
+      const masterOptions = await loadStockMasterOptions(client);
+      return { state, ingredientOptions, masterOptions };
     }
     const orders = await listDocuments<ProductionOrderV1>(client, "order");
     if (area === "report") {

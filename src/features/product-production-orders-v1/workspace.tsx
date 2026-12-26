@@ -1,7 +1,7 @@
 "use client";
 
-import { useId, useMemo, useRef, useState } from "react";
-import { AlertCircle, FileSpreadsheet, Link2, LockKeyhole, Plus, Printer, Search, Trash2 } from "lucide-react";
+import { useId, useRef, useState } from "react";
+import { AlertCircle, FileSpreadsheet, Printer, Search } from "lucide-react";
 import { Button } from "@/src/components/ui/button";
 import { DocumentNumberGeneratorDialog } from "@/src/components/factory/document-number-generator";
 import type { NumberReservation } from "@/src/lib/document-number/contract";
@@ -39,10 +39,16 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/src/components/ui/alert-dialog";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/src/components/ui/select";
 import { Textarea } from "@/src/components/ui/textarea";
 import { PageHeader, DocumentViewActions, HistoryFilterBar, Pagination } from "@/src/components/factory/patterns";
+import type { Formula } from "../bom/bom-domain";
 import { useBOM } from "../bom/bom-provider";
 import { productionRequest, useProductionV1Data } from "../production-flow/production-v1-client";
+import { isOutputAmount, outputUnitOf, plannedUnitOf } from "./order-unit";
+import { isBlankMaterial, materialsError, materialsFromFormula, materialsFromOrder, materialsInput, padMaterials, replaceFormulaRows, type MaterialRow } from "./order-materials";
+import { OrderMaterialsTable, OrderPackagingTable } from "./order-materials-table";
+import { OrderFormulaPicker } from "./order-formula-picker";
 import type { ProductionOrderV1 } from "./types";
 import { ProductionOrderPrint } from "./production-order-print";
 import { ProductionFormulaDocument } from "../production-flow/production-formula-sheet";
@@ -51,38 +57,12 @@ import { MasterSelect } from "@/src/features/master-data/master-select";
 type ManagedProductionOrder = ProductionOrderV1 & { revision?: string };
 
 
-type ProductionLine = {
-  id: string;
-  date: string;
-  lineT1Qty: string;
-  lineT1Lot: string;
-  lineT2Qty: string;
-  lineT2Lot: string;
-  lineT4Qty: string;
-  lineT4Lot: string;
-  shift: string;
-  producer: string;
-};
-
 type Signers = {
   preparedBy: string;
   qaOfficer: string;
   productionOfficer: string;
   manager: string;
 };
-
-const newLine = (): ProductionLine => ({
-  id: crypto.randomUUID(),
-  date: "",
-  lineT1Qty: "",
-  lineT1Lot: "",
-  lineT2Qty: "",
-  lineT2Lot: "",
-  lineT4Qty: "",
-  lineT4Lot: "",
-  shift: "",
-  producer: "",
-});
 
 const signerFields: Array<{ key: keyof Signers; label: string }> = [
   { key: "preparedBy", label: "ผู้ออกใบสั่งผลิต" },
@@ -96,14 +76,19 @@ const historyColumns = [
   "#",
   "เลขที่เอกสาร",
   "โรงงานผลิต",
-  "วันที่",
-  "ผลิตปุ๋ย",
-  "จำนวน (ตัน)",
-  "ผลิตแล้ว (ตัน)",
-  "ยอดค้าง (ตัน)",
   "วันที่ผลิต",
+  "ผลิตปุ๋ย",
+  "จำนวน",
+  "ผลิตแล้ว",
   "จัดการ",
 ];
+
+const number = (value: number, digits = 0) => value.toLocaleString("en-US", { minimumFractionDigits: digits, maximumFractionDigits: 3 });
+/** The amount as typed: a multiple of the formula, or the output itself in older orders. */
+function orderAmount(order: ProductionOrderV1) {
+  const line = order.sheet.lines[0];
+  return isOutputAmount(Number(order.amount), line) ? `${number(line.plannedQuantity)} ${plannedUnitOf(line)}` : `${order.amount} เท่า`;
+}
 
 function quantity(value: string): number {
   const parsed = Number(value);
@@ -180,10 +165,11 @@ export function ProductProductionOrdersV1Workspace() {
   const draftBaseline = useRef({ date, location });
   const [formula, setFormula] = useState("");
   const [mixingReference, setMixingReference] = useState("");
-  const { state: bom, loading: formulasLoading, error: formulasError } = useBOM();
+  const { state: bom, ingredientOptions, loading: formulasLoading, error: formulasError } = useBOM();
   const { data, loading, error, refresh } = useProductionV1Data<{ documents: ManagedProductionOrder[]; produced: Record<string, number> }>("order");
   const [saving, setSaving] = useState(false);
   const [notice, setNotice] = useState("");
+  const [stockWarning, setStockWarning] = useState("");
   const [saveError, setSaveError] = useState("");
   const [page, setPage] = useState(1);
   const [view, setView] = useState<ManagedProductionOrder | null>(null);
@@ -194,8 +180,8 @@ export function ProductProductionOrdersV1Workspace() {
   const [printRecord, setPrintRecord] = useState<ManagedProductionOrder | null>(null);
   const printBusy = useRef(false);
   const [amount, setAmount] = useState("");
+  const [materials, setMaterials] = useState<MaterialRow[]>(() => padMaterials([]));
   const [note, setNote] = useState("");
-  const [rows, setRows] = useState<ProductionLine[]>([newLine()]);
   const [signers, setSigners] = useState<Signers>({
     preparedBy: "",
     qaOfficer: "",
@@ -210,7 +196,6 @@ export function ProductProductionOrdersV1Workspace() {
   const [prdReservation, setPrdReservation] = useState<(NumberReservation & { docNo: string }) | null>(null);
   const prdBusy = false;
   const [formulaOpen, setFormulaOpen] = useState(false);
-  const [formulaSearch, setFormulaSearch] = useState("");
   const [referenceOpen, setReferenceOpen] = useState(false);
   const [referenceSearch, setReferenceSearch] = useState("");
   const [referenceDate, setReferenceDate] = useState("");
@@ -220,6 +205,33 @@ export function ProductProductionOrdersV1Workspace() {
     return product ? [{ row, product }] : [];
   });
   const selectedFormula = formulaOptions.find(({ row }) => row.id === formula);
+  const planned = quantity(amount);
+  // Before an amount is typed, the tables show the quantities of the BOM as they are.
+  const shownAmount = planned || 1;
+  const savedLine = editing && formula === editing.formulaId ? editing.sheet.lines[0] : null;
+  // An unchanged formula keeps the unit and output stored with the order, even if the BOM was edited later.
+  const unit = savedLine ? plannedUnitOf(savedLine) : outputUnitOf(selectedFormula?.row.unit ?? "");
+  const formulaOutput = editing && savedLine ? savedLine.plannedQuantity / Number(editing.amount) : selectedFormula?.row.batchSize ?? 0;
+  const packaging = editing && savedLine
+    ? materialsFromOrder(savedLine.packaging, Number(editing.amount))
+    : selectedFormula ? materialsFromFormula({ ...selectedFormula.row, ingredients: selectedFormula.row.packaging }, bom.masters) : [];
+  const productId = bom.formulas.find((row) => row.id === formula)?.masterId ?? selectedFormula?.product.id;
+  const versions = formulaOptions.filter(({ product }) => product.id === productId)
+    .map(({ row, product }) => ({ id: row.id, label: `${row.version}${product.defaultFormulaId === row.id ? " (ค่าเริ่มต้น)" : ""}` }));
+  // The version stored in an order stays selectable even after it is retired from the BOM.
+  if (savedLine && !versions.some((row) => row.id === formula)) versions.unshift({ id: formula, label: savedLine.formulaVersion });
+  function chooseFormula(next: string, row?: Formula) {
+    if (!next) return;
+    setFormula(next);
+    if (editing && next === editing.formulaId)
+      setMaterials((current) => replaceFormulaRows(current, materialsFromOrder(editing.sheet.lines[0].ingredients, Number(editing.amount))));
+    else if (row) setMaterials((current) => replaceFormulaRows(current, materialsFromFormula(row, bom.masters)));
+  }
+  function changeAmount(value: string) {
+    setAmount(value);
+    // Usage follows the output again, except in a row whose quantity is still invalid.
+    setMaterials((current) => current.map((row) => row.perUnit === null ? row : { ...row, text: null }));
+  }
   const filtered = (data?.documents ?? []).filter((order) =>
     (!historyFrom || order.date >= historyFrom) && (!historyTo || order.date <= historyTo) &&
     `${order.documentNumber} ${order.location} ${order.sheet.lines[0].productName}`.toLowerCase().includes(historySearch.trim().toLowerCase()),
@@ -234,7 +246,7 @@ export function ProductProductionOrdersV1Workspace() {
     draftBaseline.current = { date: today, location: "" };
     setEditing(null); setDate(today); setLocation("");
     setPrdReservation(null);
-    setFormula(""); setAmount(""); setNote(""); setMixingReference(""); setRows([newLine()]);
+    setFormula(""); setAmount(""); setMaterials(padMaterials([])); setNote(""); setMixingReference("");
     setSigners({ preparedBy: "", qaOfficer: "", productionOfficer: "", manager: "" });
   }
 
@@ -242,18 +254,15 @@ export function ProductProductionOrdersV1Workspace() {
     if (saving || deleting || prdBusy) return;
     // Do not silently discard unfinished data or a reserved number.
     const hasDraft = Boolean(editing || prdReservation || date !== draftBaseline.current.date ||
-      location !== draftBaseline.current.location || formula || amount || note || mixingReference ||
-      Object.values(signers).some(Boolean) || rows.length > 1 ||
-      rows.some(({ date, lineT1Qty, lineT1Lot, lineT2Qty, lineT2Lot, lineT4Qty, lineT4Lot, shift, producer }) =>
-        [date, lineT1Qty, lineT1Lot, lineT2Qty, lineT2Lot, lineT4Qty, lineT4Lot, shift, producer].some(Boolean)));
+      location !== draftBaseline.current.location || formula || amount || materials.some((row) => !isBlankMaterial(row)) || note || mixingReference ||
+      Object.values(signers).some(Boolean));
     if (hasDraft && !window.confirm(prdReservation
       ? "มีข้อมูลและเลข PRD ที่ยังไม่ได้บันทึก หากเปิดเอกสารอื่น ข้อมูลร่างจะหายและเลขเดิมจะยังถูกจองจนหมดอายุ ต้องการดำเนินการต่อหรือไม่?"
       : "มีข้อมูลที่ยังไม่ได้บันทึก ต้องการเปิดเอกสารอื่นแทนหรือไม่?")) return;
     setEditing(order); setDate(order.date); setLocation(order.location); setFormula(order.formulaId);
-    setAmount(order.amount); setNote(order.note); setMixingReference(order.mixingReference);
-    setRows(order.rows.map((row) => ({ ...row })));
+    setAmount(order.amount); setMaterials(padMaterials(materialsFromOrder(order.sheet.lines[0].ingredients, Number(order.amount)))); setNote(order.note); setMixingReference(order.mixingReference);
     setSigners({ ...order.signers }); setPrdReservation(null);
-    setSaveError(""); setNotice(""); setTab("form");
+    setSaveError(""); setNotice(""); setStockWarning(""); setTab("form");
   }
 
   function cancelEdit() {
@@ -269,7 +278,7 @@ export function ProductProductionOrdersV1Workspace() {
         action: "delete", id: deleteTarget.id, expectedRevision: deleteTarget.revision ?? deleteTarget.createdAt,
       });
       if (editing?.id === deleteTarget.id) resetOrderForm();
-      setNotice(`ลบ ${deleteTarget.documentNumber} แล้ว`); setDeleteTarget(null); refresh();
+      setStockWarning(""); setNotice(`ลบ ${deleteTarget.documentNumber} แล้ว${deleteTarget.stockPostings?.length ? " และคืนสต๊อกวัตถุดิบแล้ว" : ""}`); setDeleteTarget(null); refresh();
     } catch (issue) { setDeleteError(issue instanceof Error ? issue.message : "ลบเอกสารไม่สำเร็จ"); }
     finally { setDeleting(false); }
   }
@@ -298,22 +307,32 @@ export function ProductProductionOrdersV1Workspace() {
     if (!editing && prdReservation && Date.parse(prdReservation.expiresAt) <= Date.now()) {
       setPrdReservation(null); setSaveError("เลข PRD หมดอายุ กรุณาสร้างเลขใหม่"); return;
     }
+    if (!formula) { setSaveError("กรุณาเลือกสูตรก่อนบันทึก"); return; }
+    if (!planned) { setSaveError("ปริมาณการผลิตต้องมากกว่า 0"); return; }
+    const materialIssue = materialsError(materials, planned);
+    if (materialIssue) { setSaveError(materialIssue); return; }
     setSaving(true);
     setSaveError("");
-    setNotice("");
+    setNotice(""); setStockWarning("");
     try {
-      const row = { date, location, formulaId: formula, amount, note, mixingReference, rows, signers };
+      // Machine-line rows are no longer entered here; an older order keeps the ones it already has.
+      const row = { date, location, formulaId: formula, amount, note, mixingReference, rows: editing?.rows ?? [], signers,
+        materials: materialsInput(materials, planned) };
       const result = await productionRequest<ManagedProductionOrder>("order", editing ? {
         action: "edit", id: editing.id, expectedRevision: editing.revision ?? editing.createdAt, row,
       } : {
         action: "save", row: { ...row, documentNumber: prdReservation?.documentNo, numberReservationId: prdReservation?.id },
       });
-      setNotice(`${editing ? "แก้ไข" : "บันทึก"} ${result.documentNumber} แล้ว`);
+      setStockWarning(result.stockShort?.length ? `สต๊อกวัตถุดิบไม่พอ (บันทึกแล้ว ยอดคงเหลือติดลบ): ${result.stockShort.join(", ")}` : "");
+      const issued = result.stockPostings?.length ?? 0;
+      const skipped = (result.stockSkipped ?? []).map((item) => `${item.name} (${item.reason})`).join(", ");
+      setNotice([`${editing ? "แก้ไข" : "บันทึก"} ${result.documentNumber} แล้ว`, issued ? `ตัดสต๊อกวัตถุดิบ ${issued} รายการ` : "",
+        skipped ? `ไม่ได้ตัดสต๊อก: ${skipped}` : ""].filter(Boolean).join(" · "));
       if (editing) resetOrderForm();
       else {
         draftBaseline.current = { date, location };
         setPrdReservation(null);
-        setFormula(""); setAmount(""); setNote(""); setMixingReference(""); setRows([newLine()]);
+        setFormula(""); setAmount(""); setMaterials(padMaterials([])); setNote(""); setMixingReference("");
         setSigners({ preparedBy: "", qaOfficer: "", productionOfficer: "", manager: "" });
       }
       setTab("history");
@@ -322,35 +341,11 @@ export function ProductProductionOrdersV1Workspace() {
     finally { setSaving(false); }
   }
 
-  const produced = useMemo(
-    () =>
-      rows.reduce(
-        (sum, row) =>
-          sum +
-          quantity(row.lineT1Qty) +
-          quantity(row.lineT2Qty) +
-          quantity(row.lineT4Qty),
-        0,
-      ),
-    [rows],
-  );
-  const remaining = Math.max(0, quantity(amount) - produced);
-  function editRow(id: string, patch: Partial<ProductionLine>) {
-    setRows((current) =>
-      current.map((row) => (row.id === id ? { ...row, ...patch } : row)),
-    );
-  }
-
-  function removeRow(id: string) {
-    setRows((current) =>
-      current.length > 1 ? current.filter((row) => row.id !== id) : current,
-    );
-  }
-
   return (
     <div className="min-w-0 pb-10 text-[#1e3868]">
       {/* <PageHeader title="ใบสั่งผลิตสินค้า" description="จัดทำและติดตามใบสั่งผลิตสินค้า" /> */}
       {notice && <p role="status" className="mb-4 text-sm">{notice}</p>}
+      {stockWarning && <p role="alert" className="mb-4 rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900">{stockWarning}</p>}
       {saveError && <p role="alert" className="mb-4 text-sm text-danger">{saveError}</p>}
       {error && <div className="mb-4 flex items-center gap-2"><p role="alert">{error}</p><Button className="factory-itech-button-primary" onClick={refresh}>ลองใหม่</Button></div>}
       {editing && (
@@ -390,8 +385,8 @@ export function ProductProductionOrdersV1Workspace() {
               </Button>
             }
           >
-            <div className="grid grid-cols-1 gap-4 md:grid-cols-7">
-              <Field label="วันที่" type="date" value={date} onChange={(value) => { if (value !== date) { setPrdReservation(null); } setDate(value); }} />
+            <div className="grid grid-cols-1 gap-4 md:grid-cols-8">
+              <Field label="วันที่ผลิต" type="date" value={date} onChange={(value) => { if (value !== date) { setPrdReservation(null); } setDate(value); }} />
               <div className="min-w-0 space-y-2 md:col-span-2">
                 <Label>เลขที่เอกสาร</Label>
                 <div className="flex flex-col gap-2 sm:flex-row">
@@ -416,11 +411,11 @@ export function ProductProductionOrdersV1Workspace() {
                   optional={false}
                 />
               </div>
-              <div className="min-w-0 space-y-2">
-                <Label>ผลิตปุ๋ย</Label>
+              <div className="min-w-0 space-y-2 md:col-span-2">
+                <Label>สูตร</Label>
                 <div className="flex gap-2">
                   <Input
-                    value={editing && formula === editing.formulaId ? `${editing.sheet.lines[0].productName} · ${editing.sheet.lines[0].formulaCode} ${editing.sheet.lines[0].formulaVersion}` : selectedFormula ? `${selectedFormula.product.name} · ${selectedFormula.row.code} ${selectedFormula.row.version}` : ""}
+                    value={editing && formula === editing.formulaId ? `${editing.sheet.lines[0].productName} · ${editing.sheet.lines[0].formulaCode}` : selectedFormula ? `${selectedFormula.product.name} · ${selectedFormula.row.code}` : ""}
                     readOnly
                     placeholder="ค้นหาสูตรปุ๋ย"
                   />
@@ -436,26 +431,21 @@ export function ProductProductionOrdersV1Workspace() {
                   </Button>
                 </div>
               </div>
+              <div className="min-w-0 space-y-2">
+                <Label htmlFor="production-order-version">เวอร์ชัน BOM</Label>
+                <Select value={formula} disabled={saving || !versions.length} onValueChange={(id) => chooseFormula(id, formulaOptions.find(({ row }) => row.id === id)?.row)}>
+                  <SelectTrigger id="production-order-version" className="w-full"><SelectValue placeholder="เลือกสูตรก่อน" /></SelectTrigger>
+                  <SelectContent>{versions.map((row) => <SelectItem key={row.id} value={row.id}>{row.label}</SelectItem>)}</SelectContent>
+                </Select>
+              </div>
               <Field
-                label="จำนวน (ตัน)"
+                label="ปริมาณการผลิต"
                 type="number"
                 value={amount}
-                onChange={setAmount}
+                onChange={changeAmount}
                 placeholder="0.000"
               />
-              <div className="min-w-0 space-y-2">
-                <Label>ยอดค้าง (ตัน)</Label>
-                <div className="rounded-md border bg-muted/40 px-3 py-2 text-sm">
-                  <div className="flex items-center justify-between gap-3">
-                    <span className="font-semibold">{remaining.toFixed(3)}</span>
-                    <span className="text-xs text-muted-foreground">ตัน</span>
-                  </div>
-                  <p className="mt-1 text-xs text-muted-foreground">
-                    ผลิตแล้ว {produced.toFixed(3)} ตัน / แผน {quantity(amount).toFixed(3)} ตัน
-                  </p>
-                </div>
-              </div>
-              <div className="min-w-0 space-y-2 md:col-span-7">
+              {/* <div className="min-w-0 space-y-2 md:col-span-8">
                 <Label>อ้างอิงเอกสาร ใบรายงานผสมปุ๋ยผง</Label>
                 <div className="flex flex-col gap-2 lg:flex-row">
                   <Input
@@ -474,113 +464,24 @@ export function ProductProductionOrdersV1Workspace() {
                   </Button>
                   <Button className="factory-itech-button-outline" type="button" variant="outline" disabled={!mixingReference} onClick={() => setMixingReference("")}>ล้างเลขอ้างอิง</Button>
                 </div>
-              </div>
+              </div> */}
             </div>
           </DocumentSection>
 
-          <DocumentSection
-            title={
-              <span className="flex flex-wrap items-center gap-2">
-                รายละเอียดผลผลิต (ดูอย่างเดียว)
-                <span className="inline-flex items-center gap-1 rounded-full border border-slate-200 bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-600">
-                  <LockKeyhole className="size-3" aria-hidden="true" />
-                  รอข้อมูลต้นทาง
-                </span>
-              </span>
-            }
-            subtitle="ข้อมูลจริงมาจากใบรายงานผสมปุ๋ยผงเมื่อเชื่อมระบบ"
-          >
-            <div className="overflow-hidden rounded-lg border border-gray-200">
-              <Table className="min-w-250 border-collapse">
-                <TableHeader className="bg-gray-100 text-gray-700">
-                  <TableRow className="hover:bg-gray-100">
-                    <TableHead rowSpan={3} className="w-44 border-r text-center">วันที่ผลิต</TableHead>
-                    <TableHead colSpan={6} className="border-r text-center">เครื่องจักร</TableHead>
-                    <TableHead rowSpan={3} className="border-r text-center">กะที่ผลิต</TableHead>
-                    <TableHead rowSpan={3} className="border-r text-center">ลงชื่อ/ผลิต</TableHead>
-                    <TableHead rowSpan={3} className="w-16 text-center">ลบ</TableHead>
-                  </TableRow>
-                  <TableRow className="hover:bg-gray-100">
-                    {["LINE - T1", "LINE - T2", "LINE - T4"].map((line) => (
-                      <TableHead key={line} colSpan={2} className="border-r text-center">{line}</TableHead>
-                    ))}
-                  </TableRow>
-                  <TableRow className="hover:bg-gray-100">
-                    {["จำนวน/ตัน", "Lot.ที่ผลิต", "จำนวน/ตัน", "Lot.ที่ผลิต", "จำนวน/ตัน", "Lot.ที่ผลิต"].map(
-                      (title, index) => (
-                        <TableHead key={`${title}-${index}`} className="border-r text-center">
-                          {title}
-                        </TableHead>
-                      ),
-                    )}
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {rows.map((row, index) => (
-                    <TableRow key={row.id}>
-                      {(
-                        [
-                          ["date", "date", "วันที่ผลิต"],
-                          ["lineT1Qty", "number", "จำนวน LINE T1"],
-                          ["lineT1Lot", "text", "Lot LINE T1"],
-                          ["lineT2Qty", "number", "จำนวน LINE T2"],
-                          ["lineT2Lot", "text", "Lot LINE T2"],
-                          ["lineT4Qty", "number", "จำนวน LINE T4"],
-                          ["lineT4Lot", "text", "Lot LINE T4"],
-                          ["shift", "text", "กะที่ผลิต"],
-                          ["producer", "text", "ลงชื่อผู้ผลิต"],
-                        ] as const
-                      ).map(([key, type, label]) => (
-                        <TableCell key={key} className="border-r p-2">
-                          {type === "date" ? (
-                            <div className="factory-itech-date-cell min-w-36">
-                              <ThaiBuddhistDatePicker labelClassName="leading-none"
-                                label={`${label} แถว ${index + 1}`}
-                                value={row[key]}
-                                onChange={(value) => editRow(row.id, { [key]: value })}
-                              />
-                            </div>
-                          ) : (
-                            <Input
-                              aria-label={`${label} แถว ${index + 1}`}
-                              type={type}
-                              min={type === "number" ? "0" : undefined}
-                              step={type === "number" ? "0.001" : undefined}
-                              value={row[key]}
-                              onChange={(event) => editRow(row.id, { [key]: event.target.value })}
-                              placeholder={type === "number" ? "0" : undefined}
-                              className="min-w-28"
-                            />
-                          )}
-                        </TableCell>
-                      ))}
-                      <TableCell className="text-center">
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="icon"
-                          disabled={rows.length === 1}
-                          onClick={() => removeRow(row.id)}
-                          aria-label={`ลบแถวผลิต ${index + 1}`}
-                        >
-                          <Trash2 className="size-4 text-danger" />
-                        </Button>
-                      </TableCell>
-                    </TableRow>
-                  ))}
-                </TableBody>
-              </Table>
-            </div>
-            <Button
-              type="button"
-              className="mt-3 factory-itech-button-primary"
-              onClick={() => setRows((current) => [...current, newLine()])}
-            >
-              <Plus className="size-4" aria-hidden="true" />
-              เพิ่มแถวผลิต
-            </Button>
-            <div className="mt-5 space-y-2">
-              <Label htmlFor="production-order-note">หมายเหตุ — แก้ไขได้</Label>
+          <DocumentSection title="รายการเบิกวัตถุดิบ" subtitle={savedLine || selectedFormula
+            ? `จากสูตร ${savedLine?.formulaCode ?? selectedFormula?.row.code} เวอร์ชัน ${savedLine?.formulaVersion ?? selectedFormula?.row.version} · แก้ไข เพิ่ม หรือลบได้`
+            : "เลือกสูตรเพื่อดึงรายการย่อยจาก BOM"}>
+            <OrderMaterialsTable
+              rows={materials} setRows={setMaterials} output={shownAmount} formulaOutput={formulaOutput} outputUnit={unit}
+              stock={ingredientOptions} stockLoading={formulasLoading} disabled={saving}
+            />
+            {!planned && (savedLine || selectedFormula) && <p role="status" className="mt-2 text-sm text-muted-foreground">แสดงปริมาณตามสูตร BOM กรอกปริมาณการผลิตก่อนบันทึก</p>}
+            <OrderPackagingTable rows={packaging} output={shownAmount} />
+          </DocumentSection>
+
+          <DocumentSection title="หมายเหตุ">
+            <div>
+              <Label htmlFor="production-order-note" className="sr-only">หมายเหตุ</Label>
               <Textarea
                 id="production-order-note"
                 value={note}
@@ -644,7 +545,7 @@ export function ProductProductionOrdersV1Workspace() {
                 <TableHeader variant="history">
                   <TableRow className="border-0">
                     {historyColumns.map((label, index) => (
-                      <TableHead key={label} className={`whitespace-nowrap px-4 py-3 ${index === 0 ? "w-20" : index === historyColumns.length - 1 ? "w-28 text-center" : index >= 5 && index <= 7 ? "text-right" : ""}`}>
+                      <TableHead key={label} className={`whitespace-nowrap px-4 py-3 ${index === 0 ? "w-20" : index === historyColumns.length - 1 ? "w-44" : ""}`}>
                         {index === 0 ? <span className="flex items-center gap-3"><Checkbox disabled aria-label="เลือกทั้งหมด" />{label}</span> : label}
                       </TableHead>
                     ))}
@@ -659,10 +560,8 @@ export function ProductProductionOrdersV1Workspace() {
                       order.location,
                       order.date ? formatThaiDate(order.date) || order.date : "—",
                       order.sheet.lines[0].productName,
-                      order.amount,
-                      actual.toFixed(3),
-                      Math.max(0, Number(order.amount) - actual).toFixed(3),
-                      order.rows.filter((row) => row.date).map((row) => formatThaiDate(row.date) || row.date).join(", ") || "—",
+                      orderAmount(order),
+                      `${number(actual, 3)} ${plannedUnitOf(order.sheet.lines[0])}`,
                       // order.note || "—",
                       // order.signers.preparedBy,
                       // order.signers.qaOfficer,
@@ -672,13 +571,13 @@ export function ProductProductionOrdersV1Workspace() {
                     return (
                       <TableRow key={order.id} className="border-border/60 hover:bg-muted/40">
                         {values.map((value, columnIndex) => (
-                          <TableCell key={historyColumns[columnIndex]} className={`whitespace-normal wrap-break-word px-4 py-3 align-top text-sm ${columnIndex >= 5 && columnIndex <= 7 ? "text-right tabular-nums" : ""}`}>
+                          <TableCell key={historyColumns[columnIndex]} className={`whitespace-normal wrap-break-word px-4 py-3 align-top text-sm ${columnIndex >= 5 ? "tabular-nums" : ""}`}>
                             {columnIndex === 1 ? (
                               <Button type="button" variant="link" className="block h-auto w-full overflow-hidden text-ellipsis whitespace-nowrap p-0 text-left font-medium text-foreground" title={order.documentNumber} onClick={() => openOrderDetails(order)}>{order.documentNumber}</Button>
                             ) : value}
                           </TableCell>
                         ))}
-                        <TableCell className="px-4 py-3 text-center align-top text-sm">
+                        <TableCell className="px-4 py-3 align-top text-sm">
 
                           <DocumentHistoryActions
                             label={`จัดการ ${order.documentNumber}`}
@@ -733,7 +632,7 @@ export function ProductProductionOrdersV1Workspace() {
             <dl className="grid gap-2 sm:grid-cols-2">{signerFields.map(({ key, label }) => (
               <div key={key}><dt>{label}</dt><dd>{view.signers[key] || "—"}</dd></div>
             ))}</dl>
-            <Table><TableHeader><TableRow>{["วันที่ผลิต", "T1 (ตัน) / Lot", "T2 (ตัน) / Lot", "T4 (ตัน) / Lot", "กะ", "ผู้ผลิต"].map((label) => <TableHead key={label}>{label}</TableHead>)}</TableRow></TableHeader>
+            {view.rows.some(({ id, ...row }) => id && Object.values(row).some(Boolean)) && <Table><TableHeader><TableRow>{["วันที่ผลิต", ...["T1", "T2", "T4"].map((line) => `${line} (${plannedUnitOf(view.sheet.lines[0])}) / Lot`), "กะ", "ผู้ผลิต"].map((label) => <TableHead key={label}>{label}</TableHead>)}</TableRow></TableHeader>
               <TableBody>{view.rows.map((row) => <TableRow key={row.id}>
                 <TableCell>{formatThaiDate(row.date) || row.date || "—"}</TableCell>
                 <TableCell>{row.lineT1Qty || "—"} / {row.lineT1Lot || "—"}</TableCell>
@@ -741,7 +640,7 @@ export function ProductProductionOrdersV1Workspace() {
                 <TableCell>{row.lineT4Qty || "—"} / {row.lineT4Lot || "—"}</TableCell>
                 <TableCell>{row.shift || "—"}</TableCell><TableCell>{row.producer || "—"}</TableCell>
               </TableRow>)}</TableBody>
-            </Table>
+            </Table>}
           </div>}
           {view && <DialogFooter><Button type="button" className="factory-itech-button-primary" disabled={printRecord !== null} onClick={() => printOrder(view)}><Printer className="size-4" />พิมพ์เอกสาร</Button></DialogFooter>}
         </DialogContent>
@@ -806,123 +705,13 @@ export function ProductProductionOrdersV1Workspace() {
       <DocumentNumberGeneratorDialog type="product_production_orders_v1" date={date} open={docNumberOpen} onOpenChange={setDocNumberOpen}
         onApply={(reservation) => { setPrdReservation({ ...reservation, docNo: reservation.documentNo }); setDocNumberOpen(false); }}
       />
-      <Dialog open={formulaOpen} onOpenChange={setFormulaOpen}>
-        <DialogContent className="max-h-[85vh] gap-0 overflow-y-auto rounded-xl bg-card p-0 sm:max-w-5xl [&>button]:text-white [&>button]:opacity-100">
-          <DialogHeader className="rounded-t-xl bg-[#173b63] px-5 py-4 text-left text-white">
-            <DialogTitle className="text-base font-semibold text-white">
-              เลือกสูตรจาก BOM
-            </DialogTitle>
-
-            <DialogDescription className="text-white/80">
-              เลือกสินค้าหลักเพื่อใช้สูตรค่าเริ่มต้น หรือเลือกเวอร์ชันอื่น
-            </DialogDescription>
-          </DialogHeader>
-
-          <div className="space-y-4 p-5">
-            <Input
-              value={formulaSearch}
-              onChange={(event) => setFormulaSearch(event.target.value)}
-              placeholder="ค้นหาด้วยรหัสสินค้า ชื่อสินค้า หรือประเภทการใช้งาน"
-              className="h-9 rounded-lg"
-            />
-
-            <div className="overflow-hidden rounded-lg border">
-              <Table className="min-w-190 text-foreground">
-                <TableHeader>
-                  <TableRow className="border-0 bg-[#173b63] hover:bg-[#173b63]">
-                    {[
-                      "รหัสสินค้า",
-                      "สินค้าหลัก",
-                      "ประเภทการใช้งาน",
-                      "สูตรค่าเริ่มต้น",
-                      "การทำงาน",
-                    ].map((title) => (
-                      <TableHead
-                        key={title}
-                        className="h-11 whitespace-nowrap px-4 py-3 font-semibold text-white"
-                      >
-                        {title}
-                      </TableHead>
-                    ))}
-                  </TableRow>
-                </TableHeader>
-
-                <TableBody>
-                  {formulaOptions
-                    .filter(({ row, product }) =>
-                      `${row.code} ${row.name} ${product.code} ${product.name}`
-                        .toLowerCase()
-                        .includes(formulaSearch.trim().toLowerCase()),
-                    )
-                    .map(({ row, product }) => (
-                      <TableRow
-                        key={row.id}
-                        className="border-border/60 hover:bg-muted/40"
-                      >
-                        <TableCell className="px-4 py-3">
-                          {product.code}
-                        </TableCell>
-
-                        <TableCell className="px-4 py-3">
-                          {product.name}
-                        </TableCell>
-
-                        <TableCell className="px-4 py-3">
-                          {product.usageType || "—"}
-                        </TableCell>
-
-                        <TableCell className="px-4 py-3">
-                          {row.code} · {row.version}
-                        </TableCell>
-
-                        <TableCell className="px-4 py-3">
-                          <Button
-                            type="button"
-                            className="factory-itech-button-outline"
-                            size="sm"
-                            variant="outline"
-                            onClick={() => {
-                              setFormula(row.id);
-                              setFormulaOpen(false);
-                            }}
-                          >
-                            เลือกสูตร
-                          </Button>
-                        </TableCell>
-                      </TableRow>
-                    ))}
-
-                  {(!formulaOptions.length || formulasError) && (
-                    <TableRow>
-                      <TableCell
-                        colSpan={5}
-                        className="h-28 text-center text-muted-foreground"
-                      >
-                        {formulasError ||
-                          (formulasLoading
-                            ? "กำลังโหลดสูตร…"
-                            : "ยังไม่มีสูตร BOM ที่เปิดใช้งาน")}
-                      </TableCell>
-                    </TableRow>
-                  )}
-                </TableBody>
-              </Table>
-            </div>
-          </div>
-
-          <DialogFooter className="border-t px-5 py-4">
-            <DialogClose asChild>
-              <Button
-                type="button"
-                className="factory-itech-button-outline"
-                variant="outline"
-              >
-                ปิด
-              </Button>
-            </DialogClose>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      {formulaOpen && (
+        <OrderFormulaPicker
+          options={formulaOptions} masters={bom.masters} selectedId={formula} loading={formulasLoading} error={formulasError}
+          onSelect={(row) => { chooseFormula(row.id, row); setFormulaOpen(false); }}
+          onClose={() => setFormulaOpen(false)}
+        />
+      )}
 
       <Dialog open={referenceOpen} onOpenChange={(open) => { setReferenceOpen(open); if (!open) setReferenceDate(""); }}>
         <DialogContent className="max-h-[88vh] overflow-hidden p-0 sm:max-w-6xl">

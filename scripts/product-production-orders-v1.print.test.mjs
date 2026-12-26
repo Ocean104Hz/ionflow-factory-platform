@@ -17,33 +17,50 @@ function compile(source, dependencies = {}) {
   return compiledModule.exports;
 }
 const dates = compile(readFileSync(new URL("../src/lib/date/thai-date.ts", import.meta.url), "utf8"));
-const { ProductionOrderPaper } = compile(read("production-order-paper.tsx"), { "@/src/lib/date/thai-date": dates });
-const row = (id) => ({ id, date: "2026-12-22", lineT1Qty: "1.25", lineT1Lot: `LOT-T1-${id}-END`, lineT2Qty: "2.5", lineT2Lot: `LOT-T2-${id}-END`, lineT4Qty: "3", lineT4Lot: `LOT-T4-${id}-END`, shift: "SHIFT-A", producer: "PRODUCER-A" });
-const fixture = (count) => ({ id: "order-1", documentNumber: "PRD-2612031", date: "2026-12-22", location: "Plant", amount: "5.00", note: "NOTE-SAVED", sheet: { lines: [{ formulaName: "FORMULA-SAVED", productName: "PRODUCT-SAVED" }] }, rows: Array.from({ length: count }, (_, index) => row(String(index))), signers: { preparedBy: "SIGN-1", qaOfficer: "SIGN-2", productionOfficer: "SIGN-3", manager: "SIGN-4" } });
+const units = compile(read("order-unit.ts"));
+const { ProductionOrderPaper } = compile(read("production-order-paper.tsx"), { "@/src/lib/date/thai-date": dates, "./order-unit": units });
+const material = (code, name, quantity, unit = "กิโลกรัม") => ({ materialId: `id-${code || name}`, code, name, quantity, unit, remarks: "" });
+// The filled-in FR-P2-34 sheet supplied by the factory.
+const reference = [material("1403", "0-40-54", 0.792), material("1401", "12-60-0", 0.154), material("1201", "46-0-0", 0.121), material("4102", "สีม่วง", 0.00006), material("", "น้ำ", 0.693, "ลิตร")];
+const fixture = (ingredients = reference, line = { plannedQuantity: 1, plannedUnit: "ลิตร" }) => ({ id: "order-1", documentNumber: "PRD-6710007", date: "2024-10-02", location: "Plant", amount: "1", note: "NOTE", sheet: { lines: [{ formulaName: "เคมี 4-24-24 (สีม่วง)", productName: "PRODUCT", ingredients, packaging: [], ...line }] }, rows: [], signers: { preparedBy: "SIGN-1", qaOfficer: "", productionOfficer: "", manager: "" } });
 const render = (order) => renderToStaticMarkup(React.createElement(ProductionOrderPaper, { order }));
+const cells = (html) => [...html.matchAll(/<tr>(.*?)<\/tr>/gs)].map(([, tr]) => [...tr.matchAll(/<t[hd][^>]*>(.*?)<\/t[hd]>/g)].map((match) => match[1]));
 
-test("saved order renders original template fields, totals and 30 body rows", () => {
-  const order = fixture(2);
+test("print matches every field and value of the factory FR-P2-34 form", () => {
+  const order = fixture();
   const before = structuredClone(order);
   const html = render(order);
-  for (const value of ["PRD-2612031", "FORMULA-SAVED", "5.00", "22/12/2569", "22 ธันวาคม 2569", "LOT-T1-0-END", "LOT-T2-0-END", "LOT-T4-0-END", "SHIFT-A", "PRODUCER-A", "NOTE-SAVED", "SIGN-1", "SIGN-2", "SIGN-3", "SIGN-4", "FR-PI-30/Rev.30"]) assert.ok(html.includes(value), value);
-  assert.match(html, /<tfoot><tr><td>รวม<\/td><td>2\.5<\/td><td>ตัน<\/td><td>5<\/td><td>ตัน<\/td><td>6<\/td>/);
-  assert.equal((html.match(/<tbody>(.*?)<\/tbody>/s)[1].match(/<tr>/g) ?? []).length, 30);
+  for (const value of ["ใบสั่งผลิต / เบิกวัตถุดิบ", "เลขที่ PRD-6710007", "สูตร", "เคมี 4-24-24 (สีม่วง)", "วันที่ผลิต", ">2/10/67<", "ปริมาณการผลิต", ">1.0<", ">ลิตร<", "ผู้สั่งผลิต", "SIGN-1", "FR-P2-34/Rev.00"]) assert.ok(html.includes(value), value);
+  assert.deepEqual(cells(html), [
+    ["รหัส", "วัตถุดิบ", "อัตรา", "ปริมาณที่ใช้", "หน่วย"],
+    ["1403", "0-40-54", "79.2%", "0.792", "กิโลกรัม"],
+    ["1401", "12-60-0", "15.4%", "0.154", "กิโลกรัม"],
+    ["1201", "46-0-0", "12.1%", "0.121", "กิโลกรัม"],
+    ["4102", "สีม่วง", "0.0%", "0.00006", "กิโลกรัม"],
+    ["", "น้ำ", "69.3%", "0.693", "ลิตร"],
+  ]);
   assert.deepEqual(order, before);
 });
 
-test("31 rows paginate without losing or duplicating lots; final page has grand totals", () => {
-  const html = render(fixture(31));
-  assert.equal((html.match(/class="prd-print-page"/g) ?? []).length, 2);
-  for (let index = 0; index < 31; index++) for (const line of [1, 2, 4]) assert.equal(html.split(`LOT-T${line}-${index}-END`).length - 1, 1);
-  assert.ok(html.includes("รวมทั้งหมด T1: 38.75 ตัน / T2: 77.5 ตัน / T4: 93 ตัน"));
-  assert.equal(html.split("NOTE-SAVED").length - 1, 1);
+test("rates come straight from the usage; only tonne orders are divided by their output", () => {
+  const rates = (rows, ...output) => units.materialRates(rows.map(([quantity, unit]) => ({ quantity, unit })), ...output).map(units.formatRate).join();
+  assert.equal(rates([[0.254, "กิโลกรัม"], [754, "กรัม"], [0.21, "ลิตร"], [3, "ขวด"], [0, "กิโลกรัม"]], 1000, "ซอง"), "25.4%,75.4%,21.0%,—,—");
+  assert.equal(rates([[0.508, "กิโลกรัม"], [1.508, "กิโลกรัม"]], 2, "ลิตร"), "50.8%,150.8%");
+  assert.equal(rates([[30, "ตัน"]], 75, "ตัน"), "40.0%");
 });
 
-test("empty document prints blank rows and zero totals", () => {
-  const html = render(fixture(0));
-  assert.match(html, /<tfoot><tr><td>รวม<\/td><td>0<\/td><td>ตัน<\/td><td>0<\/td><td>ตัน<\/td><td>0<\/td>/);
-  assert.equal((html.match(/<tbody>(.*?)<\/tbody>/s)[1].match(/<tr>/g) ?? []).length, 30);
+test("print names the unit only when the typed amount is a real output", () => {
+  assert.match(render(fixture(reference, { plannedQuantity: 1 })), />ตัน</);
+  const sachets = render(fixture(reference, { plannedQuantity: 1000, plannedUnit: "ซอง" }));
+  assert.match(sachets, />1\.0<\/strong><div>เท่าของสูตร</); assert.doesNotMatch(sachets, /ซอง/);
+});
+
+test("long formulas paginate without losing or repeating a material; only the last page is signed", () => {
+  const html = render(fixture(Array.from({ length: 25 }, (_, index) => material(`C${index}-END`, `N${index}`, 1))));
+  assert.equal((html.match(/class="prd-print-page"/g) ?? []).length, 2);
+  for (let index = 0; index < 25; index++) assert.equal(html.split(`>C${index}-END<`).length - 1, 1);
+  assert.equal(html.split("SIGN-1").length - 1, 1);
+  assert.ok(html.includes("หน้า 2/2"));
 });
 
 test("direct print uses isolated A4 layout and no legacy preview iframe", () => {

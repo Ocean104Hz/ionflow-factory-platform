@@ -16,20 +16,16 @@ test("production order V1 keeps the complete iTECH document UI scaffold", () => 
     "ประวัติใบสั่งผลิต",
     "เลขที่เอกสาร",
     "ผลิตปุ๋ย",
-    "อ้างอิงเอกสาร ใบรายงานผสมปุ๋ยผง",
-    "LINE - T1",
-    "LINE - T2",
-    "LINE - T4",
-    "หมายเหตุ — แก้ไขได้",
+    "รายการเบิกวัตถุดิบ",
+    "ปริมาณการผลิต",
+    "หมายเหตุ",
     "ผู้ออกใบสั่งผลิต",
     "ฝ่ายตรวจสอบคุณภาพ",
     "ฝ่ายผลิต",
     "ผู้จัดการ",
     "ค้นหา (เลขที่เอกสาร/โรงงาน/สูตรปุ๋ย)",
-    "ยอดค้าง (ตัน)",
     "จัดการ",
     "สร้างเลข PRD",
-    "เลือกสูตรจาก BOM",
     "เลือก ใบรายงานผสมปุ๋ยผง",
     "ตรวจสอบรายการนำเข้า Excel",
   ]) {
@@ -45,6 +41,22 @@ test("production order V1 keeps the complete iTECH document UI scaffold", () => 
     workspace,
     /onOpenChange=\{setDocNumberOpen\}/
   );
+});
+
+test("machine-line table is gone from the form but older rows survive an edit", () => {
+  assert.doesNotMatch(workspace, /LINE - T|newLine|เพิ่มแถวผลิต/);
+  assert.match(workspace, /rows: editing\?\.rows \?\? \[\]/);
+  assert.match(workspace, /view\.rows\.some\(.*&& <Table>/);
+});
+
+test("the BOM formula, version and every sub-item are linked to the requisition", () => {
+  const picker = readFileSync(new URL("../src/features/product-production-orders-v1/order-formula-picker.tsx", import.meta.url), "utf8");
+  assert.match(picker, /row\.ingredients/);
+  assert.match(picker, /row\.packaging/);
+  assert.match(picker, /row\.version/);
+  assert.match(workspace, /เวอร์ชัน BOM/);
+  assert.match(workspace, /<OrderPackagingTable rows=\{packaging\}/);
+  assert.equal(workspace.match(/chooseFormula\(/g).length, 3);
 });
 
 test("production order V1 writes through its API and reads its stored document history", () => {
@@ -70,12 +82,10 @@ test("history keeps only required columns and standard document actions", () => 
       "#",
       "เลขที่เอกสาร",
       "โรงงานผลิต",
-      "วันที่",
-      "ผลิตปุ๋ย",
-      "จำนวน (ตัน)",
-      "ผลิตแล้ว (ตัน)",
-      "ยอดค้าง (ตัน)",
       "วันที่ผลิต",
+      "ผลิตปุ๋ย",
+      "จำนวน",
+      "ผลิตแล้ว",
       "จัดการ",
     ]
   );
