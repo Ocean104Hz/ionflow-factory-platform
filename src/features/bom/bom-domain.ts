@@ -105,6 +105,15 @@ export function isStockIngredientComponent(item: Component): boolean {
   return Boolean(item.materialCode?.trim() || item.materialName?.trim());
 }
 
+/** Stock lists each part of a formula may pick from. */
+export const componentSources: Record<
+  "ingredients" | "packaging",
+  readonly StockIngredientSource[]
+> = {
+  ingredients: ["raw_material_code", "customer_material", "remaining_material_ff"],
+  packaging: ["remaining_material_ff", "customer_material"],
+};
+
 export type Formula = {
   masterRefs?: MasterReferences;
   id: string;
@@ -147,7 +156,7 @@ export const blankMaster = (): Master => ({
   code: "",
   name: "",
   type: "FINISHED_GOOD",
-  unit: "กิโลกรัม",
+  unit: "ลิตร",
   usageType: "",
   notes: "",
   company: "",
@@ -168,7 +177,7 @@ export const blankFormula = (master: Master): Formula => ({
   name: "",
   version: "",
   status: "DRAFT",
-  batchSize: 1000,
+  batchSize: 1,
   unit: master.unit,
   effectiveDate: "",
   notes: "",
@@ -249,13 +258,14 @@ export function formulaErrors(
         state.masters.some((m) => m.id === item.materialId) &&
         item.materialId !== row.masterId;
       const validStockIngredient =
-        group === "ingredients" && isStockIngredientComponent(item);
+        isStockIngredientComponent(item) &&
+        componentSources[group].includes(item.materialSource!);
       if (
         item.materialId === row.masterId ||
         (!validMaster && !validStockIngredient)
       )
         errors[key] =
-          "ไม่พบวัตถุดิบ หรือใช้สินค้าต้นทางเป็นส่วนประกอบของตัวเองไม่ได้";
+          `ไม่พบ${group === "packaging" ? "บรรจุภัณฑ์" : "วัตถุดิบ"} หรือใช้สินค้าต้นทางเป็นส่วนประกอบของตัวเองไม่ได้`;
       else if (seen.has(item.materialId))
         errors[key] = "ส่วนประกอบซ้ำในกลุ่มเดียวกัน";
       else if (!positive(item.quantity))

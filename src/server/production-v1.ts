@@ -5,10 +5,12 @@ import { getFactoryDatabasePool } from "./auth/access-repository.ts";
 import { requireFactoryModule, type AuthenticatedFactoryUser } from "./auth/auth-service.ts";
 import { consumeNumber, DocumentNumberError } from "./document-number/service.ts";
 import { loadMasters } from "./factory-masters.ts";
+import { MaterialStockError, moveMaterialStock } from "./production-rm-stock.ts";
 import {
   blankMaster,
   deleteFormula,
   deleteMaster,
+  componentSources,
   isStockIngredientComponent,
   saveFormula,
   saveMaster,
@@ -24,8 +26,10 @@ import {
   type StockMasterSource,
 } from "../features/bom/bom-domain.ts";
 import { validDay } from "../features/purchase-orders/po-domain.ts";
+import { isManualMaterial } from "../features/product-production-orders-v1/order-materials.ts";
+import { outputUnitOf, plannedOutput } from "../features/product-production-orders-v1/order-unit.ts";
 import type { ProductionOrderV1 } from "../features/product-production-orders-v1/types";
-import { newProductionReport, saveProductionReport, type ProductionFormulaSheet, type ProductionReport } from "../features/production-flow/production-flow-domain.ts";
+import { newProductionReport, saveProductionReport, type FormulaMaterialSnapshot, type ProductionFormulaSheet, type ProductionReport } from "../features/production-flow/production-flow-domain.ts";
 import type { ReceiptDocumentV1 } from "../features/production-receipts-v1/production-receipt-v1-types";
 
 export const productionModules = {
@@ -564,30 +568,28 @@ async function updateBOM(
               ![...(old?.ingredients ?? []), ...(old?.packaging ?? [])].some((item) => item.materialId === material.id)) invalid("เลือกวัตถุดิบที่เปิดใช้งาน");
             return { ...data, quantity: row.quantity };
           }
-          if (group === "ingredients") {
-            const live = stockById.get(data.materialId);
-            if (live) {
-              return {
-                ...data,
-                quantity: row.quantity,
-                materialCode: live.code,
-                materialName: live.name,
-                materialSource: live.source,
-              };
-            }
-            const previous = old?.ingredients.find((item) => item.materialId === data.materialId);
-            if (previous && isStockIngredientComponent(previous)) {
-              return {
-                ...data,
-                quantity: row.quantity,
-                materialCode: previous.materialCode,
-                materialName: previous.materialName,
-                materialSource: previous.materialSource,
-              };
-            }
-            invalid("ไม่พบวัตถุดิบที่เลือก หรือวัตถุดิบถูกปิดใช้งาน");
+          const live = stockById.get(data.materialId);
+          if (live && componentSources[group].includes(live.source)) {
+            return {
+              ...data,
+              quantity: row.quantity,
+              materialCode: live.code,
+              materialName: live.name,
+              materialSource: live.source,
+            };
           }
-          return { ...data, quantity: row.quantity };
+          const previous = old?.[group].find((item) => item.materialId === data.materialId);
+          if (previous && isStockIngredientComponent(previous)) {
+            return {
+              ...data,
+              quantity: row.quantity,
+              materialCode: previous.materialCode,
+              materialName: previous.materialName,
+              materialSource: previous.materialSource,
+            };
+          }
+          const label = group === "packaging" ? "บรรจุภัณฑ์" : "วัตถุดิบ";
+          invalid(`ไม่พบ${label}ที่เลือก หรือ${label}ถูกปิดใช้งาน`);
         });
       }
       if (typeof raw.batchSize !== "number") invalid();
@@ -758,11 +760,51 @@ async function updateStoredOrder(client: PoolClient, user: AuthenticatedFactoryU
 
 async function deleteOrder(client: PoolClient, user: AuthenticatedFactoryUser, command: Record<string, unknown>) {
   const order = await manageableOrder(client, command);
+  const stock = await orderStock(client, order.date, [], order);
   // Keep both the original document number and its used reservation forever.
   await updateStoredOrder(client, user, {
-    ...order, revision: crypto.randomUUID(), deletedAt: new Date().toISOString(), deletedBy: user.id,
+    ...order, ...stock, revision: crypto.randomUUID(), deletedAt: new Date().toISOString(), deletedBy: user.id,
   });
   return { id: order.id, documentNumber: order.documentNumber };
+}
+
+/** Only the raw materials of an order leave stock; its packaging does not. */
+async function orderStock(client: PoolClient, date: string, materials: FormulaMaterialSnapshot[], previous?: ManagedProductionOrder) {
+  try {
+    return await moveMaterialStock(client, date, materials, previous?.stockPostings);
+  } catch (error) {
+    if (error instanceof MaterialStockError) throw new ProductionError(409, error.message);
+    throw error;
+  }
+}
+
+/** The form may change the formula's materials for one order. The BOM itself is never changed here. */
+async function orderMaterials(client: PoolClient, input: unknown, base: FormulaMaterialSnapshot[]): Promise<FormulaMaterialSnapshot[]> {
+  if (input === undefined) return base;
+  if (!Array.isArray(input) || input.length < 1 || input.length > 100) invalid("ใบสั่งผลิตต้องมีวัตถุดิบ 1–100 รายการ");
+  const rows = input.map((entry) => {
+    const raw = obj(entry);
+    const row = fields(raw, ["materialId", "code", "name", "unit"]);
+    const quantity = raw.quantity;
+    if (typeof quantity !== "number" || !Number.isFinite(quantity) || quantity <= 0 || quantity > 1e12)
+      invalid("ปริมาณวัตถุดิบต้องเป็นตัวเลขที่มากกว่า 0");
+    if (!row.materialId || !row.unit) invalid("กรุณาระบุวัตถุดิบและหน่วยให้ครบ");
+    return { ...row, quantity };
+  });
+  if (new Set(rows.map((row) => row.materialId)).size !== rows.length) invalid("วัตถุดิบในใบสั่งผลิตซ้ำ");
+  const known = new Map(base.map((item) => [item.materialId, item]));
+  const needsStock = rows.some((row) => !known.has(row.materialId) && !isManualMaterial(row.materialId));
+  const stock = new Map(needsStock ? (await loadStockIngredientOptions(client)).map((item) => [item.id, item]) : []);
+  return rows.map(({ materialId, code, name, unit, quantity }) => {
+    // Codes and names of known materials come from the server, not from the browser.
+    const source = known.get(materialId);
+    if (source) return { ...source, unit, quantity };
+    const option = stock.get(materialId);
+    if (option) return { materialId, code: option.code, name: option.name, unit, quantity, remarks: "" };
+    if (!isManualMaterial(materialId) || materialId.length > 60) invalid("ไม่พบวัตถุดิบที่เลือก กรุณาเลือกใหม่");
+    if (!name) invalid("กรุณาระบุชื่อวัตถุดิบ");
+    return { materialId, code, name, unit, quantity, remarks: "" };
+  });
 }
 
 async function createOrder(client: PoolClient, user: AuthenticatedFactoryUser, input: unknown, previous?: ManagedProductionOrder): Promise<ManagedProductionOrder> {
@@ -795,12 +837,14 @@ async function createOrder(client: PoolClient, user: AuthenticatedFactoryUser, i
     const sheet: ProductionFormulaSheet = {
       ...previous.sheet, orderDate: head.date,
       lines: ratio === 1 ? previous.sheet.lines : previous.sheet.lines.map((line) => ({
-        ...line, plannedQuantity: amount, batchCount: scale(line.batchCount),
+        ...line, plannedQuantity: plannedOutput(ratio, line.plannedQuantity), batchCount: scale(line.batchCount),
         ingredients: line.ingredients.map((item) => ({ ...item, quantity: scale(item.quantity) })),
         packaging: line.packaging.map((item) => ({ ...item, quantity: scale(item.quantity) })),
       })),
     };
-    const order = { ...previous, ...head, sheet, rows, signers, revision: crypto.randomUUID() };
+    sheet.lines = [{ ...sheet.lines[0], ingredients: await orderMaterials(client, raw.materials, sheet.lines[0].ingredients) }];
+    const stock = await orderStock(client, head.date, sheet.lines[0].ingredients, previous);
+    const order = { ...previous, ...head, ...stock, sheet, rows, signers, revision: crypto.randomUUID() };
     await updateStoredOrder(client, user, order);
     return order;
   }
@@ -808,15 +852,17 @@ async function createOrder(client: PoolClient, user: AuthenticatedFactoryUser, i
   const formula = bom.formulas.find((item) => item.id === head.formulaId && item.status === "ACTIVE");
   const product = bom.masters.find((item) => item.id === formula?.masterId);
   if (!formula || !product) invalid("กรุณาเลือกสูตร BOM ที่เปิดใช้งาน");
-  const unit = formula.unit.trim().toLowerCase();
-  const kilograms = ["kg", "กก.", "กก", "กิโลกรัม"].includes(unit);
-  if (!kilograms && !["t", "ton", "tonne", "ตัน"].includes(unit)) invalid("สูตร BOM ต้องใช้หน่วยกิโลกรัมหรือตัน");
-  const batchCount = (kilograms ? amount * 1000 : amount) / formula.batchSize;
-  const needsStock = formula.ingredients.some((item) => isStockIngredientComponent(item));
+  const plannedUnit = outputUnitOf(formula.unit);
+  if (!plannedUnit) invalid("สูตร BOM ยังไม่ได้ระบุหน่วย");
+  // The amount multiplies the formula; reports are checked against the output it stands for.
+  const batchCount = amount;
+  const plannedQuantity = plannedOutput(amount, formula.batchSize);
+  if (!Number.isFinite(plannedQuantity)) invalid("ปริมาณการผลิตสูงเกินขอบเขตที่รองรับ");
+  const needsStock = [...formula.ingredients, ...formula.packaging].some((item) => isStockIngredientComponent(item));
   const stockById = needsStock
     ? new Map((await loadStockIngredientOptions(client)).map((item) => [item.id, item]))
     : new Map<string, StockIngredientOption>();
-  const snapshot = (items: Formula["ingredients"], allowStock: boolean) => items.map((item) => {
+  const snapshot = (items: Formula["ingredients"]) => items.map((item) => {
     const material = bom.masters.find((row) => row.id === item.materialId);
     if (material) {
       if (material.usageType === "ปิดใช้งาน") invalid("สูตรมีวัตถุดิบที่ยังไม่เปิดใช้งาน");
@@ -824,7 +870,7 @@ async function createOrder(client: PoolClient, user: AuthenticatedFactoryUser, i
       if (!Number.isFinite(quantity)) invalid("ปริมาณวัตถุดิบตามสูตรสูงเกินขอบเขตที่รองรับ");
       return { ...item, code: material.code, name: material.name, quantity };
     }
-    if (allowStock && isStockIngredientComponent(item)) {
+    if (isStockIngredientComponent(item)) {
       const live = stockById.get(item.materialId);
       const quantity = item.quantity * batchCount;
       if (!Number.isFinite(quantity)) invalid("ปริมาณวัตถุดิบตามสูตรสูงเกินขอบเขตที่รองรับ");
@@ -846,14 +892,15 @@ async function createOrder(client: PoolClient, user: AuthenticatedFactoryUser, i
     id, orderId: id, orderNumber: number, orderDate: head.date, issuedAt: at, issuedBy: user.displayName,
     lines: [{
       orderLineId: id, inventoryItemId: "", productCode: product.code, productName: product.name, lot: "",
-      plannedQuantity: amount, plannedUnit: "ตัน", formulaId: formula.id, formulaCode: formula.code,
+      plannedQuantity, plannedUnit, formulaId: formula.id, formulaCode: formula.code,
       formulaName: formula.name, formulaVersion: formula.version, batchSize: formula.batchSize,
       batchUnit: formula.unit, batchCount,
-      ingredients: snapshot(formula.ingredients, true),
-      packaging: snapshot(formula.packaging, false),
+      ingredients: await orderMaterials(client, raw.materials, snapshot(formula.ingredients)),
+      packaging: snapshot(formula.packaging),
     }],
   };
-  const order = { ...head, id, documentNumber: number, sheet, rows, signers, createdAt: previous?.createdAt ?? at, revision: crypto.randomUUID() };
+  const stock = await orderStock(client, head.date, sheet.lines[0].ingredients, previous);
+  const order = { ...head, ...stock, id, documentNumber: number, sheet, rows, signers, createdAt: previous?.createdAt ?? at, revision: crypto.randomUUID() };
   if (previous) {
     await updateStoredOrder(client, user, order);
     return order;
@@ -963,7 +1010,8 @@ export function readProduction(user: AuthenticatedFactoryUser, area: ProductionA
           state: {
             formulas,
             masters: state.masters.filter((row) =>
-              formulas.some((formula) => formula.masterId === row.id),
+              formulas.some((formula) => formula.masterId === row.id ||
+                [...formula.ingredients, ...formula.packaging].some((item) => item.materialId === row.id)),
             ),
           },
           ingredientOptions: [] as StockIngredientOption[],

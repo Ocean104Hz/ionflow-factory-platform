@@ -84,7 +84,7 @@ async function readHubOrders(db: Database, today: string) {
 
 async function readProductOrders(db: Database, today: string) {
   const { rows } = await db.query<{ date: string; amount: string | null; produced: string }>(`
-    SELECT o.document_date::text AS date, o.payload->>'amount' AS amount,
+    SELECT o.document_date::text AS date, coalesce(o.payload#>>'{sheet,lines,0,plannedQuantity}', o.payload->>'amount') AS amount,
       (SELECT coalesce(sum((r.payload->>'goodQuantity')::numeric),0)::text FROM foliar_fertilizer.production_v1_documents r
         WHERE r.kind='report' AND r.order_id=o.id AND r.payload->>'status'='RECORDED') AS produced
     FROM foliar_fertilizer.production_v1_documents o WHERE o.kind='order' AND NOT o.payload ? 'deletedAt'`);
@@ -100,10 +100,16 @@ async function readFinishedOrders(db: Database, range: DateRange) {
 }
 
 async function readProduced(db: Database, range: DateRange) {
-  const { rows } = await db.query<{ date: string; quantity: string | null }>(`
-    SELECT document_date::text AS date, payload->>'goodQuantity' AS quantity FROM foliar_fertilizer.production_v1_documents
+  const { rows } = await db.query<{ date: string; quantity: string | null; unit: string | null }>(`
+    SELECT document_date::text AS date, payload->>'goodQuantity' AS quantity, payload->>'unit' AS unit FROM foliar_fertilizer.production_v1_documents
     WHERE kind='report' AND payload->>'status'='RECORDED' AND document_date BETWEEN $1 AND $2`, [range.from, range.to]);
-  return rows.map((row): TrendEntry => ({ date: row.date, key: "producedLitres", value: toNumber(row.quantity) }));
+  // Tonnes cannot be added to litres without a density, so reports in another unit are counted but not summed.
+  const litres = rows.filter((row) => row.unit === "ลิตร");
+  return {
+    entries: litres.map((row): TrendEntry => ({ date: row.date, key: "producedLitres", value: toNumber(row.quantity) })),
+    reports: rows.length,
+    otherUnitReports: rows.length - litres.length,
+  };
 }
 
 async function readPacking(db: Database, range: DateRange, today: string) {
@@ -171,13 +177,14 @@ export async function readDashboard(
 
   return {
     today, range, updatedAt: now.toISOString(),
-    rows: buildTrend(range, [...(sales?.entries ?? []), ...orderEntries, ...(produced ?? [])]),
+    rows: buildTrend(range, [...(sales?.entries ?? []), ...orderEntries, ...(produced?.entries ?? [])]),
     totals: {
       sales: sales ? sum(sales.entries) : null,
       invoices: sales?.count ?? null,
       orders: showOrders ? orderEntries.length : null,
-      producedLitres: produced ? sum(produced) : null,
-      productionReports: produced?.length ?? null,
+      producedLitres: produced ? sum(produced.entries) : null,
+      productionReports: produced?.reports ?? null,
+      otherUnitReports: produced?.otherUnitReports ?? null,
       packedTon: packing?.packedTon ?? null,
     },
     topSales: sales ? topSales(sales.lines) : null,

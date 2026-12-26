@@ -1,6 +1,6 @@
 "use client";
 
-import { useId, useRef, useState, type ReactNode } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import { ClipboardList, Plus, Search, X } from "lucide-react";
 import { Button } from "@/src/components/ui/button";
 import ThaiBuddhistDatePicker from "@/src/components/ui/thai-buddhist-date-picker";
@@ -8,6 +8,7 @@ import { MasterSelect } from "@/src/features/master-data/master-select";
 import { PurchasingPickerDialog } from "@/src/features/purchasing/purchasing-ui";
 import {
   blankFormula,
+  componentSources,
   formulaErrors,
   formulaStatuses,
   isStockIngredientComponent,
@@ -29,13 +30,11 @@ const selectWrap =
 const addClass =
   "inline-flex items-center gap-2 rounded-xl border border-primary bg-primary/10 px-3.5 py-2 text-sm font-semibold text-primary hover:bg-primary/20 disabled:opacity-50";
 
-const sourceOrder: StockIngredientSource[] = [
-  "raw_material_code",
-  "customer_material",
-  "remaining_material_ff",
-];
-
 type Group = "ingredients" | "packaging";
+const groupLabels: Record<Group, string> = {
+  ingredients: "วัตถุดิบ",
+  packaging: "บรรจุภัณฑ์",
+};
 type EditorRow = Component & { editorId: string };
 const emptyRow = (editorId: string): EditorRow => ({
   editorId,
@@ -99,138 +98,6 @@ function resolveIngredientDisplay(
   return { found: false, code: "", name: "", sourceLabel: "" };
 }
 
-function MaterialSearch({
-  value,
-  options,
-  mode,
-  label,
-  onSelect,
-}: {
-  value: string;
-  options: Master[];
-  mode: "code" | "name";
-  label: string;
-  onSelect: (m: Master) => void;
-}) {
-  const [query, setQuery] = useState("");
-  const [open, setOpen] = useState(false);
-  const listId = useId();
-  const inputRef = useRef<HTMLInputElement>(null);
-  const matches = options
-    .filter((m) =>
-      `${m.code} ${m.name}`.toLowerCase().includes(query.trim().toLowerCase()),
-    )
-    .slice(0, 8);
-  function pick(m: Master) {
-    onSelect(m);
-    setOpen(false);
-    setQuery("");
-  }
-  return (
-    <div
-      className="relative"
-      onBlur={(e) => {
-        if (!e.currentTarget.contains(e.relatedTarget)) setOpen(false);
-      }}
-    >
-      <div className="relative">
-        <Search
-          aria-hidden="true"
-          className="pointer-events-none absolute left-3 top-1/2 mt-0.5 h-4 w-4 -translate-y-1/2 text-slate-400"
-        />
-        <input
-          ref={inputRef}
-          className={`${inputClass} pl-9 pr-8`}
-          type="text"
-          autoComplete="off"
-          aria-label={label}
-          aria-expanded={open}
-          aria-controls={open ? listId : undefined}
-          role="combobox"
-          aria-autocomplete="list"
-          value={open ? query : value}
-          placeholder={`พิมพ์ค้นหา${label}`}
-          onFocus={() => {
-            setQuery(value);
-            setOpen(true);
-          }}
-          onChange={(e) => {
-            setQuery(e.target.value);
-            setOpen(true);
-          }}
-          onKeyDown={(e) => {
-            if (e.key === "Enter") {
-              e.preventDefault();
-              if (open && matches[0]) pick(matches[0]);
-            }
-            if (e.key === "Escape" && open) {
-              e.preventDefault();
-              e.stopPropagation();
-              setOpen(false);
-            }
-          }}
-        />
-        {(open ? query : value) && (
-          <button
-            type="button"
-            className="absolute right-2 top-1/2 mt-0.5 -translate-y-1/2 rounded p-1 text-slate-400 hover:bg-slate-100"
-            aria-label={`ล้างคำค้นหา${label}`}
-            onMouseDown={(e) => e.preventDefault()}
-            onClick={() => {
-              inputRef.current?.focus();
-              setQuery("");
-              setOpen(true);
-            }}
-          >
-            <X className="h-3.5 w-3.5" />
-          </button>
-        )}
-      </div>
-      {open && (
-        <div
-          id={listId}
-          role="listbox"
-          aria-label={label}
-          className="absolute z-30 mt-1 max-h-48 w-full min-w-48 overflow-y-auto rounded-xl border border-slate-200 bg-white p-1.5 shadow-xl"
-        >
-          {matches.length ? (
-            matches.map((m) => (
-              <button
-                key={m.id}
-                role="option"
-                aria-selected={m[mode] === value}
-                type="button"
-                onMouseDown={(e) => e.preventDefault()}
-                onClick={() => pick(m)}
-                onKeyDown={(e) => {
-                  if (e.key === "Escape") {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    inputRef.current?.focus();
-                    setOpen(false);
-                  }
-                }}
-                className="block w-full rounded-lg px-3 py-2 text-left hover:bg-primary/5 focus:bg-primary/5"
-              >
-                <span className="block text-xs font-bold text-primary">
-                  {m.code}
-                </span>
-                <span className="mt-0.5 block text-xs text-slate-500">
-                  {m.name}
-                </span>
-              </button>
-            ))
-          ) : (
-            <p className="px-3 py-5 text-center text-xs text-slate-500">
-              ไม่พบรายการที่ตรงกับคำค้นหา
-            </p>
-          )}
-        </div>
-      )}
-    </div>
-  );
-}
-
 function stripEditor(rows: EditorRow[]): Component[] {
   return rows.map(
     ({
@@ -289,10 +156,11 @@ export function BOMFormulaForm({
   );
   const [errors, setErrors] = useState<FieldErrors>({});
   const [saving, setSaving] = useState(false);
-  const [ingredientPickerId, setIngredientPickerId] = useState<string | null>(
-    null,
-  );
-  const [ingredientSourceFilter, setIngredientSourceFilter] = useState<
+  const [picker, setPicker] = useState<{
+    group: Group;
+    editorId: string;
+  } | null>(null);
+  const [sourceFilter, setSourceFilter] = useState<
     "all" | StockIngredientSource
   >("all");
   const busyRef = useRef(false);
@@ -304,18 +172,22 @@ export function BOMFormulaForm({
       f.version.trim().toUpperCase() === form.version.trim().toUpperCase(),
   );
 
-  const activeIngredientIndex = ingredientPickerId
-    ? ingredients.findIndex((row) => row.editorId === ingredientPickerId)
+  const pickerGroup: Group = picker?.group ?? "ingredients";
+  const pickerLabel = groupLabels[pickerGroup];
+  const pickerSources = componentSources[pickerGroup];
+  const groupRows = pickerGroup === "ingredients" ? ingredients : packaging;
+  const activeIndex = picker
+    ? groupRows.findIndex((row) => row.editorId === picker.editorId)
     : -1;
-  const activeIngredientRow =
-    activeIngredientIndex >= 0 ? ingredients[activeIngredientIndex] : undefined;
+  const activeRow = activeIndex >= 0 ? groupRows[activeIndex] : undefined;
 
-  const availableIngredientOptions = activeIngredientRow
+  const availableOptions = activeRow
     ? ingredientOptions.filter(
       (option) =>
-        !ingredients.some(
+        pickerSources.includes(option.source) &&
+        !groupRows.some(
           (other) =>
-            other.editorId !== activeIngredientRow.editorId &&
+            other.editorId !== activeRow.editorId &&
             other.materialId === option.id,
         ),
     )
@@ -325,22 +197,17 @@ export function BOMFormulaForm({
     {
       value: "all" as const,
       label: "ทั้งหมด",
-      count: availableIngredientOptions.length,
+      count: availableOptions.length,
     },
-    ...sourceOrder.map((source) => ({
+    ...pickerSources.map((source) => ({
       value: source,
       label: stockIngredientSources[source],
-      count: availableIngredientOptions.filter((item) => item.source === source)
-        .length,
+      count: availableOptions.filter((item) => item.source === source).length,
     })),
   ];
 
-  const pickerRows = availableIngredientOptions
-    .filter(
-      (item) =>
-        ingredientSourceFilter === "all" ||
-        item.source === ingredientSourceFilter,
-    )
+  const pickerRows = availableOptions
+    .filter((item) => sourceFilter === "all" || item.source === sourceFilter)
     .map((item) => ({
       id: item.id,
       code: item.code || "-",
@@ -349,9 +216,19 @@ export function BOMFormulaForm({
       option: item,
     }));
 
-  function openIngredientPicker(editorId: string) {
-    setIngredientSourceFilter("all");
-    setIngredientPickerId(editorId);
+  function openPicker(group: Group, editorId: string) {
+    setSourceFilter("all");
+    setPicker({ group, editorId });
+  }
+
+  function updateActiveRow(patch: (row: EditorRow) => Partial<Component>) {
+    const setRows = pickerGroup === "ingredients" ? setIngredients : setPackaging;
+    setRows((old) =>
+      old.map((row) =>
+        row.editorId === picker?.editorId ? { ...row, ...patch(row) } : row,
+      ),
+    );
+    setPicker(null);
   }
 
   function showErrors(issues: FieldErrors) {
@@ -362,7 +239,7 @@ export function BOMFormulaForm({
   function itemsSection(group: Group) {
     const ingredient = group === "ingredients";
     const title = ingredient ? "วัตถุดิบในสูตร" : "บรรจุภัณฑ์";
-    const label = ingredient ? "วัตถุดิบ" : "บรรจุภัณฑ์";
+    const label = groupLabels[group];
     const rows = ingredient ? ingredients : packaging;
     const setRows = ingredient ? setIngredients : setPackaging;
     function update(id: string, patch: Partial<Component>) {
@@ -378,7 +255,7 @@ export function BOMFormulaForm({
             <p className="mt-1 text-xs text-slate-500">
               {ingredient
                 ? "กดช่องรหัสวัตถุดิบหรือชื่อวัตถุดิบเพื่อเลือกจากทะเบียนรหัสวัตถุดิบ RM, วัสดุคงเหลือลูกค้า หรือวัสดุคงเหลือ"
-                : "กำหนดกระสอบ ถุง ด้าย ฉลาก หรือบรรจุภัณฑ์ที่ใช้กับสูตรนี้"}
+                : "กดช่องรหัสบรรจุภัณฑ์หรือชื่อบรรจุภัณฑ์เพื่อเลือกจากวัสดุคงเหลือ หรือวัสดุคงเหลือลูกค้า"}
             </p>
           </div>
           <button
@@ -396,152 +273,20 @@ export function BOMFormulaForm({
         {rows.length ? (
           <div className="space-y-3">
             {rows.map((r, index) => {
-              if (ingredient) {
-                const display = resolveIngredientDisplay(
-                  r,
-                  state.masters,
-                  ingredientOptions,
-                );
-                const tooltip = display.found
-                  ? [
-                    display.code,
-                    display.name,
-                    display.sourceLabel,
-                  ]
-                    .filter(Boolean)
-                    .join(" · ")
-                  : "เลือกวัตถุดิบ";
-                return (
-                  <div
-                    key={r.editorId}
-                    className="grid min-w-0 gap-3 rounded-2xl border border-slate-200 bg-slate-50/60 p-3 sm:grid-cols-[36px_minmax(0,1fr)_minmax(0,1.35fr)_minmax(0,0.62fr)_minmax(0,0.55fr)_36px] sm:items-end"
-                  >
-                    <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-white text-xs font-bold text-slate-500 shadow-sm">
-                      {index + 1}
-                    </div>
-                    <div className="min-w-0">
-                      <span className="block text-sm font-medium text-primary">
-                        รหัสวัตถุดิบ
-                      </span>
-                      <button
-                        type="button"
-                        disabled={saving}
-                        aria-haspopup="dialog"
-                        aria-label={`เลือกรหัสวัตถุดิบ ลำดับ ${index + 1}${display.code ? `: ${display.code}` : ""}`}
-                        title={tooltip}
-                        onClick={() => openIngredientPicker(r.editorId)}
-                        className={`${inputClass} flex cursor-pointer items-center justify-between gap-2 text-left hover:border-primary/60 disabled:cursor-not-allowed disabled:opacity-50`}
-                      >
-                        <span
-                          className={`min-w-0 flex-1 truncate ${display.found && display.code ? "font-medium text-primary" : "text-slate-400"}`}
-                        >
-                          {display.found
-                            ? display.code || "-"
-                            : "เลือกรหัสวัตถุดิบ"}
-                        </span>
-                        <span className="flex shrink-0 items-center border-l border-slate-200 pl-2.5 text-slate-400">
-                          <Search className="h-4 w-4" aria-hidden="true" />
-                        </span>
-                      </button>
-                    </div>
-                    <div className="min-w-0">
-                      <span className="block text-sm font-medium text-primary">
-                        ชื่อวัตถุดิบ
-                      </span>
-                      <button
-                        type="button"
-                        disabled={saving}
-                        aria-haspopup="dialog"
-                        aria-label={`เลือกชื่อวัตถุดิบ ลำดับ ${index + 1}${display.name ? `: ${display.name}` : ""}`}
-                        title={tooltip}
-                        onClick={() => openIngredientPicker(r.editorId)}
-                        className={`${inputClass} flex cursor-pointer items-center justify-between gap-2 text-left hover:border-primary/60 disabled:cursor-not-allowed disabled:opacity-50`}
-                      >
-                        <span
-                          className={`min-w-0 flex-1 truncate ${display.found && display.name ? "font-medium text-primary" : "text-slate-400"}`}
-                        >
-                          {display.found
-                            ? display.name || "-"
-                            : "เลือกชื่อวัตถุดิบ"}
-                        </span>
-                        <span className="flex shrink-0 items-center border-l border-slate-200 pl-2.5 text-slate-400">
-                          <Search className="h-4 w-4" aria-hidden="true" />
-                        </span>
-                      </button>
-                    </div>
-                    <Field label="จำนวน">
-                      <input
-                        type="number"
-                        min="0"
-                        step="any"
-                        className={inputClass}
-                        value={
-                          Number.isFinite(r.quantity) && r.quantity !== 0
-                            ? r.quantity
-                            : ""
-                        }
-                        placeholder="0.000000"
-                        onChange={(e) =>
-                          update(r.editorId, {
-                            quantity:
-                              e.target.value === "" ? 0 : Number(e.target.value),
-                          })
-                        }
-                      />
-                    </Field>
-                    <div className={selectWrap}>
-                      <MasterSelect
-                        kind="units"
-                        label="หน่วย"
-                        value={r.unit}
-                        optional={false}
-                        showCode={false}
-                        onChange={(unit) => update(r.editorId, { unit })}
-                      />
-                    </div>
-                    <button
-                      type="button"
-                      disabled={saving}
-                      className="mb-1 flex h-9 w-9 items-center justify-center rounded-lg text-slate-400 hover:bg-rose-50 hover:text-rose-600"
-                      aria-label={`ลบวัตถุดิบลำดับ ${index + 1}`}
-                      onClick={() =>
-                        setRows((old) =>
-                          old.filter((entry) => entry.editorId !== r.editorId),
-                        )
-                      }
-                    >
-                      <X className="h-4 w-4" />
-                    </button>
-                    {r.materialId && !display.found && (
-                      <p className="text-xs text-rose-600 sm:col-span-full">
-                        ไม่พบวัสดุเดิม กรุณาเลือกใหม่
-                      </p>
-                    )}
-                    {errors[`${group}.${index}`] && (
-                      <p
-                        role="alert"
-                        className="text-xs text-rose-600 sm:col-span-full"
-                      >
-                        {errors[`${group}.${index}`]}
-                      </p>
-                    )}
-                  </div>
-                );
-              }
-
-              const material = state.masters.find((m) => m.id === r.materialId);
-              const options = state.masters.filter(
-                (m) =>
-                  m.id !== master.id &&
-                  !rows.some(
-                    (other) =>
-                      other.editorId !== r.editorId && other.materialId === m.id,
-                  ),
+              const display = resolveIngredientDisplay(
+                r,
+                state.masters,
+                ingredientOptions,
               );
-              const pick = (m: Master) => {
-                if (m.id !== r.materialId)
-                  update(r.editorId, { materialId: m.id, unit: m.unit });
-              };
+              const tooltip = display.found
+                ? [
+                  display.code,
+                  display.name,
+                  display.sourceLabel,
+                ]
+                  .filter(Boolean)
+                  .join(" · ")
+                : `เลือก${label}`;
               return (
                 <div
                   key={r.editorId}
@@ -554,25 +299,51 @@ export function BOMFormulaForm({
                     <span className="block text-sm font-medium text-primary">
                       รหัส{label}
                     </span>
-                    <MaterialSearch
-                      mode="code"
-                      label={`รหัส${label}`}
-                      value={material?.code ?? ""}
-                      options={options}
-                      onSelect={pick}
-                    />
+                    <button
+                      type="button"
+                      disabled={saving}
+                      aria-haspopup="dialog"
+                      aria-label={`เลือกรหัส${label} ลำดับ ${index + 1}${display.code ? `: ${display.code}` : ""}`}
+                      title={tooltip}
+                      onClick={() => openPicker(group, r.editorId)}
+                      className={`${inputClass} flex cursor-pointer items-center justify-between gap-2 text-left hover:border-primary/60 disabled:cursor-not-allowed disabled:opacity-50`}
+                    >
+                      <span
+                        className={`min-w-0 flex-1 truncate ${display.found && display.code ? "font-medium text-primary" : "text-slate-400"}`}
+                      >
+                        {display.found
+                          ? display.code || "-"
+                          : `เลือกรหัส${label}`}
+                      </span>
+                      <span className="flex shrink-0 items-center border-l border-slate-200 pl-2.5 text-slate-400">
+                        <Search className="h-4 w-4" aria-hidden="true" />
+                      </span>
+                    </button>
                   </div>
                   <div className="min-w-0">
                     <span className="block text-sm font-medium text-primary">
                       ชื่อ{label}
                     </span>
-                    <MaterialSearch
-                      mode="name"
-                      label={`ชื่อ${label}`}
-                      value={material?.name ?? ""}
-                      options={options}
-                      onSelect={pick}
-                    />
+                    <button
+                      type="button"
+                      disabled={saving}
+                      aria-haspopup="dialog"
+                      aria-label={`เลือกชื่อ${label} ลำดับ ${index + 1}${display.name ? `: ${display.name}` : ""}`}
+                      title={tooltip}
+                      onClick={() => openPicker(group, r.editorId)}
+                      className={`${inputClass} flex cursor-pointer items-center justify-between gap-2 text-left hover:border-primary/60 disabled:cursor-not-allowed disabled:opacity-50`}
+                    >
+                      <span
+                        className={`min-w-0 flex-1 truncate ${display.found && display.name ? "font-medium text-primary" : "text-slate-400"}`}
+                      >
+                        {display.found
+                          ? display.name || "-"
+                          : `เลือกชื่อ${label}`}
+                      </span>
+                      <span className="flex shrink-0 items-center border-l border-slate-200 pl-2.5 text-slate-400">
+                        <Search className="h-4 w-4" aria-hidden="true" />
+                      </span>
+                    </button>
                   </div>
                   <Field label="จำนวน">
                     <input
@@ -617,9 +388,9 @@ export function BOMFormulaForm({
                   >
                     <X className="h-4 w-4" />
                   </button>
-                  {r.materialId && !material && (
+                  {r.materialId && !display.found && (
                     <p className="text-xs text-rose-600 sm:col-span-full">
-                      ไม่พบวัสดุเดิม กรุณาเลือกใหม่
+                      ไม่พบ{label}เดิม กรุณาเลือกใหม่
                     </p>
                   )}
                   {errors[`${group}.${index}`] && (
@@ -851,55 +622,40 @@ export function BOMFormulaForm({
           </button>
         </div>
       </form>
-      {activeIngredientRow && (
+      {activeRow && (
         <PurchasingPickerDialog
-          title={`เลือกวัตถุดิบ (ลำดับ ${activeIngredientIndex + 1})`}
-          description="ดึงข้อมูลจากทะเบียนรหัสวัตถุดิบ RM, วัสดุคงเหลือลูกค้า และวัสดุคงเหลือ (รายการจากทะเบียนรหัสวัตถุดิบ RM กรุณาเลือกหน่วยเองหลังเลือกรายการ)"
+          title={`เลือก${pickerLabel} (ลำดับ ${activeIndex + 1})`}
+          description={
+            pickerGroup === "ingredients"
+              ? "ดึงข้อมูลจากทะเบียนรหัสวัตถุดิบ RM, วัสดุคงเหลือลูกค้า และวัสดุคงเหลือ (รายการจากทะเบียนรหัสวัตถุดิบ RM กรุณาเลือกหน่วยเองหลังเลือกรายการ)"
+              : "ดึงข้อมูลจากวัสดุคงเหลือ และวัสดุคงเหลือลูกค้า"
+          }
           rows={pickerRows}
-          selectedId={activeIngredientRow.materialId || undefined}
-          onClose={() => setIngredientPickerId(null)}
-          onClear={() => {
-            setIngredients((old) =>
-              old.map((row) =>
-                row.editorId === activeIngredientRow.editorId
-                  ? {
-                    ...row,
-                    materialId: "",
-                    unit: "",
-                    materialCode: undefined,
-                    materialName: undefined,
-                    materialSource: undefined,
-                  }
-                  : row,
-              ),
-            );
-            setIngredientPickerId(null);
-          }}
-          onSelect={(selected) => {
-            const option = selected.option;
-            setIngredients((old) =>
-              old.map((row) =>
-                row.editorId === activeIngredientRow.editorId
-                  ? {
-                    ...row,
-                    materialId: option.id,
-                    unit:
-                      option.unit ||
-                      (row.materialId === option.id ? row.unit : ""),
-                    materialCode: option.code,
-                    materialName: option.name,
-                    materialSource: option.source,
-                  }
-                  : row,
-              ),
-            );
-            setIngredientPickerId(null);
-          }}
+          selectedId={activeRow.materialId || undefined}
+          onClose={() => setPicker(null)}
+          onClear={() =>
+            updateActiveRow(() => ({
+              materialId: "",
+              unit: "",
+              materialCode: undefined,
+              materialName: undefined,
+              materialSource: undefined,
+            }))
+          }
+          onSelect={({ option }) =>
+            updateActiveRow((row) => ({
+              materialId: option.id,
+              unit: option.unit || (row.materialId === option.id ? row.unit : ""),
+              materialCode: option.code,
+              materialName: option.name,
+              materialSource: option.source,
+            }))
+          }
           extraControls={
             <div
               className="flex shrink-0 flex-wrap items-center gap-2"
               role="group"
-              aria-label="กรองแหล่งข้อมูลวัตถุดิบ"
+              aria-label={`กรองแหล่งข้อมูล${pickerLabel}`}
             >
               {sourceTabs.map((tab) => (
                 <Button
@@ -907,14 +663,14 @@ export function BOMFormulaForm({
                   type="button"
                   size="sm"
                   variant={
-                    ingredientSourceFilter === tab.value ? "default" : "outline"
+                    sourceFilter === tab.value ? "default" : "outline"
                   }
                   className="rounded-full"
-                  onClick={() => setIngredientSourceFilter(tab.value)}
+                  onClick={() => setSourceFilter(tab.value)}
                 >
                   {tab.label}
                   <span
-                    className={`ml-1.5 rounded-full px-1.5 text-xs tabular-nums ${ingredientSourceFilter === tab.value
+                    className={`ml-1.5 rounded-full px-1.5 text-xs tabular-nums ${sourceFilter === tab.value
                       ? "bg-white/20 text-primary-foreground"
                       : "bg-muted text-muted-foreground"
                       }`}
