@@ -38,7 +38,7 @@ test("migration registers only settings and derives counters without rewriting s
 // Behavioral tests: compile real modules, deny live DB access, mock SQL only.
 const { createRequire } = await import('node:module');
 const { runInNewContext } = await import('node:vm');
-const { webcrypto, randomUUID } = await import('node:crypto');
+const { webcrypto, randomUUID, createHash } = await import('node:crypto');
 const ts = createRequire(import.meta.url)('typescript');
 const auth = {
   requireFactoryModule(user, key) {
@@ -71,10 +71,13 @@ const numberService = loadModule(service, {
   '../../lib/document-number/contract.ts': contract,
 });
 const { saveProduction } = loadModule(production, {
-  'server-only': {}, './auth/access-repository.ts': noLiveDb,
+  'server-only': {}, 'node:crypto': { createHash }, './auth/access-repository.ts': noLiveDb,
+  '../features/product-production-orders-v1/order-unit.ts': {},
+  '../features/product-production-orders-v1/order-materials.ts': {},
   './auth/auth-service.ts': auth,
   './document-number/service.ts': numberService,
   './factory-masters.ts': { loadMasters() { throw Error('unexpected master access'); } },
+  './production-rm-stock.ts': {},
   '../features/bom/bom-domain.ts': {},
   '../features/purchase-orders/po-domain.ts': { validDay: contract.validDocumentDate },
   '../features/production-flow/production-flow-domain.ts': domain,

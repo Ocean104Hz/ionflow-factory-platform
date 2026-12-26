@@ -86,7 +86,7 @@ test("a user sees only sections from their own modules", async () => {
   const db = database([]);
   const none = await readDashboard(user(), week, db, now);
   assert.equal(db.queries.length, 0);
-  assert.deepEqual(none.totals, { sales: null, invoices: null, orders: null, producedLitres: null, productionReports: null, packedTon: null });
+  assert.deepEqual(none.totals, { sales: null, invoices: null, orders: null, producedLitres: null, productionReports: null, otherUnitReports: null, packedTon: null });
   assert.deepEqual([none.topSales, none.queues], [null, []]);
   await readDashboard(user("pr"), week, db, now);
   assert.ok(db.queries.every(({ sql }) => sql.includes("kind='pr'")));
@@ -103,12 +103,12 @@ test("sales, orders, tonnage and queues come from the stored documents", async (
       { date: "2026-09-01", received: "2026-09-01T00:00:00Z", updated: "2026-09-02T00:00:00Z", material: "วัตถุดิบพร้อม", approval: "โรงงานอนุมัติ" }]],
     ["kind='INVOICE'", [{ date: anchor, total: "1500.5000", items: [{ productCodeSnapshot: "P1", productNameSnapshot: "ปุ๋ย", quantity: "10.0000", quantityUom: "ถุง", netAmount: "1500.5000" }] }]],
     ["kind='order'", [{ date: "2026-10-10", amount: "75", produced: "75" }, { date: "2026-09-01", amount: "10", produced: "4" }]],
-    ["kind='report'", [{ date: "2026-10-10", quantity: "75" }]],
+    ["kind='report'", [{ date: "2026-10-10", quantity: "75", unit: "ลิตร" }, { date: "2026-10-10", quantity: "5", unit: "ตัน" }]],
     ["packing_summaries", [{ items: [{ sizeKg: "25", quantity: "1,000" }, { sizeKg: "", quantity: "5" }] }]],
     ["packaging_reports", [{ since: "2026-10-10" }]],
   ]);
   const data = await readDashboard(user("invoices", "production_orders", "finished_goods_orders", "product_production_orders_v1", "packing_summary"), week, db, now);
-  assert.deepEqual(data.totals, { sales: 1500.5, invoices: 1, orders: 3, producedLitres: 75, productionReports: 1, packedTon: 25 });
+  assert.deepEqual(data.totals, { sales: 1500.5, invoices: 1, orders: 3, producedLitres: 75, productionReports: 2, otherUnitReports: 1, packedTon: 25 });
   assert.deepEqual(data.rows.at(-1), { date: anchor, sales: 1500.5, orders: 2, producedLitres: 0 });
   assert.deepEqual(data.topSales, [{ sku: "P1", name: "ปุ๋ย", unit: "ถุง", quantity: 10, amount: 1500.5 }]);
   assert.deepEqual(data.queues.map((row) => [row.key, row.total, row.overdue]), [["hub-order", 2, 1], ["production", 1, 1], ["packing", 1, 1]]);
