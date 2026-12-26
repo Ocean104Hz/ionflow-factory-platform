@@ -50,6 +50,15 @@ async function requirePlatformIdentity(): Promise<string> {
     const decoded =
       await verifyFirebaseSessionCookie(session);
 
+    // Platform login already requires a verified email. Enforce the same
+    // requirement when reusing a session created by either login flow.
+    if (!decoded.email || !decoded.email_verified) {
+      throw new PlatformAuthError(
+        401,
+        "Invalid or unverified platform identity",
+      );
+    }
+
     return decoded.uid;
   } catch (error: unknown) {
     if (
@@ -130,15 +139,11 @@ export async function readCurrentPlatformAdmin():
 export async function requireAuthenticatedPlatformAdmin():
   Promise<AuthenticatedPlatformAdmin> {
 
-  try {
-    return await requirePlatformAdmin();
-  } catch (error: unknown) {
-    if (error instanceof PlatformAuthError) {
-      if (error.status === 401) {
-        redirect("/login");
-      }
-    }
+  const admin = await readCurrentPlatformAdmin();
 
-    throw error;
+  if (!admin) {
+    redirect("/admin/login");
   }
+
+  return admin;
 }

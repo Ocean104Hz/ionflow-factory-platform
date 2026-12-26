@@ -1,4 +1,3 @@
-
 import "server-only";
 
 import {
@@ -7,33 +6,24 @@ import {
   type FactoryDatabaseResult,
 } from "./database-executor.ts";
 
-import {
-  buildFactoryDatabaseNames,
-} from "./factory-naming.ts";
+import { buildFactoryDatabaseNames } from "./factory-naming.ts";
 
-import {
-  prepareFactoryMigrations,
-} from "./migration-runner.ts";
+import { prepareFactoryMigrations } from "./migration-runner.ts";
 
 export type FactoryProvisioningGateway = {
   assertReady(): Promise<void>;
 
-  provision(
-    factoryId: string,
-  ): Promise<FactoryDatabaseResult>;
+  provision(factoryId: string): Promise<FactoryDatabaseResult>;
 };
 
-export class DatabaseBackend
-  implements FactoryDatabaseBackend
-{
-  constructor(
-    private readonly gateway: FactoryProvisioningGateway,
-  ) {}
+export class DatabaseBackend implements FactoryDatabaseBackend {
+  private readonly gateway: FactoryProvisioningGateway;
+  constructor(gateway: FactoryProvisioningGateway) {
+    this.gateway = gateway;
+  }
 
   async assertReady(): Promise<void> {
-    if (
-      process.env.FACTORY_PROVISIONING_ENABLED !== "true"
-    ) {
+    if (process.env.FACTORY_PROVISIONING_ENABLED !== "true") {
       throw new Error("PROVISIONING_DISABLED");
     }
 
@@ -45,19 +35,13 @@ export class DatabaseBackend
   ): Promise<FactoryDatabaseResult> {
     await this.assertReady();
 
-    const factoryId = request.factoryId
-      .trim()
-      .toLowerCase();
+    const factoryId = request.factoryId.trim().toLowerCase();
 
-    const names = buildFactoryDatabaseNames(
-      factoryId,
-    );
+    const names = buildFactoryDatabaseNames(factoryId);
 
-    const migrations =
-      await prepareFactoryMigrations(factoryId);
+    const migrations = await prepareFactoryMigrations(factoryId);
 
-    const result =
-      await this.gateway.provision(factoryId);
+    const result = await this.gateway.provision(factoryId);
 
     if (
       result.factoryId !== factoryId ||
@@ -66,9 +50,7 @@ export class DatabaseBackend
       result.appRole !== names.appRole ||
       result.migrationCount !== migrations.length
     ) {
-      throw new Error(
-        "FACTORY_PROVISIONING_RESULT_INVALID",
-      );
+      throw new Error("FACTORY_PROVISIONING_RESULT_INVALID");
     }
 
     return result;

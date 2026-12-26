@@ -1,0 +1,477 @@
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import test from "node:test";
+import {
+  scratchDatabase,
+  templateSnapshot,
+} from "./fixtures/factory-postgres.mjs";
+import { buildFactoryDatabaseNames as names } from "../src/server/platform-admin/provisioning/factory-naming.ts";
+import { extractMigrationBody } from "../src/server/platform-admin/provisioning/migration-runner.ts";
+import { roles } from "../src/server/platform-admin/provisioning/job-pools.ts";
+import { installTestIdentities } from "./fixtures/job-identities.mjs";
+
+test("transactional provisioning on isolated PostgreSQL 18", async (t) => {
+  if (!process.env.PG18_BIN)
+    return t.skip("Set PG18_BIN for the disposable database");
+  assert.equal(
+    typeof t.mock.module,
+    "function",
+    "Run with --experimental-test-module-mocks",
+  );
+  const files = templateSnapshot();
+  const connect = await scratchDatabase(t);
+  const admin = await connect();
+  const identities = await installTestIdentities(admin, connect).catch(
+    async (error) => {
+      await admin.end();
+      throw error;
+    },
+  );
+  const worker = identities.worker();
+  const pending = [];
+  const releases = [];
+  let fault;
+  let writes = 0;
+  let migrations = 0;
+  // Only these two boundaries are replaced. No production env, login or flag.
+  const pool = {
+    async connect() {
+      if (fault === "unreachable") throw new Error("reconciliation offline");
+      const session = identities.provisioner();
+      const client = await session.connect();
+      return {
+        on: client.on.bind(client),
+        removeListener: client.removeListener.bind(client),
+        async query(sql, params) {
+          if (sql.includes("CREATE ROLE")) writes++;
+          if (
+            sql.includes("INSERT INTO") &&
+            sql.includes("_platform_migrations")
+          )
+            migrations++;
+          if (fault === "rollback" && sql === "ROLLBACK")
+            throw new Error("rollback offline");
+          if (fault === "rollback" && sql.startsWith("CREATE SCHEMA"))
+            return client.query("SELECT 1/0");
+          if (
+            fault === "migration" &&
+            sql.includes("CREATE TABLE") &&
+            sql.includes(".warehouse_receipt_images")
+          ) {
+            return client.query("SELECT 1/0");
+          }
+          if (sql === "COMMIT" && fault === "before") {
+            await client.end();
+            throw new Error("simulated disconnect before commit");
+          }
+          const result = await client.query(sql, params);
+          if (
+            fault === "verification" &&
+            sql.includes("CREATE TABLE") &&
+            sql.includes(".warehouse_receipt_images")
+          ) {
+            const {
+              rows: [{ schema }],
+            } = await client.query(
+              "SELECT replace(current_user::text, '_owner', '') AS schema",
+            );
+            await client.query(
+              `ALTER TABLE ${schema}.warehouse_receipt_images ADD COLUMN unexpected integer`,
+            );
+          }
+          if (sql === "COMMIT" && (fault === "after" || fault === "lost")) {
+            if (fault === "lost") fault = "unreachable";
+            client.emit("error", new Error("lost socket"));
+            throw new Error("simulated lost acknowledgement");
+          }
+          return result;
+        },
+        release(discard) {
+          releases.push(discard);
+          client.release(discard);
+          pending.push(session.end());
+        },
+      };
+    },
+  };
+  const dir = "../src/server/platform-admin/provisioning/";
+  t.mock.module(dir + "job-pools.ts", {
+    exports: {
+      roles,
+      getJobPool: (kind) => (kind === "worker" ? worker : pool),
+      closeJobPool: assert.fail,
+    },
+  });
+  t.mock.module(dir + "migration-runner.ts", {
+    exports: {
+      prepareFactoryMigrations(id) {
+        const n = names(id);
+        return files.map(({ file, checksum, sql }) => ({
+          file,
+          checksum,
+          sql: extractMigrationBody(
+            sql
+              .replaceAll("__FACTORY_OWNER__", n.ownerRole)
+              .replaceAll("__FACTORY_APP__", n.appRole)
+              .replaceAll("__FACTORY_SCHEMA__", n.schemaName),
+          ),
+        }));
+      },
+    },
+  });
+  const { factoryProvisioningGateway: gateway, verifyFactoryDatabase } =
+    await import(dir + "database-gateway.ts");
+  const { withProvisioningTransaction } = await import(
+    dir + "provisioning-database.ts"
+  );
+  const query = (sql) => admin.query(sql);
+  async function assertAbsent(id) {
+    const n = names(id);
+    const {
+      rows: [row],
+    } = await query(`SELECT to_regnamespace('${n.schemaName}') AS schema,
+      to_regrole('${n.ownerRole}') AS owner, to_regrole('${n.appRole}') AS app`);
+    assert.deepEqual(row, { schema: null, owner: null, app: null });
+  }
+  try {
+    await gateway.assertReady();
+    await t.test(
+      "real logins cannot read registry, create schemas directly or assume each other's role",
+      async () => {
+        for (const kind of ["worker", "provisioner"]) {
+          const session = identities[kind]();
+          const login = await session.connect();
+          const opposite = kind === "worker" ? roles.provisioner : roles.worker;
+          try {
+            await assert.rejects(
+              login.query("SELECT * FROM platform_admin.factories"),
+              { code: "42501" },
+            );
+            await assert.rejects(login.query(`SET ROLE ${opposite}`), {
+              code: "42501",
+            });
+            await login.query("BEGIN READ WRITE");
+            await assert.rejects(login.query("CREATE SCHEMA unexpected"), {
+              code: "42501",
+            });
+            await login.query("ROLLBACK");
+            await login.query("BEGIN READ ONLY");
+            await login.query(`SET LOCAL ROLE ${roles[kind]}`);
+            await assert.rejects(
+              login.query("SELECT * FROM platform_admin.platform_admins"),
+              { code: "42501" },
+            );
+            await login.query("ROLLBACK");
+            assert.equal(
+              (await login.query("SELECT current_user")).rows[0].current_user,
+              roles[kind] + "_login",
+            );
+          } finally {
+            login.release();
+            await session.end();
+          }
+        }
+      },
+    );
+    await t.test(
+      "worker uses a real isolated login and SET LOCAL ROLE",
+      async () => {
+        const result = await withProvisioningTransaction(async (client) => {
+          await client.query(
+            "SELECT id FROM platform_admin.factory_provisioning_jobs",
+          );
+          return (await client.query("SELECT current_user,session_user"))
+            .rows[0];
+        }, "write");
+        assert.deepEqual(result, {
+          current_user: roles.worker,
+          session_user: roles.worker + "_login",
+        });
+        assert.equal(
+          (await worker.query("SELECT current_user")).rows[0].current_user,
+          roles.worker + "_login",
+        );
+        await assert.rejects(
+          withProvisioningTransaction((client) =>
+            client.query("UPDATE platform_admin.factories SET name='other'"),
+          ),
+          { code: "25006" },
+        );
+        await assert.rejects(
+          withProvisioningTransaction(
+            (client) =>
+              client.query("UPDATE platform_admin.factories SET name='other'"),
+            "write",
+          ),
+          { code: "42501" },
+        );
+        assert.equal(
+          (await worker.query("SELECT current_user")).rows[0].current_user,
+          roles.worker + "_login",
+        );
+      },
+    );
+    await t.test(
+      "worker refuses extra column grants, missing grants and unsafe membership before callbacks",
+      async () => {
+        const denied = async (grant, restore, reason) => {
+          await query(grant);
+          try {
+            await assert.rejects(
+              withProvisioningTransaction(assert.fail),
+              reason,
+            );
+          } finally {
+            await query(restore);
+          }
+        };
+        await denied(
+          "GRANT UPDATE(name) ON platform_admin.factories TO platform_provisioning_worker",
+          "REVOKE UPDATE(name) ON platform_admin.factories FROM platform_provisioning_worker",
+          /INVALID_WORKER_GRANTS/,
+        );
+        await denied(
+          "REVOKE SELECT ON platform_admin.factories FROM platform_provisioning_worker",
+          "GRANT SELECT ON platform_admin.factories TO platform_provisioning_worker",
+          /INVALID_WORKER_GRANTS/,
+        );
+        await denied(
+          "GRANT platform_provisioning_worker TO platform_admin_app",
+          "REVOKE platform_provisioning_worker FROM platform_admin_app",
+          /PROVISIONING_DATABASE_IDENTITY_INVALID/,
+        );
+        await denied(
+          "GRANT platform_schema_provisioner TO platform_provisioning_worker_login WITH INHERIT FALSE, SET TRUE",
+          "REVOKE platform_schema_provisioner FROM platform_provisioning_worker_login",
+          /PROVISIONING_DATABASE_IDENTITY_INVALID/,
+        );
+        for (const option of ["ADMIN TRUE", "INHERIT TRUE", "SET FALSE"]) {
+          const change = (
+            settings,
+          ) => `SET SESSION AUTHORIZATION platform_bootstrap_admin;
+          GRANT platform_provisioning_worker TO platform_provisioning_worker_login WITH ${settings};
+          RESET SESSION AUTHORIZATION`;
+          await denied(
+            change(option),
+            change("ADMIN FALSE, INHERIT FALSE, SET TRUE"),
+            /PROVISIONING_DATABASE_IDENTITY_INVALID/,
+          );
+        }
+        await withProvisioningTransaction((client) =>
+          client.query("SELECT id FROM platform_admin.factories"),
+        );
+      },
+    );
+    await t.test(
+      "read-only checks never create; public access blocks provisioning without changing grants",
+      async () => {
+        const id = randomUUID();
+        await assert.rejects(
+          verifyFactoryDatabase(id),
+          /FACTORY_DATABASE_ABSENT/,
+        );
+        await assertAbsent(id);
+        await query("GRANT USAGE ON SCHEMA public TO PUBLIC");
+        await assert.rejects(
+          gateway.provision(id),
+          /PROVISIONER_IDENTITY_INVALID/,
+        );
+        await assertAbsent(id);
+        const {
+          rows: [row],
+        } = await query(
+          "SELECT has_schema_privilege('platform_admin_app','public','USAGE') AS public_usage",
+        );
+        assert.equal(row.public_usage, true);
+      },
+    );
+    // Only the disposable fixture is hardened. Gateway must never do this.
+    await query("REVOKE ALL ON SCHEMA public FROM PUBLIC");
+    await t.test(
+      "rejects a shared privileged identity before creating either role",
+      async () => {
+        const id = randomUUID();
+        const before = writes;
+        await query("GRANT platform_schema_provisioner TO platform_admin_app");
+        try {
+          await assert.rejects(
+            gateway.provision(id),
+            /PROVISIONER_IDENTITY_INVALID/,
+          );
+          await assertAbsent(id);
+          assert.equal(writes, before);
+        } finally {
+          await query(
+            "REVOKE platform_schema_provisioner FROM platform_admin_app",
+          );
+        }
+      },
+    );
+    await t.test(
+      "late migration failure rolls back both roles, schema and history; retry once",
+      async () => {
+        const id = randomUUID();
+        fault = "migration";
+        await assert.rejects(gateway.provision(id), { code: "22012" });
+        assert.equal(migrations, 37);
+        await assertAbsent(id);
+        fault = undefined;
+        const result = await gateway.provision(id);
+        assert.deepEqual(result, {
+          factoryId: id,
+          ...names(id),
+          migrationCount: 38,
+        });
+        const before = writes;
+        assert.deepEqual(await gateway.provision(id), result);
+        assert.equal((await verifyFactoryDatabase(id)).tableCount, 60);
+        assert.equal(writes, before);
+        assert.equal(migrations, 75);
+      },
+    );
+    await t.test(
+      "pre-commit drift aborts DDL; failed rollback discards connection",
+      async () => {
+        const id = randomUUID();
+        fault = "verification";
+        await assert.rejects(
+          gateway.provision(id),
+          /FACTORY_CATALOG_MISMATCH: columns/,
+        );
+        await assertAbsent(id);
+        fault = "rollback";
+        await assert.rejects(gateway.provision(id), { code: "22012" });
+        assert.equal(releases.at(-1), true);
+        await Promise.all(pending);
+        await assertAbsent(id);
+        fault = undefined;
+      },
+    );
+    await t.test(
+      "connection lost before COMMIT, no automatic second write",
+      async () => {
+        const id = randomUUID();
+        const before = writes;
+        fault = "before";
+        await assert.rejects(
+          gateway.provision(id),
+          /FACTORY_COMMIT_NOT_APPLIED/,
+        );
+        assert.deepEqual(releases.slice(-2), [true, false]);
+        assert.equal(writes, before + 2);
+        await assertAbsent(id);
+        fault = undefined;
+        await gateway.provision(id);
+      },
+    );
+    await t.test(
+      "lost COMMIT reply reconciles on a new connection",
+      async () => {
+        const id = randomUUID();
+        const before = migrations;
+        fault = "after";
+        assert.equal((await gateway.provision(id)).migrationCount, 38);
+        assert.deepEqual(releases.slice(-2), [true, false]);
+        assert.equal(migrations, before + 38);
+        fault = undefined;
+      },
+    );
+    await t.test(
+      "unavailable reconciliation remains uncertain until verified on retry",
+      async () => {
+        const id = randomUUID();
+        const before = migrations;
+        fault = "lost";
+        await assert.rejects(gateway.provision(id), /FACTORY_COMMIT_UNCERTAIN/);
+        fault = undefined;
+        await gateway.provision(id);
+        assert.equal(migrations, before + 38);
+      },
+    );
+    await t.test(
+      "two concurrent calls for one factory execute the SQL once",
+      async () => {
+        const id = randomUUID();
+        const before = migrations;
+        const [first, second] = await Promise.all([
+          gateway.provision(id),
+          gateway.provision(id),
+        ]);
+        assert.deepEqual(first, second);
+        assert.equal(migrations, before + 38);
+      },
+    );
+    await t.test(
+      "partial objects and unexpected owners are preserved",
+      async () => {
+        const id = randomUUID();
+        const { ownerRole, appRole, schemaName } = names(id);
+        await query(`CREATE ROLE ${ownerRole} NOLOGIN NOINHERIT`);
+        await assert.rejects(gateway.provision(id), /PARTIAL_STATE/);
+        await query(
+          `CREATE ROLE ${appRole} NOLOGIN NOINHERIT; CREATE SCHEMA ${schemaName}`,
+        );
+        await assert.rejects(gateway.provision(id), /OWNERSHIP_INVALID/);
+        assert.equal(
+          (
+            await query(
+              `SELECT pg_get_userbyid(nspowner) AS owner FROM pg_namespace WHERE nspname='${schemaName}'`,
+            )
+          ).rows[0].owner,
+          "audit_root",
+        );
+      },
+    );
+    await t.test(
+      "retry refuses history, schema, grants, membership and default ACL drift",
+      async () => {
+        const id = randomUUID();
+        const {
+          schemaName: s,
+          appRole: a,
+          ownerRole: o,
+        } = await gateway.provision(id);
+        const before = migrations;
+        const history = s + "._platform_migrations";
+        const first = files[0];
+        await query(
+          `UPDATE ${history} SET checksum='wrong' WHERE filename='${first.file}'`,
+        );
+        await assert.rejects(
+          gateway.provision(id),
+          /FACTORY_MIGRATION_INVALID/,
+        );
+        await query(
+          `UPDATE ${history} SET checksum='${first.checksum}' WHERE filename='${first.file}'`,
+        );
+        await query(`GRANT UPDATE ON ${history} TO ${a}`);
+        await assert.rejects(gateway.provision(id), /MISMATCH: privileges/);
+        await query(`REVOKE UPDATE ON ${history} FROM ${a}`);
+        await query(
+          `ALTER DEFAULT PRIVILEGES FOR ROLE ${o} GRANT INSERT ON TABLES TO ${a}`,
+        );
+        await assert.rejects(gateway.provision(id), /MISMATCH: privileges/);
+        await query(
+          `ALTER DEFAULT PRIVILEGES FOR ROLE ${o} REVOKE INSERT ON TABLES FROM ${a}`,
+        );
+        await query(`GRANT USAGE ON SCHEMA foliar_fertilizer TO ${a}`);
+        await assert.rejects(gateway.provision(id), /PERMISSIONS_INVALID/);
+        await query(`REVOKE USAGE ON SCHEMA foliar_fertilizer FROM ${a}`);
+        await query(`GRANT ${o} TO ${a}`);
+        await assert.rejects(gateway.provision(id), /OWNERSHIP_INVALID/);
+        await query(`REVOKE ${o} FROM ${a}`);
+        await query(`DELETE FROM ${history} WHERE filename='${first.file}'`);
+        await assert.rejects(gateway.provision(id), /MIGRATION_COUNT_INVALID/);
+        await query(
+          `ALTER TABLE ${s}.qc_documents DROP CONSTRAINT qc_documents_kind_check`,
+        );
+        await assert.rejects(gateway.provision(id), /MISMATCH: constraints/);
+        assert.equal(migrations, before);
+      },
+    );
+  } finally {
+    await Promise.all(pending);
+    await worker.end();
+    await admin.end();
+  }
+});

@@ -1,0 +1,2 @@
+migrations/factory-template/*.sql text eol=lf
+migrations/factory-template/manifest.json text eol=lf

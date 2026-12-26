@@ -60,6 +60,10 @@ export async function GET() {
       { headers },
     );
   } catch (error: unknown) {
+    if (error instanceof PlatformAuthError) {
+      return errorResponse("PLATFORM_ACCESS_DENIED", error.status);
+    }
+
     if (error instanceof PlatformAccessError) {
       return errorResponse("PLATFORM_ACCESS_DENIED", 403);
     }

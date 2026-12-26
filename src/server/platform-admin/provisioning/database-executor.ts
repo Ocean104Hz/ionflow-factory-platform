@@ -1,4 +1,3 @@
-
 import "server-only";
 
 import {
@@ -10,6 +9,10 @@ import {
   prepareFactoryMigrations,
   type PreparedMigration,
 } from "./migration-runner.ts";
+
+import { DatabaseBackend } from "./database-backend.ts";
+
+import { factoryProvisioningGateway } from "./database-gateway.ts";
 
 export type FactoryDatabaseRequest = {
   factoryId: string;
@@ -32,14 +35,13 @@ export type FactoryDatabaseBackend = {
 };
 
 export class FactoryDatabaseExecutor {
-  constructor(
-    private readonly backend: FactoryDatabaseBackend,
-  ) {}
+  private readonly backend: FactoryDatabaseBackend;
+  constructor(backend: FactoryDatabaseBackend) {
+    this.backend = backend;
+  }
 
   async assertReady(): Promise<void> {
-    if (
-      process.env.FACTORY_PROVISIONING_ENABLED !== "true"
-    ) {
+    if (process.env.FACTORY_PROVISIONING_ENABLED !== "true") {
       throw new Error("PROVISIONING_DISABLED");
     }
 
@@ -52,9 +54,7 @@ export class FactoryDatabaseExecutor {
   }> {
     const plan = buildFactorySchemaPlan(factoryId);
 
-    const migrations = await prepareFactoryMigrations(
-      plan.factoryId,
-    );
+    const migrations = await prepareFactoryMigrations(plan.factoryId);
 
     if (migrations.length === 0) {
       throw new Error("FACTORY_MIGRATIONS_EMPTY");
@@ -66,18 +66,14 @@ export class FactoryDatabaseExecutor {
     };
   }
 
-  async execute(
-    factoryId: string,
-  ): Promise<FactoryDatabaseResult> {
+  async execute(factoryId: string): Promise<FactoryDatabaseResult> {
     await this.assertReady();
 
-    const { plan, migrations } =
-      await this.prepare(factoryId);
+    const { plan, migrations } = await this.prepare(factoryId);
 
-    const result =
-      await this.backend.provisionFactory({
-        factoryId: plan.factoryId,
-      });
+    const result = await this.backend.provisionFactory({
+      factoryId: plan.factoryId,
+    });
 
     if (
       result.factoryId !== plan.factoryId ||
@@ -86,11 +82,13 @@ export class FactoryDatabaseExecutor {
       result.appRole !== plan.names.appRole ||
       result.migrationCount !== migrations.length
     ) {
-      throw new Error(
-        "FACTORY_DATABASE_RESULT_MISMATCH",
-      );
+      throw new Error("FACTORY_DATABASE_RESULT_MISMATCH");
     }
 
     return result;
   }
 }
+
+export const factoryDatabaseExecutor = new FactoryDatabaseExecutor(
+  new DatabaseBackend(factoryProvisioningGateway),
+);

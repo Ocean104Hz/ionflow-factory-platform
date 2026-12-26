@@ -35,7 +35,8 @@ for (const file of files) {
     "utf8",
   );
 
-  const template = original
+  let template = original
+    .replaceAll("\r\n", "\n")
     .replaceAll(
       "foliar_fertilizer_owner",
       "__FACTORY_OWNER__",
@@ -48,6 +49,25 @@ for (const file of files) {
       /\bfoliar_fertilizer\b/g,
       "__FACTORY_SCHEMA__",
     );
+
+  if (file === "0001_foliar_fertilizer_access.up.sql") {
+    // Keep the module keys and routes used by existing clients.
+    template = template.replaceAll(" Foliar Fertilizer'", "'");
+  }
+
+  if (file === "0007_material_issues.up.sql") {
+    // The original predates the table names required by 0023 and the repository.
+    template = template
+      .replaceAll("__FACTORY_SCHEMA__.material_issues", "__FACTORY_SCHEMA__.m_material_issues")
+      .replaceAll("__FACTORY_SCHEMA__.material_issue_items", "__FACTORY_SCHEMA__.r_material_issue_items")
+      .replaceAll("__FACTORY_SCHEMA__.material_issue_history", "__FACTORY_SCHEMA__.r_material_issue_history")
+      .replace(/COMMIT;\s*$/, `GRANT SELECT, INSERT, UPDATE ON __FACTORY_SCHEMA__.m_material_issues TO __FACTORY_APP__;
+GRANT SELECT, INSERT, DELETE ON __FACTORY_SCHEMA__.r_material_issue_items TO __FACTORY_APP__;
+GRANT SELECT, INSERT ON __FACTORY_SCHEMA__.r_material_issue_history TO __FACTORY_APP__;
+
+COMMIT;
+`);
+  }
 
   const hash = createHash("sha256")
     .update(template)

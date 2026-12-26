@@ -2,7 +2,6 @@
 import "server-only";
 
 import {
-  readCurrentPlatformAdmin,
   requirePlatformAdmin,
 } from "./authorization.ts";
 
@@ -144,11 +143,7 @@ export function validateCreateFactoryInput(
 export async function getPlatformFactories():
   Promise<FactoryRecord[]> {
 
-  const admin = await readCurrentPlatformAdmin();
-
-  if (!admin) {
-    throw new PlatformAccessError();
-  }
+  await requirePlatformAdmin();
 
   return listFactories();
 }

@@ -30,7 +30,7 @@ END $$;
 -- 1. หัวเอกสารใบเบิกจ่ายวัสดุ
 -- ==========================================
 
-CREATE TABLE __FACTORY_SCHEMA__.material_issues (
+CREATE TABLE __FACTORY_SCHEMA__.m_material_issues (
     id TEXT PRIMARY KEY
         CHECK (id ~ '^mi-[A-Za-z0-9_-]{1,100}$'),
 
@@ -72,19 +72,19 @@ CREATE TABLE __FACTORY_SCHEMA__.material_issues (
 );
 
 CREATE UNIQUE INDEX material_issues_number
-    ON __FACTORY_SCHEMA__.material_issues (
+    ON __FACTORY_SCHEMA__.m_material_issues (
         lower(document_number)
     );
 
 CREATE INDEX material_issues_document_date
-    ON __FACTORY_SCHEMA__.material_issues (
+    ON __FACTORY_SCHEMA__.m_material_issues (
         document_date DESC,
         id
     )
     WHERE archived_at IS NULL;
 
 CREATE INDEX material_issues_recent
-    ON __FACTORY_SCHEMA__.material_issues (
+    ON __FACTORY_SCHEMA__.m_material_issues (
         updated_at DESC
     )
     WHERE archived_at IS NULL;
@@ -94,12 +94,12 @@ CREATE INDEX material_issues_recent
 -- 2. รายการวัสดุ
 -- ==========================================
 
-CREATE TABLE __FACTORY_SCHEMA__.material_issue_items (
+CREATE TABLE __FACTORY_SCHEMA__.r_material_issue_items (
     id TEXT PRIMARY KEY
         CHECK (id ~ '^[A-Za-z0-9_-]{1,100}$'),
 
     material_issue_id TEXT NOT NULL
-        REFERENCES __FACTORY_SCHEMA__.material_issues(id)
+        REFERENCES __FACTORY_SCHEMA__.m_material_issues(id)
         ON DELETE RESTRICT,
 
     line_no INTEGER NOT NULL
@@ -136,7 +136,7 @@ CREATE TABLE __FACTORY_SCHEMA__.material_issue_items (
 );
 
 CREATE INDEX material_issue_items_material_code
-    ON __FACTORY_SCHEMA__.material_issue_items (
+    ON __FACTORY_SCHEMA__.r_material_issue_items (
         material_code_snapshot
     );
 
@@ -145,11 +145,11 @@ CREATE INDEX material_issue_items_material_code
 -- 3. ประวัติการเปลี่ยนแปลง
 -- ==========================================
 
-CREATE TABLE __FACTORY_SCHEMA__.material_issue_history (
+CREATE TABLE __FACTORY_SCHEMA__.r_material_issue_history (
     id UUID PRIMARY KEY,
 
     material_issue_id TEXT NOT NULL
-        REFERENCES __FACTORY_SCHEMA__.material_issues(id)
+        REFERENCES __FACTORY_SCHEMA__.m_material_issues(id)
         ON DELETE RESTRICT,
 
     record_version BIGINT NOT NULL
@@ -193,21 +193,25 @@ CREATE TABLE __FACTORY_SCHEMA__.material_issue_history (
 -- Table Comments
 -- ==========================================
 
-COMMENT ON TABLE __FACTORY_SCHEMA__.material_issues IS
+COMMENT ON TABLE __FACTORY_SCHEMA__.m_material_issues IS
     'Material issue document headers (FR-P2-01/Rev.01)';
 
-COMMENT ON TABLE __FACTORY_SCHEMA__.material_issue_items IS
+COMMENT ON TABLE __FACTORY_SCHEMA__.r_material_issue_items IS
     'Material issue document line items with material snapshots';
 
-COMMENT ON TABLE __FACTORY_SCHEMA__.material_issue_history IS
+COMMENT ON TABLE __FACTORY_SCHEMA__.r_material_issue_history IS
     'Material issue document audit history';
 
 COMMENT ON COLUMN
-    __FACTORY_SCHEMA__.material_issues.archived_at IS
+    __FACTORY_SCHEMA__.m_material_issues.archived_at IS
     'Soft delete timestamp; NULL means document is active';
 
 COMMENT ON COLUMN
-    __FACTORY_SCHEMA__.material_issues.version IS
+    __FACTORY_SCHEMA__.m_material_issues.version IS
     'Record version for optimistic concurrency control';
+
+GRANT SELECT, INSERT, UPDATE ON __FACTORY_SCHEMA__.m_material_issues TO __FACTORY_APP__;
+GRANT SELECT, INSERT, DELETE ON __FACTORY_SCHEMA__.r_material_issue_items TO __FACTORY_APP__;
+GRANT SELECT, INSERT ON __FACTORY_SCHEMA__.r_material_issue_history TO __FACTORY_APP__;
 
 COMMIT;

@@ -1,10 +1,82 @@
-# Ionflow Factory UI
+# IonFlow Factory Platform
 
-Phase 1 reusable factory interface. Next.js App Router + TypeScript + Tailwind CSS + shadcn/ui (Radix) + lucide-react. **All records, organizations, people, IDs, dates, and images are fictional demo data.**
+แพลตฟอร์มสำหรับบริหารหลายโรงงาน เป้าหมายคือให้ Super Admin ลงทะเบียนโรงงานผ่านเว็บได้โดยไม่ต้องคัดลอก schema หรือแก้โค้ดรายโรงงาน ระบบเดิมของ Foliar Fertilizer และ Sales Hub ต้องทำงานต่อได้
+
+| ต้องการดู | เอกสารหลัก |
+| --- | --- |
+| กฎการแก้โค้ดและความปลอดภัย | [AGENTS.md](AGENTS.md) |
+| ผลที่ยืนยันแล้วและข้อจำกัด | [STATUS.md](STATUS.md) |
+| ลำดับงานที่เหลือ | [ROADMAP.md](ROADMAP.md) |
+| จุดเริ่มทำงานรอบถัดไป | [handoffs/CURRENT.md](handoffs/CURRENT.md) |
+| ประวัติการเปลี่ยนแปลง | [CHANGELOG.md](CHANGELOG.md) |
+
+Repository [Ocean104Hz/ionflow-factory-platform](https://github.com/Ocean104Hz/ionflow-factory-platform) ใช้ Next.js App Router, React, TypeScript, Tailwind CSS, shadcn/ui, PostgreSQL และ Firebase ตรวจเวอร์ชันจาก [package.json](package.json)
 
 ## Run locally
 
 See the [installation guide](INSTALL.md) for package setup and local startup on Windows. For Firebase sign-in and database access, follow the [identity and access setup](docs/identity-access.md).
+
+เครื่องพัฒนาเดิมใช้ `D:\Program Files\Project\ionflow-factory-platform` และเคยเปิดที่พอร์ต 3001 ให้ตรวจพอร์ตจากผลตอนเริ่มเซิร์ฟเวอร์
+
+## การเข้าสู่ระบบ
+
+| โหมด | หน้าเข้าสู่ระบบ | API | หน้าปลายทาง |
+| --- | --- | --- | --- |
+| factory (ค่าเริ่มต้น) | `/login` | `/api/auth/login` | `/dashboard` |
+| platform | `/admin/login` | `/api/platform-admin/auth/login` | `/admin/factories` |
+
+ทั้งสองโหมดใช้ [Login](src/features/login/login.tsx) ร่วมกันผ่าน prop `mode` ดูข้อจำกัดของ session ใน [STATUS.md](STATUS.md)
+
+## สภาพแวดล้อมอ้างอิง
+
+ข้อมูลสำหรับตรวจสอบเป้าหมายก่อนทำงาน การระบุชื่อระบบที่นี่ไม่ได้ให้สิทธิ์เข้าถึงหรือแก้ไข
+
+| รายการ | ค่า |
+| --- | --- |
+| Central data project | ionflow-data-prod |
+| Cloud SQL instance | ionflow-data-prod:asia-southeast3:ionflow-central-postgres |
+| Database | production |
+| Platform schema | platform_admin |
+| Existing factory schema | foliar_fertilizer |
+| Platform runtime role | platform_admin_app |
+| Platform owner | platform_admin_owner (NOLOGIN) |
+| Bootstrap role | platform_bootstrap_admin (privileged, never web runtime) |
+| Local proxy | 127.0.0.1:5433 |
+| Intended Cloud Run socket | /cloudsql/ionflow-data-prod:asia-southeast3:ionflow-central-postgres, port 5432 |
+| Firebase project | ionflow-central-identity |
+| Existing factory Cloud project | ionflow-foliar-fertilizer |
+
+Environment keys: PLATFORM_DB_INSTANCE_CONNECTION_NAME, PLATFORM_DB_HOST, PLATFORM_DB_PORT, PLATFORM_DB_NAME, PLATFORM_DB_SCHEMA, PLATFORM_DB_USER, PLATFORM_DB_PASSWORD
+
+ดูชื่อตัวแปรใน `.env.example` ส่วนงาน worker ใช้ `PROVISIONING_DB_` และ `SCHEMA_PROVISIONER_DB_` แยกกัน ดู [บัญชีสำหรับงาน provisioning](docs/provisioning-identities.md)
+
+## โครงสร้างระบบสร้างโรงงาน
+
+ไฟล์ใน [src/server/platform-admin/provisioning/](src/server/platform-admin/provisioning/)
+
+| ไฟล์ | หน้าที่ |
+| --- | --- |
+| factory-naming.ts | UUID-derived schema factory_&lt;uuid_without_hyphens&gt;, owner/app suffixes |
+| schema-provisioner.ts | Validated schema plan |
+| migration-runner.ts | Manifest approval, 38 templates, SHA-256, placeholder substitution, outer transaction extraction; returns file/sql/checksum |
+| migration-history.ts | _platform_migrations history and checksum comparison |
+| job-pools.ts, job-identity.ts | Job-only login targets, membership/privilege verification and SET LOCAL ROLE |
+| provisioner-connection.ts | Read-only readiness and provisioner pool shutdown |
+| database-gateway.ts | Per-factory transaction, DDL, migrations, verified replay and uncertain COMMIT handling |
+| database-contract.ts | Pinned PostgreSQL 18 catalog checks for the 38-template snapshot, including app ACLs |
+| database-backend.ts, database-executor.ts | Typed orchestration and result checks; avoid further redundant wrappers |
+| provisioning-database.ts | Restricted worker pool and verified transactions |
+| provisioning-repository.ts | Calls 0004 guarded claim and transition functions with attempt and expected step |
+| provisioning-worker.ts | Real database executor, service contracts, bounded retry and recovery |
+| provisioning-completion.ts | Requires database and service checks before atomic completion, reconciles lost commit replies |
+
+---
+
+## คู่มือเดโม UI รุ่นแรก
+
+เนื้อหาตั้งแต่ส่วนนี้เป็นบันทึกของต้นแบบ Phase 1 รวมถึง mock login และข้อมูลจำลอง ตรวจสอบพฤติกรรมระบบปัจจุบันจากโค้ดก่อนใช้งาน ดู [ผลตรวจเดโมเดิม](CHANGELOG.md)
+
+Phase 1 reusable factory interface. Next.js App Router + TypeScript + Tailwind CSS + shadcn/ui (Radix) + lucide-react. **All records, organizations, people, IDs, dates, and images are fictional demo data.**
 
 ## Pages
 
@@ -61,7 +133,7 @@ scripts/
 
 ## Shared UI standard
 
-Workspace surface hierarchy uses a cool neutral canvas with white cards/controls, clearer input borders and brand-tinted table headers. PR filters/actions share one shadcn Card toolbar; bulk commands appear after selection. Shared button feedback uses 180ms ease-out hover/press transforms, with 240ms header/toolbar/tab entry motion. Reduced-motion disables entry animation and button transforms. These patterns are recorded in AGENTS.md for subsequent UI work; no animation dependency was added.
+Workspace surface hierarchy uses a cool neutral canvas with white cards/controls, clearer input borders and brand-tinted table headers. PR filters/actions share one shadcn Card toolbar; bulk commands appear after selection. Shared button feedback uses 180ms ease-out hover/press transforms, with 240ms header/toolbar/tab entry motion. Reduced-motion disables entry animation and button transforms.
 
 - `src/lib/branding.ts`: centralized `FactoryBranding` defaults and theme presets. New factories change this configuration rather than individual business pages.
 - `app/globals.css`: one light theme using semantic tokens; branding derives primary/foreground/accent/ring values globally, including portaled dialogs. Status success/warning/danger tones stay semantic.
@@ -110,27 +182,6 @@ Enterprise tables keep a minimum readable width and scroll horizontally inside a
 Radix dialogs provide keyboard/focus behavior; all modal content has titles/descriptions.
 Inputs have associated labels; icon-only controls have accessible names.
 Status tones use the semantic palette, not per-page hexadecimal colors.
-
-## Verification record
-
-No component/browser UI framework is installed. The existing narrow Node source-contract file and the new branding-logic tests use built-in Node tests and the already-installed TypeScript transpiler (not type checking).
-
-| Check / command | Result |
-| --- | --- |
-| Inspect package.json, AGENTS.md, app sources, local Next.js routing/client guides | PASS — source inspection |
-| `npx --yes shadcn@latest add button card badge input textarea select tabs dialog alert-dialog dropdown-menu sheet tooltip separator skeleton table label --yes` | PASS — 16 primitive files generated |
-| `npm install class-variance-authority lucide-react tw-animate-css` | PASS — required primitive dependencies installed |
-| `npx --yes prettier@3.6.2 --write app src scripts/factory-ui.contract.test.mjs components.json` | PASS — source formatting only; no tests/build/typecheck |
-| `git diff --check` | PASS — no whitespace errors (Git reports LF/CRLF notices) |
-| `rg -n '\\bany\\b\|fetch\\(\|process\\.env\|https?://' app src -g '*.ts' -g '*.tsx'` | PASS — no matches in application source |
-| Component/browser UI tests | NOT RUN - no existing scoped UI test runner available |
-| `node --test scripts/factory-ui.contract.test.mjs scripts/factory-branding.unit.test.mjs` | PASS — focused source/branding checks; sandbox spawn was blocked (EPERM), then rerun with approval |
-| Build / lint / typecheck / E2E / coverage | NOT RUN — not authorized |
-| Desktop/tablet/mobile visual inspection | NOT RUN — responsive classes implemented, browser appearance not verified |
-
-The source contract file checks shell links/Sheet, Production Order columns and section order, semantic badge tones, table overflow and shared dialog structure. It does not prove runtime rendering, keyboard operation, or interaction correctness.
-
-Dependency installation reported **5 high-severity audit findings** in the installed dependency tree. They were not investigated or auto-fixed in this UI phase; do not treat this template as production-ready.
 
 ### Manual review checklist
 
