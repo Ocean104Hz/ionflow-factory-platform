@@ -216,6 +216,12 @@ export const navigation: FactoryNavigationItem[] = [
     href: "/finished-goods-orders",
     icon: Factory,
   },
+  {
+    group: "PRODUCTION",
+    title: "สินค้ารอบรรจุ",
+    href: "/production_pending_packing",
+    icon: Package,
+  },
   { group: "PRODUCTION", title: "สูตรผสมวัตถุดิบ", href: "/bom", icon: Beaker },
   // {
   //   group: "PRODUCTION",
@@ -260,6 +266,7 @@ export const navigation: FactoryNavigationItem[] = [
     href: "/packing-summary",
     icon: Archive,
   },
+
   {
     group: "LOGISTICS",
     title: "ใบส่งสินค้า",
