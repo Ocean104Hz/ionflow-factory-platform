@@ -26,7 +26,7 @@ export type CreateFactoryInput = {
   name: string;
   company: string | null;
   location: string | null;
-  adminEmail: string | null;
+  adminEmail: string;
 };
 
 export type CreateFactoryResult = {
@@ -138,6 +138,7 @@ export async function findFactoryById(
 export async function createFactory(
   input: CreateFactoryInput,
   actorUid: string,
+  adminUid: string,
 ): Promise<CreateFactoryResult> {
 
   return withPlatformTransaction(
@@ -244,6 +245,8 @@ export async function createFactory(
             name: factoryRow.name,
             status: factoryRow.status,
             jobId: job.id,
+            adminUid,
+            adminEmail: input.adminEmail,
           }),
         ],
       );

@@ -89,6 +89,26 @@ export async function installTestIdentities(admin, connect) {
   await assert.rejects(query(recovery), /INVALID_QUEUE_TARGET/);
   await query("ROLLBACK; SET SESSION AUTHORIZATION platform_bootstrap_admin");
   await query(recovery);
+  const access = readFileSync(
+    new URL(
+      "../../migrations/platform/0005_factory_runtime_access.up.sql",
+      import.meta.url,
+    ),
+    "utf8",
+  );
+  await query("RESET SESSION AUTHORIZATION");
+  await assert.rejects(query(access), /INVALID_ACCESS_TARGET/);
+  await query("ROLLBACK; SET SESSION AUTHORIZATION platform_bootstrap_admin");
+  await query(access);
+  await query(
+    readFileSync(
+      new URL(
+        "../../migrations/platform/0006_factory_hub_approval.up.sql",
+        import.meta.url,
+      ),
+      "utf8",
+    ),
+  );
   await query("RESET SESSION AUTHORIZATION");
   const {
     rows: [state],

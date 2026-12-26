@@ -1,5 +1,6 @@
 
 import "server-only";
+import { resolveFactoryAdmin } from "../auth/firebase-admin.ts";
 
 import {
   requirePlatformAdmin,
@@ -122,12 +123,12 @@ export function validateCreateFactoryInput(
   )?.toLowerCase() ?? null;
 
   if (
-    adminEmail &&
+    !adminEmail ||
     !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(adminEmail)
   ) {
     throw new PlatformValidationError(
       "adminEmail",
-      "รูปแบบอีเมลไม่ถูกต้อง",
+      "กรุณาระบุอีเมลผู้ดูแลโรงงานให้ถูกต้อง",
     );
   }
 
@@ -157,10 +158,12 @@ export async function createPlatformFactory(
 
   // ตรวจสอบข้อมูลจากฟอร์ม
   const input = validateCreateFactoryInput(body);
+  const identity = await resolveFactoryAdmin(input.adminEmail);
 
   // บันทึกโรงงาน, Job และ Audit Log
   return createFactory(
     input,
     admin.firebaseUid,
+    identity.uid,
   );
 }

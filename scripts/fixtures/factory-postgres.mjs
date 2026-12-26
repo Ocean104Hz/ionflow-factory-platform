@@ -40,7 +40,8 @@ export async function scratchDatabase(t) {
   let started = false;
   t.after(() => {
     if (started) run("pg_ctl", "-D", data, "-m", "fast", "-w", "stop");
-    rmSync(root, { recursive: true, force: true });
+    // Windows can briefly retain handles after pg_ctl has confirmed shutdown.
+    rmSync(root, { recursive: true, force: true, maxRetries: 6, retryDelay: 150 });
   });
   const password = randomBytes(32).toString("hex");
   writeFileSync(pw, password, { mode: 0o600 });

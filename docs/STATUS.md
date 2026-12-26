@@ -12,12 +12,13 @@ APPLIED หมายถึงผู้ใช้ให้ผลการใช้
 | --- | --- |
 | Platform registry migration 0001 | APPLIED and verified |
 | Platform runtime read-only connection | User check passed |
-| Super Admin authentication and page protection | Implemented/reported; negative authorization tests pending |
+| Super Admin authentication and page protection | ทดสอบการปฏิเสธสิทธิ์ด้วย session และ Firebase จำลองแล้ว ยังต้องตรวจระบบจริง |
 | Existing Foliar registration | GET returned FF-001, ACTIVE, ID 43fab040-d93d-4769-b5f7-48f21deedfd2 |
 | Real factory list and create dialog | GET observed; POST code prepared, no real production creation tested |
 | Worker permission migration 0002 | APPLIED and verified; worker NOLOGIN |
-| 0003 และ 0004 | ยังไม่ได้ใช้บน Cloud SQL |
-| Runtime access, factory admin, storage, Sales Hub | Pending. Worker blocks before claim without these services |
+| 0003–0006 และ migration event ฝั่ง Hub | ยังไม่ได้ใช้บนระบบจริง |
+| Runtime access และผู้ดูแลโรงงาน | [ทดสอบเฉพาะในเครื่อง](factory-runtime-access.md) ยังไม่ยืนยัน Secret Manager และ Firebase จริง |
+| Storage และ Sales Hub ของโรงงานใหม่ | เชื่อมโค้ดสอง repository และทดสอบในเครื่องแล้ว ยังไม่ยืนยัน GCS, OIDC, IAM และการอนุมัติจริง ดู [ขอบเขต](factory-services.md) |
 | Cloud Run Job and application deployment | Not performed |
 
 - 0001 ยืนยันตาราง `factories`, `platform_admins`, `factory_database_configs`, `factory_provisioning_jobs` และ `factory_audit_logs` ใน `platform_admin` โดยคง schema โรงงานเดิมไว้ ยังไม่ได้พิสูจน์การแยกสิทธิ์ครบทุกโรงงาน
@@ -34,5 +35,7 @@ APPLIED หมายถึงผู้ใช้ให้ผลการใช้
 | Database gateway, migration runner/history, verifier | Atomic DDL, catalog verification, rollback, locked retry and COMMIT reconciliation tested on disposable PostgreSQL 18.6. ดู [การกู้คืน](factory-database-recovery.md) |
 | Database executor/backend/gateway integration | Tested through the worker with separate disposable SCRAM logins and 38 pinned test templates |
 | 0004 | ผ่านการทดสอบ [รับงาน ลองใหม่ ป้องกันงานเก่าเขียนทับ และกู้คืนงาน](provisioning-job-recovery.md) |
+| 0005 | ทดสอบบัญชี SCRAM แยกโรงงาน การลองซ้ำ และสิทธิ์ของ UID แล้ว ดู [ผลตรวจและข้อจำกัดเมนูเดิม](factory-runtime-access.md) |
+| 0006 และสัญญา Hub | [ผลตรวจบริการรายโรงงาน](factory-services.md) ผ่านชุด Factory 36/36 และ Hub 23/23 |
 
 ดู [แผนงาน](ROADMAP.md)

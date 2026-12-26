@@ -39,10 +39,12 @@ export async function activateJobRole(client: PoolClient, kind: JobKind) {
              m.member='platform_bootstrap_admin'::regrole AND m.admin_option
              AND NOT m.inherit_option AND NOT m.set_option))
            OR (m.member=r.oid AND NOT ($3 AND NOT m.inherit_option
-             AND NOT (parent.rolsuper OR parent.rolcanlogin OR parent.rolinherit OR parent.rolcreatedb
+             AND NOT (parent.rolsuper OR parent.rolinherit OR parent.rolcreatedb
                       OR parent.rolcreaterole OR parent.rolreplication OR parent.rolbypassrls) AND
-             (parent.rolname ~ '^factory_[a-f0-9]{32}_owner$'
-               OR (parent.rolname ~ '^factory_[a-f0-9]{32}_app$' AND NOT m.set_option))))
+             ((parent.rolname ~ '^factory_[a-f0-9]{32}_owner$' AND NOT parent.rolcanlogin)
+               OR (parent.rolname ~ '^factory_[a-f0-9]{32}_app$' AND NOT parent.rolcanlogin AND NOT m.set_option)
+               OR (parent.rolname ~ '^factory_[a-f0-9]{32}_login$' AND parent.rolcanlogin
+                   AND m.admin_option AND NOT m.set_option))))
       )
       AND NOT EXISTS (
         SELECT 1 FROM pg_namespace n
@@ -81,12 +83,14 @@ async function checkWorkerGrants(client: PoolClient) {
     ), api AS (
       SELECT * FROM pg_proc WHERE oid IN (
         'platform_admin.claim_factory_job()'::regprocedure,
+        'platform_admin.factory_hub_approval(uuid,uuid,integer,text)'::regprocedure,
+        'platform_admin.lock_factory_access(uuid,uuid,integer,text,text,text)'::regprocedure,
         'platform_admin.transition_factory_job(uuid,uuid,integer,text,text,text,text)'::regprocedure)
     )
     SELECT has_schema_privilege(current_user,'platform_admin','USAGE')
       AND NOT has_schema_privilege(current_user,'platform_admin','USAGE WITH GRANT OPTION')
       AND (SELECT nspowner FROM pg_namespace WHERE nspname='platform_admin')='platform_admin_owner'::regrole
-      AND (SELECT count(*) FROM registry)=5 AND (SELECT count(*) FROM api)=2
+      AND (SELECT count(*) FROM registry)=5 AND (SELECT count(*) FROM api)=4
       AND NOT EXISTS (SELECT 1 FROM api WHERE NOT prosecdef OR proowner <> 'platform_admin_owner'::regrole
         OR NOT has_function_privilege(oid,'EXECUTE') OR has_function_privilege(oid,'EXECUTE WITH GRANT OPTION')
         OR has_function_privilege('platform_admin_app',oid,'EXECUTE')

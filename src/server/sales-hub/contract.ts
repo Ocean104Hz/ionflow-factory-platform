@@ -94,13 +94,13 @@ function quantity(value: unknown, field: string): number {
   return Number((Math.round(scaled) / 1000).toFixed(3));
 }
 
-export function parseHubProductionOrderCommand(value: unknown) {
+export function parseHubProductionOrderCommand(value: unknown, expectedCode = "W1-FF") {
   const body = record(value, "request");
   keys(body, ["contractVersion", "commandId", "commandType", "idempotencyKey", "factory", "sourceCompany", "routeId", "order", "requestedAt", "requestedBy", "correlationId", "payload"]);
   if (body.contractVersion !== "5") throw new HubIntegrationError("UNSUPPORTED_CONTRACT_VERSION", "Hub requires contract version 5", 400);
   if (body.commandType !== "FACTORY_ORDER_UPSERT") invalid("commandType");
   const factory = record(body.factory, "factory"); keys(factory, ["code"]);
-  if (factory.code !== "W1-FF") invalid("factory.code");
+  if (factory.code !== expectedCode) invalid("factory.code");
   const company = record(body.sourceCompany, "sourceCompany"); keys(company, ["id", "code", "nameSnapshot"]);
   const companyCode = text(company.code, "sourceCompany.code", 32);
   if (companyCode !== companyCode.toUpperCase()) invalid("sourceCompany.code");
@@ -191,7 +191,7 @@ export function parseHubProductionOrderCommand(value: unknown) {
     commandId: uuid(body.commandId, "commandId"),
     commandType: "FACTORY_ORDER_UPSERT",
     idempotencyKey: text(body.idempotencyKey, "idempotencyKey", 200),
-    factory: { code: "W1-FF" },
+    factory: { code: expectedCode },
     sourceCompany: {
       id: uuid(company.id, "sourceCompany.id"),
       code: companyCode,
@@ -262,7 +262,7 @@ export async function readHubJson(request: Request, maximum = 2 * 1024 * 1024): 
 
 const HUB_PRODUCT_STATUSES = ["PENDING_FACTORY_CONFIRMATION", "ACTIVE", "INACTIVE"] as const;
 
-export function parseHubProduct(input: unknown) {
+export function parseHubProduct(input: unknown, expectedCode = "W1-FF") {
   const invalid = (): never => { throw new HubIntegrationError("INVALID_REQUEST", "Invalid Product Master payload", 400); };
   if (!input || typeof input !== "object" || Array.isArray(input)) return invalid();
   const row = input as Record<string, unknown>;
@@ -293,10 +293,10 @@ export function parseHubProduct(input: unknown) {
         : invalid();
   const version = row.hubRecordVersion;
   const timestamp = text("sourceUpdatedAt", 64);
-  if (!status || typeof version !== "number" || !Number.isSafeInteger(version) || version < 1 || version > 2147483647 || !/^\d{4}-\d{2}-\d{2}T/.test(timestamp) || Number.isNaN(Date.parse(timestamp)) || row.factoryCode !== "W1-FF") return invalid();
+  if (!status || typeof version !== "number" || !Number.isSafeInteger(version) || version < 1 || version > 2147483647 || !/^\d{4}-\d{2}-\d{2}T/.test(timestamp) || Number.isNaN(Date.parse(timestamp)) || row.factoryCode !== expectedCode) return invalid();
   return {
     hubProductId: id("hubProductId"), sourceCompanyId: id("sourceCompanyId"), sourceFactoryId: id("sourceFactoryId"),
-    sourceCompanyCode: text("sourceCompanyCode", 32), factoryCode: "W1-FF",
+    sourceCompanyCode: text("sourceCompanyCode", 32), factoryCode: expectedCode,
     productCode: text("productCode", 100), productName: text("productName", 200),
     productType: text("productType", 100, true), baseUnit: text("baseUnit", 100),
     unitWeightKg,
@@ -304,5 +304,3 @@ export function parseHubProduct(input: unknown) {
     hubStatus: status, hubRecordVersion: version, sourceUpdatedAt: timestamp,
   };
 }
-
-

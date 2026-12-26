@@ -3,6 +3,7 @@ import "server-only";
 import type { PoolClient } from "pg";
 import type { FactoryProvisioningGateway } from "./database-backend.ts";
 import { verifyCatalog } from "./database-contract.ts";
+import { inspectRuntimeLogin } from "../../factory-runtime/runtime-role.ts";
 import {
   buildFactoryDatabaseNames,
   type FactoryDatabaseNames,
@@ -56,6 +57,7 @@ async function inspect(client: PoolClient, names: FactoryDatabaseNames) {
              SELECT 1 FROM pg_auth_members m
              WHERE m.member IN (o.oid, a.oid)
                 OR (m.roleid IN (o.oid, a.oid)
+                  AND NOT (m.roleid=a.oid AND m.member=coalesce(to_regrole($1 || '_login')::oid,0))
                   AND (m.member <> current_user::regrole OR m.inherit_option
                     OR (m.roleid = a.oid AND m.set_option)))
            ) AS safe_roles,
@@ -71,13 +73,19 @@ async function inspect(client: PoolClient, names: FactoryDatabaseNames) {
                    OR has_schema_privilege(o.oid, other.oid, 'USAGE, CREATE'))
              ) AS isolated
     FROM (VALUES (1)) AS base(i)
-    LEFT JOIN pg_namespace n ON n.nspname = $1
+    LEFT JOIN pg_namespace n ON n.nspname = $1::text
     LEFT JOIN pg_roles o ON o.rolname = $2
     LEFT JOIN pg_roles a ON a.rolname = $3
   `,
     [names.schemaName, names.ownerRole, names.appRole],
   );
-  if (!state.schema_exists && !state.owner_exists && !state.app_exists)
+  const hasLogin = await inspectRuntimeLogin(client, names);
+  if (
+    !hasLogin &&
+    !state.schema_exists &&
+    !state.owner_exists &&
+    !state.app_exists
+  )
     return "absent";
   if (!state.schema_exists || !state.owner_exists || !state.app_exists) {
     throw new Error("FACTORY_DATABASE_PARTIAL_STATE");
@@ -162,6 +170,21 @@ async function verifyComplete(client: PoolClient, plan: Plan) {
 
 class CommitUncertain extends Error {}
 class DatabaseAbsent extends Error {}
+
+// The access transaction holds the same lock through the membership write.
+export async function lockVerifiedDatabase(
+  client: PoolClient,
+  factoryId: string,
+) {
+  const plan = await prepare(factoryId);
+  await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [
+    plan.names.schemaName,
+  ]);
+  if ((await inspect(client, plan.names)) !== "present")
+    throw new DatabaseAbsent("FACTORY_DATABASE_ABSENT");
+  await verifyComplete(client, plan);
+  return plan.names;
+}
 
 async function transact(plan: Plan, create: boolean) {
   const client = await getJobPool("provisioner").connect();

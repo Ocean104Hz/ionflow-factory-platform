@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { stripTypeScriptTypes } from "node:module";
 import test from "node:test";
 
 const read = (path) => readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
@@ -22,14 +23,25 @@ test("admin access error codes have distinct public messages", () => {
   assert.match(http, /status: authError\.status/);
 });
 
-test("Firebase lookup separates missing account, permission, and availability", () => {
+test("Firebase lookup separates missing account, permission, and availability", async () => {
   const lookup = firebase.slice(firebase.indexOf("export async function findFirebaseUserByEmail"), firebase.indexOf("export async function sendFirebasePasswordSetupEmail"));
-  assert.match(lookup, /getUserByEmail\(email\)/);
-  assert.match(lookup, /if \(code === "auth\/user-not-found"\)\s+throw new FactoryAuthError\("IDENTITY_USER_NOT_FOUND", 400\)/);
-  assert.match(lookup, /if \(code === "auth\/insufficient-permission"\)\s+throw new FactoryAuthError\("IDENTITY_LOOKUP_FORBIDDEN", 503\)/);
-  assert.match(lookup, /if \(code === "auth\/invalid-email"\)\s+throw new FactoryAuthError\("INVALID_REQUEST", 400\)/);
-  assert.match(lookup, /throw new FactoryAuthError\("IDENTITY_LOOKUP_UNAVAILABLE", 503\)/);
   assert.doesNotMatch(lookup, /createUser\(|emailVerified:\s*true/);
+  const source=stripTypeScriptTypes(`
+    class FactoryAuthError extends Error {
+      constructor(public code:string, public status:number){super(code)}
+    }
+    const firebaseApp=()=>({});
+    const process={env:{}};
+    const getAuth=()=>({getUserByEmail(code){throw {code}}});
+    ${lookup}
+  `,{mode:"transform"});
+  const {resolveFactoryAdmin}=await import("data:text/javascript,"+encodeURIComponent(source));
+  for (const [input,code,status] of [
+    ["auth/user-not-found","IDENTITY_USER_NOT_FOUND",400],
+    ["auth/insufficient-permission","IDENTITY_LOOKUP_FORBIDDEN",503],
+    ["auth/invalid-email","INVALID_REQUEST",400],
+    ["unavailable","IDENTITY_LOOKUP_UNAVAILABLE",503],
+  ]) await assert.rejects(resolveFactoryAdmin(input),{code,status});
 });
 
 test("saveUser requires admin, CSRF, and a verified enabled account before writing", () => {
@@ -48,5 +60,9 @@ test("role validation retains rollback and last-admin protection", () => {
   const saveUser = repository.slice(repository.indexOf("export async function saveAccessUser"), repository.indexOf("export async function saveAccessRole"));
   assert.match(saveUser, /if \(validRoles\.rowCount !== input\.roleIds\.length\)\s+throw new FactoryAuthError\("INVALID_ROLE_IDS", 400\)/);
   assert.match(saveUser, /if \(wasAdmin\.rowCount && remaining\.rows\[0\]\.count === 0\)\s+throw new FactoryAuthError\("ACCESS_DENIED", 403\)/);
-  assert.match(saveUser, /catch \(error\) \{\s+await client\.query\("ROLLBACK"\);\s+throw error;/);
+  assert.match(saveUser, /await withVerifiedTransaction\(false, async \(client\) =>/);
+  const tx = repository.slice(repository.indexOf("async function withVerifiedTransaction"),repository.indexOf("export async function findFactoryUserByUid"));
+  assert.match(tx, /await work\(client\)[\s\S]*?query\("COMMIT"\)[\s\S]*?catch \(error\)[\s\S]*?query\("ROLLBACK"\)/);
+  assert.match(tx, /if \(error instanceof FactoryAuthError\) \{\s+throw error;/);
+  assert.match(tx, /destroy = true;[\s\S]*?client\.release\(destroy\)/);
 });

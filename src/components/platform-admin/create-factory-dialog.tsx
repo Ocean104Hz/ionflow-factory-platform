@@ -229,7 +229,7 @@ export function CreateFactoryDialog({
             <div>
               <h3 className="font-semibold">ผู้ดูแลโรงงาน</h3>
               <p className="mt-1 text-sm text-muted-foreground">
-                กำหนดผู้รับผิดชอบโรงงานคนแรก
+                ใช้อีเมลที่ยืนยันแล้วของบัญชี Firebase ที่เปิดใช้งานอยู่
               </p>
             </div>
 

@@ -69,6 +69,11 @@ const doubles = asModule(`
     state.calls.push(["create-session", expiresIn]);
     return "synthetic-session";
   }
+  export async function resolveFactoryAdmin(email) {
+    state.calls.push(["resolve", email]);
+    if (state.lookupFails) throw new FactoryAuthError("IDENTITY_EMAIL_NOT_VERIFIED",400);
+    return { uid:"resolved-admin", email };
+  }
   export async function withPlatformTransaction(callback, mode) {
     state.calls.push(["transaction", mode]);
     if (state.databaseUnavailable) throw new Error("fixture database outage");
@@ -90,6 +95,16 @@ const doubles = asModule(`
           updated_at: new Date("2026-01-01T00:00:00Z"),
         }] };
       }
+      if (sql.includes("INSERT INTO platform_admin.factories")) {
+        return { rows:[{ id:"factory",code:params[0],name:params[1],admin_email:params[4],
+          status:"PROVISIONING",created_at:new Date(),updated_at:new Date() }] };
+      }
+      if (sql.replace(/\\s+/g," ").includes("INSERT INTO platform_admin.factory_provisioning_jobs"))
+        return {rows:[{id:"job",status:"PENDING"}]};
+      if (sql.includes("INSERT INTO platform_admin.factory_audit_logs")) {
+        state.calls.push(["audit",params[1],JSON.parse(params[3])]);
+        return {rows:[]};
+      }
       throw Error("Unexpected query");
     } });
   }
@@ -109,6 +124,7 @@ const repository = compile("src/server/platform-admin/factory-repository.ts", {
   "./database.ts": doubles,
 });
 const service = compile("src/server/platform-admin/factory-service.ts", {
+  "../auth/firebase-admin.ts": doubles,
   "./authorization.ts": authorization,
   "./factory-repository.ts": repository,
 });
@@ -133,7 +149,7 @@ const { POST: login } = await import(compile("app/api/platform-admin/auth/login/
 beforeEach(() => {
   Object.assign(state, {
     calls: [], session: true, revoked: false, verifiedEmail: true,
-    activeAdmin: true, databaseUnavailable: false, identityUnavailable: false,
+    activeAdmin: true, databaseUnavailable: false, identityUnavailable: false, lookupFails:false,
   });
 });
 
@@ -243,6 +259,28 @@ test("POST cannot create factories without a valid request boundary and Super Ad
   } finally {
     if (previous === undefined) delete process.env.NODE_ENV;
     else process.env.NODE_ENV = previous;
+  }
+});
+
+test("factory creation pins the verified Firebase UID and ignores caller-supplied roles and UID",async()=>{
+  const previous=process.env.NODE_ENV;
+  process.env.NODE_ENV="development";
+  const request=()=>createRequest(undefined,undefined,undefined,{code:"XX",name:"Fixture",adminEmail:"ADMIN@example.test",adminUid:"forged",role:"owner"});
+  try{
+    assert.equal((await POST(createRequest())).status,400);
+    state.lookupFails=true;
+    assert.equal((await POST(request())).status,400);
+    assert.ok(!state.calls.some(c=>c[1]==="write"));
+    state.lookupFails=false;
+    assert.equal((await POST(request())).status,201);
+    const [,actor,details]=state.calls.find(c=>c[0]==="audit");
+    assert.equal(actor,"fixture-uid");
+    assert.equal(details.adminUid,"resolved-admin");
+    assert.equal(details.adminEmail,"admin@example.test");
+    assert.equal(details.role,undefined);
+  }finally{
+    if(previous===undefined)delete process.env.NODE_ENV;
+    else process.env.NODE_ENV=previous;
   }
 });
 

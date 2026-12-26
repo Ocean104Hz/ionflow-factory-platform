@@ -47,12 +47,16 @@ function firebaseApp(): App {
   }
 
   try {
-    return getApps().length
+    const app = getApps().length
       ? getApp()
       : initializeApp({
           credential: applicationDefault(),
           projectId: PROJECT_ID,
         });
+    if (app.options.projectId !== PROJECT_ID) {
+      throw new FactoryAuthError("AUTH_UNAVAILABLE", 503);
+    }
+    return app;
   } catch {
     throw new FactoryAuthError("AUTH_UNAVAILABLE", 503);
   }
@@ -198,6 +202,24 @@ export async function findFirebaseUserByEmail(
       503,
     );
   }
+}
+
+export function assertFactoryIdentityReady() {
+  if (process.env.FIREBASE_AUTH_EMULATOR_HOST)
+    throw new FactoryAuthError("AUTH_UNAVAILABLE", 503);
+  firebaseApp();
+}
+
+export async function resolveFactoryAdmin(email: string) {
+  assertFactoryIdentityReady();
+  const user = await findFirebaseUserByEmail(email);
+  if (user.disabled !== false)
+    throw new FactoryAuthError("IDENTITY_USER_DISABLED", 400);
+  if (user.emailVerified !== true || user.email?.toLowerCase() !== email)
+    throw new FactoryAuthError("IDENTITY_EMAIL_NOT_VERIFIED", 400);
+  if (typeof user.uid !== "string" || !/^[A-Za-z0-9_-]{1,128}$/.test(user.uid))
+    throw new FactoryAuthError("INVALID_REQUEST", 400);
+  return { uid: user.uid, email };
 }
 
 export async function sendFirebasePasswordSetupEmail(

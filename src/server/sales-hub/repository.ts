@@ -1,4 +1,9 @@
 import "server-only";
+import { buildFactoryDatabaseNames } from "../platform-admin/provisioning/factory-naming.ts";
+
+function hubSchema(factoryId?: string) {
+  return factoryId === undefined ? "foliar_fertilizer" : buildFactoryDatabaseNames(factoryId).schemaName;
+}
 import { randomUUID } from "node:crypto";
 import type { PoolClient } from "pg";
 import { getFactoryDatabasePool } from "../auth/access-repository.ts";
@@ -35,33 +40,36 @@ export async function hubTransaction<T>(work: (client: PoolClient) => Promise<T>
 
 const conflict = (message: string): never => { throw new HubIntegrationError("CONFLICT", message, 409); };
 
-export async function enqueueHubEvent(client: PoolClient, orderId: string, event: { event_id: string } & Record<string, unknown>) {
-  await client.query(`INSERT INTO foliar_fertilizer.hub_events (id,order_id,sequence,envelope)
-    SELECT $1,$2,coalesce(max(sequence),0)+1,$3 FROM foliar_fertilizer.hub_events WHERE order_id=$2`,
+export async function enqueueHubEvent(client: PoolClient, orderId: string, event: { event_id: string } & Record<string, unknown>, factoryId?: string) {
+  await client.query(`INSERT INTO ${hubSchema(factoryId)}.hub_events (id,order_id,sequence,envelope)
+    SELECT $1,$2,coalesce(max(sequence),0)+1,$3 FROM ${hubSchema(factoryId)}.hub_events WHERE order_id=$2`,
   [event.event_id, orderId, JSON.stringify(event)]);
 }
 
 export async function appendOrderEvent(client: PoolClient, command: HubProductionOrderCommand, orderId: string,
-  type: string, at: string, actor: string, actorType: "USER" | "SERVICE", payload: object, causationId: string | null = null) {
+  type: string, at: string, actor: string, actorType: "USER" | "SERVICE", payload: object, causationId: string | null = null, factoryId?:string) {
   const { rows: [order] } = await client.query<{ event_sequence: number }>(
-    "UPDATE foliar_fertilizer.hub_orders SET event_sequence=event_sequence+1 WHERE id=$1 RETURNING event_sequence", [orderId],
+    `UPDATE ${hubSchema(factoryId)}.hub_orders SET event_sequence=event_sequence+1 WHERE id=$1 RETURNING event_sequence`, [orderId],
   );
   const id = randomUUID();
   const event = {
     event_id: id, event_type: type, event_version: 1, occurred_at: at, recorded_at: at,
     aggregate_type: "FACTORY_ORDER", aggregate_id: orderId, aggregate_version: order.event_sequence,
     hub_order_id: command.order.hubOrderId, factory_order_id: orderId, factory_order_item_id: null,
-    route_id: command.routeId, factory_code: "W1-FF", source: "foliar", actor_type: actorType, actor_id: actor.toLowerCase(),
+    route_id: command.routeId, factory_code: command.factory.code, source: factoryId ? "platform" : "foliar", actor_type: actorType, actor_id: actor.toLowerCase(),
     correlation_id: command.correlationId, causation_id: causationId, payload,
   };
-  await enqueueHubEvent(client, orderId, event);
+  await enqueueHubEvent(client, orderId, event, factoryId);
 }
 
 type Product = ReturnType<typeof parseHubProduct>;
 export async function saveHubProduct(input: Product, connect?: () => Promise<PoolClient>) {
-  return hubTransaction(async (client) => {
+  return hubTransaction(client => saveHubProductInTransaction(client, input), connect);
+}
+
+export async function saveHubProductInTransaction(client: PoolClient, input: Product, factoryId?: string) {
     const { rows: [prior] } = await client.query<{ version: number; payload: Product }>(
-      "SELECT version,payload FROM foliar_fertilizer.hub_products WHERE company_id=$1 AND hub_product_id=$2",
+      `SELECT version,payload FROM ${hubSchema(factoryId)}.hub_products WHERE company_id=$1 AND hub_product_id=$2`,
       [input.sourceCompanyId, input.hubProductId],
     );
     let status = prior ? "UPDATED" : "CREATED";
@@ -73,14 +81,13 @@ export async function saveHubProduct(input: Product, connect?: () => Promise<Poo
       status = "IDEMPOTENT";
     } else {
       await client.query(
-        `INSERT INTO foliar_fertilizer.hub_products (company_id,hub_product_id,version,payload)
+        `INSERT INTO ${hubSchema(factoryId)}.hub_products (company_id,hub_product_id,version,payload)
          VALUES ($1,$2,$3,$4) ON CONFLICT (company_id,hub_product_id)
          DO UPDATE SET version=EXCLUDED.version,payload=EXCLUDED.payload`,
         [input.sourceCompanyId, input.hubProductId, input.hubRecordVersion, JSON.stringify(input)],
       );
     }
     return { status, hubProductId: input.hubProductId, hubRecordVersion: input.hubRecordVersion };
-  }, connect);
 }
 
 function projectOrder(command: HubProductionOrderCommand, id: string, at: string): ProductionOrder {
@@ -105,10 +112,13 @@ type Ack = {
 };
 
 export async function acceptHubOrder(command: HubProductionOrderCommand, caller: string, connect?: () => Promise<PoolClient>) {
-  return hubTransaction(async (client) => {
+  return hubTransaction(client => acceptHubOrderInTransaction(client, command, caller), connect);
+}
+
+export async function acceptHubOrderInTransaction(client: PoolClient, command: HubProductionOrderCommand, caller: string, factoryId?: string) {
     const hash = hubHash(command), key = hubHash(command.idempotencyKey);
     const { rows: priorCommands } = await client.query<{ id: string; key_hash: string; request_hash: string; acknowledgement: Ack }>(
-      "SELECT * FROM foliar_fertilizer.hub_commands WHERE id=$1 OR key_hash=$2", [command.commandId, key],
+      `SELECT * FROM ${hubSchema(factoryId)}.hub_commands WHERE id=$1 OR key_hash=$2`, [command.commandId, key],
     );
     if (priorCommands.length) {
       const [prior] = priorCommands;
@@ -117,7 +127,7 @@ export async function acceptHubOrder(command: HubProductionOrderCommand, caller:
       return { ...prior.acknowledgement, status: "IDEMPOTENT_REPLAY" as const };
     }
     const { rows: existing } = await client.query<HubOrderRow>(
-      "SELECT * FROM foliar_fertilizer.hub_orders WHERE hub_order_id=$1 OR route_id=$2",
+      `SELECT * FROM ${hubSchema(factoryId)}.hub_orders WHERE hub_order_id=$1 OR route_id=$2`,
       [command.order.hubOrderId, command.routeId],
     );
     const old = existing[0];
@@ -138,7 +148,7 @@ export async function acceptHubOrder(command: HubProductionOrderCommand, caller:
       const ids = [...new Set(command.payload.items.flatMap((row) => row.hubProductId ? [row.hubProductId] : []))];
       if (ids.length) {
         const found = await client.query(
-          "SELECT 1 FROM foliar_fertilizer.hub_products WHERE company_id=$1 AND hub_product_id=ANY($2::uuid[]) AND payload->>'hubStatus'='ACTIVE'",
+          `SELECT 1 FROM ${hubSchema(factoryId)}.hub_products WHERE company_id=$1 AND hub_product_id=ANY($2::uuid[]) AND payload->>'hubStatus'='ACTIVE'`,
           [command.sourceCompany.id, ids],
         );
         if (found.rowCount !== ids.length) conflict("Required Hub products are unavailable");
@@ -149,25 +159,24 @@ export async function acceptHubOrder(command: HubProductionOrderCommand, caller:
     if (!replay) {
       const doc = old ? { ...old.document, updated: at, revision } : projectOrder(command, id, at);
       await client.query(
-        `INSERT INTO foliar_fertilizer.hub_orders (id,hub_order_id,route_id,company_id,revision,command,document,received_at,updated_at)
+        `INSERT INTO ${hubSchema(factoryId)}.hub_orders (id,hub_order_id,route_id,company_id,revision,command,document,received_at,updated_at)
          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$8) ON CONFLICT (id) DO UPDATE
          SET command=EXCLUDED.command,revision=EXCLUDED.revision,document=EXCLUDED.document,updated_at=EXCLUDED.updated_at`,
         [id, command.order.hubOrderId, command.routeId, command.sourceCompany.id, revision, JSON.stringify(command), JSON.stringify(doc), at],
       );
       if (!old) {
         await appendOrderEvent(client, command, id, "FACTORY_ORDER_RECEIVED", at, caller, "SERVICE",
-          { acceptedDocumentRevision: revision, payloadHash: hubHash(command.payload), receivedAt: at }, command.commandId);
+          { acceptedDocumentRevision: revision, payloadHash: hubHash(command.payload), receivedAt: at }, command.commandId,factoryId);
       } else if (hubHash(old.command.payload.driver) !== hubHash(command.payload.driver)) {
         await appendOrderEvent(client, command, id, "DRIVER_INFORMATION_UPDATED", at, command.requestedBy.emailSnapshot, "USER",
-          { driver: command.payload.driver }, command.commandId);
+          { driver: command.payload.driver }, command.commandId,factoryId);
       }
     }
     const acknowledgement: Ack = {
       contractVersion: "1", commandId: command.commandId, correlationId: command.correlationId,
       status: replay ? "IDEMPOTENT_REPLAY" : "APPLIED", factoryOrderId: id, acceptedDocumentRevision: revision, occurredAt: at,
     };
-    await client.query("INSERT INTO foliar_fertilizer.hub_commands (id,key_hash,request_hash,acknowledgement) VALUES ($1,$2,$3,$4)",
+    await client.query(`INSERT INTO ${hubSchema(factoryId)}.hub_commands (id,key_hash,request_hash,acknowledgement) VALUES ($1,$2,$3,$4)`,
       [command.commandId, key, hash, JSON.stringify(acknowledgement)]);
     return acknowledgement;
-  }, connect);
 }

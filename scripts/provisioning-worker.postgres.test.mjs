@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
+import { randomUUID, randomBytes } from "node:crypto";
 import test from "node:test";
 import {
   scratchDatabase,
@@ -33,6 +33,93 @@ test("worker with real executor and isolated registry", async (t) => {
       dbWrites = 0;
     const dir = "../src/server/platform-admin/";
     const base = dir + "provisioning/";
+    const identity = {
+      uid: "test-user",
+      email: "admin@example.test",
+      emailVerified: true,
+      disabled: false,
+    };
+    let record = { ...identity },
+      secretFault;
+    const secrets = new Map();
+    const token = "x".repeat(120);
+    process.env.FACTORY_RUNTIME_SECRET_PROJECT_NUMBER = "123456789012";
+    process.env.FIREBASE_PROJECT_ID = "ionflow-central-identity";
+    delete process.env.FIREBASE_AUTH_EMULATOR_HOST;
+    t.mock.module("firebase-admin/app", {
+      exports: {
+        getApps: () => [],
+        getApp: assert.fail,
+        applicationDefault: () => ({}),
+        initializeApp: (options) => ({ options }),
+      },
+    });
+    t.mock.module("firebase-admin/auth", {
+      exports: {
+        getAuth: () => ({
+          getUserByEmail: async () => record,
+          verifyIdToken: async (provided, revoke) => {
+            assert.equal(revoke, true);
+            if (provided !== token) throw new Error("revoked");
+            return {
+              uid: record.uid,
+              email: record.email,
+              email_verified: record.emailVerified,
+              auth_time: Math.floor(Date.now() / 1000),
+            };
+          },
+        }),
+      },
+    });
+    const cloud = await import("./fixtures/factory-services.mjs");
+    const external = cloud.mockServices(t);
+    t.mock.module("google-auth-library", {
+      exports: {
+        ...external.auth,
+        GoogleAuth: class {
+          async getClient() {
+            return {};
+          }
+          async request({ url }) {
+            if (!url.startsWith("https://secretmanager.googleapis.com/"))
+              return external.request(url);
+            if (secretFault === "unavailable")
+              throw new Error("sensitive details");
+            const [, name, hex] = url.match(
+              /^https:\/\/secretmanager\.googleapis\.com\/v1\/(projects\/123456789012\/secrets\/ionflow-factory_([a-f0-9]{32})-db\/versions\/1):access$/,
+            );
+            const factoryId = hex.replace(
+              /^(........)(....)(....)(....)(.*)$/,
+              "$1-$2-$3-$4-$5",
+            );
+            if (!secrets.has(factoryId))
+              secrets.set(factoryId, randomBytes(32).toString("base64url"));
+            const payload = {
+              factoryId: secretFault === "mismatch" ? randomUUID() : factoryId,
+              password:
+                secretFault === "wrong"
+                  ? randomBytes(32).toString("base64url")
+                  : secrets.get(factoryId),
+            };
+            return {
+              data: {
+                name,
+                payload: {
+                  data: Buffer.from(JSON.stringify(payload)).toString("base64"),
+                },
+              },
+            };
+          }
+        },
+      },
+    });
+    t.mock.module(dir + "../factory-runtime/connection.ts", {
+      exports: {
+        runtimePool: connect.pool,
+        runtimeInstance:
+          "ionflow-data-prod:asia-southeast3:ionflow-central-postgres",
+      },
+    });
     // Substitute only database targets and approval of the exact test snapshot.
     // Keep the real job identity checks, executor, SQL and registry transitions.
     t.mock.module(base + "job-pools.ts", {
@@ -61,7 +148,8 @@ test("worker with real executor and isolated registry", async (t) => {
                     action = sql.includes("'COMPLETE'")
                       ? "COMPLETE"
                       : params[4];
-                  if (sql.includes("CREATE ROLE")) dbWrites++;
+                  if (sql.startsWith("CREATE ROLE")) dbWrites++;
+                  if (sql.includes("CREATE ROLE %I")) action = "ACCESS";
                   if (
                     sql.includes("INSERT INTO") &&
                     sql.includes("_platform_migrations")
@@ -114,6 +202,17 @@ test("worker with real executor and isolated registry", async (t) => {
       },
     });
     const { createFactory } = await import(dir + "factory-repository.ts");
+    const { GET: me } = await import(
+      "../app/api/factories/[factoryId]/me/route.ts"
+    );
+    const { ensureAccess } = await import(base + "runtime-access.ts");
+    const requestAdmin = (factoryId, bearer = token) =>
+      me(
+        new Request("https://example.test", {
+          headers: { authorization: "Bearer " + bearer },
+        }),
+        { params: Promise.resolve({ factoryId }) },
+      );
     const { runProvisioningWorker: run, RetryableProvisioningError } =
       await import(base + "provisioning-worker.ts");
     const { claimNextProvisioningJob: claim, transitionJob: transition } =
@@ -134,6 +233,7 @@ test("worker with real executor and isolated registry", async (t) => {
           location: null,
         },
         uid,
+        record.uid,
       );
     const state = async (id) =>
       (
@@ -159,15 +259,8 @@ test("worker with real executor and isolated registry", async (t) => {
     // External dependencies are test doubles only, never shipped as implementations.
     const services = {
       assertReady: async () => {},
-      ensureAccess: async (op) => calls.push(op),
       ensureStorage: async (op) => calls.push(op),
       ensureSalesHub: async (op) => calls.push(op),
-      verifyAccess: async (job) => ({
-        ...(await evidence(job)),
-        adminUid: "test-user",
-        secretReference:
-          "projects/test/secrets/db-" + job.factoryId + "/versions/1",
-      }),
       verifyStorage: evidence,
       verifySalesHub: evidence,
     };
@@ -188,6 +281,12 @@ test("worker with real executor and isolated registry", async (t) => {
         assert.equal((await run(services)).status, "IDLE");
         const { jobId } = await enqueue();
         assert.equal((await run()).status, "BLOCKED");
+        process.env.FIREBASE_PROJECT_ID = "wrong-project";
+        assert.equal((await run(services)).status, "BLOCKED");
+        process.env.FIREBASE_PROJECT_ID = "ionflow-central-identity";
+        delete process.env.FACTORY_RUNTIME_SECRET_PROJECT_NUMBER;
+        assert.equal((await run(services)).status, "BLOCKED");
+        process.env.FACTORY_RUNTIME_SECRET_PROJECT_NUMBER = "123456789012";
         assert.equal(
           (await run({ ...services, verifySalesHub: null })).status,
           "BLOCKED",
@@ -230,11 +329,7 @@ test("worker with real executor and isolated registry", async (t) => {
         assert.equal(dbWrites, 2);
         assert.deepEqual(
           calls.map((op) => op.step),
-          [
-            "CONFIGURING_ACCESS",
-            "CONFIGURING_STORAGE",
-            "CONFIGURING_SALES_HUB",
-          ],
+          ["CONFIGURING_STORAGE", "CONFIGURING_SALES_HUB"],
         );
         assert.equal((await run(services)).status, "IDLE");
       },
@@ -319,12 +414,7 @@ test("worker with real executor and isolated registry", async (t) => {
         assert.equal((await run(retry)).status, "COMPLETED");
         assert.equal(storage[0].idempotencyKey, storage[1].idempotencyKey);
         assert.equal(storage[1].attempt, 2);
-        assert.equal(
-          calls.filter(
-            (op) => op.id === jobId && op.step === "CONFIGURING_ACCESS",
-          ).length,
-          1,
-        );
+        assert.equal(storage[0].id, jobId);
         assert.equal(migrations - count, 38);
       },
     );
@@ -352,20 +442,16 @@ test("worker with real executor and isolated registry", async (t) => {
       async () => {
         const { jobId } = await enqueue();
         const count = migrations;
-        const broken = {
-          ...services,
-          ensureAccess: async () => {
-            throw new RetryableProvisioningError();
-          },
-        };
+        secretFault = "unavailable";
         for (const expected of [
           "RETRY_SCHEDULED",
           "RETRY_SCHEDULED",
           "FAILED",
         ]) {
-          assert.equal((await run(broken)).status, expected);
+          assert.equal((await run(services)).status, expected);
           if (expected !== "FAILED") await due(jobId);
         }
+        secretFault = undefined;
         const job = await state(jobId);
         assert.equal(job.attempt, 3);
         assert.equal(job.secret_reference, null);
@@ -375,20 +461,13 @@ test("worker with real executor and isolated registry", async (t) => {
       },
     );
     await t.test(
-      "wrong factory evidence and raw secret cannot activate or insert config",
+      "wrong factory evidence cannot activate or insert config",
       async () => {
         for (const invalid of [
           {
             verifyStorage: async () => ({
               factoryId: randomUUID(),
               ready: true,
-            }),
-          },
-          {
-            verifyAccess: async (job) => ({
-              ...(await evidence(job)),
-              adminUid: "test",
-              secretReference: "invalid",
             }),
           },
           {
@@ -407,6 +486,260 @@ test("worker with real executor and isolated registry", async (t) => {
           assert.equal(job.factory_status, "FAILED");
           assert.equal(job.secret_reference, null);
         }
+      },
+    );
+    await t.test(
+      "lost access commit, stale attempt and idempotent replay",
+      async () => {
+        for (const after of [false, true]) {
+          const { jobId, factory } = await enqueue();
+          const n = buildFactoryDatabaseNames(factory.id);
+          const count = migrations;
+          fault = { action: "ACCESS", after };
+          assert.equal(
+            (await run(services)).errorCode,
+            "ACCESS_COMMIT_UNCERTAIN",
+          );
+          const pending = await state(jobId);
+          assert.equal(pending.current_step, "CONFIGURING_ACCESS");
+          const users = () =>
+            query(`SELECT id FROM "${n.schemaName}".app_users`);
+          const before = await users();
+          assert.equal(before.rowCount, after ? 1 : 0);
+          assert.equal(
+            (
+              await query("SELECT 1 FROM pg_roles WHERE rolname=$1", [
+                n.schemaName + "_login",
+              ])
+            ).rowCount,
+            before.rowCount,
+          );
+          await expire(jobId);
+          await assert.rejects(
+            ensureAccess({
+              id: jobId,
+              attempt: pending.attempt,
+              factoryId: factory.id,
+              adminEmail: identity.email,
+              step: pending.current_step,
+            }),
+            /JOB_FENCE_REJECTED/,
+          );
+          assert.equal((await run(services)).status, "COMPLETED");
+          const current = await users();
+          assert.equal(current.rowCount, 1);
+          if (after) assert.deepEqual(current.rows, before.rows);
+          assert.equal(
+            (await query(`SELECT * FROM "${n.schemaName}".app_user_roles`))
+              .rowCount,
+            1,
+          );
+          assert.equal(migrations - count, 38);
+        }
+      },
+    );
+    await t.test(
+      "invalid identity or secret never grants admin or completes the job",
+      async () => {
+        for (const change of [
+          { uid: "new-uid" },
+          { uid: "bad uid" },
+          { disabled: true },
+          { emailVerified: false },
+          { email: "other@example.test" },
+          {},
+        ]) {
+          const { jobId, factory } = await enqueue();
+          record = { ...identity, ...change };
+          if (!Object.keys(change).length) secretFault = "mismatch";
+          try {
+            assert.equal((await run(services)).status, "FAILED");
+            const current = await state(jobId);
+            assert.equal(current.factory_status, "FAILED");
+            assert.equal(current.secret_reference, null);
+            const n = buildFactoryDatabaseNames(factory.id);
+            assert.equal(
+              (await query(`SELECT * FROM "${n.schemaName}".app_users`))
+                .rowCount,
+              0,
+            );
+            assert.equal(
+              (
+                await query("SELECT 1 FROM pg_roles WHERE rolname=$1", [
+                  n.schemaName + "_login",
+                ])
+              ).rowCount,
+              0,
+            );
+          } finally {
+            record = { ...identity };
+            secretFault = undefined;
+          }
+        }
+      },
+    );
+    await t.test(
+      "resume rejects revoked membership before retrying storage",
+      async () => {
+        const { jobId, factory } = await enqueue();
+        let calls = 0;
+        const retry = {
+          ...services,
+          ensureStorage: async () => {
+            calls++;
+            throw new RetryableProvisioningError();
+          },
+        };
+        assert.equal((await run(retry)).status, "RETRY_SCHEDULED");
+        const names = buildFactoryDatabaseNames(factory.id);
+        await query(
+          `UPDATE "${names.schemaName}".app_users SET is_active=false`,
+        );
+        await due(jobId);
+        assert.equal((await run(retry)).status, "FAILED");
+        assert.equal(calls, 1);
+        assert.equal((await state(jobId)).secret_reference, null);
+      },
+    );
+    await t.test(
+      "completion rechecks credential and Firebase after access",
+      async () => {
+        for (const mode of ["wrong", "revoked"]) {
+          const { jobId } = await enqueue();
+          try {
+            assert.equal(
+              (
+                await run({
+                  ...services,
+                  ensureStorage: async () => {
+                    if (mode === "wrong") secretFault = "wrong";
+                    else record.disabled = true;
+                  },
+                })
+              ).status,
+              "FAILED",
+            );
+            const current = await state(jobId);
+            assert.equal(current.error_code, "VERIFYING_FAILED");
+            assert.equal(current.secret_reference, null);
+          } finally {
+            record = { ...identity };
+            secretFault = undefined;
+          }
+        }
+      },
+    );
+    await t.test(
+      "runtime enforces tenant, role, active status and exact registry reference",
+      async () => {
+        const a = await enqueue();
+        assert.equal((await run(services)).status, "COMPLETED");
+        record.uid = "second-account";
+        const b = await enqueue();
+        assert.equal((await run(services)).status, "COMPLETED");
+        const first = a.factory.id,
+          second = b.factory.id;
+        const x = buildFactoryDatabaseNames(first),
+          y = buildFactoryDatabaseNames(second);
+        assert.equal((await requestAdmin(first)).status, 403);
+        assert.equal((await requestAdmin(second)).status, 200);
+        record = { ...identity };
+        assert.equal((await requestAdmin(second)).status, 403);
+        const response = await requestAdmin(first);
+        assert.equal(response.status, 200);
+        assert.match(response.headers.get("cache-control"), /no-store/);
+        const result = await response.json();
+        assert.equal(result.member.factoryId, first);
+        assert.deepEqual(Object.keys(result.member).sort(), [
+          "displayName",
+          "factoryId",
+          "id",
+          "role",
+        ]);
+        assert.equal((await requestAdmin(first, "revoked")).status, 401);
+        const tenant = connect.pool(
+          x.schemaName + "_login",
+          secrets.get(first),
+        );
+        try {
+          await tenant.query(`SET ROLE "${x.appRole}"`);
+          await assert.rejects(
+            tenant.query(`SELECT id FROM "${y.schemaName}".app_users`),
+            { code: "42501" },
+          );
+          await assert.rejects(tenant.query(`SET ROLE "${y.appRole}"`), {
+            code: "42501",
+          });
+          await assert.rejects(
+            tenant.query(
+              `SELECT * FROM "${x.schemaName}"._platform_migrations`,
+            ),
+            { code: "42501" },
+          );
+        } finally {
+          await tenant.end();
+        }
+        await query(`UPDATE "${x.schemaName}".app_users SET is_active=false`);
+        assert.equal((await requestAdmin(first)).status, 403);
+        await query(`UPDATE "${x.schemaName}".app_users SET is_active=true`);
+        await query(
+          "UPDATE platform_admin.factories SET status='INACTIVE' WHERE id=$1",
+          [first],
+        );
+        assert.equal((await requestAdmin(first)).status, 403);
+        await query(
+          "UPDATE platform_admin.factories SET status='ACTIVE' WHERE id=$1",
+          [first],
+        );
+        const ref = (await state(a.jobId)).secret_reference;
+        assert.equal(
+          ref,
+          "projects/123456789012/secrets/ionflow-" +
+            x.schemaName +
+            "-db/versions/1",
+        );
+        for (const invalid of [
+          (await state(b.jobId)).secret_reference,
+          ref.replace(/1$/, "latest"),
+          "invalid",
+        ]) {
+          await assert.rejects(
+            query(
+              "UPDATE platform_admin.factory_database_configs SET secret_reference=$1 WHERE factory_id=$2",
+              [invalid, first],
+            ),
+            { code: "23514" },
+          );
+        }
+        await query(
+          "UPDATE platform_admin.factory_database_configs SET secret_reference=$1 WHERE factory_id=$2",
+          [ref.replace("123456789012", "999999999999"), first],
+        );
+        assert.equal((await requestAdmin(first)).status, 403);
+        await query(
+          "UPDATE platform_admin.factory_database_configs SET secret_reference=$1 WHERE factory_id=$2",
+          [ref, first],
+        );
+        await query(
+          `GRANT "${y.appRole}" TO "${x.schemaName}_login" WITH SET TRUE, INHERIT FALSE`,
+        );
+        assert.equal((await requestAdmin(first)).status, 503);
+        await query(`REVOKE "${y.appRole}" FROM "${x.schemaName}_login"`);
+      },
+    );
+    await t.test(
+      "default services isolate storage, pause for approval and scope live Hub SQL",
+      async () => {
+        await cloud.exerciseServices({
+          external,
+          run,
+          enqueue,
+          state,
+          query,
+          token,
+          record,
+          claim,
+        });
       },
     );
     await t.test(

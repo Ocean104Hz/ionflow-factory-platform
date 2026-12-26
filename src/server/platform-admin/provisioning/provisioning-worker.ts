@@ -1,5 +1,14 @@
 import "server-only";
+import {
+  factoryServices,
+  HubApprovalPending,
+  setApproval,
+  resumeApprovedFactory,
+} from "./factory-services.ts";
 import { factoryDatabaseExecutor } from "./database-executor.ts";
+import { ensureAccess, verifyAccess } from "./runtime-access.ts";
+import { assertFactoryIdentityReady } from "../../auth/firebase-admin.ts";
+import { runtimeSecretReference } from "../../factory-runtime/secret.ts";
 import { verifyFactoryDatabase } from "./database-gateway.ts";
 import { JobCommitUncertain } from "./provisioning-database.ts";
 import {
@@ -17,7 +26,6 @@ type Operation = ProvisioningJob & { idempotencyKey: string };
 // attempt when the external system supports fencing.
 export type ProvisioningServices = FactoryVerification & {
   assertReady(): Promise<void>;
-  ensureAccess(operation: Operation): Promise<void>;
   ensureStorage(operation: Operation): Promise<void>;
   ensureSalesHub(operation: Operation): Promise<void>;
 };
@@ -51,9 +59,13 @@ function transient(error: unknown) {
         "ETIMEDOUT",
         "ECONNREFUSED",
       ].includes(code)) ||
-    ["FACTORY_COMMIT_NOT_APPLIED", "FACTORY_COMMIT_UNCERTAIN"].includes(
-      error.message,
-    )
+    [
+      "FACTORY_COMMIT_NOT_APPLIED",
+      "FACTORY_COMMIT_UNCERTAIN",
+      "RUNTIME_SECRET_UNAVAILABLE",
+      "IDENTITY_LOOKUP_UNAVAILABLE",
+      "INTEGRATION_UNAVAILABLE",
+    ].includes(error.message)
   );
 }
 
@@ -76,7 +88,7 @@ async function ensureDatabase(job: ProvisioningJob) {
 }
 
 export async function runProvisioningWorker(
-  services?: ProvisioningServices,
+  services: ProvisioningServices = factoryServices,
 ): Promise<ProvisioningResult> {
   if (process.env.FACTORY_PROVISIONING_ENABLED !== "true")
     return { status: "BLOCKED", errorCode: "PROVISIONING_DISABLED" };
@@ -84,10 +96,8 @@ export async function runProvisioningWorker(
     !services ||
     ![
       services.assertReady,
-      services.ensureAccess,
       services.ensureStorage,
       services.ensureSalesHub,
-      services.verifyAccess,
       services.verifyStorage,
       services.verifySalesHub,
     ].every((fn) => typeof fn === "function")
@@ -95,6 +105,8 @@ export async function runProvisioningWorker(
     return { status: "BLOCKED", errorCode: "INTEGRATIONS_NOT_READY" };
   try {
     await services.assertReady();
+    assertFactoryIdentityReady();
+    runtimeSecretReference("00000000-0000-4000-8000-000000000000");
     await factoryDatabaseExecutor.prepare(
       "00000000-0000-4000-8000-000000000000",
     );
@@ -106,7 +118,10 @@ export async function runProvisioningWorker(
   let job: ProvisioningJob | null;
   try {
     job = await claimNextProvisioningJob();
+    if (!job && services === factoryServices && (await resumeApprovedFactory()))
+      job = await claimNextProvisioningJob();
   } catch (error) {
+    if (error instanceof HubApprovalPending) return { status: "IDLE" };
     return {
       status: "BLOCKED",
       errorCode:
@@ -131,6 +146,11 @@ export async function runProvisioningWorker(
     try {
       if (resume) {
         await verifyFactoryDatabase(job.factoryId);
+        if (
+          job.step === "CONFIGURING_STORAGE" ||
+          job.step === "CONFIGURING_SALES_HUB"
+        )
+          await verifyAccess(job);
         resume = false;
       }
       switch (job.step) {
@@ -138,7 +158,7 @@ export async function runProvisioningWorker(
           await ensureDatabase(job);
           break;
         case "CONFIGURING_ACCESS":
-          await services.ensureAccess(operation);
+          await ensureAccess(job);
           break;
         case "CONFIGURING_STORAGE":
           await services.ensureStorage(operation);
@@ -151,8 +171,24 @@ export async function runProvisioningWorker(
           return { ...ids, status: "COMPLETED" };
       }
     } catch (error) {
+      if (
+        error instanceof HubApprovalPending &&
+        job.step === "CONFIGURING_SALES_HUB" &&
+        job.attempt < 3
+      ) {
+        try {
+          await setApproval(job, "WAIT");
+          return deferred("HUB_APPROVAL_REQUIRED");
+        } catch {
+          return deferred("JOB_CHECKPOINT_UNCONFIRMED");
+        }
+      }
       if (error instanceof JobCommitUncertain)
-        return deferred("COMPLETION_COMMIT_UNCERTAIN");
+        return deferred(
+          job.step === "VERIFYING"
+            ? "COMPLETION_COMMIT_UNCERTAIN"
+            : "ACCESS_COMMIT_UNCERTAIN",
+        );
       if (error instanceof Error && error.message === "JOB_FENCE_REJECTED")
         return deferred("JOB_FENCE_REJECTED");
       const errorCode = job.step + "_FAILED";

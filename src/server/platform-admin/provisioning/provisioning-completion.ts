@@ -1,6 +1,7 @@
 import "server-only";
 
 import { buildFactoryDatabaseNames } from "./factory-naming.ts";
+import { verifyAccess } from "./runtime-access.ts";
 import { verifyFactoryDatabase } from "./database-gateway.ts";
 import {
   JobCommitUncertain,
@@ -10,9 +11,6 @@ import type { ProvisioningJob } from "./provisioning-repository.ts";
 
 type Evidence = { factoryId: string; ready: boolean };
 export type FactoryVerification = {
-  verifyAccess(
-    job: ProvisioningJob,
-  ): Promise<Evidence & { adminUid: string; secretReference: string }>;
   verifyStorage(job: ProvisioningJob): Promise<Evidence>;
   verifySalesHub(job: ProvisioningJob): Promise<Evidence>;
 };
@@ -52,9 +50,9 @@ export async function completeProvisioningJob(
 ) {
   if (job.step !== "VERIFYING") throw new Error("INVALID_COMPLETION_STEP");
   await verifyFactoryDatabase(job.factoryId);
-  const access = await services.verifyAccess(job);
   const storage = await services.verifyStorage(job);
   const hub = await services.verifySalesHub(job);
+  const access = await verifyAccess(job);
   if (
     ![access, storage, hub].every(
       (item) => item?.ready === true && item.factoryId === job.factoryId,
