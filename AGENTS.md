@@ -2,7 +2,7 @@
 
 ## ก่อนเริ่มงาน
 
-อ่าน [ภาพรวมและโครงสร้าง](README.md) ตรวจ branch, working tree, diff, คำสั่งใน repo และเวอร์ชันจาก package files ก่อนแก้ไข ตรวจ [สถานะ](STATUS.md) และ [งานส่งต่อ](handoffs/CURRENT.md) เมื่อต่องานเดิม
+อ่าน [ภาพรวมและโครงสร้าง](README.md) ตรวจ branch, working tree, diff, คำสั่งใน repo และเวอร์ชันจาก package files ก่อนแก้ไข ตรวจ [สถานะ](docs/STATUS.md) และ [งานส่งต่อ](handoffs/CURRENT.md) เมื่อต่องานเดิม
 
 - Preserve Foliar Fertilizer production and Sales Hub integration. Use registered metadata for factory names. Never hardcode factory names, locations, codes or credentials in reusable business logic.
 - Explain changes in Thai, in plain language, with exact file paths and replacement locations. Prefer concrete implementation over repeated planning. When working with a user who edits manually, provide complete replacement code or precise before/after snippets.
@@ -42,4 +42,4 @@ When a schema change is in scope, prepare, apply and verify the intended migrati
 
 For every implementation step report changed files, behavior, focused tests added, exact checks actually executed and PASS/FAIL/NOT RUN/BLOCKED status, unverified risks, migration status and target, deployment status, and a proposed commit title. Do not claim success without evidence.
 
-Update [STATUS.md](STATUS.md) with confirmed evidence, [ROADMAP.md](ROADMAP.md) for remaining work, [CHANGELOG.md](CHANGELOG.md) for change history and [CURRENT.md](handoffs/CURRENT.md) for the next task. Link to the authoritative document instead of copying it.
+Update [STATUS.md](docs/STATUS.md) with confirmed evidence, [ROADMAP.md](docs/ROADMAP.md) for remaining work, [CHANGELOG.md](CHANGELOG.md) for change history and [CURRENT.md](handoffs/CURRENT.md) for the next task. Link to the authoritative document instead of copying it.

@@ -1,74 +1,29 @@
 # IonFlow Factory Platform
 
-แพลตฟอร์มสำหรับบริหารหลายโรงงาน เป้าหมายคือให้ Super Admin ลงทะเบียนโรงงานผ่านเว็บได้โดยไม่ต้องคัดลอก schema หรือแก้โค้ดรายโรงงาน ระบบเดิมของ Foliar Fertilizer และ Sales Hub ต้องทำงานต่อได้
+คู่มือเริ่มใช้งานและสารบัญเอกสารสำหรับทีมพัฒนาแพลตฟอร์มโรงงาน
 
 | ต้องการดู | เอกสารหลัก |
 | --- | --- |
 | กฎการแก้โค้ดและความปลอดภัย | [AGENTS.md](AGENTS.md) |
-| ผลที่ยืนยันแล้วและข้อจำกัด | [STATUS.md](STATUS.md) |
-| ลำดับงานที่เหลือ | [ROADMAP.md](ROADMAP.md) |
 | จุดเริ่มทำงานรอบถัดไป | [handoffs/CURRENT.md](handoffs/CURRENT.md) |
 | ประวัติการเปลี่ยนแปลง | [CHANGELOG.md](CHANGELOG.md) |
-
-Repository [Ocean104Hz/ionflow-factory-platform](https://github.com/Ocean104Hz/ionflow-factory-platform) ใช้ Next.js App Router, React, TypeScript, Tailwind CSS, shadcn/ui, PostgreSQL และ Firebase ตรวจเวอร์ชันจาก [package.json](package.json)
+| เป้าหมายและขอบเขตโครงการ | [PROJECT.md](docs/PROJECT.md) |
+| โครงสร้างระบบและเส้นทางข้อมูล | [ARCHITECTURE.md](docs/ARCHITECTURE.md) |
+| แผนงาน | [ROADMAP.md](docs/ROADMAP.md) |
+| สถานะและหลักฐาน | [STATUS.md](docs/STATUS.md) |
+| กฎการลงทะเบียนและเปิดโรงงาน | [BUSINESS_RULES.md](docs/BUSINESS_RULES.md) |
+| ฐานข้อมูล บทบาท และ migration | [DATABASE.md](docs/DATABASE.md) |
+| API สำหรับ Super Admin | [API.md](docs/API.md) |
+| การยืนยันตัวตนและขอบเขตสิทธิ์ | [SECURITY.md](docs/SECURITY.md) |
+| มาตรฐาน UI และการเข้าถึง | [DESIGN_SYSTEM.md](docs/DESIGN_SYSTEM.md) |
+| แนวทางทดสอบ | [TESTING.md](docs/TESTING.md) |
+| การเตรียมเว็บและ worker ก่อนเผยแพร่ | [DEPLOYMENT.md](docs/DEPLOYMENT.md) |
 
 ## Run locally
 
 See the [installation guide](INSTALL.md) for package setup and local startup on Windows. For Firebase sign-in and database access, follow the [identity and access setup](docs/identity-access.md).
 
 เครื่องพัฒนาเดิมใช้ `D:\Program Files\Project\ionflow-factory-platform` และเคยเปิดที่พอร์ต 3001 ให้ตรวจพอร์ตจากผลตอนเริ่มเซิร์ฟเวอร์
-
-## การเข้าสู่ระบบ
-
-| โหมด | หน้าเข้าสู่ระบบ | API | หน้าปลายทาง |
-| --- | --- | --- | --- |
-| factory (ค่าเริ่มต้น) | `/login` | `/api/auth/login` | `/dashboard` |
-| platform | `/admin/login` | `/api/platform-admin/auth/login` | `/admin/factories` |
-
-ทั้งสองโหมดใช้ [Login](src/features/login/login.tsx) ร่วมกันผ่าน prop `mode` ดูข้อจำกัดของ session ใน [STATUS.md](STATUS.md)
-
-## สภาพแวดล้อมอ้างอิง
-
-ข้อมูลสำหรับตรวจสอบเป้าหมายก่อนทำงาน การระบุชื่อระบบที่นี่ไม่ได้ให้สิทธิ์เข้าถึงหรือแก้ไข
-
-| รายการ | ค่า |
-| --- | --- |
-| Central data project | ionflow-data-prod |
-| Cloud SQL instance | ionflow-data-prod:asia-southeast3:ionflow-central-postgres |
-| Database | production |
-| Platform schema | platform_admin |
-| Existing factory schema | foliar_fertilizer |
-| Platform runtime role | platform_admin_app |
-| Platform owner | platform_admin_owner (NOLOGIN) |
-| Bootstrap role | platform_bootstrap_admin (privileged, never web runtime) |
-| Local proxy | 127.0.0.1:5433 |
-| Intended Cloud Run socket | /cloudsql/ionflow-data-prod:asia-southeast3:ionflow-central-postgres, port 5432 |
-| Firebase project | ionflow-central-identity |
-| Existing factory Cloud project | ionflow-foliar-fertilizer |
-
-Environment keys: PLATFORM_DB_INSTANCE_CONNECTION_NAME, PLATFORM_DB_HOST, PLATFORM_DB_PORT, PLATFORM_DB_NAME, PLATFORM_DB_SCHEMA, PLATFORM_DB_USER, PLATFORM_DB_PASSWORD
-
-ดูชื่อตัวแปรใน `.env.example` ส่วนงาน worker ใช้ `PROVISIONING_DB_` และ `SCHEMA_PROVISIONER_DB_` แยกกัน ดู [บัญชีสำหรับงาน provisioning](docs/provisioning-identities.md)
-
-## โครงสร้างระบบสร้างโรงงาน
-
-ไฟล์ใน [src/server/platform-admin/provisioning/](src/server/platform-admin/provisioning/)
-
-| ไฟล์ | หน้าที่ |
-| --- | --- |
-| factory-naming.ts | UUID-derived schema factory_&lt;uuid_without_hyphens&gt;, owner/app suffixes |
-| schema-provisioner.ts | Validated schema plan |
-| migration-runner.ts | Manifest approval, 38 templates, SHA-256, placeholder substitution, outer transaction extraction; returns file/sql/checksum |
-| migration-history.ts | _platform_migrations history and checksum comparison |
-| job-pools.ts, job-identity.ts | Job-only login targets, membership/privilege verification and SET LOCAL ROLE |
-| provisioner-connection.ts | Read-only readiness and provisioner pool shutdown |
-| database-gateway.ts | Per-factory transaction, DDL, migrations, verified replay and uncertain COMMIT handling |
-| database-contract.ts | Pinned PostgreSQL 18 catalog checks for the 38-template snapshot, including app ACLs |
-| database-backend.ts, database-executor.ts | Typed orchestration and result checks; avoid further redundant wrappers |
-| provisioning-database.ts | Restricted worker pool and verified transactions |
-| provisioning-repository.ts | Calls 0004 guarded claim and transition functions with attempt and expected step |
-| provisioning-worker.ts | Real database executor, service contracts, bounded retry and recovery |
-| provisioning-completion.ts | Requires database and service checks before atomic completion, reconciles lost commit replies |
 
 ---
 
@@ -131,76 +86,7 @@ scripts/
   factory-branding.unit.test.mjs
 ```
 
-## Shared UI standard
-
-Workspace surface hierarchy uses a cool neutral canvas with white cards/controls, clearer input borders and brand-tinted table headers. PR filters/actions share one shadcn Card toolbar; bulk commands appear after selection. Shared button feedback uses 180ms ease-out hover/press transforms, with 240ms header/toolbar/tab entry motion. Reduced-motion disables entry animation and button transforms.
-
-- `src/lib/branding.ts`: centralized `FactoryBranding` defaults and theme presets. New factories change this configuration rather than individual business pages.
-- `app/globals.css`: one light theme using semantic tokens; branding derives primary/foreground/accent/ring values globally, including portaled dialogs. Status success/warning/danger tones stay semantic.
-- `components/ui`: generated shadcn primitives, following the [official installation conventions](https://ui.shadcn.com/docs/installation/manual).
-- `components/factory/patterns.tsx`: PageHeader, SectionCard, InfoRow/InfoGrid, StatusBadge, FilterBar, FactoryDataTable, Pagination, EmptyState, LoadingState, ErrorState, back/refresh actions.
-- `FormDialog`: labeled fields, required trimmed reasons, numeric validation, local error messages, modal focus management.
-- `ConfirmDialog`: shared AlertDialog confirmation.
-- `AttachmentGallery`: local image previews; PDF is an explicitly labeled demo document card, not a real PDF.
-- `DemoProvider`: typed in-memory state shared across navigation. Reloading the browser resets changes. No localStorage or persistence.
-- Price changes do not retroactively alter amounts stored in existing mock order items.
-- Refresh only confirms reading the local demo state; it does not fetch or reset the state.
-- PR printing opens an isolated A4 requisition preview and calls the browser print dialog (including user-managed Save as PDF). PR data remains mock; other document print/export actions remain UI-only unless separately implemented.
-
-## Factory branding and Login
-
-### Combined factory navigation
-
-`src/lib/constants/navigation.ts` consolidates the verified iCON, iTech and iFoam sidebar inventory into 30 canonical menu items grouped by operation. Legacy labels for the same intake, material requisition, internal production order and production-report workflows are represented once; factory/site variants belong inside the canonical workspace rather than separate menus. Implemented links stay within the template. Unimplemented modules show **เร็วๆนี้** and an inline explanation rather than a fabricated route or a link to production. This consolidation changes navigation only: it does not merge distinct business documents, integrations or access rules.
-
-### Visual polish pass
-
-The shared UI now uses an enterprise/minimal hierarchy informed by ui-ux-pro-max: a dark neutral navigation rail, light workspace, clearer page/section headings, coordinated card/table/filter spacing, and a framed Login form. Factory primary/accent configuration remains unchanged. The search's marketing hero recommendation was rejected because it does not fit the ERP workspace; no generated design-system output was persisted.
-
-Thai typography uses a self-hosted Noto Sans Thai variable font from [Google Fonts](https://github.com/google/fonts/tree/main/ofl/notosansthai), with the SIL Open Font License retained in `public/fonts/OFL-NotoSansThai.txt`. No font requests to a third-party service are needed at runtime. Mobile targets and reduced-motion handling are defined in shared CSS.
-
-Checks for this pass: the two focused Node test files passed **9 tests**; `git diff --check` passed. Login and Dashboard were visually reviewed at 1440×900 and 375×812, with mock entry, mobile Sheet, desktop collapse/expand and Gold branding save/restore exercised. The existing dev server at localhost:3002 was reused; the attempted second dev server at 3010 exited without replacing it. No production build, lint, typecheck, full E2E suite or real integration check ran. This is not an exhaustive accessibility or all-workflow certification.
-
-Open **ตั้งค่า** on Login or the sidebar to navigate to the full **/settings** page (not a modal). **ตั้งค่าโรงงาน** configures factory name, short name, logo, primary color and an optional desktop Login background image. PNG/JPEG/WebP images are limited to 512 KB each, validated and stored browser-locally; old branding records remain compatible. Saving updates branding without changing business pages. **ตั้งค่าผู้ใช้** edits fictional users, departments, roles, active status and explicit per-user module visibility, with a saved visibility summary. Roles/departments do not implicitly grant modules. User edits live only in page memory and reset when leaving; no accounts are created, no user data is stored and no routes/API are protected. This is NOT real access control. iTech users and iCON permissions were read-only behavioral references; no reference UI source was copied.
-
-- Defaults and presets: `src/lib/branding.ts`; the initial factory is Ionflow Factory / IF.
-- Browser persistence: only `{ factoryName, shortName, logoDataUrl, loginImageDataUrl, primaryColor }` in `ionflow.factory-branding.v1`. No password, token, account details or business data is stored.
-- Logo: PNG/JPEG/WebP, up to 512 KB, decoded in the browser; no SVG, external URL, or upload request.
-- Invalid/corrupted storage falls back safely. If browser storage is blocked/full, customization works in memory and the editor reports that it cannot persist.
-- Reset restores the default branding. Browser-local configuration is a demo convenience, not deployment configuration or protected tenant settings.
-- Initial server HTML uses default branding; saved browser branding is restored after hydration. A brief default-theme flash can occur.
-- Desktop sidebar collapses to an icon rail with accessible labels/tooltips. Mobile Sheet remains fully expanded regardless of the desktop state. Collapse state is not persisted.
-- `/login` is outside the factory shell. The supplied email/password are fictional; submitting resets the fields and navigates to `/dashboard` without reading/saving credentials or checking a real account.
-- Forgot-password opens an explanatory mock dialog; it sends no email. The user menu can return to Login, but this is not a real logout.
-- Business routes remain directly accessible; **no authentication or route guard exists**.
-
-## Responsive and accessibility behavior
-
-Desktop: collapsible fixed sidebar, topbar, shared page spacing, multi-column cards and form grids.
-Tablet/mobile: Sheet navigation, stacked cards/forms and wrapped action buttons.
-Enterprise tables keep a minimum readable width and scroll horizontally inside a keyboard-focusable region.
-Radix dialogs provide keyboard/focus behavior; all modal content has titles/descriptions.
-Inputs have associated labels; icon-only controls have accessible names.
-Status tones use the semantic palette, not per-page hexadecimal colors.
-
-### Manual review checklist
-
-1. Open each list and navigate to a detail row and back. Check sidebar active state.
-2. Production Orders: switch sources; filter by date, status and cancellation; paginate.
-3. Select normal/empty/loading/error table demos; retry returns to normal.
-4. In po-01 mark materials ready, approve, start production, mark completed, then ready for pickup. Verify state also updates the list/dashboard.
-5. Open a negative action; submitting an empty or whitespace-only reason must not save. Escape/cancel must leave state unchanged.
-6. Propose a completion/pickup date; pickup cannot precede completion.
-7. Preview all local images; verify PDF shows a demo card and ID stays masked.
-8. In po-02 accept/reject cancellation; verify decision details.
-9. Edit/confirm/cancel a draft delivery order; cancel an invoice.
-10. Set a price for DEMO-P003 and change another price; verify unchanged existing order amounts.
-11. Review at 1440, 768 and 390 pixels. Check horizontal tables, mobile Sheet and stacked grids.
-12. Reload the browser; all state must return to the centralized fixtures.
-13. Customize factory name/short name and choose Gold; verify Login, sidebar, topbar, buttons, focus and tabs update. Reload: branding remains while business state resets.
-14. Upload an allowed small logo; reject SVG/oversized/corrupt files. Remove logo and restore defaults.
-15. Collapse desktop sidebar, use icon tooltips and expand again; at mobile width, open Sheet and verify full labels.
-16. Submit the mock Login, reveal/hide the dummy password, open mock recovery and return via the user menu. Verify no credential data appears in browser storage.
+ดู [มาตรฐาน UI](docs/DESIGN_SYSTEM.md) และ [รายการตรวจเดโม](docs/TESTING.md)
 
 ## Purchase requisitions (PR) demo
 

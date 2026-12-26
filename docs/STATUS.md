@@ -29,10 +29,10 @@ APPLIED หมายถึงผู้ใช้ให้ผลการใช้
 
 | ส่วนงาน | ผลที่บันทึกไว้ |
 | --- | --- |
-| Factory template generation | ผ่าน 38 เทมเพลตในสอง schema รวมถึงการปฏิเสธสิทธิ์บางรายการ การ rollback และ replay ดู [ขอบเขตการทดสอบ](docs/factory-template-review.md) |
-| 0003 | ทดสอบ [provisioning gateway และบัญชีแยก](docs/provisioning-identities.md) แล้ว |
-| Database gateway, migration runner/history, verifier | Atomic DDL, catalog verification, rollback, locked retry and COMMIT reconciliation tested on disposable PostgreSQL 18.6. ดู [การกู้คืน](docs/factory-database-recovery.md) |
+| Factory template generation | ผ่าน 38 เทมเพลตในสอง schema รวมถึงการปฏิเสธสิทธิ์บางรายการ การ rollback และ replay ดู [ขอบเขตการทดสอบ](factory-template-review.md) |
+| 0003 | ทดสอบ [provisioning gateway และบัญชีแยก](provisioning-identities.md) แล้ว |
+| Database gateway, migration runner/history, verifier | Atomic DDL, catalog verification, rollback, locked retry and COMMIT reconciliation tested on disposable PostgreSQL 18.6. ดู [การกู้คืน](factory-database-recovery.md) |
 | Database executor/backend/gateway integration | Tested through the worker with separate disposable SCRAM logins and 38 pinned test templates |
-| 0004 | ผ่านการทดสอบ [รับงาน ลองใหม่ ป้องกันงานเก่าเขียนทับ และกู้คืนงาน](docs/provisioning-job-recovery.md) |
+| 0004 | ผ่านการทดสอบ [รับงาน ลองใหม่ ป้องกันงานเก่าเขียนทับ และกู้คืนงาน](provisioning-job-recovery.md) |
 
 ดู [แผนงาน](ROADMAP.md)

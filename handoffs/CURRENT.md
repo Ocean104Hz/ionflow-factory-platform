@@ -14,4 +14,4 @@ fix(platform): integrate factory executor with recoverable provisioning jobs
 3. ทดสอบว่าการลองซ้ำไม่สร้างสมาชิกซ้ำ งานที่หมดสิทธิ์ดำเนินการต่อไม่ได้ และผู้ดูแลเข้าถึงได้เฉพาะโรงงานที่ได้รับสิทธิ์
 4. ตรวจว่าถ้าอ่าน secret ไม่ได้หรือยืนยัน Firebase UID ไม่ผ่าน งานจะไม่ถูกทำเครื่องหมายว่าสำเร็จ
 
-ดู [แผนผังโมดูล](../README.md) และ [การกู้คืนงาน](../docs/provisioning-job-recovery.md) เมื่อผ่านเกณฑ์แล้วให้ปรับ [สถานะ](../STATUS.md) และเลือกงานต่อจาก [แผนงาน](../ROADMAP.md)
+ดู [แผนผังโมดูล](../docs/ARCHITECTURE.md) และ [การกู้คืนงาน](../docs/provisioning-job-recovery.md) เมื่อผ่านเกณฑ์แล้วให้ปรับ [สถานะ](../docs/STATUS.md) และเลือกงานต่อจาก [แผนงาน](../docs/ROADMAP.md)

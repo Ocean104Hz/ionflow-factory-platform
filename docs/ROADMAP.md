@@ -4,16 +4,16 @@
 
 ## 1. สิทธิ์และบริการรายโรงงาน
 
-- [ ] เชื่อมสิทธิ์แอปและบัญชีผู้ดูแลตาม [งานส่งต่อ](handoffs/CURRENT.md)
+- [ ] เชื่อมสิทธิ์แอปและบัญชีผู้ดูแลตาม [งานส่งต่อ](../handoffs/CURRENT.md)
 - [ ] Implement factory-specific storage and Sales Hub identity/mapping using verified contracts in both repositories. Preserve existing Foliar integration.
 - [ ] Remove hardcoded factory routing incrementally: config/factory-targets.json, src/server/database/config.ts, src/server/database/database.ts, src/server/auth/access-repository.ts, material issue pool, migration scripts and Sales Hub source mapping. Earlier review identified numerous hardcoded foliar_fertilizer references; verify current count. New schemas alone do not make the application tenant-aware.
 - [ ] Finish management API and real enable/disable enforcement across server routes, APIs, sessions and jobs. Retain data; no deletion feature. Verify Super Admin authorization and CSRF/origin independently.
 
 ## 2. การทดสอบและเตรียม worker
 
-- [ ] Resolve immediate blockers above and add focused tests for rollback, retry, checksum mismatch, unsafe templates, authorization and cross-factory isolation.
+- [ ] Add focused tests for rollback, retry, checksum mismatch, unsafe templates, authorization and cross-factory isolation.
 - [ ] ตรวจการทำงานพร้อมกัน ความถูกต้องของ catalog บน PostgreSQL รุ่นเป้าหมาย การใช้ cookie ร่วมกัน และการเลือก socket เมื่อรัน production mode ในเครื่อง
-- [ ] Package isolated Cloud Run Job ionflow-factory-provisioner in existing repository (approved architecture A). Proposed project ionflow-foliar-fertilizer, region asia-southeast3, one task, CPU 1, 512 MiB, timeout 10 min, retries 0 pending recovery design. These are proposals, not deployed resources. Include migrations in job artifact, separate service identity/secrets, controlled queue trigger, logs and cleanup. Web service must not receive privileged credentials.
+- [ ] เตรียม [Cloud Run Job และบัญชีแยกจากเว็บ](DEPLOYMENT.md)
 - [ ] เทียบ lease 12 นาที จำนวนครั้งสูงสุด 3 ครั้ง และช่วงรอก่อนลองใหม่กับ timeout และเวลาตอบกลับของบริการ
 
 ## 3. ลำดับก่อนเปิดใช้งาน
