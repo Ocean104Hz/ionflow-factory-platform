@@ -2,7 +2,11 @@
 
 28 ธันวาคม 2026 • [Roadmap](ROADMAP.md) • [สถานะ](STATUS.md) • [งานส่งต่อ](../handoffs/CURRENT.md)
 
-## ตรวจ Production แบบอ่านอย่างเดียว 28 ธันวาคม 2026
+## ขอบเขตปัจจุบันของ 0003
+
+ตรวจประวัติจากหลักฐานเดิมด้านล่างและไฟล์ใน working tree พบผลถึง 0002 ไม่มีตารางประวัติ registry และไม่พบผลของ 0003–0008 จึงปรับเฉพาะ 0003 ที่ยังไม่ใช้ตามหลักฐานนี้และตรวจบนฐานชั่วคราว ห้ามนำไปเขียนทับ 0003 ที่เคยใช้แล้วบนเป้าหมายใด ต้องทวนประวัติเป้าหมายจริงก่อน release คง PUBLIC และ 12 บัญชีตาม [เกณฑ์ใหม่](provisioning-identities.md) Sandbox ON HOLD
+
+## ประวัติการตรวจ Production แบบอ่านอย่างเดียว 28 ธันวาคม 2026 ก่อนแก้ 0003
 
 **BLOCKED สำหรับ Part 5** ตรวจเวลา 06:11–06:14 น. เวลาไทยบน Cloud SQL `ionflow-data-prod:asia-southeast3:ionflow-central-postgres` ฐาน `production` PostgreSQL 18.7 ผ่าน Cloud SQL Auth Proxy บน loopback ตรวจชื่อ instance, พอร์ตและ process ก่อนเชื่อมต่อ ใช้ `pg` กับบัญชีเดิมของแต่ละ schema โดยบังคับ `default_transaction_read_only=on`, `BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY` ยืนยัน current_user, session_user, transaction_read_only และปลายทางก่อน SELECT แล้ว ROLLBACK ทุกครั้ง ไม่มีการเปลี่ยนข้อมูลหรือสิทธิ์ ไม่ได้เข้าระบบด้วยบัญชี bootstrap
 
@@ -92,7 +96,7 @@ ROLLBACK;
 เทียบ bytes จริงก่อน apply รวม line endings หยุดตรวจถ้าต่างกัน ไม่เปลี่ยน checksum ในฐานเพื่อให้ตรงกัน
 
 ```text
-0003_factory_provisioning_gateway.up.sql 92c6173e99a70d4f46ee89fd315d0722ecec80112f64240ed7fc51417b2092bc
+0003_factory_provisioning_gateway.up.sql aaddbd1af81ea0fa14e6fb5f73ab8b73223669d69bc9717cfdf3a9c47db0320e
 0004_provisioning_job_recovery.up.sql 63b3a1ac52f43fb06dcf2afec3b5a52aee4a129dad69b4424234fc334f1fc570
 0005_factory_runtime_access.up.sql e96976819cdd287d215a9207f75315d1e0f0906cbcc08c3ef75a4d1d83d33d1a
 0006_factory_hub_approval.up.sql 66bcec379e1d8918add038a8df5fdb574c3f6d208c346f3f021bfb60118c0111

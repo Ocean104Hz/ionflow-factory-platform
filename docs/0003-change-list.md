@@ -1,5 +1,7 @@
 # Part 4 — รายการเสนอเปลี่ยนสิทธิ์ก่อน Migration 0003
 
+> **เก็บเป็นประวัติ** ข้อเสนอถอน PUBLIC และขอ Sandbox ด้านล่างถูกพักไว้ ไม่ต้องดำเนินการหรือขออนุมัติรายการนี้ ดู [เกณฑ์ที่ใช้แทน](provisioning-identities.md)
+
 **สถานะ HOLD** ตรวจแบบอ่านอย่างเดียวเมื่อ 28 ธันวาคม 2026 เวลา 07:01–07:03 น. ไทย ยังไม่อนุมัติการเปลี่ยน ACL, membership หรือ migration บนระบบจริง รายชื่อนี้เป็นรายงานผลกระทบ ไม่ใช่รายการสั่ง GRANT
 
 [รายงาน SQL](../scripts/release/0003-impact.sql) • [วิธีซ้อมและย้อนกลับ](0003-remediation.md) • [เงื่อนไข 0003](../migrations/platform/0003_factory_provisioning_gateway.up.sql) • [Preflight](../scripts/release/platform-preflight.sql)

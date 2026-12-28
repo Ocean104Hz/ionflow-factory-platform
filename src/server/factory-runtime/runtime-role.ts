@@ -29,6 +29,7 @@ export async function inspectRuntimeLogin(
        OR (n.oid<>s.oid AND (has_schema_privilege(a.oid,s.oid,'USAGE,CREATE')
          OR has_schema_privilege(o.oid,s.oid,'USAGE,CREATE')))))
    AND EXISTS(SELECT 1 FROM pg_auth_members m WHERE m.member=l.oid AND m.roleid=a.oid AND m.set_option)
+   AND NOT pg_has_role(l.oid,a.oid,'MEMBER WITH ADMIN OPTION')
    AND EXISTS(SELECT 1 FROM pg_auth_members m WHERE m.roleid=l.oid AND m.member='platform_schema_provisioner'::regrole AND m.admin_option)
    AND NOT EXISTS(SELECT 1 FROM pg_auth_members m
       WHERE (m.member IN (l.oid,a.oid) OR m.roleid IN (a.oid,l.oid)) AND NOT (

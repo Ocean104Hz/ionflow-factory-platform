@@ -1,5 +1,17 @@
 # บัญชี PostgreSQL สำหรับงานสร้างโรงงาน
 
+## เกณฑ์ปัจจุบันของ 0003 บนฐานร่วม
+
+**A — สิ่งจำเป็นต่อการแยกข้อมูล** ใช้ [การตรวจสิทธิ์จริง](https://www.postgresql.org/docs/18/functions-info.html) กับ Worker, Provisioner, login ทั้งสอง, owner, app และ login รายโรงงาน [เงื่อนไขร่วม](../src/server/factory-runtime/public-access.ts) อนุญาตการค้นชื่อผ่าน PUBLIC บน schema public ของ pg_database_owner เท่านั้นสำหรับกรณียกเว้นนี้ ปฏิเสธ CREATE, สิทธิ์ให้ต่อ, grant ตรงถึง role ที่ป้องกันและผู้สร้างวัตถุที่ไม่อยู่ในขอบเขตเจ้าของหรือ cloudsqlsuperuser ตาม ACL เดิม ตรวจตารางและ view, สิทธิ์รายคอลัมน์, sequence และ EXECUTE ของ routine ทุกชนิดรวม SECURITY DEFINER โดยไม่เชื่อชื่อฟังก์ชันหรือพึ่ง search_path อย่างเดียว
+
+คงการห้ามเข้า schema อื่น การตรวจสมาชิกและสิทธิ์ตารางทะเบียนตามแต่ละ migration Worker หลัง 0008 ใช้เฉพาะ API ที่ตรวจไว้และสิทธิ์อ่านที่กำหนด ห้าม routine พิเศษที่ Worker เรียกได้เพิ่มใน platform_admin การตรวจในแอปเป็นการหยุดงานเมื่อพบสิทธิ์เกิน ไม่ป้องกัน DBA จากการให้สิทธิ์ใหม่ภายหลัง จึงต้องคงการควบคุม DDL และ grant ของฐานร่วม โดยเฉพาะ [EXECUTE เริ่มต้นของฟังก์ชันใหม่](https://www.postgresql.org/docs/18/sql-createfunction.html) และตรวจซ้ำเมื่อ ACL หรือวัตถุเปลี่ยน
+
+**B — เงื่อนไขเดิมที่เกินความจำเป็น** ไม่ต้องถอน USAGE จาก PUBLIC ไม่ต้องให้ USAGE ทดแทนแก่ 12 บัญชี และไม่บังคับว่าต้องมีแถว ADMIN โดยตรงถ้าเครื่องยนต์ยืนยันอำนาจที่มีผลจริง รายงาน `required_edges` นับแถวตรงที่ตรงเงื่อนไขเท่านั้น ตรวจ `can_admin=true`, `can_set=false`, `inherited=false` และไม่มีสมาชิกอื่นก่อน 0003 ตรวจ `worker_public_create=false`, `worker_public_objects=0`, `worker_public_execute=0` และ `worker_public_definers=0` ใน [รายงาน](../scripts/release/0003-impact.sql) ค่า `worker_public_usage=true` โดยลำพังไม่ใช่เหตุให้แก้สิทธิ์
+
+ต้องมี [ADMIN สำหรับมอบ Worker](https://www.postgresql.org/docs/18/sql-grant.html) ให้ Worker login ในขั้น GRANT เท่านั้น ห้ามส่ง ADMIN ไปที่ login หรือเว็บ ถ้ามีแถวตรงของ bootstrap ต้องเป็น ADMIN TRUE, INHERIT FALSE, SET FALSE เท่านั้น ถ้าไม่มีแถวตรง ผลตรวจ effective ADMIN เป็นเพียงเงื่อนไขก่อนลองมอบ 0003 ต้องมอบและตรวจคู่ SET TRUE, INHERIT FALSE, ADMIN FALSE จริงก่อน COMMIT ความล้มเหลวต้องยกเลิกธุรกรรม ไม่เพิ่มสิทธิ์และไม่ถอน ADMIN ที่ grant ต่อเนื่องพึ่งพา
+
+ในเครื่อง PostgreSQL 18.6 ใช้เส้นทางมีแถวตรง ผลของ Cloud SQL ที่แสดง ADMIN โดยไม่มีแถวตรงยังไม่ได้พิสูจน์ Sandbox ON HOLD และการใช้ 0003 ใน Production ยัง BLOCKED ดู [ผลทดสอบ](../handoffs/CURRENT.md)
+
 วันที่ 28 ธันวาคม 2026 [ตรวจผลกระทบ 0003](0003-remediation.md) บน PostgreSQL 18.7 แบบอ่านอย่างเดียวและซ้อมบน 18.6 ชั่วคราว รายละเอียดการตรวจรอบวันที่ 26 ธันวาคมด้านล่างเป็นประวัติ
 **ยังไม่ได้ใช้ 0003 บน Cloud SQL** และยังคงปิดการสร้างโรงงานอัตโนมัติ
 

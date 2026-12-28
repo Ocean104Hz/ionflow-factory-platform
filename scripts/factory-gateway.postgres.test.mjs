@@ -151,6 +151,10 @@ test("transactional provisioning on isolated PostgreSQL 18", async (t) => {
             await assert.rejects(login.query(`SET ROLE ${opposite}`), {
               code: "42501",
             });
+            assert.equal((await login.query(
+              "SELECT pg_has_role(current_user,$1::name,'MEMBER WITH ADMIN OPTION') AS delegate",
+              [roles[kind]],
+            )).rows[0].delegate, false);
             await login.query("BEGIN READ WRITE");
             await assert.rejects(login.query("CREATE SCHEMA unexpected"), {
               code: "42501",
@@ -264,7 +268,7 @@ test("transactional provisioning on isolated PostgreSQL 18", async (t) => {
       },
     );
     await t.test(
-      "read-only checks never create; public access blocks provisioning without changing grants",
+      "public lookup works but an executable definer blocks both jobs and postflight before any write",
       async () => {
         const id = randomUUID();
         await assert.rejects(
@@ -272,7 +276,12 @@ test("transactional provisioning on isolated PostgreSQL 18", async (t) => {
           /FACTORY_DATABASE_ABSENT/,
         );
         await assertAbsent(id);
-        await query("GRANT USAGE ON SCHEMA public TO PUBLIC");
+        await query(`CREATE FUNCTION public.fixture_definer() RETURNS int LANGUAGE sql
+          SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS 'SELECT 1'`);
+        await assert.rejects(
+          withProvisioningTransaction(assert.fail),
+          /PROVISIONING_DATABASE_IDENTITY_INVALID/,
+        );
         await assert.rejects(
           gateway.provision(id),
           /PROVISIONER_IDENTITY_INVALID/,
@@ -296,10 +305,31 @@ test("transactional provisioning on isolated PostgreSQL 18", async (t) => {
         }
       },
     );
-    // Only the disposable fixture is hardened. Gateway must never do this.
-    await query("REVOKE ALL ON SCHEMA public FROM PUBLIC");
-    // Preserve a legacy consumer without sharing public with any future role.
-    await query("GRANT USAGE ON SCHEMA public TO platform_admin_app");
+    await query("DROP FUNCTION public.fixture_definer()");
+    await t.test("rejects effective public privileges on either job identity and unapproved registry functions", async () => {
+      await query("CREATE TABLE public.fixture_private(id int)");
+      for (const kind of ["worker", "provisioner"]) {
+        for (const role of [roles[kind], roles[kind] + "_login"]) {
+          await query(`GRANT SELECT(id) ON public.fixture_private TO ${role}`);
+          try {
+            if (kind === "worker")
+              await assert.rejects(withProvisioningTransaction(assert.fail), /PROVISIONING_DATABASE_IDENTITY_INVALID/);
+            else
+              await assert.rejects(gateway.assertReady(), /PROVISIONER_IDENTITY_INVALID/);
+          } finally {
+            await query(`REVOKE SELECT(id) ON public.fixture_private FROM ${role}`);
+          }
+        }
+      }
+      await query(`CREATE FUNCTION platform_admin.fixture_extra() RETURNS int LANGUAGE sql
+        SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS 'SELECT 1'`);
+      try {
+        await assert.rejects(withProvisioningTransaction(assert.fail), /INVALID_WORKER_GRANTS/);
+      } finally {
+        await query("DROP FUNCTION platform_admin.fixture_extra()");
+      }
+      await gateway.assertReady();
+    });
     await t.test(
       "rejects a shared privileged identity before creating either role",
       async () => {
@@ -447,6 +477,15 @@ test("transactional provisioning on isolated PostgreSQL 18", async (t) => {
         const before = migrations;
         const history = s + "._platform_migrations";
         const first = files[0];
+        for (const role of [o, a]) {
+          await query(`GRANT SELECT ON public.fixture_private TO ${role}`);
+          try {
+            await assert.rejects(gateway.provision(id), /FACTORY_PERMISSIONS_INVALID/);
+            assert.equal(migrations, before);
+          } finally {
+            await query(`REVOKE SELECT ON public.fixture_private FROM ${role}`);
+          }
+        }
         await query(
           `UPDATE ${history} SET checksum='wrong' WHERE filename='${first.file}'`,
         );

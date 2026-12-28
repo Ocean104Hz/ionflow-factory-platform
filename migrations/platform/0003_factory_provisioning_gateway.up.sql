@@ -16,18 +16,22 @@ BEGIN
     'platform_schema_provisioner_login'
   )) THEN RAISE EXCEPTION 'PROVISIONING_IDENTITY_ALREADY_EXISTS'; END IF;
 
-  IF NOT EXISTS (
-    SELECT 1 FROM pg_roles r JOIN pg_auth_members m ON m.roleid = r.oid
-    WHERE r.rolname = 'platform_provisioning_worker'
-      AND NOT (r.rolcanlogin OR r.rolsuper OR r.rolinherit OR r.rolcreaterole
+  -- Authority to delegate is required. A provider may report effective ADMIN
+  -- without a direct edge. Never accept an extra member, SET or inheritance.
+  IF NOT EXISTS (SELECT FROM pg_roles r WHERE r.rolname='platform_provisioning_worker'
+      AND NOT (r.rolcanlogin OR r.rolinherit OR r.rolsuper OR r.rolcreaterole
         OR r.rolcreatedb OR r.rolreplication OR r.rolbypassrls)
-      AND m.member = current_user::regrole AND m.admin_option
-      AND NOT (m.inherit_option OR m.set_option)
-  ) OR EXISTS (
-    SELECT 1 FROM pg_auth_members
-    WHERE member = 'platform_provisioning_worker'::regrole OR
-      (roleid = 'platform_provisioning_worker'::regrole AND member <> current_user::regrole)
-  ) THEN RAISE EXCEPTION 'INVALID_WORKER_MEMBERSHIP'; END IF;
+      AND pg_has_role(current_user,r.oid,'MEMBER WITH ADMIN OPTION')
+      AND NOT pg_has_role(current_user,r.oid,'SET') AND NOT pg_has_role(current_user,r.oid,'USAGE')
+      AND NOT pg_has_role('platform_admin_app',r.oid,'MEMBER')
+      AND NOT pg_has_role('platform_admin_app',r.oid,'MEMBER WITH ADMIN OPTION'))
+    OR EXISTS (SELECT FROM pg_auth_members m
+      WHERE m.member='platform_provisioning_worker'::regrole
+        OR (m.roleid='platform_provisioning_worker'::regrole AND
+          (m.member<>current_user::regrole OR NOT m.admin_option OR m.inherit_option OR m.set_option)))
+    OR (SELECT count(*) FROM pg_auth_members WHERE roleid='platform_provisioning_worker'::regrole)>1
+    OR pg_has_role('platform_admin_app',current_user,'MEMBER')
+  THEN RAISE EXCEPTION 'INVALID_WORKER_MEMBERSHIP'; END IF;
 
   IF NOT EXISTS (SELECT 1 FROM pg_namespace WHERE nspname = 'platform_admin'
                  AND nspowner = 'platform_admin_owner'::regrole)
@@ -90,16 +94,35 @@ BEGIN
         AND set_option AND NOT inherit_option AND NOT admin_option
     ) OR NOT has_database_privilege(principal, current_database(), 'CONNECT')
       OR has_database_privilege(principal, current_database(), 'CREATE')
+      OR (SELECT count(*) FROM pg_auth_members WHERE member=principal::regrole) <> 1
+      OR pg_has_role(principal,job_role,'MEMBER WITH ADMIN OPTION')
+      OR pg_has_role('platform_admin_app',job_role,'MEMBER WITH ADMIN OPTION')
+      OR pg_has_role('platform_admin_app',principal,'MEMBER WITH ADMIN OPTION')
       OR pg_has_role('platform_admin_app', job_role, 'MEMBER')
       OR pg_has_role('platform_admin_app', principal, 'MEMBER')
       OR pg_has_role(job_role, 'foliar_fertilizer_owner', 'MEMBER')
       OR pg_has_role(job_role, 'platform_admin_owner', 'MEMBER')
       OR EXISTS (
-        SELECT 1 FROM pg_namespace n WHERE n.nspname !~ '^pg_' AND n.nspname <> 'information_schema'
+        SELECT 1 FROM pg_namespace n WHERE n.nspname !~ '^pg_' AND n.nspname NOT IN ('information_schema','public')
         AND (has_schema_privilege(principal,n.oid,'USAGE,CREATE')
           OR (NOT (job_role = 'platform_provisioning_worker' AND n.nspname = 'platform_admin')
               AND has_schema_privilege(job_role,n.oid,'USAGE,CREATE')))
       )
+      OR EXISTS (SELECT FROM pg_namespace pub CROSS JOIN (VALUES (job_role::regrole::oid),(principal::regrole::oid)) guarded(id)
+      WHERE pub.nspname='public' AND (pub.nspowner <> 'pg_database_owner'::regrole
+        OR has_schema_privilege(guarded.id,pub.oid,'CREATE,USAGE WITH GRANT OPTION')
+        OR EXISTS (SELECT FROM aclexplode(coalesce(pub.nspacl,acldefault('n',pub.nspowner))) acl
+          WHERE acl.grantee=guarded.id OR (acl.privilege_type='CREATE'
+            AND acl.grantee<>pub.nspowner
+            AND acl.grantee IS DISTINCT FROM to_regrole('cloudsqlsuperuser')::oid))
+        OR EXISTS (SELECT FROM pg_class obj WHERE obj.relnamespace=pub.oid AND
+          CASE WHEN obj.relkind='S' THEN has_sequence_privilege(guarded.id,obj.oid,'USAGE,SELECT,UPDATE')
+               WHEN obj.relkind IN ('r','p','v','m','f') THEN
+                 has_table_privilege(guarded.id,obj.oid,'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER,MAINTAIN')
+                 OR has_any_column_privilege(guarded.id,obj.oid,'SELECT,INSERT,UPDATE,REFERENCES')
+               ELSE false END)
+        OR EXISTS (SELECT FROM pg_proc proc WHERE proc.pronamespace=pub.oid
+          AND has_function_privilege(guarded.id,proc.oid,'EXECUTE'))))
     THEN RAISE EXCEPTION 'UNSAFE_PROVISIONING_GRANTS'; END IF;
   END LOOP;
   IF NOT has_database_privilege('platform_schema_provisioner',current_database(),'CREATE')

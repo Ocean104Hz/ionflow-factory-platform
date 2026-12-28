@@ -1,8 +1,26 @@
 # ส่งต่องานสร้างโรงงาน
 
-28 ธันวาคม 2026 • Factory `refactor/factory-clone-readiness` และ Sales Hub `main` มีงานค้างเดิมและงานรอบนี้ใน working tree ทั้งสองฝั่ง ยังไม่ได้ commit, push หรือ deploy
+28 ธันวาคม 2026 • Factory `refactor/factory-clone-readiness` และ Sales Hub `main` ระหว่างทำงาน Factory HEAD เปลี่ยนจาก `730ac39` เป็น `c8af968` โดยไม่ได้เกิดจากคำสั่งของ Codex มีบางส่วนของ public-access.ts และ Gateway ใน commit แล้ว ส่วน 0003 และงานต่อยังอยู่ใน working tree ผลทดสอบด้านล่างอ้างอิง working tree รวม ห้ามใช้ HEAD อย่างเดียวแทน ห้ามย้อนทับงานเดิม
 
-## Part 4 — แก้การตรวจสิทธิ์ข้ามโรงงานและยืนยันเงื่อนไข 0003
+## Part 4 — ฐานร่วมเดิม • Sandbox ON HOLD • Production BLOCKED
+
+ยึด [Roadmap](../docs/ROADMAP.md), [สถานะ](../docs/STATUS.md) และ [เกณฑ์สิทธิ์ปัจจุบัน](../docs/provisioning-identities.md) แทนข้อเสนอเก่าเรื่องถอน PUBLIC และสร้าง Sandbox ห้ามใช้ขั้นตอนเปลี่ยน ACL เดิม ไม่ต้องสร้าง project, instance หรือกู้ข้อมูลไปโครงการอื่น
+
+- หลักฐานเดิมของ registry ถึง 0002 ไม่มีตาราง history กลาง ปรับเฉพาะ `migrations/platform/0003_factory_provisioning_gateway.up.sql` ตรวจ SHA-256 ของ 0004–0008 ตรงเดิม ตรวจ [checksum ใหม่](../docs/release-verification.md) ก่อนพิจารณา release ถ้าพบว่าเป้าหมายเคยใช้ 0003 แล้วให้หยุด ห้ามใช้ฉบับนี้ทับ
+- `scripts/release/0003-impact.sql` เพิ่มผลตรวจสิทธิ์จริง `platform-preflight.sql`, `0003-postflight.sql` และ `platform-postflight.sql` ใช้เกณฑ์เดียวกับ `src/server/factory-runtime/public-access.ts`, `runtime-role.ts` และ `src/server/platform-admin/provisioning/{job-identity,database-gateway}.ts` ไม่เปลี่ยน search_path หรือเปิดสิทธิ์ใหม่
+- `scripts/fixtures/job-identities.mjs` และสี่ไฟล์ทดสอบด้านล่างคง PUBLIC USAGE บนฐานชั่วคราว ตรวจ 12 บัญชีจำลองเทียบก่อนและหลัง 0003 ตรวจสิทธิ์รายคอลัมน์ ตาราง sequence ฟังก์ชัน SECURITY DEFINER และ role escalation รวมถึงสิทธิ์ที่เปลี่ยนหลังสร้างโรงงาน
+- PASS 46/46 รวม parent, ไม่มี skip บน PostgreSQL 18.6 ชั่วคราวในเครื่อง ชื่อฐาน production ภายใน cluster ชั่วคราวที่ตรวจ data_directory แล้ว ใช้ fixture จำลอง 0001–0002, Apply และ Verify 0003–0008, 38 templates, Worker, tenant isolation, retry, rollback และ reconciliation บริการภายนอกเป็นตัวจำลอง ไม่มีการทดสอบหน้าเว็บถึง Cloud จริง ESLint ผ่าน คำสั่งสุดท้ายจาก Factory root
+
+```powershell
+$env:PG18_BIN='C:\Program Files\PostgreSQL\18\bin'; node --conditions=react-server --experimental-strip-types --experimental-test-module-mocks --test --test-concurrency=1 scripts/0003-impact.postgres.test.mjs scripts/factory-gateway.postgres.test.mjs scripts/factory-template.postgres.test.mjs scripts/provisioning-worker.postgres.test.mjs
+node node_modules/eslint/bin/eslint.js src/server/factory-runtime/public-access.ts src/server/factory-runtime/runtime-role.ts src/server/platform-admin/provisioning/job-identity.ts src/server/platform-admin/provisioning/database-gateway.ts scripts/fixtures/job-identities.mjs scripts/0003-impact.postgres.test.mjs scripts/factory-gateway.postgres.test.mjs scripts/factory-template.postgres.test.mjs scripts/provisioning-worker.postgres.test.mjs
+```
+
+**งานต่อ** ยังไม่มีการอนุมัติ Production เมื่อได้รับขอบเขตตรวจจริง ให้ยืนยัน target, ประวัติ, recovery และตรวจสิทธิ์จาก session bootstrap ที่อนุญาตตามเกณฑ์ใหม่ ต้องยืนยันว่า engine มอบ SET ได้จริงกรณี effective ADMIN แต่ไม่มีแถวตรงซึ่ง PostgreSQL ชั่วคราวไม่ได้จำลอง ห้ามสรุปจากผล catalog อย่างเดียว ถ้าพบสิทธิ์อันตรายให้หยุด ไม่แก้บัญชีเดิมเพื่อฝืนให้ผ่าน คง flags ปิดและ template REVIEW_REQUIRED, executable=false ไม่มีการเปลี่ยน IAM, credentials หรือ deploy
+
+เสนอ `fix(factory): validate effective privileges without changing shared public access`
+
+## ประวัติ Part 4 — แก้การตรวจสิทธิ์ข้ามโรงงานและยืนยันเงื่อนไข 0003
 
 อ่าน [สถานะ](../docs/STATUS.md), [แผนหลัก](../docs/ROADMAP.md) และ [ผลทดลองพร้อมขอบเขตขออนุมัติ Sandbox](../docs/0003-change-list.md) ไม่วนตรวจ Backup หรือ IAM ต้นทางหากไม่มีเหตุใหม่ งาน Cloud ยัง BLOCKED ก่อน A รอผู้ใช้ตัดสินใจเรื่อง Sandbox และสิทธิ์กู้ข้อมูล ไม่ใช้ฐานอื่นแทน คง flags ทั้งสอง false ไม่มีการแก้หรือใช้ migration บนระบบจริง
 

@@ -1,5 +1,10 @@
 # ประวัติการเปลี่ยนแปลง
 
+## 2026-12-28 — Part 4 ใช้ฐานร่วมเดิมโดยคง PUBLIC USAGE
+
+- ปรับเฉพาะ migration 0003 ที่ยังไม่ใช้ตามหลักฐานเดิม แยกการค้นชื่อออกจากสิทธิ์ข้อมูล ตรวจอำนาจมอบ Worker และตรวจผล GRANT ก่อน commit เพิ่ม [เงื่อนไขร่วม](docs/provisioning-identities.md) ใน SQL, Gateway, Job และ Runtime
+- ทดสอบความคงเดิมของ 12 บัญชีจำลอง การปฏิเสธสิทธิ์ตาราง คอลัมน์ sequence และ routine รวม SECURITY DEFINER ตลอดจนการแยก schema และการกู้คืนบน PostgreSQL ชั่วคราว พัก Sandbox ไม่มีการเปลี่ยน Production
+
 ## 2026-12-28 — Part 4 ปิดช่องว่างการตรวจสิทธิ์ schema โรงงาน
 
 - Runtime ปฏิเสธสิทธิ์ส่วนเกินทั้งสองทิศทาง ตรวจอำนาจ bootstrap ก่อน 0003 และตรวจ schema ของ Job อีกครั้งหลัง 0008 โดยไม่เปลี่ยน migration

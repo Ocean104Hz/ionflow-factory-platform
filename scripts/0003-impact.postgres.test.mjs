@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
+import { unsafePublicAccess } from "../src/server/factory-runtime/public-access.ts";
 import { scratchDatabase } from "./fixtures/factory-postgres.mjs";
 import { installRegistryBaseline } from "./fixtures/job-identities.mjs";
 
@@ -11,18 +12,28 @@ const preflight = read("scripts/release/platform-preflight.sql");
 const postflight = read("scripts/release/0003-postflight.sql");
 const migration = read("migrations/platform/0003_factory_provisioning_gateway.up.sql");
 
+test("standalone SQL applies the same public ACL rules as the gateway and runtime", () => {
+  for (const sql of [migration, preflight, postflight, read("scripts/release/platform-postflight.sql")]) {
+    assert.ok(sql.replaceAll("\r", "").includes(unsafePublicAccess));
+    assert.doesNotMatch(sql, /(?:GRANT|REVOKE)[^;]*ON SCHEMA public\b/i);
+  }
+});
+
 test("0003 remediation rehearsal on a disposable cluster only", async (t) => {
   if (!process.env.PG18_BIN) return t.skip("Needs PG18_BIN");
   const connect = await scratchDatabase(t);
   const db = await connect();
-  const query = (sql) => db.query(sql);
+  const query = (sql, params) => db.query(sql, params);
   const bootstrap = "SET SESSION AUTHORIZATION platform_bootstrap_admin";
   const reset = "RESET SESSION AUTHORIZATION";
   // Synthetic identities and objects only. Never load credentials or production data.
   const membership = `GRANT platform_provisioning_worker TO platform_bootstrap_admin
     WITH ADMIN TRUE, INHERIT FALSE, SET FALSE`;
-  const narrow = `GRANT USAGE ON SCHEMA public TO fixture_consumer;
-    REVOKE USAGE ON SCHEMA public FROM PUBLIC RESTRICT`;
+  const schemaAcl = async () => (await query(
+    "SELECT nspacl::text AS acl FROM pg_namespace WHERE nspname='public'",
+  )).rows[0].acl;
+  const initialAcl = await schemaAcl();
+  let baseline;
   async function inspect() {
     const results = await query(report);
     const [[target], [worker], [acl], roles, [objects], dependencies, apps, [scope], admins] =
@@ -83,6 +94,11 @@ test("0003 remediation rehearsal on a disposable cluster only", async (t) => {
     await t.test("distinguishes absent direct membership and a shared PUBLIC grant", async () => {
       const { worker, acl, objects, roles } = await inspect();
       assert.equal(worker.required_edges, "0");
+      assert.equal(worker.worker_public_usage, true);
+      assert.equal(worker.worker_public_create, false);
+      assert.equal(worker.worker_public_objects, "0");
+      assert.equal(worker.worker_public_execute, "0");
+      assert.equal(worker.worker_public_definers, "0");
       assert.equal(acl.public_usage, true);
       assert.equal(acl.public_create, false);
       assert.equal(objects.relations, "0");
@@ -123,7 +139,7 @@ test("0003 remediation rehearsal on a disposable cluster only", async (t) => {
         await query("REVOKE USAGE ON SCHEMA public FROM foliar_fertilizer_app");
       }
     });
-    await t.test("compares all 12 synthetic accounts before, after and on ACL rollback", async () => {
+    await t.test("records effective privileges for all 12 synthetic accounts before 0003", async () => {
       // Names only, including local placeholders for the three managed roles.
       await query(`
         ALTER ROLE platform_admin_app LOGIN PASSWORD NULL;
@@ -158,39 +174,8 @@ test("0003 remediation rehearsal on a disposable cluster only", async (t) => {
           assert.equal(row.owns_home, row.kind === "owner");
         }
       }
-      // Only the SELECT inside the open transaction, never nest the report's BEGIN.
-      const [, inventory] = report.match(/-- BEGIN reviewed accounts([\s\S]+?)-- END reviewed accounts/);
-      await query("BEGIN; REVOKE USAGE ON SCHEMA public FROM PUBLIC RESTRICT");
-      try {
-        assert.deepEqual(reviewed((await query(inventory)).rows),
-          before.map((r) => ({ ...r, public_only: "0", effective_public_usage: false })));
-      } finally {
-        await query("ROLLBACK");
-      }
-      assert.deepEqual(reviewed((await inspect()).roles), before);
-      // Compatibility experiment only. No managed principal is granted anything.
-      const legacy = before.filter((r) => r.kind !== "managed").map((r) => r.principal);
-      assert.equal(legacy.length, 9);
-      await query("BEGIN");
-      try {
-        for (const role of legacy) {
-          assert.match(role, /^[a-z_]+$/);
-          await query(`GRANT USAGE ON SCHEMA public TO "${role}"`);
-        }
-        await query("REVOKE USAGE ON SCHEMA public FROM PUBLIC RESTRICT");
-        const rows = reviewed((await query(inventory)).rows);
-        assert.deepEqual(rows, before.map((r) => ({
-          ...r, public_only: "0", effective_public_usage: r.kind !== "managed",
-        })));
-        const { rows: [state] } = await query(`SELECT
-          has_schema_privilege('platform_provisioning_worker','public','USAGE,CREATE') AS worker,
-          has_schema_privilege('ionflow_sales_hub_app','foliar_fertilizer','USAGE,CREATE') AS hub,
-          has_schema_privilege('foliar_fertilizer_app','ionflow_sales_hub','USAGE,CREATE') AS foliar`);
-        assert.deepEqual(state, { worker: false, hub: false, foliar: false });
-      } finally {
-        await query("ROLLBACK");
-      }
-      assert.deepEqual(reviewed((await inspect()).roles), before);
+      baseline = before;
+      assert.equal(await schemaAcl(), initialAcl);
     });
     await t.test("CREATEROLE and membership without ADMIN cannot delegate the worker SET grant", async () => {
       for (const direct of [false, true]) {
@@ -219,46 +204,71 @@ test("0003 remediation rehearsal on a disposable cluster only", async (t) => {
           await query("REVOKE platform_provisioning_worker FROM platform_admin_app RESTRICT");
       }
     });
-    await t.test("an individual revoke cannot remove PUBLIC access; rollback preserves baseline", async () => {
-      await query("BEGIN");
-      await query(membership);
-      await query("REVOKE USAGE ON SCHEMA public FROM platform_provisioning_worker");
-      const state = await query(`SELECT has_schema_privilege('platform_provisioning_worker','public','USAGE') AS via_public`);
-      assert.equal(state.rows[0].via_public, true);
-      await query(`CREATE FUNCTION public.fixture_probe() RETURNS int LANGUAGE sql AS 'SELECT 1';
-        SET LOCAL search_path = pg_catalog,pg_temp;
-        SET LOCAL ROLE platform_provisioning_worker`);
-      assert.equal((await query("SELECT public.fixture_probe() AS value")).rows[0].value, 1);
-      await query("RESET ROLE");
-      await query(narrow);
-      await query("ROLLBACK");
-      const { worker, acl } = await inspect();
-      assert.equal(worker.all_edges, "0");
-      assert.equal(acl.public_usage, true);
-      assert.equal(acl.explicit_other_grants, "0");
-    });
-    await t.test("detects a dependent view and keeps an approved consumer working", async () => {
+    await t.test("schema lookup alone cannot read, write, execute a private definer or assume another role", async () => {
       await query(`CREATE TABLE public.fixture_data(id int);
         CREATE VIEW ionflow_sales_hub.fixture_view AS SELECT id FROM public.fixture_data;
-        GRANT SELECT ON public.fixture_data TO fixture_consumer`);
+        GRANT SELECT ON public.fixture_data TO fixture_consumer;
+        CREATE SEQUENCE public.fixture_seq;
+        CREATE FUNCTION public.fixture_private() RETURNS int LANGUAGE sql SECURITY DEFINER
+          SET search_path=pg_catalog,pg_temp AS 'SELECT count(*)::int FROM public.fixture_data';
+        REVOKE EXECUTE ON FUNCTION public.fixture_private() FROM PUBLIC;`);
       const { dependencies } = await inspect();
       assert.ok(Number(dependencies.find((r) => r.nspname === "ionflow_sales_hub").catalog_deps) > 0);
       await query(membership);
-      await blocked(preflight, /CHECK_WORKER_WEB_AND_PUBLIC_GRANTS/);
-      await blocked(migration, /UNSAFE_PROVISIONING_GRANTS/);
-      const failed = await inspect();
-      assert.equal(failed.worker.new_roles, "0");
-      assert.equal(failed.worker.required_edges, "1");
-      assert.equal(failed.worker.all_edges, "1");
-      assert.equal(failed.acl.public_usage, true);
-      await query("BEGIN; REVOKE USAGE ON SCHEMA public FROM PUBLIC RESTRICT; SET LOCAL ROLE fixture_consumer");
-      await assert.rejects(query("SELECT id FROM public.fixture_data"), { code: "42501" });
-      await query("ROLLBACK");
-      await query("BEGIN;" + narrow + "; COMMIT");
+      await query("SET SESSION AUTHORIZATION platform_provisioning_worker");
+      try {
+        const { rows: [state] } = await query(`SELECT
+          has_schema_privilege(current_user,'public','USAGE') AS lookup,
+          has_schema_privilege(current_user,'public','CREATE') AS ddl,
+          has_table_privilege(current_user,'public.fixture_data','SELECT,INSERT,UPDATE,DELETE') AS data,
+          has_function_privilege(current_user,'public.fixture_private()','EXECUTE') AS execute`);
+        assert.deepEqual(state, { lookup:true, ddl:false, data:false, execute:false });
+        for (const sql of [
+          "SELECT * FROM public.fixture_data", "UPDATE public.fixture_data SET id=1",
+          "SELECT public.fixture_private()", "SELECT nextval('public.fixture_seq')",
+          "CREATE TABLE public.blocked(id int)", "SELECT * FROM foliar_fertilizer.app_modules",
+          "SELECT * FROM ionflow_sales_hub.factory_orders", "SET ROLE platform_bootstrap_admin",
+          "SET ROLE platform_admin_owner", "SET ROLE foliar_fertilizer_owner",
+          "SET ROLE ionflow_sales_hub_owner", "CREATE ROLE unexpected",
+        ]) await assert.rejects(query(sql), { code: "42501" });
+      } finally {
+        await query(reset);
+      }
       await query("SET ROLE fixture_consumer");
       await query("SELECT id FROM public.fixture_data");
       await query("RESET ROLE");
       await verifyApps();
+    });
+    await t.test("effective table, column, sequence, DDL and routine grants abort preflight and roll back all three identities", async () => {
+      for (const privilege of [
+        "SELECT ON public.fixture_data", "UPDATE(id) ON public.fixture_data",
+        "USAGE ON SEQUENCE public.fixture_seq", "CREATE ON SCHEMA public",
+        "EXECUTE ON FUNCTION public.fixture_private()",
+      ]) {
+        await query(`GRANT ${privilege} TO platform_provisioning_worker`);
+        try {
+          await blocked(preflight, /CHECK_WORKER_WEB_AND_PUBLIC_GRANTS/);
+          await blocked(migration, /UNSAFE_PROVISIONING_GRANTS/);
+          const failed = await inspect();
+          assert.equal(failed.worker.new_roles, "0");
+          assert.equal(failed.worker.worker_public_objects, /TABLE|fixture_data|SEQUENCE/.test(privilege) ? "1" : "0");
+          assert.equal(failed.worker.worker_public_definers, privilege.startsWith("EXECUTE") ? "1" : "0");
+          assert.equal(failed.worker.worker_public_create, privilege.startsWith("CREATE"));
+          assert.equal(failed.worker.required_edges, "1");
+          assert.equal(failed.worker.all_edges, "1");
+          assert.equal(failed.acl.public_usage, true);
+        } finally {
+          await query(`REVOKE ${privilege} FROM platform_provisioning_worker`);
+        }
+      }
+      await query("CREATE FUNCTION public.fixture_open() RETURNS int LANGUAGE sql AS 'SELECT 1'");
+      await query("SET SESSION AUTHORIZATION platform_provisioning_worker");
+      assert.equal((await query("SELECT public.fixture_open() AS value")).rows[0].value, 1);
+      await query(reset);
+      await blocked(preflight, /CHECK_WORKER_WEB_AND_PUBLIC_GRANTS/);
+      await blocked(migration, /UNSAFE_PROVISIONING_GRANTS/);
+      await query("DROP FUNCTION public.fixture_open()");
+      assert.equal(await schemaAcl(), initialAcl);
     });
     await t.test("preflight checks bootstrap authority separately from Worker delegation", async () => {
       for (const [change, restore] of [
@@ -278,7 +288,7 @@ test("0003 remediation rehearsal on a disposable cluster only", async (t) => {
         }
       }
     });
-    await t.test("unchanged migration accepts the exact boundary and logins stay isolated", async () => {
+    await t.test("0003 preserves the public ACL and all twelve accounts while isolating the job logins", async () => {
       await query(bootstrap);
       await query(preflight);
       await query(migration);
@@ -288,7 +298,8 @@ test("0003 remediation rehearsal on a disposable cluster only", async (t) => {
       assert.equal(candidate.direct_admin, true);
       assert.equal(candidate.effective_admin, true);
       assert.equal(candidate.worker_set, false);
-      assert.equal(acl.public_usage, false);
+      assert.equal(acl.public_usage, true);
+      assert.equal(await schemaAcl(), initialAcl);
       assert.equal(worker.required_edges, "1");
       assert.equal(worker.all_edges, "2");
       assert.equal(worker.can_set, false);
@@ -301,12 +312,21 @@ test("0003 remediation rehearsal on a disposable cluster only", async (t) => {
         AND l.rolname=r.rolname||'_login' AND NOT r.rolcanlogin AND l.rolcanlogin
         AND m.set_option AND NOT (m.inherit_option OR m.admin_option)
         AND NOT EXISTS (SELECT FROM pg_namespace n WHERE n.nspname IN
-          ('public','foliar_fertilizer','ionflow_sales_hub') AND
+          ('foliar_fertilizer','ionflow_sales_hub','ifoam','iflow_asset_fleet','shared') AND
           (has_schema_privilege(r.oid,n.oid,'USAGE,CREATE') OR has_schema_privilege(l.oid,n.oid,'USAGE,CREATE')))`);
       assert.equal(result.rows[0].pairs, "2");
       const after = reviewed(roles);
       assert.equal(after.length, 12);
-      assert.ok(after.every((r) => r.public_only === "0" && r.effective_public_usage === false));
+      assert.deepEqual(after, baseline);
+      for (const role of ["platform_provisioning_worker","platform_schema_provisioner",
+        "platform_provisioning_worker_login","platform_schema_provisioner_login"]) {
+        const { rows: [rights] } = await query(`SELECT
+          has_schema_privilege($1::name,'public','USAGE') AS lookup,
+          has_schema_privilege($1::name,'public','CREATE') AS ddl,
+          has_table_privilege($1::name,'public.fixture_data','SELECT,UPDATE,INSERT,DELETE') AS data,
+          has_function_privilege($1::name,'public.fixture_private()','EXECUTE') AS execute`, [role]);
+        assert.deepEqual(rights, { lookup:true, ddl:false, data:false, execute:false });
+      }
       await verifyApps();
     });
     await t.test("the login grant depends on the bootstrap ADMIN grant after 0003", async () => {

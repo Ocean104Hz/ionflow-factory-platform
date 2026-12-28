@@ -61,7 +61,7 @@
 
 ## Part 4 — Production Readiness & Database Migration
 
-**สถานะ** [ตรวจฐานจริงแบบอ่านอย่างเดียว](release-verification.md) 28 ธันวาคม 2026 ปิดข้อค้างเมนู Foliar และตรวจประวัติ Hub แล้ว ยืนยัน PostgreSQL 18.7 ยัง BLOCKED ที่ direct membership และ PUBLIC USAGE ของ 0003 รวมถึงการทวน catalog บน 18.7, restore, migration และ Cloud จริง
+**สถานะ** คงสถาปัตยกรรมฐานร่วมและ [ตรวจสิทธิ์ที่มีผลจริง](provisioning-identities.md) Sandbox ON HOLD ไม่ใช่ dependency ของ Part 4 การใช้ Production ยัง BLOCKED จนกว่าจะยืนยันสิทธิ์ผู้มอบและผลจริงบนรุ่นที่อนุญาต ตรวจประวัติและผ่านเงื่อนไข release
 
 **ขอบเขตและสิ่งที่ต้องมี** ตรวจ preflight และ postflight รายเป้าหมาย ยืนยัน instance, ฐาน, schema, role, grants, history, ผลกระทบ lock, backup, PITR, recovery และ rollback หรือ forward fix ก่อน apply และ verify เฉพาะเป้าหมายที่อนุญาต ห้าม reset ลบข้อมูล หรือแก้ประวัติเพื่อให้ผ่าน หยุดเมื่อพบ drift
 
@@ -82,7 +82,8 @@
 - [x] จัดทำ [แผนซ้อม 0003 บน Cloud SQL 18.7 แยก](0003-rehearsal.md) พร้อมตารางตรวจ 12 บัญชีและวิธีกู้คืน ทดสอบ postflight และ Rollback ด้วยบัญชีจำลองบน 18.6
 - [x] [ตรวจ Cloud SQL ต้นทางแบบอ่านอย่างเดียว](0003-rehearsal.md) ยืนยันรุ่น 18.7, backup ล่าสุด, ช่วง PITR และสิทธิ์บัญชีผู้ตรวจบนต้นทาง
 - [x] [พิสูจน์ข้อจำกัด PUBLIC และ ADMIN](0003-change-list.md) บนฐานชั่วคราว แก้จุดตรวจ preflight, postflight และ runtime ทดสอบการอัปเกรด Hub โดยไม่มี USAGE บน public
-- [ ] BLOCKED ก่อน A ยังไม่มี Sandbox ที่อนุมัติ ยืนยันผู้กู้และสิทธิ์ปลายทาง การแยกข้อมูล ผู้มอบและเจ้าของงาน ซ้อมจุด A–F บน 18.7 รวม preflight, postflight, ผลต่อบริการเดิมและ restore ก่อนเสนอขออนุมัติแก้สิทธิ์จริงและใช้ 0003 แยก ห้ามเปลี่ยน PUBLIC โดยพลการ
+- [x] ทดสอบให้ 0003 และ Workflow เดิมทำงานบน PostgreSQL ชั่วคราวโดยคง PUBLIC USAGE และสิทธิ์ของ 12 บัญชีจำลอง ตรวจการปฏิเสธสิทธิ์เกินที่ Job, Gateway และ Runtime
+- [ ] ยืนยัน effective ADMIN และผล GRANT สำหรับผู้มอบจริง ตรวจ target, history, ACL, catalog รุ่นเป้าหมาย และ recovery ก่อนขอใช้ migration ใน Production ไม่ถอน PUBLIC หรือแก้บัญชีเดิม
 - [ ] ตรวจ template บนรุ่นเป้าหมาย ยืนยันการอนุมัติ แผนสำรองและกู้คืน และ migration ที่จำเป็นผ่าน apply และ verify จริง
 - [ ] ไม่มี release blocker และ Firebase, Secret Manager, GCS, OIDC ผ่านใน environment ที่อนุญาต
 - [ ] ตรวจ Foliar และ Hub เดิมผ่าน พร้อมส่งมอบ configuration และขั้นตอน deployment ให้ผู้ใช้

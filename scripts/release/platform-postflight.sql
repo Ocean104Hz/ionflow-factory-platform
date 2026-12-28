@@ -25,15 +25,33 @@ BEGIN
       AND l.rolcanlogin AND NOT (l.rolinherit OR l.rolsuper OR l.rolcreatedb OR l.rolcreaterole OR l.rolbypassrls OR l.rolreplication)
       AND m.set_option AND NOT (m.inherit_option OR m.admin_option))
       OR pg_has_role('platform_admin_app',job_role,'MEMBER')
+      OR pg_has_role('platform_admin_app',job_role,'MEMBER WITH ADMIN OPTION')
+      OR pg_has_role('platform_admin_app',job_role||'_login','MEMBER WITH ADMIN OPTION')
+      OR pg_has_role(job_role||'_login',job_role,'MEMBER WITH ADMIN OPTION')
       OR pg_has_role('platform_admin_app',job_role||'_login','MEMBER')
       OR NOT has_schema_privilege('platform_provisioning_worker','platform_admin','USAGE')
       OR has_schema_privilege('platform_provisioning_worker','platform_admin','USAGE WITH GRANT OPTION')
       OR EXISTS (SELECT FROM pg_namespace n
-        WHERE n.nspname !~ '^pg_' AND n.nspname <> 'information_schema'
+        WHERE n.nspname !~ '^pg_' AND n.nspname NOT IN ('information_schema','public')
           AND (has_schema_privilege(job_role||'_login',n.oid,'USAGE,CREATE')
             OR has_schema_privilege(job_role,n.oid,'CREATE')
             OR (has_schema_privilege(job_role,n.oid,'USAGE')
               AND NOT (job_role='platform_provisioning_worker' AND n.nspname='platform_admin'))))
+      OR EXISTS (SELECT FROM pg_namespace pub CROSS JOIN (VALUES (job_role::regrole::oid),((job_role||'_login')::regrole::oid)) guarded(id)
+      WHERE pub.nspname='public' AND (pub.nspowner <> 'pg_database_owner'::regrole
+        OR has_schema_privilege(guarded.id,pub.oid,'CREATE,USAGE WITH GRANT OPTION')
+        OR EXISTS (SELECT FROM aclexplode(coalesce(pub.nspacl,acldefault('n',pub.nspowner))) acl
+          WHERE acl.grantee=guarded.id OR (acl.privilege_type='CREATE'
+            AND acl.grantee<>pub.nspowner
+            AND acl.grantee IS DISTINCT FROM to_regrole('cloudsqlsuperuser')::oid))
+        OR EXISTS (SELECT FROM pg_class obj WHERE obj.relnamespace=pub.oid AND
+          CASE WHEN obj.relkind='S' THEN has_sequence_privilege(guarded.id,obj.oid,'USAGE,SELECT,UPDATE')
+               WHEN obj.relkind IN ('r','p','v','m','f') THEN
+                 has_table_privilege(guarded.id,obj.oid,'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER,MAINTAIN')
+                 OR has_any_column_privilege(guarded.id,obj.oid,'SELECT,INSERT,UPDATE,REFERENCES')
+               ELSE false END)
+        OR EXISTS (SELECT FROM pg_proc proc WHERE proc.pronamespace=pub.oid
+          AND has_function_privilege(guarded.id,proc.oid,'EXECUTE'))))
       OR has_database_privilege(job_role||'_login',current_database(),'CREATE')
     THEN RAISE EXCEPTION 'UNSAFE_JOB_IDENTITY'; END IF;
   END LOOP;

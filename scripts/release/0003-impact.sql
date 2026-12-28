@@ -9,8 +9,8 @@ SELECT current_database() AS db, current_user AS principal, session_user AS logi
        current_setting('server_version') AS version, current_setting('transaction_read_only') AS ro,
        pg_is_in_recovery() AS replica;
 
--- Compare direct edges with effective privileges. An effective ADMIN result is
--- insufficient evidence for the exact grant required by 0003.
+-- Compare direct edges with effective privileges. required_edges counts matching
+-- explicit grants only. 0003 still has to perform and verify the actual SET pair.
 WITH roles AS (
   SELECT 'platform_provisioning_worker'::regrole AS worker,
          'platform_bootstrap_admin'::regrole AS bootstrap
@@ -25,6 +25,18 @@ SELECT pg_has_role(bootstrap,worker,'MEMBER') AS member,
        NOT (r.rolcanlogin OR r.rolsuper OR r.rolinherit OR r.rolcreaterole OR r.rolcreatedb
             OR r.rolreplication OR r.rolbypassrls) AS worker_attributes_ok,
        pg_has_role('platform_admin_app',worker,'MEMBER') AS web_member,
+       has_schema_privilege(worker,'public','USAGE') AS worker_public_usage,
+       has_schema_privilege(worker,'public','CREATE') AS worker_public_create,
+       (SELECT count(*) FROM pg_class obj WHERE obj.relnamespace='public'::regnamespace AND
+         CASE WHEN obj.relkind='S' THEN has_sequence_privilege(worker,obj.oid,'USAGE,SELECT,UPDATE')
+              WHEN obj.relkind IN ('r','p','v','m','f') THEN
+                has_table_privilege(worker,obj.oid,'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER,MAINTAIN')
+                OR has_any_column_privilege(worker,obj.oid,'SELECT,INSERT,UPDATE,REFERENCES')
+              ELSE false END) AS worker_public_objects,
+       (SELECT count(*) FROM pg_proc p WHERE p.pronamespace='public'::regnamespace
+         AND has_function_privilege(worker,p.oid,'EXECUTE')) AS worker_public_execute,
+       (SELECT count(*) FROM pg_proc p WHERE p.pronamespace='public'::regnamespace
+         AND p.prosecdef AND has_function_privilege(worker,p.oid,'EXECUTE')) AS worker_public_definers,
        (SELECT count(*) FROM pg_roles WHERE rolname IN ('platform_schema_provisioner',
          'platform_provisioning_worker_login','platform_schema_provisioner_login')) AS new_roles
 FROM roles JOIN pg_roles r ON r.oid=worker;

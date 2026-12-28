@@ -25,6 +25,8 @@ Preserve both login flows documented in README.md, including platform session is
 
 ## Database and provisioning boundaries
 
+Part 4 ใช้ ionflow-central-postgres ฐาน production และ platform_admin เดิม แยก schema และ roles รายโรงงาน ห้ามแก้ PUBLIC ACL หรือสิทธิ์ 12 บัญชีเดิมเพื่อให้ผ่าน ตรวจ [ขอบเขตสิทธิ์](docs/provisioning-identities.md) จาก effective privileges ทั้ง Job, login, owner และ app ไม่ถือว่า USAGE บน public เพียงอย่างเดียวให้สิทธิ์ข้อมูล Sandbox อยู่ในสถานะ ON HOLD ไม่บังคับสร้าง project, instance หรือกู้สำเนาใหม่ ยืนยันประวัติว่า 0003 ยังไม่ถูกใช้บนเป้าหมายก่อนพิจารณารุ่นแก้ไข ห้ามเปลี่ยนไฟล์ที่ใช้แล้ว
+
 Runtime role may read registry/admin/config/job tables, insert factory metadata and pending jobs, update permitted factory metadata, and append audit records. It cannot directly change factory status, delete factories, manage admins or provision schemas. Verify actual grants before relying on them. Keep privileged provisioning separate from web runtime.
 
 Do not rerun 0001 or 0002 or recreate bootstrap roles or tables. Never expose job or bootstrap credentials or memberships to web. Use secret references only in the registry.

@@ -1,5 +1,7 @@
 # Part 4 — การเตรียมสิทธิ์ก่อน 0003
 
+> **ประวัติการวิเคราะห์รุ่นเดิม** ห้ามนำตัวอย่างแก้ PUBLIC หรือ membership ด้านล่างไปใช้เป็นขั้นตอนปัจจุบัน ดู [เกณฑ์ใหม่](provisioning-identities.md) ที่คง ACL เดิม
+
 28 ธันวาคม 2026 • [ผลตรวจฐานจริง](release-verification.md) • [นโยบาย Job](provisioning-identities.md) • [Migration ที่ยังไม่ได้ใช้](../migrations/platform/0003_factory_provisioning_gateway.up.sql)
 
 **BLOCKED** ยังไม่อนุมัติการเปลี่ยนสิทธิ์ การใช้ migration หรือการเปิดระบบ ให้คง flags ทั้งสองเป็น false ไม่มีการแก้ 0003, 0001 หรือ 0002 และไม่จัดเตรียมสิทธิ์ให้เว็บเพิ่ม

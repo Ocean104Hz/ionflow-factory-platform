@@ -710,6 +710,32 @@ test("worker with real executor and isolated registry", async (t) => {
         );
         assert.equal((await requestAdmin(first)).status, 503);
         await query(`REVOKE "${y.appRole}" FROM "${x.schemaName}_login"`);
+        // Public name lookup must coexist with a full provisioning workflow.
+        // A new grant to even one identity stops an already active tenant.
+        await query("CREATE TABLE public.fixture_runtime(id int)");
+        for (const role of [x.ownerRole, x.appRole, x.schemaName + "_login"]) {
+          await query(`GRANT SELECT(id) ON public.fixture_runtime TO "${role}"`);
+          try {
+            assert.equal((await requestAdmin(first)).status, 503);
+          } finally {
+            await query(`REVOKE SELECT(id) ON public.fixture_runtime FROM "${role}"`);
+          }
+          assert.equal((await requestAdmin(first)).status, 200);
+        }
+        await query("SET SESSION AUTHORIZATION platform_provisioning_worker_login");
+        try {
+          await query("SET ROLE platform_provisioning_worker");
+          for (const factory of [x, y]) {
+            for (const sql of [
+              `SELECT id FROM "${factory.schemaName}".app_users`,
+              `DELETE FROM "${factory.schemaName}".app_users`,
+              `SET ROLE "${factory.ownerRole}"`,
+              `SET ROLE "${factory.appRole}"`,
+            ]) await assert.rejects(query(sql), { code: "42501" });
+          }
+        } finally {
+          await query("RESET SESSION AUTHORIZATION");
+        }
         for (const [schema, role] of [
           [y.schemaName, x.ownerRole],
           [x.schemaName, y.appRole],

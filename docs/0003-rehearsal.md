@@ -1,6 +1,6 @@
 # Part 4 — แผนซ้อม 0003 บน Cloud SQL PostgreSQL 18.7 แยกจาก Production
 
-28 ธันวาคม 2026 • **ตรวจ metadata ต้นทางแล้ว • Sandbox BLOCKED • Restore และ 0003 NOT RUN**
+28 ธันวาคม 2026 • **Sandbox ON HOLD** เก็บผลและแผนรุ่นก่อนเป็นประวัติ ห้ามใช้ขั้นตอน ACL, จำนวน membership และ checksum ด้านล่างกับ 0003 รุ่นปัจจุบัน ไม่บังคับสร้าง Cloud เพิ่ม ดู [เกณฑ์ปัจจุบัน](provisioning-identities.md) และ [checksum](release-verification.md)
 
 ## ผลตรวจความพร้อมก่อน A เวลา 11:25–11:28 น. ไทย
 

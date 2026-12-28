@@ -21,22 +21,42 @@ BEGIN
     OR NOT has_database_privilege(current_user,current_database(),'CONNECT WITH GRANT OPTION')
     OR pg_has_role('platform_admin_app',current_user,'MEMBER')
   THEN RAISE EXCEPTION 'CHECK_BOOTSTRAP_AUTHORITY'; END IF;
-  IF NOT EXISTS (SELECT FROM pg_roles r JOIN pg_auth_members m ON r.oid=m.roleid
-    WHERE r.rolname='platform_provisioning_worker' AND NOT (r.rolcanlogin OR r.rolinherit
-      OR r.rolsuper OR r.rolcreaterole OR r.rolcreatedb OR r.rolreplication OR r.rolbypassrls)
-      AND m.member=current_user::regrole AND m.admin_option AND NOT (m.inherit_option OR m.set_option))
-    OR (SELECT count(*) FROM pg_auth_members
-        WHERE roleid='platform_provisioning_worker'::regrole OR member='platform_provisioning_worker'::regrole) <> 1
-    OR pg_has_role('platform_admin_app','platform_provisioning_worker','MEMBER')
-    OR pg_has_role(current_user,'platform_provisioning_worker','SET')
-    OR pg_has_role(current_user,'platform_provisioning_worker','USAGE')
+  -- Authority to delegate is required. A provider may report effective ADMIN
+  -- without a direct edge. Never accept an extra member, SET or inheritance.
+  IF NOT EXISTS (SELECT FROM pg_roles r WHERE r.rolname='platform_provisioning_worker'
+      AND NOT (r.rolcanlogin OR r.rolinherit OR r.rolsuper OR r.rolcreaterole
+        OR r.rolcreatedb OR r.rolreplication OR r.rolbypassrls)
+      AND pg_has_role(current_user,r.oid,'MEMBER WITH ADMIN OPTION')
+      AND NOT pg_has_role(current_user,r.oid,'SET') AND NOT pg_has_role(current_user,r.oid,'USAGE')
+      AND NOT pg_has_role('platform_admin_app',r.oid,'MEMBER')
+      AND NOT pg_has_role('platform_admin_app',r.oid,'MEMBER WITH ADMIN OPTION'))
+    OR EXISTS (SELECT FROM pg_auth_members m
+      WHERE m.member='platform_provisioning_worker'::regrole
+        OR (m.roleid='platform_provisioning_worker'::regrole AND
+          (m.member<>current_user::regrole OR NOT m.admin_option OR m.inherit_option OR m.set_option)))
+    OR (SELECT count(*) FROM pg_auth_members WHERE roleid='platform_provisioning_worker'::regrole)>1
   THEN RAISE EXCEPTION 'CHECK_0003_WORKER_MEMBERSHIP'; END IF;
   IF EXISTS (SELECT FROM pg_namespace n WHERE n.nspname !~ '^pg_'
-      AND n.nspname NOT IN ('information_schema','platform_admin')
+      AND n.nspname NOT IN ('information_schema','platform_admin','public')
       AND has_schema_privilege('platform_provisioning_worker',n.oid,'USAGE,CREATE'))
     OR EXISTS (SELECT FROM pg_namespace n, LATERAL aclexplode(coalesce(n.nspacl,acldefault('n',n.nspowner))) a
-      WHERE n.nspname !~ '^pg_' AND n.nspname <> 'information_schema'
+      WHERE n.nspname !~ '^pg_' AND n.nspname NOT IN ('information_schema','public')
         AND a.grantee=0 AND a.privilege_type IN ('USAGE','CREATE'))
+    OR EXISTS (SELECT FROM pg_namespace pub CROSS JOIN (VALUES ('platform_provisioning_worker'::regrole::oid)) guarded(id)
+      WHERE pub.nspname='public' AND (pub.nspowner <> 'pg_database_owner'::regrole
+        OR has_schema_privilege(guarded.id,pub.oid,'CREATE,USAGE WITH GRANT OPTION')
+        OR EXISTS (SELECT FROM aclexplode(coalesce(pub.nspacl,acldefault('n',pub.nspowner))) acl
+          WHERE acl.grantee=guarded.id OR (acl.privilege_type='CREATE'
+            AND acl.grantee<>pub.nspowner
+            AND acl.grantee IS DISTINCT FROM to_regrole('cloudsqlsuperuser')::oid))
+        OR EXISTS (SELECT FROM pg_class obj WHERE obj.relnamespace=pub.oid AND
+          CASE WHEN obj.relkind='S' THEN has_sequence_privilege(guarded.id,obj.oid,'USAGE,SELECT,UPDATE')
+               WHEN obj.relkind IN ('r','p','v','m','f') THEN
+                 has_table_privilege(guarded.id,obj.oid,'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER,MAINTAIN')
+                 OR has_any_column_privilege(guarded.id,obj.oid,'SELECT,INSERT,UPDATE,REFERENCES')
+               ELSE false END)
+        OR EXISTS (SELECT FROM pg_proc proc WHERE proc.pronamespace=pub.oid
+          AND has_function_privilege(guarded.id,proc.oid,'EXECUTE'))))
   THEN RAISE EXCEPTION 'CHECK_WORKER_WEB_AND_PUBLIC_GRANTS'; END IF;
 END $check$;
 SET LOCAL ROLE platform_admin_owner;

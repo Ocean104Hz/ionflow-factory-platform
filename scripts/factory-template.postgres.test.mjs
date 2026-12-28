@@ -130,11 +130,13 @@ test("factory templates on disposable PostgreSQL", async (t) => {
     }
     const a = await createFactory(randomUUID(), true);
     const b = await createFactory(randomUUID(), false);
+    await query("CREATE TABLE public.fixture_legacy(id int)");
     for (const [local, other] of [
       [a, b],
       [b, a],
     ]) {
       await query(`SET ROLE ${local.app}`);
+      assert.equal((await query("SELECT has_schema_privilege('public','USAGE') AS lookup")).rows[0].lookup, true);
       await query(`SELECT id FROM ${local.schema}.m_material_issues`);
       // The same document number must work independently in both schemas.
       await query(`INSERT INTO ${local.schema}.m_qc_receiving_sheet
@@ -147,7 +149,10 @@ test("factory templates on disposable PostgreSQL", async (t) => {
         { code: "23505" },
       );
       for (const sql of [
+        "SELECT * FROM public.fixture_legacy",
+        "CREATE TABLE public.unexpected (id int)",
         `SELECT * FROM ${other.schema}.app_users`,
+        `UPDATE ${other.schema}.app_users SET is_active=false`,
         `INSERT INTO ${other.schema}.app_roles DEFAULT VALUES`,
         `CREATE TABLE ${local.schema}.unexpected (id int)`,
         `SELECT * FROM ${local.schema}._platform_migrations`,

@@ -2,9 +2,11 @@
 
 ข้อมูล ณ 28 ธันวาคม 2026 ตามผลที่บันทึกไว้ ยังไม่พร้อมเปิดสร้างโรงงานอัตโนมัติ
 
-**Part 4 BLOCKED ก่อนซ้อม 0003** ผู้ใช้ยืนยันว่ายังไม่มี Sandbox ที่อนุมัติ [ตรวจ Cloud SQL ต้นทางและสิทธิ์ผู้ตรวจ](0003-rehearsal.md) เวลา 11:25–11:28 น. ไทย ยืนยัน 18.7, backup สำเร็จ 7/7, อ่านช่วง PITR และ IAM ต้นทาง 6/6 ได้ ยังตรวจ IAM ปลายทางไม่ได้ Restore, ผู้มอบ Worker และผลต่อ 12 บัญชีบน Sandbox ยัง NOT RUN ไม่มีการเปิด session ฐานข้อมูลหรือเปลี่ยน Cloud รอบนี้
+**Part 4 • Production BLOCKED • Sandbox ON HOLD** ใช้ ionflow-central-postgres ฐาน production และ platform_admin เดิม [เกณฑ์ 0003](provisioning-identities.md) ตรวจสิทธิ์วัตถุและการมอบบทบาทโดยไม่เปลี่ยน PUBLIC ไม่ต้องสร้างทรัพยากร Cloud เพื่อผ่านเงื่อนไข USAGE
 
-**ผลล่าสุดในเครื่อง** [ตรวจข้อจำกัด 0003](0003-change-list.md) และแก้การปฏิเสธสิทธิ์ข้ามโรงงาน ตรวจ 0003–0008, 38 templates, Gateway และ Worker 44/44, Hub 72+3 และ event contract 3/3 บน PostgreSQL 18.6 ชั่วคราว ตรวจ flag และบัญชี Job 5/5 [คำสั่งและผล](../handoffs/CURRENT.md) ยังไม่มีผล Cloud SQL Sandbox หรือการรับรองบัญชีระบบ 3 ราย
+**ประวัติรอบก่อนแก้ 0003** ผู้ใช้ยืนยันว่ายังไม่มี Sandbox ที่อนุมัติ [ตรวจ Cloud SQL ต้นทางและสิทธิ์ผู้ตรวจ](0003-rehearsal.md) เวลา 11:25–11:28 น. ไทย ยืนยัน 18.7, backup สำเร็จ 7/7, อ่านช่วง PITR และ IAM ต้นทาง 6/6 ได้ ยังตรวจ IAM ปลายทางไม่ได้ Restore, ผู้มอบ Worker และผลต่อ 12 บัญชีบน Sandbox ยัง NOT RUN ไม่มีการเปิด session ฐานข้อมูลหรือเปลี่ยน Cloud รอบนี้
+
+**ผลในเครื่องก่อนแก้ 0003** [ตรวจข้อจำกัด 0003](0003-change-list.md) และแก้การปฏิเสธสิทธิ์ข้ามโรงงาน ตรวจ 0003–0008, 38 templates, Gateway และ Worker 44/44, Hub 72+3 และ event contract 3/3 บน PostgreSQL 18.6 ชั่วคราว ตรวจ flag และบัญชี Job 5/5 [คำสั่งและผล](../handoffs/CURRENT.md) ยังไม่มีผล Cloud SQL Sandbox หรือการรับรองบัญชีระบบ 3 ราย
 
 ## สถานะตาม [Final Roadmap](ROADMAP.md)
 
@@ -13,14 +15,14 @@
 | 1 Outbox | [Worker ตามรอบ การกู้คืนและ API ผู้ดูแล](outbox-recovery.md) พร้อมในเครื่อง | PASS Factory 8/8 และ Hub 17/17 รวมบริการจำลองและฐานชั่วคราว | ไม่มี migration ใหม่ ใช้ template 0006 และสัญญา Hub เดิม | ยังไม่ตั้งรอบบน Cloud หรือยืนยัน OIDC และ Foliar จริง |
 | 2 Runtime | [41 โมดูลบนทะเบียนใหม่และสิทธิ์ผู้ดูแล](multi-tenant-runtime.md) | PASS Factory 121 และ Hub 55 เฉพาะในเครื่อง | 0007 และ Hub 20261226190000 ผ่านฐานชั่วคราว | รอทดสอบทุก workflow, การแยกหลายแท็บ, Foliar และ Cloud จริง |
 | 3 Cloud | [ออก credential, หมุนรุ่น, สร้างคู่บัญชี, Job และ Scheduler](cloud-automation.md) | PASS PostgreSQL 20, Job 5 และ Hub 17 ใช้ Cloud จำลอง | 0008 ผ่านฐานชั่วคราว ยังไม่ใช้จริง | BLOCKED รอ IAM, บริการจริงและการตรวจ release |
-| 4 Readiness | [ตรวจ Production แบบอ่านอย่างเดียว](release-verification.md) และยืนยันเกณฑ์ 29 เมนู | Build 2/2 ผ่านก่อนหน้า เมนู 10/10, Hub 2/2 และซ้อมสิทธิ์ 0003 พร้อม gateway 20/20 | Factory catalog สอดคล้องถึง 0002 ไม่มีตาราง history ใน registry ส่วน Hub 72/75 | BLOCKED เงื่อนไข 0003 สองข้อ, restore, catalog รุ่นจริงและ Cloud |
+| 4 Readiness | ปรับ 0003, preflight/postflight และ runtime โดยไม่เปลี่ยน ACL ระบบเดิม | [ผลทดสอบ PostgreSQL 18.6](../handoffs/CURRENT.md) ใช้ข้อมูลและบริการภายนอกจำลอง | ฐานชั่วคราวผ่าน 0003–0008 ส่วน Production มีหลักฐานเดิมถึง 0002 และ Hub 72/75 | BLOCKED ผลผู้มอบจริง ประวัติเป้าหมาย catalog 18.7, recovery และ release gates |
 | 5 Deployment | ผู้ใช้รับผิดชอบการ deploy | NOT RUN ทั้ง 20 ขั้น | รอ Part 4 | ยังไม่ deploy หรือเปลี่ยน traffic |
 
 [ส่งต่อ Part 5 แบบมีเงื่อนไข](../handoffs/CURRENT.md) ยังต้องปิดข้อค้าง Part 4 ก่อน deploy หรือเริ่ม E2E คงทั้งสอง flag เป็น false ผลจาก Parts ก่อนหน้าแยกจากผล Part 4
 
 Part 3 ตรวจการกู้คืนหลังขาดคำตอบจากการสร้างทรัพยากรและการหมุนแบบระงับโรงงาน คลิกดู [ข้อจำกัดเมื่อจองเพิ่ม version แล้วไม่มีหลักฐานการเขียน](cloud-automation.md) ไม่สร้าง version ซ้ำโดยคาดเดา CLI ทั้งสองหยุดทำงานเมื่อปิด flag ยังไม่สร้าง Cloud Run Job, Scheduler หรือบัญชีจริง
 
-## Cloud SQL และระบบจริง
+## ประวัติ Cloud SQL และระบบจริงก่อนเปลี่ยนเกณฑ์ 0003
 
 [รายการเปลี่ยนสิทธิ์สำหรับ 0003](0003-change-list.md) ตรวจแบบอ่านอย่างเดียวแล้ว 12/12 บัญชี ประกอบด้วย runtime 5, owner 4 และ Cloud SQL 3 เสนอให้ DBA ใช้ postgres เป็นผู้มอบ Worker Membership ให้ platform_bootstrap_admin หลังยืนยันในสภาพแวดล้อมที่อนุมัติ ยังไม่ได้ทดสอบ GRANT จริงหรืออนุมัติถอน USAGE จาก PUBLIC ตรวจเฉพาะส่วน 7/7 บนฐานชั่วคราวและ ESLint ผ่าน ไม่นับซ้ำกับรอบก่อนหน้า
 

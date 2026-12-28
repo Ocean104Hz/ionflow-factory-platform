@@ -28,6 +28,9 @@ export async function activateJobRole(client: PoolClient, kind: JobKind) {
       AND has_database_privilege(r.oid,current_database(),'CREATE') = $3
       AND NOT has_database_privilege(r.oid,current_database(),'CREATE WITH GRANT OPTION')
       AND NOT pg_has_role('platform_admin_app', r.oid, 'MEMBER')
+      AND NOT pg_has_role('platform_admin_app', r.oid, 'MEMBER WITH ADMIN OPTION')
+      AND NOT pg_has_role('platform_admin_app', l.oid, 'MEMBER WITH ADMIN OPTION')
+      AND NOT pg_has_role(l.oid, r.oid, 'MEMBER WITH ADMIN OPTION')
       AND NOT pg_has_role(r.oid, 'platform_admin_owner', 'MEMBER')
       AND NOT pg_has_role(r.oid, 'foliar_fertilizer_owner', 'MEMBER')
       AND EXISTS (SELECT 1 FROM pg_auth_members m

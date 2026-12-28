@@ -65,6 +65,7 @@ export async function installTestIdentities(admin, connect) {
   await assert.rejects(query(migration), /PLATFORM_PREREQUISITES_INVALID/);
   await query(`ROLLBACK; RESET SESSION AUTHORIZATION;
     REVOKE UPDATE(name) ON platform_admin.factories FROM platform_provisioning_worker;
+    CREATE FUNCTION public.fixture_job_probe() RETURNS int LANGUAGE sql AS 'SELECT 1';
     SET SESSION AUTHORIZATION platform_bootstrap_admin`);
   await assert.rejects(query(migration), /UNSAFE_PROVISIONING_GRANTS/);
   const preflight = readFileSync(
@@ -81,10 +82,12 @@ export async function installTestIdentities(admin, connect) {
       .rows[0].role,
     null,
   );
-  // Isolated test cluster only. 0003 must never modify PUBLIC privileges.
-  await query(
-    "REVOKE ALL ON SCHEMA public FROM PUBLIC; SET SESSION AUTHORIZATION platform_bootstrap_admin",
-  );
+  // Keep default schema privileges throughout the entire worker workflow.
+  await query("DROP FUNCTION public.fixture_job_probe(); SET SESSION AUTHORIZATION platform_bootstrap_admin");
+  const publicAcl = async () => (await query(
+    "SELECT nspacl::text AS acl FROM pg_namespace WHERE nspname='public'",
+  )).rows[0].acl;
+  const initialAcl = await publicAcl();
   await query(preflight);
   await query(migration);
   await assert.rejects(
@@ -125,6 +128,8 @@ export async function installTestIdentities(admin, connect) {
   await query(readFileSync(new URL("../../migrations/platform/0007_factory_suspension.up.sql",import.meta.url),"utf8"));
   await query(readFileSync(new URL("../../migrations/platform/0008_factory_cloud_operations.up.sql",import.meta.url),"utf8"));
   await query(postflight);
+  assert.equal(await publicAcl(), initialAcl);
+  assert.equal((await query("SELECT has_schema_privilege('platform_provisioning_worker','public','USAGE') AS lookup")).rows[0].lookup, true);
   await assert.rejects(query(preflight), /EXPECTED_0002_BASELINE/);
   await query("ROLLBACK");
   await query("RESET SESSION AUTHORIZATION");
