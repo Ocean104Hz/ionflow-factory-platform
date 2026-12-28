@@ -643,7 +643,7 @@ export function PRList() {
                 className="rounded-xl"
                 onClick={() => setDocument({ mode: "new" })}
               >
-                สร้าง
+                สร้างเอกสาร
               </Button>
             </div>
           </div>

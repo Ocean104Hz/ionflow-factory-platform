@@ -191,8 +191,8 @@ export function OrganicExtractionMaterialLedgerWorkspace() {
         actions={
           <DocumentViewActions
             showingForm={tab === "form"}
-            createLabel="สร้างเอกสารใหม่"
             onCreate={handleNew}
+            unsaved={hasUnsavedChanges}
             onHistory={() => setTab("history")}
           />
         }

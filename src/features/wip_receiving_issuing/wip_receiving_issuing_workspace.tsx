@@ -1137,9 +1137,9 @@ export function WipReceivingIssuingWorkspace() {
         actions={
           <DocumentViewActions
             showingForm={tab === "form"}
-            createLabel="สร้างใบรับ-จ่าย WIP"
             disabled={busy}
             onCreate={handleNew}
+            unsaved={hasUnsavedChanges}
             onHistory={() => setTab("history")}
           />
         }

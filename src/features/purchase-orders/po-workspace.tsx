@@ -706,7 +706,7 @@ function PurchaseOrdersContent({ initialPr }: { initialPr: string }) {
                 )
               }
             >
-              สร้าง
+              สร้างเอกสาร
             </Button>
           </div>
         </CardContent>
