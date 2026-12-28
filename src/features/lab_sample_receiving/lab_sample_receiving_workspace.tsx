@@ -235,9 +235,9 @@ export function LabSampleReceivingWorkspace() {
           actions={
             <DocumentViewActions
               showingForm={tab === "form"}
-              createLabel="สร้างแบบบันทึก"
               disabled={busy || loading || !!loadError}
               onCreate={handleNew}
+              unsaved={hasUnsavedChanges}
               onHistory={() => setTab("history")}
             />
           }

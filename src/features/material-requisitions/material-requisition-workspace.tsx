@@ -137,7 +137,7 @@ export function MaterialRequisitionWorkspace() {
       <PageHeader
         title="เบิกวัตถุดิบ"
         description="จัดการเอกสารเบิกวัสดุ วัตถุดิบ และวัตถุดิบระหว่างการผลิต"
-        actions={<DocumentViewActions showingForm={tab === "form"} createLabel="สร้างใบเบิกใหม่" disabled={busy || loading || !!loadError} onCreate={() => request(blankRequisition(row.profile))} onHistory={() => setTab("history")} />}
+        actions={<DocumentViewActions showingForm={tab === "form"} disabled={busy || loading || !!loadError} onCreate={() => request(blankRequisition(row.profile))} unsaved={JSON.stringify(row) !== baseline} onHistory={() => setTab("history")} />}
       />
       {message && (
         <p role="status" className="rounded-lg border bg-muted/40 p-3 text-sm">

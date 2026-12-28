@@ -911,7 +911,6 @@ export function RawMaterialPaperWorkspace({
         actions={
           <DocumentViewActions
             showingForm={tab === "form"}
-            createLabel="สร้างรายงาน"
             disabled={busy}
             onCreate={() => {
               if (lock.current) return;
@@ -922,6 +921,7 @@ export function RawMaterialPaperWorkspace({
               reset();
               setTab("form");
             }}
+            unsaved={dirty}
             onHistory={() => {
               if (lock.current) return;
               setTab("history");

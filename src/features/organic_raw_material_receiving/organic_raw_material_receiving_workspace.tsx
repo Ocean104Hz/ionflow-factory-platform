@@ -240,7 +240,7 @@ export function OrganicRawMaterialReceivingWorkspace() {
       <PageHeader
         title={ORGANIC_RAW_MATERIAL_FORM_TITLE}
         description="ตรวจรับและบันทึกวัตถุดิบประจำวัน"
-        actions={<DocumentViewActions showingForm={tab === "form"} createLabel="สร้างใบตรวจรับ" disabled={busy} onCreate={handleNew} onHistory={() => setTab("history")} />}
+        actions={<DocumentViewActions showingForm={tab === "form"} disabled={busy} onCreate={handleNew} unsaved={hasUnsavedChanges} onHistory={() => setTab("history")} />}
       />
 
       <div className="min-w-0">

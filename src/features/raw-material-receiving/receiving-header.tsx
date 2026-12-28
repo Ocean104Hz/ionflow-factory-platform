@@ -147,6 +147,11 @@ export function ReceivingHeaderWorkspace() {
   const [pendingImages, setPendingImages] = useState<Map<string, File>>(new Map());
   const [imageError, setImageError] = useState("");
   const isEditing = editingDocumentNo !== null;
+  const contentOf = (header: ReceivingHeaderValues, lines: ReceivingItem[], names: ReceivingSigners, remark: string, images: ReceivingImage[]) =>
+    JSON.stringify([header, lines, names, remark, images.map((image) => image.id)]);
+  const content = contentOf(form, items, signers, note, attachments);
+  const [baseline, setBaseline] = useState(content);
+  const hasUnsavedChanges = content !== baseline || pendingImages.size > 0;
 
   function clearSaveFeedback() {
     setSaveNotice("");
@@ -195,6 +200,7 @@ export function ReceivingHeaderWorkspace() {
     setNote(opened.note);
     setAttachments(opened.attachments ?? []);
     setPendingImages(new Map());
+    setBaseline(contentOf(opened.header, opened.items, opened.signers, opened.note, opened.attachments ?? []));
     setImageError("");
     nextRowId.current = Math.max(
       2,
@@ -215,8 +221,11 @@ export function ReceivingHeaderWorkspace() {
   }
 
   function resetHeader() {
-    setForm(emptyReceivingHeader());
-    setItems([blankReceivingItem("row-1", todayInBangkok())]);
+    const blankHeader = emptyReceivingHeader();
+    const blankItems = [blankReceivingItem("row-1", todayInBangkok())];
+    setForm(blankHeader);
+    setItems(blankItems);
+    setBaseline(contentOf(blankHeader, blankItems, blankReceivingSigners(), "", []));
     nextRowId.current = 2;
     setSigners(blankReceivingSigners());
     setNote("");
@@ -363,15 +372,15 @@ setReservation(null);
           <ConfirmDialog
             title="สร้างใบรับใหม่?"
             description="หากใบรับที่เปิดไว้มีการแก้ไขที่ยังไม่ได้บันทึก ข้อมูลนั้นจะถูกแทนที่"
-            trigger={<Button type="button" variant="outline" disabled={saving || generatingDocNo}><Plus aria-hidden="true" />สร้างใบรับ</Button>}
+            trigger={<Button type="button" variant="outline" disabled={saving || generatingDocNo}><Plus aria-hidden="true" />สร้างเอกสาร</Button>}
             onConfirm={() => { resetHeader(); setTab("form"); }}
           />
         ) : (
           <DocumentViewActions
             showingForm={tab === "form"}
-            createLabel="สร้างใบรับ"
             disabled={saving || generatingDocNo}
             onCreate={() => setTab("form")}
+            unsaved={hasUnsavedChanges}
             onHistory={() => setTab("history")}
           />
         )}

@@ -167,7 +167,7 @@ export function OrganicExtractionTemperatureWorkspace() {
       <PageHeader
         title={ORGANIC_EXTRACTION_FORM_TITLE}
         description="บันทึกการใช้วัตถุดิบ อุณหภูมิ และ pH แยก 2 รอบการผลิต"
-        actions={<DocumentViewActions showingForm={tab === "form"} createLabel="สร้างเอกสารใหม่" onCreate={handleNew} onHistory={() => setTab("history")} />}
+        actions={<DocumentViewActions showingForm={tab === "form"} onCreate={handleNew} unsaved={hasUnsavedChanges} onHistory={() => setTab("history")} />}
       />
 
       <div className="min-w-0">

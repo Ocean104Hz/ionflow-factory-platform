@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useId, useRef, useState } from "react";
+import { ConfirmDialog } from "@/src/components/factory/confirm-dialog";
 import { DocumentNumberGeneratorDialog } from "@/src/components/factory/document-number-generator";
 import {
   canApplyNumberDate,
@@ -170,6 +171,7 @@ export function FinishedGoodsOrderWorkspace() {
   const [other, setOther] = useState(false);
   const [otherReason, setOtherReason] = useState("");
   const [items, setItems] = useState<Item[]>(blankRows);
+  const [clearing, setClearing] = useState(false);
   const [nextId, setNextId] = useState(8);
   const [responsible, setResponsible] = useState<Signer>(blankSigner);
   const [approver, setApprover] = useState<Signer>(blankSigner);
@@ -210,8 +212,8 @@ export function FinishedGoodsOrderWorkspace() {
   }
   function reset() {
     if (savingRef.current) return;
-    if (!dirty || window.confirm("ต้องการล้างข้อมูลที่กรอกไว้ทั้งหมดหรือไม่?"))
-      clearForm();
+    if (dirty) setClearing(true);
+    else clearForm();
   }
   function handlePrintPreview(record: FinishedGoodsOrder) {
     setViewing(null);
@@ -219,11 +221,6 @@ export function FinishedGoodsOrderWorkspace() {
   }
   function back() {
     if (savingRef.current) return;
-    if (
-      dirty &&
-      !window.confirm("ข้อมูลที่กรอกยังไม่ได้บันทึก ต้องการกลับประวัติหรือไม่?")
-    )
-      return;
     clearForm();
     setTab("history");
   }
@@ -430,13 +427,14 @@ export function FinishedGoodsOrderWorkspace() {
         actions={
           <DocumentViewActions
             showingForm={tab === "form"}
-            createLabel="สร้างเอกสาร"
             disabled={saving}
             onCreate={() => {
               clearForm();
               setNotice("");
               setTab("form");
             }}
+            unsaved={dirty}
+            unsavedMessage="ข้อมูลที่กรอกหรือแก้ไขไว้ยังไม่ได้บันทึกและจะหายไป"
             onHistory={back}
           />
         }
@@ -991,6 +989,16 @@ export function FinishedGoodsOrderWorkspace() {
           setSaveError("");
           setNumberOpen(false);
         }}
+      />
+      <ConfirmDialog
+        live
+        variant="destructive"
+        open={clearing}
+        onOpenChange={setClearing}
+        title="ล้างข้อมูลที่กรอกไว้ทั้งหมด?"
+        description="ข้อมูลที่กรอกหรือแก้ไขไว้ยังไม่ได้บันทึกและจะหายไป"
+        confirmLabel="ล้างข้อมูล"
+        onConfirm={clearForm}
       />
     </div>
   );

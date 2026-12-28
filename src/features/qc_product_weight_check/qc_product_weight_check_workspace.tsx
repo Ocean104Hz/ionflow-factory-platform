@@ -68,6 +68,8 @@ export function QcProductWeightCheckWorkspace() {
       createNewDocument(INITIAL_ROW_ID),
     );
 
+  const [baseline, setBaseline] = useState(() => JSON.stringify(draft));
+
   const [numberReservation, setNumberReservation] = useState<NumberReservation | null>(null);
 
   /* ---------------- UI state ---------------- */
@@ -94,6 +96,8 @@ export function QcProductWeightCheckWorkspace() {
 
   const isEditing = Boolean(draft.id);
 
+  const hasUnsavedChanges = JSON.stringify(draft) !== baseline;
+
   const activeDocument = activeView
     ? (records.find(
       (document) => document.id === activeView.id,
@@ -109,6 +113,7 @@ export function QcProductWeightCheckWorkspace() {
 
     setNumberReservation(null);
     setDraft(next);
+    setBaseline(JSON.stringify(next));
 
     setErrors({});
     setMessage("");
@@ -153,6 +158,7 @@ export function QcProductWeightCheckWorkspace() {
       const saved = await persist(draft, draft.id ? undefined : numberReservation?.id);
       setNumberReservation(null);
       setDraft(saved);
+      setBaseline(JSON.stringify(saved));
 
 
       setErrors({});
@@ -218,6 +224,7 @@ export function QcProductWeightCheckWorkspace() {
       );
 
       setDraft(next);
+      setBaseline(JSON.stringify(next));
       setErrors({});
     }
 
@@ -242,9 +249,9 @@ export function QcProductWeightCheckWorkspace() {
           actions={
             <DocumentViewActions
               showingForm={tab === "form"}
-              createLabel="สร้างเอกสาร"
               disabled={busy || loading || !!loadError}
               onCreate={handleNew}
+              unsaved={hasUnsavedChanges}
               onHistory={() => setTab("history")}
             />
           }
