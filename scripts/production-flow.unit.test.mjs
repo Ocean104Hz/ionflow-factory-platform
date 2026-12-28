@@ -228,7 +228,7 @@ test("production receipt UI keeps the iTECH document structure and Factory behav
 
   for (const text of [
     'title="ใบรับยอดผลิต V2"',
-    "สร้างใบรับยอดผลิต",
+    "<DocumentViewActions",
     "ประวัติใบรับยอดผลิต",
     "ส่วนหัวเอกสาร",
     "สถานที่ *",

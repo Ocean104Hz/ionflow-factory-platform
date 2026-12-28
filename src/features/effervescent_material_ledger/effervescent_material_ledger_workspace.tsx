@@ -256,9 +256,9 @@ export function EffervescentMaterialLedgerWorkspace() {
         actions={
           <DocumentViewActions
             showingForm={tab === "form"}
-            createLabel="สร้างแบบบันทึกใหม่"
             disabled={busy || loading || !!loadError}
             onCreate={handleNew}
+            unsaved={hasUnsavedChanges}
             onHistory={() => setTab("history")}
           />
         }

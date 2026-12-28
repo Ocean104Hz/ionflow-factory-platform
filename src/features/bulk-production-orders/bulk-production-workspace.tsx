@@ -109,7 +109,7 @@ export function BulkProductionWorkspace() {
       <PageHeader
         title="ใบสั่งผลิตสินค้า V2"
         description="จัดทำแผนการผลิตและออกใบสูตร ก่อนบันทึกผลจริงในรายงานการผลิต"
-        actions={<><StatusBadge tone="info">UI MOCK · Bulk ภายใน</StatusBadge><DocumentViewActions showingForm={tab === "form"} createLabel="สร้างใบสั่งผลิตใหม่" onCreate={() => request(blankBulkOrder())} onHistory={() => setTab("history")} /></>}
+        actions={<><StatusBadge tone="info">UI MOCK · Bulk ภายใน</StatusBadge><DocumentViewActions showingForm={tab === "form"} onCreate={() => request(blankBulkOrder())} unsaved={JSON.stringify(doc) !== baseline} onHistory={() => setTab("history")} /></>}
       />
       {message && (
         <p role="status" className="rounded-lg border bg-muted/40 p-3 text-sm">

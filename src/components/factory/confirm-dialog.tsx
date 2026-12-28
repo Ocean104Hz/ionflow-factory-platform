@@ -219,6 +219,33 @@ export function ConfirmDialog({
   );
 }
 
+/** Asks before leaving a form that holds changes that are not saved. */
+export function LeaveFormDialog({
+  open,
+  onOpenChange,
+  onConfirm,
+  description = "ข้อมูลที่กรอกหรือแก้ไขไว้ยังไม่ได้บันทึก หากกลับไปแล้วเปิดเอกสารอื่น ข้อมูลอาจหายไป",
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  onConfirm: () => void;
+  description?: string;
+}) {
+  return (
+    <ConfirmDialog
+      live
+      variant="destructive"
+      open={open}
+      onOpenChange={onOpenChange}
+      title="กลับประวัติโดยไม่บันทึก?"
+      description={description}
+      cancelLabel="กรอกต่อ"
+      confirmLabel="กลับประวัติ"
+      onConfirm={onConfirm}
+    />
+  );
+}
+
 export interface DeleteBlockedReferenceItem {
   id: string;
   name: string;

@@ -12,7 +12,7 @@ const workspace = readFileSync(
 
 test("production order V1 keeps the complete iTECH document UI scaffold", () => {
   for (const label of [
-    "สร้างใบสั่งผลิต",
+    "<DocumentViewActions",
     "ประวัติใบสั่งผลิต",
     "เลขที่เอกสาร",
     "ผลิตปุ๋ย",

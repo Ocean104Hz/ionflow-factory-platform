@@ -78,7 +78,7 @@ export function ProductionQualityWorkspace() {
       <PageHeader
         title="ตรวจสอบคุณภาพการผลิต"
         description={loadError ? `โหลดข้อมูลไม่สำเร็จ: ${loadError} · กรุณารีเฟรชหน้า` : !loaded ? "กำลังโหลดข้อมูลจากฐานข้อมูล" : "บันทึกผลตรวจตามช่วงเวลา ติดตามประวัติ และสรุปผลรายปี · ไม่อนุมัติคุณภาพหรือเปลี่ยนสต็อก"}
-        actions={<DocumentViewActions showingForm={tab === "form"} createLabel="สร้างใบตรวจสอบ" disabled={busy || !loaded} onCreate={() => requestForm(blankInspection())} onHistory={() => setTab("history")} />}
+        actions={<DocumentViewActions showingForm={tab === "form"} disabled={busy || !loaded} onCreate={() => requestForm(blankInspection())} unsaved={dirty} onHistory={() => setTab("history")} />}
       />
       <Tabs value={tab} onValueChange={(next) => { if (!busy && loaded) setTab(next); }} className="min-w-0">
         <div className="max-w-full overflow-x-auto">

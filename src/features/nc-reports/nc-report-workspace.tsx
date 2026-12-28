@@ -133,9 +133,9 @@ export function NCReportWorkspace() {
         actions={
           <DocumentViewActions
             showingForm={tab === "form"}
-            createLabel="สร้างเอกสาร"
             disabled={busy || loading || !!loadError}
             onCreate={() => changeTab("form")}
+            unsaved={dirty}
             onHistory={() => changeTab("history")}
           />
         }

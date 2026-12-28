@@ -194,7 +194,7 @@ export function OrganicWorkspace() {
       <PageHeader
         title="ตรวจคุณภาพปุ๋ยอินทรีย์เคมี"
         description="บันทึกและติดตามผลการตรวจสอบคุณภาพระหว่างกระบวนการผลิต"
-        actions={<DocumentViewActions showingForm={tab === "form"} createLabel="สร้างใบตรวจสอบ" disabled={busy || loading || !!loadError} onCreate={() => guarded(() => openEditor(blankReport(row.profile)))} onHistory={() => setTab("history")} />}
+        actions={<DocumentViewActions showingForm={tab === "form"} disabled={busy || loading || !!loadError} onCreate={() => guarded(() => openEditor(blankReport(row.profile)))} unsaved={dirty} onHistory={() => setTab("history")} />}
       />
       {message && (
         <p

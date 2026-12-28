@@ -11,6 +11,7 @@ import {
   Printer,
   Search,
 } from "lucide-react";
+import { ConfirmDialog as DiscardDialog } from "@/src/components/factory/confirm-dialog";
 import { Button } from "@/src/components/ui/button";
 import { Input } from "@/src/components/ui/input";
 import { Label } from "@/src/components/ui/label";
@@ -114,6 +115,7 @@ export function MixingList() {
   const [editor, setEditor] = useState<MixingReport | null>(() => newReport(records));
   const [editorKey, setEditorKey] = useState(0);
   const [dirty, setDirty] = useState(false);
+  const [discardFor, setDiscardFor] = useState<{ row?: MixingReport } | null>(null);
   const [panel, setPanel] = useState<{ mode: "view"; id: string } | null>(null);
   const filtered = filterReports(records, filters);
   const currentPage = Math.min(
@@ -133,7 +135,10 @@ export function MixingList() {
   }
   function startEditor(row?: MixingReport) {
     if (blocked) return;
-    if (dirty && !window.confirm("มีข้อมูลที่ยังไม่ได้บันทึก ต้องการละทิ้งการแก้ไขหรือไม่?")) return;
+    if (dirty) setDiscardFor({ row });
+    else replaceEditor(row);
+  }
+  function replaceEditor(row?: MixingReport) {
     setEditor(row ? structuredClone(row) : newReport(records));
     setEditorKey((key) => key + 1);
     setDirty(false);
@@ -316,7 +321,7 @@ export function MixingList() {
   ];
   return (
     <div className="space-y-5">
-      <PageHeader title="รายงานผสมปุ๋ยผง" description={error ? `โหลดข้อมูลไม่สำเร็จ: ${error} · กรุณารีโหลดหน้า` : loading ? "กำลังโหลดข้อมูลจาก API" : "รายงานผสมปุ๋ยผง · บันทึกผ่าน API"} actions={<DocumentViewActions showingForm={activeTab === "form"} createLabel="สร้างรายงานผสม" disabled={busy} onCreate={openFormTab} onHistory={() => setActiveTab("history")} />} />
+      <PageHeader title="รายงานผสมปุ๋ยผง" description={error ? `โหลดข้อมูลไม่สำเร็จ: ${error} · กรุณารีโหลดหน้า` : loading ? "กำลังโหลดข้อมูลจาก API" : "รายงานผสมปุ๋ยผง · บันทึกผ่าน API"} actions={<DocumentViewActions showingForm={activeTab === "form"} disabled={busy} onCreate={openFormTab} unsaved={dirty} onHistory={() => setActiveTab("history")} />} />
       {editor && (
         <div className={activeTab === "form" ? "space-y-3" : "hidden"}>
           {editor.id && (
@@ -515,6 +520,9 @@ export function MixingList() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+      <DiscardDialog live variant="destructive" open={discardFor !== null} onOpenChange={(open) => { if (!open) setDiscardFor(null); }}
+        title={discardFor?.row ? `เปิด ${discardFor.row.doc_no} แทน?` : "ล้างแบบฟอร์มที่กรอกค้างอยู่?"} description="ข้อมูลที่กรอกหรือแก้ไขไว้ยังไม่ได้บันทึกและจะหายไป"
+        confirmLabel={discardFor?.row ? "เปิดเอกสาร" : "ล้างแบบฟอร์ม"} confirmDisabled={blocked} onConfirm={() => { replaceEditor(discardFor?.row); setDiscardFor(null); }} />
     </div>
   );
 }

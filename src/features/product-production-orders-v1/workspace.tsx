@@ -3,6 +3,7 @@
 import { useId, useRef, useState } from "react";
 import { AlertCircle, FileSpreadsheet, Printer, Search } from "lucide-react";
 import { Button } from "@/src/components/ui/button";
+import { ConfirmDialog } from "@/src/components/factory/confirm-dialog";
 import { DocumentNumberGeneratorDialog } from "@/src/components/factory/document-number-generator";
 import type { NumberReservation } from "@/src/lib/document-number/contract";
 import { DocumentEditBanner } from "@/src/components/factory/document-edit-banner";
@@ -162,7 +163,7 @@ export function ProductProductionOrdersV1Workspace() {
   const [tab, setTab] = useState("history");
   const [date, setDate] = useState<string>(() => todayInBangkok());
   const [location, setLocation] = useState("");
-  const draftBaseline = useRef({ date, location });
+  const [draftBaseline, setDraftBaseline] = useState({ date, location, materials: "" });
   const [formula, setFormula] = useState("");
   const [mixingReference, setMixingReference] = useState("");
   const { state: bom, ingredientOptions, loading: formulasLoading, error: formulasError } = useBOM();
@@ -176,6 +177,8 @@ export function ProductProductionOrdersV1Workspace() {
   const [editing, setEditing] = useState<ManagedProductionOrder | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<ManagedProductionOrder | null>(null);
   const [deleting, setDeleting] = useState(false);
+  const [switchTo, setSwitchTo] = useState<ManagedProductionOrder | null>(null);
+  const [cancelling, setCancelling] = useState(false);
   const [deleteError, setDeleteError] = useState("");
   const [printRecord, setPrintRecord] = useState<ManagedProductionOrder | null>(null);
   const printBusy = useRef(false);
@@ -241,9 +244,16 @@ export function ProductProductionOrdersV1Workspace() {
   const historyDateError = Boolean(historyFrom && historyTo && historyFrom > historyTo);
   const activeHistoryFilter = Boolean(historySearch || historyFrom || historyTo);
 
+  const hasUnsavedChanges = editing
+    ? date !== editing.date || location !== editing.location || formula !== editing.formulaId || amount !== editing.amount ||
+      note !== editing.note || mixingReference !== editing.mixingReference || JSON.stringify(materials) !== draftBaseline.materials ||
+      (Object.keys(signers) as (keyof Signers)[]).some((key) => signers[key] !== editing.signers[key])
+    : Boolean(prdReservation || date !== draftBaseline.date || location !== draftBaseline.location || formula || amount ||
+      materials.some((row) => !isBlankMaterial(row)) || note || mixingReference || Object.values(signers).some(Boolean));
+
   function resetOrderForm() {
     const today = todayInBangkok();
-    draftBaseline.current = { date: today, location: "" };
+    setDraftBaseline({ date: today, location: "", materials: "" });
     setEditing(null); setDate(today); setLocation("");
     setPrdReservation(null);
     setFormula(""); setAmount(""); setMaterials(padMaterials([])); setNote(""); setMixingReference("");
@@ -253,20 +263,21 @@ export function ProductProductionOrdersV1Workspace() {
   function beginEdit(order: ManagedProductionOrder) {
     if (saving || deleting || prdBusy) return;
     // Do not silently discard unfinished data or a reserved number.
-    const hasDraft = Boolean(editing || prdReservation || date !== draftBaseline.current.date ||
-      location !== draftBaseline.current.location || formula || amount || materials.some((row) => !isBlankMaterial(row)) || note || mixingReference ||
-      Object.values(signers).some(Boolean));
-    if (hasDraft && !window.confirm(prdReservation
-      ? "มีข้อมูลและเลข PRD ที่ยังไม่ได้บันทึก หากเปิดเอกสารอื่น ข้อมูลร่างจะหายและเลขเดิมจะยังถูกจองจนหมดอายุ ต้องการดำเนินการต่อหรือไม่?"
-      : "มีข้อมูลที่ยังไม่ได้บันทึก ต้องการเปิดเอกสารอื่นแทนหรือไม่?")) return;
+    if (editing || hasUnsavedChanges) setSwitchTo(order);
+    else openForEdit(order);
+  }
+
+  function openForEdit(order: ManagedProductionOrder) {
+    const orderMaterials = padMaterials(materialsFromOrder(order.sheet.lines[0].ingredients, Number(order.amount)));
+    setDraftBaseline({ date: order.date, location: order.location, materials: JSON.stringify(orderMaterials) });
     setEditing(order); setDate(order.date); setLocation(order.location); setFormula(order.formulaId);
-    setAmount(order.amount); setMaterials(padMaterials(materialsFromOrder(order.sheet.lines[0].ingredients, Number(order.amount)))); setNote(order.note); setMixingReference(order.mixingReference);
+    setAmount(order.amount); setMaterials(orderMaterials); setNote(order.note); setMixingReference(order.mixingReference);
     setSigners({ ...order.signers }); setPrdReservation(null);
     setSaveError(""); setNotice(""); setStockWarning(""); setTab("form");
   }
 
   function cancelEdit() {
-    if (saving || !window.confirm("ยกเลิกการแก้ไขโดยไม่บันทึกหรือไม่?")) return;
+    if (saving) return;
     resetOrderForm(); setSaveError(""); setTab("history");
   }
 
@@ -330,7 +341,7 @@ export function ProductProductionOrdersV1Workspace() {
         skipped ? `ไม่ได้ตัดสต๊อก: ${skipped}` : ""].filter(Boolean).join(" · "));
       if (editing) resetOrderForm();
       else {
-        draftBaseline.current = { date, location };
+        setDraftBaseline({ date, location, materials: "" });
         setPrdReservation(null);
         setFormula(""); setAmount(""); setMaterials(padMaterials([])); setNote(""); setMixingReference("");
         setSigners({ preparedBy: "", qaOfficer: "", productionOfficer: "", manager: "" });
@@ -351,7 +362,7 @@ export function ProductProductionOrdersV1Workspace() {
       {editing && (
         <DocumentEditBanner
           documentNumber={editing.documentNumber}
-          onCancel={cancelEdit}
+          onCancel={() => setCancelling(true)}
           disabled={saving || deleting}
         />
       )}
@@ -361,9 +372,9 @@ export function ProductProductionOrdersV1Workspace() {
         actions={
           <DocumentViewActions
             showingForm={tab === "form"}
-            createLabel="สร้างใบสั่งผลิตสินค้า"
             disabled={loading || saving || deleting || prdBusy}
             onCreate={() => setTab("form")}
+            unsaved={hasUnsavedChanges}
             onHistory={() => setTab("history")}
           />
         }
@@ -782,6 +793,13 @@ export function ProductProductionOrdersV1Workspace() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+      <ConfirmDialog live variant="destructive" open={switchTo !== null} onOpenChange={(open) => { if (!open) setSwitchTo(null); }}
+        title={`เปิด ${switchTo?.documentNumber ?? ""} แทน?`} confirmLabel="เปิดเอกสาร" confirmDisabled={saving || deleting}
+        description={prdReservation ? "ข้อมูลที่กรอกค้างไว้จะหายไป และเลข PRD ที่จองไว้จะยังถูกจองจนหมดอายุ"
+          : hasUnsavedChanges ? "ข้อมูลที่กรอกหรือแก้ไขไว้ยังไม่ได้บันทึกและจะหายไป" : `กำลังเปิดแก้ไข ${editing?.documentNumber ?? ""} อยู่ โดยยังไม่มีการแก้ไข`}
+        onConfirm={() => { if (switchTo) openForEdit(switchTo); setSwitchTo(null); }} />
+      <ConfirmDialog live variant="destructive" open={cancelling} onOpenChange={setCancelling} title="ยกเลิกการแก้ไข?" cancelLabel="แก้ไขต่อ" confirmLabel="ยกเลิกการแก้ไข" confirmDisabled={saving}
+        description={hasUnsavedChanges ? "ข้อมูลที่แก้ไขไว้ยังไม่ได้บันทึกและจะหายไป เอกสารเดิมยังอยู่" : "ยังไม่มีการแก้ไข เอกสารเดิมยังอยู่"} onConfirm={cancelEdit} />
     </div>
   );
 }

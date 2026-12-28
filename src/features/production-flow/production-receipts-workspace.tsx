@@ -151,6 +151,8 @@ export function ProductionReceiptsWorkspace() {
     );
   }
 
+  const hasUnsavedChanges = !!receipt && JSON.stringify(flow.receipts.find(({ id }) => id === receipt.id)) !== JSON.stringify(receipt);
+
   return (
     <div className="min-w-0 space-y-5">
       <PageHeader
@@ -161,9 +163,9 @@ export function ProductionReceiptsWorkspace() {
             <StatusBadge tone="warning">ยืนยันแล้วลง Stock Ledger</StatusBadge>
             <DocumentViewActions
               showingForm={tab === "form"}
-              createLabel="สร้างใบรับยอดผลิต"
-              confirmCreate={!!receipt && JSON.stringify(flow.receipts.find(({ id }) => id === receipt.id)) !== JSON.stringify(receipt)}
+              confirmCreate={hasUnsavedChanges}
               onCreate={() => { setReceipt(null); setErrors({}); setMessage(""); setTab("form"); }}
+              unsaved={hasUnsavedChanges}
               onHistory={() => setTab("history")}
             />
           </>

@@ -70,7 +70,7 @@ export function PackagingWorkspace() {
       <PageHeader
         title="ใบรายงานการบรรจุปุ๋ยอินทรีย์"
         description="บันทึกผลตรวจบรรจุ Load Cell และเทียบเครื่องชั่ง"
-        actions={<DocumentViewActions showingForm={tab === "form"} createLabel="สร้างรายงานใหม่" disabled={busy || loading || !!error} onCreate={() => request(newReport())} onHistory={() => setTab("history")} />}
+        actions={<DocumentViewActions showingForm={tab === "form"} disabled={busy || loading || !!error} onCreate={() => request(newReport())} unsaved={dirty} onHistory={() => setTab("history")} />}
       />
       <PackagingLoadStatus loading={loading} error={error} retry={retry} />
       <div className="min-w-0">

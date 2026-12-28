@@ -154,6 +154,11 @@ export function PackingSummaryWorkspace() {
       ),
   );
   const [pageSize, setPageSize] = useState(10);
+  // Row ids are generated, so a blank form is compared without them.
+  const contentOf = (record: Pick<PackingSummary, "location" | "date" | "documentNo" | "items" | "signers" | "reportIds">) =>
+    JSON.stringify([record.location, record.date, record.documentNo, record.items.map((item) => ({ ...item, id: "" })), record.signers, record.reportIds]);
+  const hasUnsavedChanges = contentOf({ location, date, documentNo, items, signers, reportIds }) !==
+    contentOf(editing ?? { location: "", date: "", documentNo: "", items: [emptyItem("")], signers: blankSigners, reportIds: [] });
   const activePage = Math.min(
     page,
     Math.max(1, Math.ceil(filtered.length / pageSize)),
@@ -317,9 +322,9 @@ export function PackingSummaryWorkspace() {
         actions={
           <DocumentViewActions
             showingForm={tab === "form"}
-            createLabel="สร้างใบแจ้งสั่งแพ็ค"
             disabled={busy}
             onCreate={() => open(null)}
+            unsaved={hasUnsavedChanges}
             onHistory={() => setTab("history")}
           />
         }

@@ -153,9 +153,9 @@ function SubmissionLogWorkspaceContent() {
         actions={
           <DocumentViewActions
             showingForm={tab === "form"}
-            createLabel="สร้างแบบบันทึก"
             disabled={busy || loading || !!loadError}
             onCreate={() => changeTab("form")}
+            unsaved={JSON.stringify(row) !== baseline}
             onHistory={() => changeTab("history")}
           />
         }
