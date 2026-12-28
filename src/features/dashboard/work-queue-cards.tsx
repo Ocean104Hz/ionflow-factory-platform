@@ -1,10 +1,15 @@
 import Link from "next/link";
 import {
   ArrowUpRight,
+  Boxes,
   ClipboardCheck,
   ClipboardList,
+  Container,
+  Droplets,
   Factory,
   FlaskConical,
+  Leaf,
+  Package,
   PackageCheck,
   PackageOpen,
   ShoppingCart,
@@ -15,6 +20,7 @@ import { Badge } from "@/src/components/ui/badge";
 import { Card } from "@/src/components/ui/card";
 import { cn } from "@/src/lib/utils";
 import { OVERDUE_DAYS, WARNING_DAYS, type DashboardQueue, type QueueKey } from "./dashboard-domain";
+import { REFILL_DAYS, type RefillItem, type RefillList, type StockKey, type StockPosition } from "./dashboard-stock";
 
 type QueueView = { code: string; label: string; detail: string; href: string; icon: LucideIcon };
 const procurement: Partial<Record<QueueKey, QueueView>> = {
@@ -30,17 +36,62 @@ const operations: Partial<Record<QueueKey, QueueView>> = {
   delivery: { code: "ส่ง", label: "ฉบับร่าง", detail: "ใบส่งสินค้าที่ยังไม่ส่งข้อมูล", href: "/delivery-orders", icon: Truck },
 };
 
-function QueueCard({
-  id, eyebrow, title, note, views, queues, tone, showAge = false,
-}: {
+const stockViews: Record<StockKey, Omit<QueueView, "detail">> = {
+  raw: { code: "RM", label: "วัตถุดิบ", href: "/stock_rm_ff", icon: Leaf },
+  wip: { code: "WIP", label: "งานระหว่างผลิต", href: "/stock_wip_ff", icon: Droplets },
+  products: { code: "FG", label: "สินค้าสำเร็จรูป", href: "/stock_products", icon: Package },
+  "products-bio": { code: "BIO", label: "สินค้า BIO", href: "/stock_products_bio", icon: Boxes },
+  packaging: { code: "PK", label: "บรรจุภัณฑ์", href: "/stock_remaining_materials_ff", icon: PackageOpen },
+  "customer-materials": { code: "ลูกค้า", label: "วัสดุของลูกค้า", href: "/stock_customer_materials", icon: Container },
+};
+
+const number = (value: number) => value.toLocaleString("th-TH", { maximumFractionDigits: 0 });
+const month = (value: string) =>
+  new Intl.DateTimeFormat("th-TH", { month: "short", year: "numeric", timeZone: "UTC" }).format(new Date(`${value}T00:00:00Z`));
+
+type Tag = { text: string; tone: "warning" | "danger" };
+type Row = QueueView & { key: string; value: string; tags?: Tag[] };
+const queueRow = (view: QueueView, queue: DashboardQueue, showAge: boolean): Row => ({
+  ...view, key: queue.key, value: number(queue.total),
+  tags: showAge
+    ? [{ text: `เริ่มล่าช้า ${number(queue.warning)}`, tone: "warning" }, { text: `เกินกำหนด ${number(queue.overdue)}`, tone: "danger" }]
+    : undefined,
+});
+
+/** Names the most urgent item that can still be reordered in time. */
+function refillRow(key: string, view: Omit<QueueView, "detail">, list: RefillList, about: string, describe: (item: RefillItem) => string): Row {
+  const left = list.items.filter((item) => item.remaining > 0);
+  return {
+    ...view, key, value: number(list.items.length),
+    detail: left.length ? `${about} · ด่วนสุด ${left[0].name.trim()} ${describe(left[0])}` : about,
+    tags: [{ text: `ใกล้หมด ${number(left.length)}`, tone: "warning" }, { text: `หมดแล้ว ${number(list.items.length - left.length)}`, tone: "danger" }],
+  };
+}
+
+function stockRow(stock: StockPosition, today: string): Row {
+  const units = stock.quantities.slice(0, 3).map(({ unit, quantity }) => `${number(quantity)} ${unit}`.trim()).join(" · ");
+  const sizes = [stock.litres ? `${number(stock.litres)} ลิตร` : "", stock.kg ? `${number(stock.kg)} กก.` : ""].filter(Boolean);
+  const count = `มีของ ${number(stock.inStock)} จาก ${number(stock.items)} รายการ`;
+  const figures =
+    stock.key === "raw" ? { value: `฿${number(stock.value ?? 0)}`, detail: `${units || "0 กก."} · ${count}` }
+    : stock.key === "wip" ? { value: units || "0", detail: `${count}${stock.quantities.some(({ unit }) => !unit) ? " · ต้นทางไม่ได้ระบุหน่วย" : ""}` }
+    : stock.key === "products" || stock.key === "products-bio" ? { value: sizes[0] ?? "0", detail: [sizes[1] && `ผง/เม็ดอีก ${sizes[1]}`, count].filter(Boolean).join(" · ") }
+    : { value: `${number(stock.inStock)} รายการ`, detail: count };
+  if (!stock.asOf) return { ...stockViews[stock.key], key: stock.key, value: "—", detail: "ยังไม่มีข้อมูลสต็อก" };
+  const tags: Tag[] = [];
+  if (stock.asOf.slice(0, 7) < today.slice(0, 7)) tags.push({ text: `ข้อมูลถึงงวด ${month(stock.asOf)}`, tone: "warning" });
+  if (stock.negative) tags.push({ text: `ติดลบ ${number(stock.negative)} รายการ`, tone: "danger" });
+  return { ...stockViews[stock.key], ...figures, key: stock.key, tags };
+}
+
+function QueueCard({ id, eyebrow, title, note, rows, tone, wide = false }: {
   id: string;
   eyebrow: string;
   title: string;
   note: React.ReactNode;
-  views: Partial<Record<QueueKey, QueueView>>;
-  queues: DashboardQueue[];
+  rows: Row[];
   tone: "primary" | "success";
-  showAge?: boolean;
+  wide?: boolean;
 }) {
   const accent = tone === "primary" ? "text-(--primary-ink)" : "text-success";
   return (
@@ -52,58 +103,67 @@ function QueueCard({
         </div>
         {note}
       </div>
-      <ul className="divide-y">
-        {queues.map((queue) => {
-          const view = views[queue.key]!;
-          return (
-            <li key={queue.key}>
-              <Link
-                href={view.href}
-                aria-label={`${view.code} ${view.label} ${queue.total} รายการ${showAge ? ` เริ่มล่าช้า ${queue.warning} เกินกำหนด ${queue.overdue}` : ""}`}
-                className="group grid grid-cols-[auto_1fr_auto] items-center gap-3 rounded-lg py-4 focus-visible:outline-2 focus-visible:outline-ring"
+      <ul className={wide ? "grid xl:grid-cols-2 xl:gap-x-10 [&>li]:border-b xl:[&>li:nth-last-child(-n+2)]:border-b-0 [&>li:last-child]:border-b-0" : "divide-y"}>
+        {rows.map((row) => (
+          <li key={row.key}>
+            <Link
+              href={row.href}
+              aria-label={[`${row.code} ${row.label} ${row.value}`, ...(row.tags ?? []).map((tag) => tag.text)].join(" ")}
+              className="group grid grid-cols-[auto_1fr_auto] items-center gap-3 rounded-lg py-4 focus-visible:outline-2 focus-visible:outline-ring"
+            >
+              <span
+                className={cn(
+                  "flex size-10 items-center justify-center rounded-xl transition-colors duration-200",
+                  accent,
+                  tone === "primary" ? "bg-primary/7 group-hover:bg-primary/12" : "bg-success/8 group-hover:bg-success/15",
+                )}
               >
-                <span
-                  className={cn(
-                    "flex size-10 items-center justify-center rounded-xl transition-colors duration-200",
-                    accent,
-                    tone === "primary" ? "bg-primary/7 group-hover:bg-primary/12" : "bg-success/8 group-hover:bg-success/15",
-                  )}
-                >
-                  <view.icon className="size-4.5" aria-hidden="true" />
+                <row.icon className="size-4.5" aria-hidden="true" />
+              </span>
+              <span className="min-w-0">
+                <span className="block text-sm font-bold text-(--primary-ink)">
+                  <span className={cn("mr-1.5", accent)}>{row.code}</span>
+                  {row.label}
                 </span>
-                <span className="min-w-0">
-                  <span className="block text-sm font-bold text-(--primary-ink)">
-                    <span className={cn("mr-1.5", accent)}>{view.code}</span>
-                    {view.label}
+                <span className="mt-0.5 block text-xs text-muted-foreground">{row.detail}</span>
+                {!!row.tags?.length && (
+                  <span className="mt-1.5 flex flex-wrap gap-x-3 gap-y-1 text-[11px] font-semibold">
+                    {row.tags.map((tag) => <span key={tag.text} className={tag.tone === "warning" ? "text-warning" : "text-danger"}>{tag.text}</span>)}
                   </span>
-                  <span className="mt-0.5 block text-xs text-muted-foreground">{view.detail}</span>
-                  {showAge && (
-                    <span className="mt-1.5 flex flex-wrap gap-x-3 gap-y-1 text-[11px] font-semibold">
-                      <span className="text-warning">เริ่มล่าช้า {queue.warning.toLocaleString("th-TH")}</span>
-                      <span className="text-danger">เกินกำหนด {queue.overdue.toLocaleString("th-TH")}</span>
-                    </span>
-                  )}
-                </span>
-                <span className="flex items-center gap-2">
-                  <span className="text-2xl font-bold text-(--primary-ink) tabular-nums">{queue.total.toLocaleString("th-TH")}</span>
-                  <ArrowUpRight
-                    className="size-4 text-muted-foreground/50 transition-transform duration-200 group-hover:text-(--primary-ink) motion-safe:group-hover:translate-x-0.5 motion-safe:group-hover:-translate-y-0.5"
-                    aria-hidden="true"
-                  />
-                </span>
-              </Link>
-            </li>
-          );
-        })}
+                )}
+              </span>
+              <span className="flex items-center gap-2">
+                <span className={cn("text-right font-bold text-(--primary-ink) tabular-nums", wide ? "text-lg sm:text-xl" : "text-2xl")}>{row.value}</span>
+                <ArrowUpRight
+                  className="size-4 shrink-0 text-muted-foreground/50 transition-transform duration-200 group-hover:text-(--primary-ink) motion-safe:group-hover:translate-x-0.5 motion-safe:group-hover:-translate-y-0.5"
+                  aria-hidden="true"
+                />
+              </span>
+            </Link>
+          </li>
+        ))}
       </ul>
     </Card>
   );
 }
 
-export function WorkQueueCards({ queues }: { queues: DashboardQueue[] }) {
-  const buying = queues.filter((queue) => procurement[queue.key]);
-  const working = queues.filter((queue) => operations[queue.key]);
-  if (!queues.length) return null;
+export function WorkQueueCards({ queues, refill, stock, today }: {
+  queues: DashboardQueue[];
+  refill: { raw: RefillList | null; packaging: RefillList | null };
+  stock: StockPosition[];
+  today: string;
+}) {
+  const rowsOf = (views: Partial<Record<QueueKey, QueueView>>, showAge: boolean) =>
+    queues.flatMap((queue) => { const view = views[queue.key]; return view ? [queueRow(view, queue, showAge)] : []; });
+  const buying = rowsOf(procurement, false);
+  if (refill.raw)
+    buying.push(refillRow("raw-refill", { ...stockViews.raw, label: "ต้องสั่งเพิ่ม" }, refill.raw, `เหลือใช้ไม่ถึง ${REFILL_DAYS} วัน`,
+      (item) => `อีก ${number(item.daysLeft ?? 0)} วัน`));
+  if (refill.packaging)
+    buying.push(refillRow("packaging-refill", { ...stockViews.packaging, label: "ต้องสั่งเพิ่ม" }, refill.packaging, "ต่ำกว่า Safety stock",
+      (item) => `เหลือ ${number(item.remaining)} ${item.unit}`));
+  const working = rowsOf(operations, true);
+  if (!buying.length && !working.length && !stock.length) return null;
   return (
     <section aria-labelledby="current-queues-title" className="space-y-5">
       <div>
@@ -114,19 +174,23 @@ export function WorkQueueCards({ queues }: { queues: DashboardQueue[] }) {
       <div className={cn("grid gap-5", buying.length > 0 && working.length > 0 && "xl:grid-cols-2")}>
         {buying.length > 0 && (
           <QueueCard
-            id="procurement-queue-title" eyebrow="Procurement flow" title="คิวงานจัดซื้อ" tone="primary"
+            id="procurement-queue-title" eyebrow="Procurement flow" title="คิวงานจัดซื้อ" tone="primary" rows={buying}
             note={<Badge variant="secondary" className="rounded-full px-3 py-1">ตามสิทธิ์ของคุณ</Badge>}
-            views={procurement} queues={buying}
           />
         )}
         {working.length > 0 && (
           <QueueCard
-            id="operations-queue-title" eyebrow="Operations flow" title="คิวหน้างาน" tone="success" showAge
+            id="operations-queue-title" eyebrow="Operations flow" title="คิวหน้างาน" tone="success" rows={working}
             note={<span className="text-right text-[11px] font-medium text-muted-foreground">SLA {WARNING_DAYS} วัน / {OVERDUE_DAYS} วัน</span>}
-            views={operations} queues={working}
           />
         )}
       </div>
+      {stock.length > 0 && (
+        <QueueCard
+          id="stock-title" eyebrow="Stock flow" title="สต็อกคงเหลือ" tone="primary" wide rows={stock.map((row) => stockRow(row, today))}
+          note={<span className="text-right text-[11px] font-medium text-muted-foreground">งวดล่าสุดของแต่ละหน้า</span>}
+        />
+      )}
     </section>
   );
 }

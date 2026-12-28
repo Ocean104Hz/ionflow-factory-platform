@@ -27,9 +27,11 @@ import type { AnalyticsRow, SeriesKey } from "./dashboard-domain";
 const config = {
   sales: { label: "ยอดขาย", color: "var(--primary-ink)" },
   producedLitres: { label: "ยอดผลิตปุ๋ย", color: "var(--success)" },
-  orders: { label: "คำสั่งซื้อ", color: "var(--warning)" },
+  rawUsedKg: { label: "วัตถุดิบเบิกใช้", color: "var(--info)" },
+  salesOrders: { label: "ใบสั่งขาย", color: "var(--primary-ink)" },
+  orders: { label: "คำสั่งผลิต", color: "var(--warning)" },
 } satisfies ChartConfig;
-const units: Record<SeriesKey, string> = { sales: "บาท", producedLitres: "ลิตร", orders: "รายการ" };
+const units: Record<SeriesKey, string> = { sales: "บาท", producedLitres: "ลิตร", rawUsedKg: "กก.", salesOrders: "ใบ", orders: "ใบ" };
 const number = (value: number) => value.toLocaleString("th-TH", { maximumFractionDigits: 3 });
 const label = (value: string, year = true) =>
   new Intl.DateTimeFormat("th-TH", {
@@ -39,21 +41,35 @@ const label = (value: string, year = true) =>
     timeZone: "UTC",
   }).format(new Date(`${value.length === 7 ? `${value}-01` : value}T00:00:00Z`));
 
+function ComingSoonLabel({ name, color }: { name: string; color: string }) {
+  return (
+    <Button variant="outline" size="sm" disabled className="h-9 bg-muted/40 text-xs font-semibold text-muted-foreground shadow-none disabled:opacity-100">
+      <span className="size-2.5 rounded-full" style={{ backgroundColor: color }} aria-hidden="true" />
+      {name} · Coming soon
+    </Button>
+  );
+}
+
 export function FactoryDailyOverviewChart({
   rows,
   totals,
+  salesComingSoon,
   showOrdersLink,
 }: {
   rows: AnalyticsRow[];
   /** Only the series this user may see, with their totals for the period. */
   totals: Partial<Record<SeriesKey, number>>;
+  /** Shows sales and orders as closed labels instead of selectable lines. */
+  salesComingSoon: boolean;
   showOrdersLink: boolean;
 }) {
   const gradientId = `trend-${useId().replaceAll(":", "")}`;
-  const [picked, setPicked] = useState<SeriesKey>("producedLitres");
+  const [picked, setPicked] = useState<SeriesKey | null>(null);
   const series = (Object.keys(config) as SeriesKey[]).filter((key) => totals[key] !== undefined);
   // One unit at a time: baht, litres and document counts must not share an axis.
-  const active = series.includes(picked) ? picked : series[0];
+  // Until one is chosen, open on production.
+  const active = picked && series.includes(picked) ? picked : series.includes("producedLitres") ? "producedLitres" : series[0];
+  const firstFilled = rows.findIndex((row) => row[active] !== 0);
   const monthly = rows[0]?.date.length === 7;
   const empty = rows.every((row) => row[active] === 0);
   return (
@@ -61,9 +77,9 @@ export function FactoryDailyOverviewChart({
       <div className="flex flex-wrap items-start justify-between gap-3 border-b pb-4">
         <div>
           <h2 id="daily-overview-title" className="text-base font-bold text-(--primary-ink) sm:text-lg">
-            ภาพรวมราย{monthly ? "เดือน" : "วัน"} (การผลิต ยอดขาย และคำสั่งซื้อ)
+            ภาพรวมราย{monthly ? "เดือน" : "วัน"} (การผลิต ยอดขาย และ{salesComingSoon ? "คำสั่งซื้อ" : "คำสั่งผลิต"})
           </h2>
-          <p className="mt-1 text-xs text-muted-foreground">คลิกป้ายเพื่อเลือกเส้นกราฟที่ต้องการดู</p>
+          <p className="mt-1 text-xs text-muted-foreground">คลิกป้ายเพื่อเลือกเส้นกราฟที่ต้องการดู{salesComingSoon && " · ยอดขายและคำสั่งซื้ออยู่ระหว่างพัฒนา"}</p>
         </div>
         {showOrdersLink && (
           <Button variant="link" size="sm" className="px-0 font-bold text-(--primary-ink)" asChild>
@@ -73,6 +89,7 @@ export function FactoryDailyOverviewChart({
       </div>
       <div className="my-5 flex flex-wrap items-center justify-between gap-3">
         <div role="group" aria-label="เลือกเส้นกราฟ" className="flex flex-wrap gap-2">
+          {salesComingSoon && <ComingSoonLabel name="ยอดขาย" color={config.sales.color} />}
           {series.map((key) => (
             <Button
               key={key}
@@ -91,9 +108,11 @@ export function FactoryDailyOverviewChart({
               {config[key].label} ({units[key]})
             </Button>
           ))}
+          {salesComingSoon && <ComingSoonLabel name="คำสั่งซื้อ" color={config.orders.color} />}
         </div>
         <dl className="flex flex-wrap gap-x-4 gap-y-1 rounded-xl border bg-muted/40 px-4 py-2 text-xs">
           <dt className="text-muted-foreground">สรุปช่วงเวลา:</dt>
+          {salesComingSoon && <><dd>ยอดขาย: Coming soon</dd><dd>คำสั่งซื้อ: Coming soon</dd></>}
           {series.map((key) => (
             <dd key={key} className={key === active ? "font-bold" : undefined} style={key === active ? { color: config[key].color } : undefined}>
               {config[key].label}: {number(totals[key] ?? 0)} {units[key]}
@@ -130,7 +149,7 @@ export function FactoryDailyOverviewChart({
               orientation="right"
               width={active === "sales" ? 76 : 52}
               domain={[0, empty ? 4 : "auto"]}
-              allowDecimals={active !== "orders"}
+              allowDecimals={units[active] !== "ใบ"}
               tickFormatter={(value) => number(Number(value))}
               tickLine={false}
               axisLine={false}
@@ -166,6 +185,11 @@ export function FactoryDailyOverviewChart({
           </p>
         )}
       </div>
+      {monthly && firstFilled > 0 && (
+        <p className="mt-2 text-xs text-muted-foreground">
+          {config[active].label}ในช่วงนี้มีข้อมูลตั้งแต่ {label(rows[firstFilled].date)} เดือนก่อนหน้าที่เป็น 0 คือยังไม่มีข้อมูลในระบบ
+        </p>
+      )}
       <Collapsible className="mt-3">
         <CollapsibleTrigger asChild>
           <Button variant="ghost" size="sm" className="group px-1 text-xs font-normal text-muted-foreground">
