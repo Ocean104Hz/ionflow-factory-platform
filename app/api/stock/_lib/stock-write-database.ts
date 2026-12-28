@@ -1,4 +1,5 @@
 import "server-only";
+import { businessContext } from "../../../../src/server/factory-runtime/business-context.ts";
 
 import { Pool } from "pg";
 
@@ -36,6 +37,8 @@ const cache = globalThis as typeof globalThis & {
 };
 
 function getStockWritePool(): Pool {
+  const scoped = businessContext();
+  if (scoped) return scoped.pool;
   const config = readDatabaseConfig();
 
   if (cache.foliarStockWritePool) {

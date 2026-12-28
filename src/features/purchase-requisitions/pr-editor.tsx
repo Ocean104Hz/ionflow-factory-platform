@@ -3,7 +3,7 @@ import { ThaiDateInput } from "@/src/components/ui/thai-date-input";
 import { useState } from "react";
 import { DocumentNumberGenerator } from "@/src/components/factory/document-number-generator";
 import { canApplyNumberDate, numberMatchesDraft, type NumberReservation } from "@/src/lib/document-number/contract";
-import { useRouter } from "next/navigation";
+import { useBusinessRouter as useRouter } from "@/src/components/factory/business-navigation";
 import { Button } from "@/src/components/ui/button";
 import { Input } from "@/src/components/ui/input";
 import { Textarea } from "@/src/components/ui/textarea";

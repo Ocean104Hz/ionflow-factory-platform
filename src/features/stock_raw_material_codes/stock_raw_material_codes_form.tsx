@@ -1,4 +1,5 @@
 "use client";
+import { businessFetch } from "@/src/lib/factory-path";
 
 import {
   useId,
@@ -154,7 +155,7 @@ async function saveMaterial(
   let response: Response;
 
   try {
-    response = await fetch(STOCK_API, {
+    response = await businessFetch(STOCK_API, {
       method: "POST",
       credentials: "same-origin",
       cache: "no-store",

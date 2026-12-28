@@ -1,3 +1,4 @@
+import { businessFetch } from "@/src/lib/factory-path";
 import {
   WIP_MASTER_ITEMS,
   type WipItemId,
@@ -149,7 +150,7 @@ export function readWipStockReferenceBalances(
 export async function loadWipStockReferenceBalances(
   signal: AbortSignal,
 ): Promise<WipStockReferenceBalance[]> {
-  const response = await fetch(STOCK_API, {
+  const response = await businessFetch(STOCK_API, {
     method: "GET",
     credentials: "same-origin",
     cache: "no-store",

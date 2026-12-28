@@ -1,3 +1,4 @@
+import { businessFetch } from "@/src/lib/factory-path";
 import {
   DAILY_FIELDS, ITEM_FIELDS, SO_FIELDS, SO_SHEETS, STOCK_SHEET, SUMMARY_FIELDS,
   isSoSheet, rowIdentity, soGroup, stockGroup, validPeriod,
@@ -127,7 +128,7 @@ export function parseImportResult(value: unknown, expected: number): number {
 export const DRAFT_ENDPOINT = "/api/stock/products-bio/draft";
 export async function fetchBioReport(period: string, signal?: AbortSignal): Promise<{ data: PreviewRow[]; revision: string }> {
   if (!validPeriod(period)) throw new Error("INVALID_PERIOD");
-  const response = await fetch(`${DRAFT_ENDPOINT}?period=${encodeURIComponent(period)}`, { credentials: "same-origin", cache: "no-store", signal });
+  const response = await businessFetch(`${DRAFT_ENDPOINT}?period=${encodeURIComponent(period)}`, { credentials: "same-origin", cache: "no-store", signal });
   const result: unknown = await response.json();
   if (!response.ok) throw new Error(errorCode(result, "BIO_READ_FAILED"));
   const data = parseStoredRows(result, period);
@@ -138,7 +139,7 @@ export async function fetchBioReport(period: string, signal?: AbortSignal): Prom
 // Yearly summary (read-only): item + summary of every stock row, grouped by month that has data.
 export async function fetchBioYear(year: string, signal?: AbortSignal): Promise<MonthRows[]> {
   if (!/^\d{4}$/.test(year)) throw new Error("INVALID_PERIOD");
-  const response = await fetch(`/api/stock/products-bio?year=${encodeURIComponent(year)}`, { credentials: "same-origin", cache: "no-store", signal });
+  const response = await businessFetch(`/api/stock/products-bio?year=${encodeURIComponent(year)}`, { credentials: "same-origin", cache: "no-store", signal });
   const result: unknown = await response.json();
   if (!response.ok) throw new Error(errorCode(result, "BIO_READ_FAILED"));
   if (!record(result) || result.ok !== true || !Array.isArray(result.months)) throw new Error("BIO_READ_RESPONSE_INVALID");

@@ -1,5 +1,6 @@
 
 import "server-only";
+import { businessContext } from "../factory-runtime/business-context.ts";
 
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
@@ -12,16 +13,21 @@ import {
   type AuthenticatedFactoryUser,
 } from "./auth-service.ts";
 
+import { isFactorySession } from "../factory-runtime/session.ts";
 import { SESSION_COOKIE } from "./auth-http.ts";
 import { verifyFirebaseSessionCookie } from "./firebase-admin.ts";
 import { findFactoryUserByUid } from "./access-repository.ts";
 
 export async function readCurrentFactoryUser():
   Promise<AuthenticatedFactoryUser | null> {
+  const scoped = businessContext();
+  if (scoped) return scoped.user;
   await connection();
 
   const session = (await cookies()).get(SESSION_COOKIE)?.value;
 
+  // Unmigrated modules may only use the original database and session.
+  if (isFactorySession(session)) return null;
   if (!session) {
     console.warn("FACTORY_AUTH_SESSION_MISSING");
     return null;

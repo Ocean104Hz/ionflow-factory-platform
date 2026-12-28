@@ -1,4 +1,5 @@
 "use client";
+import { businessFetch } from "@/src/lib/factory-path";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -776,7 +777,7 @@ async function requestStockJson(
 ): Promise<Record<string, unknown>> {
   let response: Response;
   try {
-    response = await fetch(url, {
+    response = await businessFetch(url, {
       ...init,
       credentials: "same-origin",
       cache: "no-store",

@@ -28,8 +28,8 @@ export async function POST(request: NextRequest) {
   } catch (error) {
     if (error instanceof FactoryAuthError) return authErrorResponse(error);
     const known = error instanceof HubIntegrationError;
-    if (!known) console.error("Could not save W1-FF document", error);
-    return NextResponse.json({ ok: false, message: known ? error.message : "บันทึกข้อมูล W1-FF ไม่สำเร็จ" },
+    if (!known) console.error("HUB_DOCUMENT_SAVE_FAILED");
+    return NextResponse.json({ ok: false, message: known ? error.message : "บันทึกข้อมูลเอกสาร ไม่สำเร็จ" },
       { headers, status: known ? error.status : 503 });
   }
 }

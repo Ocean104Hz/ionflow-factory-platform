@@ -1,6 +1,6 @@
-
 "use client";
 
+import { businessFetch } from "@/src/lib/factory-path";
 import { useEffect, useRef, useState } from "react";
 import { numberMatchesDraft, canApplyNumberDate, type NumberReservation } from "@/src/lib/document-number/contract";
 import { Save } from "lucide-react";
@@ -141,7 +141,7 @@ async function getCsrfToken(): Promise<string> {
 async function fetchRecord(
     id: string,
 ): Promise<MaterialIssueRecord> {
-    const response = await fetch(
+    const response = await businessFetch(
         `/api/material-issues?id=${encodeURIComponent(id)}`,
         { cache: "no-store" },
     );
@@ -199,7 +199,7 @@ export function MaterialIssueWorkspace() {
 
         async function loadRecords() {
             try {
-                const response = await fetch("/api/material-issues", {
+                const response = await businessFetch("/api/material-issues", {
                     cache: "no-store",
                     signal: controller.signal,
                 });
@@ -303,7 +303,7 @@ export function MaterialIssueWorkspace() {
         try {
             const csrfToken = await getCsrfToken();
 
-            const response = await fetch(
+            const response = await businessFetch(
                 editingId
                     ? `/api/material-issues?id=${encodeURIComponent(editingId)}`
                     : "/api/material-issues",
@@ -658,7 +658,7 @@ export function MaterialIssueWorkspace() {
         try {
             const csrfToken = await getCsrfToken();
 
-            const response = await fetch(
+            const response = await businessFetch(
                 `/api/material-issues?id=${encodeURIComponent(record.id)}`,
                 {
                     method: "DELETE",

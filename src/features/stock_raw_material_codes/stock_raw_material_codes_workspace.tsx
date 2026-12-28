@@ -1,4 +1,5 @@
 "use client";
+import { businessFetch } from "@/src/lib/factory-path";
 
 import { useEffect, useRef, useState } from "react";
 import { FileSpreadsheet, Loader2, Plus, RefreshCw, Trash2 } from "lucide-react";
@@ -90,7 +91,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 async function readMaterials(
   signal: AbortSignal,
 ): Promise<StockRawMaterialCode[]> {
-  const response = await fetch(`${STOCK_API}?action=list`, {
+  const response = await businessFetch(`${STOCK_API}?action=list`, {
     method: "GET",
     credentials: "same-origin",
     cache: "no-store",
@@ -154,7 +155,7 @@ async function requestDelete(material: StockRawMaterialCode): Promise<void> {
   let response: Response;
 
   try {
-    response = await fetch(STOCK_API, {
+    response = await businessFetch(STOCK_API, {
       method: "POST",
       credentials: "same-origin",
       cache: "no-store",

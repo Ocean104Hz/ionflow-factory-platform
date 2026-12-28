@@ -1,4 +1,5 @@
 "use client";
+import { businessFetch } from "@/src/lib/factory-path";
 
 import { useEffect, useRef, useState } from "react";
 
@@ -293,7 +294,7 @@ async function loadWipStockOpening(
     mode: documentId === null ? "create" : "edit",
   });
   if (documentId !== null) params.set("document_id", documentId);
-  const response = await fetch(`${STOCK_API}?${params}`, {
+  const response = await businessFetch(`${STOCK_API}?${params}`, {
     method: "GET",
     credentials: "same-origin",
     cache: "no-store",

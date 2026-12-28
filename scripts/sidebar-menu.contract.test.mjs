@@ -1,149 +1,83 @@
 import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
 import { test } from "node:test";
-import ts from "typescript";
+import { isNavigationActive, navigation, navigationGroups } from "../src/lib/constants/navigation.ts";
 
 const read = (path) =>
   readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
-const expectedGroups = {
-  OVERVIEW: ["ภาพรวม", ["แดชบอร์ด", "ประวัติการแก้ไข"]],
-  PURCHASING: ["จัดซื้อ", ["PR", "PO", "คำสั่งการผลิต"]],
-  QC: [
-    "ตรวจสอบคุณภาพ (QC)",
-    [
-      "ตรวจสอบวัตถุดิบ",
-      "รายงานผสมปุ๋ยผง",
-      "ตรวจสอบคุณภาพการผลิต",
-      "ตรวจคุณภาพปุ๋ยอินทรีย์เคมี",
-      "ใบ NC",
-      "ใบส่งตัวอย่าง",
-      "แบบบันทึกการนำเข้าส่งตัวอย่างวิเคราะห์",
-      "i-Lab แบบบันทึกรับตัวอย่าง",
-      "QC ตรวจเช็คน้ำหนักผลิตภัณฑ์",
-    ],
-  ],
-  WAREHOUSE: [
-    "คลังสินค้า",
-    [
-      "รับวัตถุดิบและวัสดุ",
-      "เบิกวัสดุ/วัตถุดิบ",
-      "ใบเบิกจ่ายวัสดุ",
-      "สินค้าคงคลัง",
-      "วัสดุคงเหลือลูกค้า",
-      "สต็อกสินค้า",
-      "วัสดุคงเหลือ Foliar Fertilizer",
-      "สต็อก WIP Foliar Fertilizer",
-      "สต็อก RM Foliar Fertilizer",
-    ],
-  ],
-  PRODUCTION: [
-    "การผลิต",
-    [
-      "ใบสั่งผลิตสินค้า V1",
-      "สูตรผสมวัตถุดิบ",
-      "รายงานการผลิต",
-      "ใบรับยอดผลิต V1",
-    ],
-  ],
-  ORGANIC: [
-    "ชุดอินทรีย์",
-    [
-      "บันทึกการรับ-จ่าย WIP",
-      "ใบตรวจรับวัตถุดิบ/รับเข้าวัตถุดิบ",
-      "ใบบันทึกการใช้วัตถุสกัด/อุณหภูมิในการผลิต",
-      "บันทึกการรับ-จ่าย วัตถุดิบต้มสกัด",
-      "บันทึกการรับ-จ่ายวัตถุดิบเม็ดฟู่",
-    ],
-  ],
-  PACKING: ["บรรจุสินค้า", ["รายงานการบรรจุ", "ใบแจ้งสั่งแพ็คสินค้า"]],
-  LOGISTICS: ["จ่ายและขนส่ง", ["ใบส่งสินค้า", "ใบจ่ายสินค้า"]],
-  "SALES DOCUMENTS": ["เอกสารขาย", ["ใบแจ้งหนี้"]],
-  MAINTENANCE: ["ซ่อมบำรุง", ["ใบแจ้งซ่อม", "งานของช่าง", "รายการอุปกรณ์", "รายงานซ่อมบำรุง"]],
-  "MASTER DATA": ["ข้อมูลหลัก", ["สินค้าและราคากลาง"]],
-  SYSTEM: ["ระบบ", ["ตั้งค่าระบบ"]],
+// Approved Foliar display order. Read the exported arrays, not commented-out routes.
+const expected = {
+  OVERVIEW: ["ภาพรวม", [
+    ["แดชบอร์ด", "/dashboard"],
+    ["ประวัติการแก้ไข", "/audit_log"],
+    ["ตั้งค่าระบบ", "/settings"],
+  ]],
+  PURCHASING: ["จัดซื้อ", [
+    ["PR", "/pr"],
+    ["PO", "/purchase-orders"],
+    ["คำสั่งการผลิต", "/production-orders"],
+  ]],
+  QC: ["QC", [
+    ["ตรวจสอบวัตถุดิบ", "/qc_raw_material"],
+    ["ใบ NC", "/nc-reports"],
+    ["แบบบันทึกการนำเข้าส่งตัวอย่างวิเคราะห์", "/sample-submission-log"],
+    ["i-Lab แบบบันทึกรับตัวอย่าง", "/lab_sample_receiving"],
+    ["QC ตรวจเช็คน้ำหนักผลิตภัณฑ์", "/qc_product_weight_check"],
+  ]],
+  WAREHOUSE: ["คลัง", [
+    ["รับวัตถุดิบและวัสดุ", "/raw-material-receiving"],
+    ["บันทึกการรับ-จ่าย WIP", "/wip-receiving-issuing"],
+    ["ใบเบิกจ่ายวัสดุ", "/material-issues"],
+    ["ทะเบียนรหัสวัตถุดิบ RM", "/stock_raw_material_codes"],
+    ["วัสดุคงเหลือลูกค้า", "/stock_customer_materials"],
+    ["สต็อกสินค้า", "/stock_products"],
+    ["สต็อกสินค้า BIO", "/stock_products_bio"],
+    ["วัสดุคงเหลือ", "/stock_remaining_materials_ff"],
+    ["สต็อก WIP", "/stock_wip_ff"],
+    ["สต็อก RM", "/stock_rm_ff"],
+  ]],
+  PRODUCTION: ["การผลิต", [
+    ["ใบสั่งผลิตสินค้า", "/product-production-orders-v1"],
+    ["ใบสั่งผลิตสินค้าสำเร็จรูป", "/finished-goods-orders"],
+    ["สูตรผสมวัตถุดิบ", "/bom"],
+  ]],
+  ORGANIC: ["ชุดอินทรีย์", [
+    ["บันทึกการรับ-จ่าย วัตถุดิบต้มสกัด", "/organic_extraction_material_ledger"],
+    ["บันทึกการรับ-จ่ายวัตถุดิบเม็ดฟู่", "/effervescent_material_ledger"],
+  ]],
+  PACKING: ["บรรจุสินค้า", [["ใบแจ้งสั่งแพ็คสินค้า", "/packing-summary"]]],
+  LOGISTICS: ["จ่ายและขนส่ง", [["ใบส่งสินค้า", "/delivery-orders"], ["ใบจ่ายสินค้า", undefined]]],
+  "SALES DOCUMENTS": ["เอกสารขาย", [["ใบแจ้งหนี้", "/invoices"]]],
+  MAINTENANCE: ["ซ่อมบำรุง", [
+    ["ใบแจ้งซ่อม", "/repair-requests"],
+    ["งานของช่าง", "/maintenance-work"],
+    ["รายการอุปกรณ์", "/equipment"],
+    ["รายงานซ่อมบำรุง", "/maintenance-reports"],
+  ]],
+  SYSTEM: ["ระบบ", []],
 };
-const routes = {
-  ใบแจ้งซ่อม: "/repair-requests",
-  งานของช่าง: "/maintenance-work",
-  รายการอุปกรณ์: "/equipment",
-  รายงานซ่อมบำรุง: "/maintenance-reports",
-  PO: "/purchase-orders",
-  "ใบสั่งผลิตสินค้า V1": "/product-production-orders-v1",
-  รายงานการผลิต: "/production-reports",
-  "ใบรับยอดผลิต V1": "/production-receipts-v1",
-  "เบิกวัสดุ/วัตถุดิบ": "/material-requisitions",
-  รับวัตถุดิบและวัสดุ: "/raw-material-receiving",
-  แดชบอร์ด: "/dashboard",
-  ประวัติการแก้ไข: "/audit_log",
-  ตั้งค่าระบบ: "/settings",
-  คำสั่งการผลิต: "/production-orders",
-  PR: "/pr",
-  ตรวจสอบวัตถุดิบ: "/qc_raw_material",
-  รายงานผสมปุ๋ยผง: "/fertilizer-powder-mixing",
-  ตรวจสอบคุณภาพการผลิต: "/production-quality",
-  ตรวจคุณภาพปุ๋ยอินทรีย์เคมี: "/qc-organic-fertilizer",
-  รายงานการบรรจุ: "/packaging-report",
-  ใบแจ้งสั่งแพ็คสินค้า: "/packing-summary",
-  "ใบ NC": "/nc-reports",
-  ใบส่งตัวอย่าง: "/sample-submissions",
-  แบบบันทึกการนำเข้าส่งตัวอย่างวิเคราะห์: "/sample-submission-log",
-  "i-Lab แบบบันทึกรับตัวอย่าง": "/lab_sample_receiving",
-  "QC ตรวจเช็คน้ำหนักผลิตภัณฑ์": "/qc_product_weight_check",
-  ใบเบิกจ่ายวัสดุ: "/material-issues",
-  สต็อกสินค้า: "/stock_products",
-  วัสดุคงเหลือลูกค้า: "/stock_customer_materials",
-  "วัสดุคงเหลือ Foliar Fertilizer": "/stock_remaining_materials_ff",
-  "สต็อก WIP Foliar Fertilizer": "/stock_wip_ff",
-  "สต็อก RM Foliar Fertilizer": "/stock_rm_ff",
-  "บันทึกการรับ-จ่าย WIP": "/wip-receiving-issuing",
-  "ใบตรวจรับวัตถุดิบ/รับเข้าวัตถุดิบ": "/organic_raw_material_receiving",
-  "ใบบันทึกการใช้วัตถุสกัด/อุณหภูมิในการผลิต":
-    "/organic_extraction_temperature",
-  "บันทึกการรับ-จ่าย วัตถุดิบต้มสกัด":
-    "/organic_extraction_material_ledger",
-  "บันทึกการรับ-จ่ายวัตถุดิบเม็ดฟู่": "/effervescent_material_ledger",
-  สูตรผสมวัตถุดิบ: "/bom",
-  ใบส่งสินค้า: "/delivery-orders",
-  ใบแจ้งหนี้: "/invoices",
-  สินค้าและราคากลาง: "/products",
-  สินค้าคงคลัง: "/inventory",
-};
+
 function catalog() {
-  const source = read("src/lib/constants/navigation.ts");
-  const menu = source.slice(
-    source.indexOf("export const navigation:"),
-    source.indexOf("export const navigationGroups"),
-  );
-  const items = [
-    ...menu.matchAll(
-      /\{\s*group:\s*"([^"]+)",\s*title:\s*"([^"]+)"([\s\S]*?)\}/g,
-    ),
-  ].map(([, group, title, rest]) => ({
-    group,
-    title,
-    href: rest.match(/href:\s*"([^"]+)"/)?.[1],
-    icon: rest.match(/icon:\s*(\w+)/)?.[1],
-    alias: /alias:\s*true/.test(rest),
-  }));
-  const groups = [
-    ...source
-      .slice(source.indexOf("export const navigationGroups"))
-      .matchAll(/key:\s*"([^"]+)",\s*title:\s*"([^"]+)"/g),
-  ].map(([, key, title]) => ({ key, title }));
-  return { items, groups };
+  return {
+    groups: navigationGroups,
+    items: navigation.map((item) => ({
+      ...item, title: item.title.trim(), icon: item.icon.displayName, alias: item.alias === true,
+    })),
+  };
 }
+
 test("sidebar has canonical items in the approved business groups", () => {
   const { items, groups } = catalog();
   const titles = items.map((item) => item.title);
   assert.equal(titles.length, new Set(titles).size);
   assert.deepEqual(
     groups,
-    Object.entries(expectedGroups).map(([key, [title]]) => ({ key, title })),
+    Object.entries(expected).map(([key, [title]]) => ({ key, title })),
   );
-  for (const [key, [, expected]] of Object.entries(expectedGroups))
+  for (const [key, [, entries]] of Object.entries(expected))
     assert.deepEqual(
-      items.filter((item) => item.group === key).map((item) => item.title),
-      expected,
+      items.filter((item) => item.group === key).map((item) => [item.title, item.href]),
+      entries,
       key,
     );
   for (const item of items)
@@ -167,31 +101,25 @@ test("sidebar has canonical items in the approved business groups", () => {
     assert.ok(!titles.includes(removed), removed);
 });
 
-test("production report variants collapse into one implemented production page", () => {
-  const { items } = catalog();
-  const reports = items.filter((item) => item.title === "รายงานการผลิต");
-  assert.equal(reports.length, 1);
-  assert.equal(reports[0].group, "PRODUCTION");
-  assert.equal(reports[0].icon, "Factory");
-  assert.equal(reports[0].href, "/production-reports");
-  assert.ok(!items.some((item) => item.title === "รายงานการผลิตปุ๋ยเม็ด"));
-  assert.ok(!items.some((item) => item.title === "ใบรายงานการผลิต"));
+test("production report remains protected and accessible directly, outside the menu", () => {
+  assert.ok(!navigation.some((item) => item.href === "/production-reports"));
+  const page = read("app/(factory)/production-reports/page.tsx");
+  assert.match(page, /requireAuthenticatedFactoryModule\("production_reports"\)/);
+  assert.match(page, /<ProductionReportsWorkspace\s*\/>/);
 });
-test("implemented routes remain accessible once, with no fabricated placeholder links", () => {
+
+test("Foliar has 29 visible destinations and four hidden maintenance links", () => {
   const { items } = catalog();
   const linked = items.filter((item) => item.href);
-  assert.equal(new Set(linked.map((item) => item.href)).size, linked.length);
-  for (const [title, href] of Object.entries(routes)) {
-    const item = items.find((item) => item.title === title);
-    assert.equal(item?.href, href, title);
-    assert.equal(item.alias, false, title);
-    assert.ok(
-      existsSync(new URL(`../app/(factory)${href}/page.tsx`, import.meta.url)),
-      href,
-    );
+  assert.equal(linked.length, 33);
+  assert.equal(new Set(linked.map((item) => item.href)).size, 33);
+  assert.equal(linked.filter((item) => item.group === "MAINTENANCE").length, 4);
+  assert.equal(linked.filter((item) => item.group !== "MAINTENANCE").length, 29);
+  assert.deepEqual(items.filter((item) => !item.href).map((item) => item.title), ["ใบจ่ายสินค้า"]);
+  for (const item of linked) {
+    assert.equal(item.alias, false, item.title);
+    assert.ok(existsSync(new URL(`../app/(factory)${item.href}/page.tsx`, import.meta.url)), item.href);
   }
-  for (const item of items.filter((item) => !Object.hasOwn(routes, item.title)))
-    assert.equal(item.href, undefined, item.title);
 });
 
 test("receiving uses one warehouse entry for every intake mode", () => {
@@ -204,14 +132,18 @@ test("receiving uses one warehouse entry for every intake mode", () => {
   assert.ok(!items.some((item) => item.title === "รับวัตถุดิบ (PO/QC/รับตรง)"));
 });
 
-test("inventory replaces the warehouse stock placeholder once without changing its icon or group", () => {
-  const { items } = catalog();
-  const inventory = items.filter((item) => item.title === "สินค้าคงคลัง");
-  assert.equal(inventory.length, 1);
-  assert.equal(inventory[0].href, "/inventory");
-  assert.equal(inventory[0].group, "WAREHOUSE");
-  assert.equal(inventory[0].icon, "Boxes");
-  assert.ok(!items.some((item) => item.title === "สต็อกวัตถุดิบ"));
+test("hidden legacy pages stay available directly without adding sidebar links", () => {
+  for (const href of [
+    "/inventory", "/products", "/production-receipts-v1", "/organic_raw_material_receiving",
+    "/organic_extraction_temperature", "/material-receiving-inspection", "/material-requisitions",
+    "/fertilizer-powder-mixing", "/production-quality", "/packaging-report",
+    "/qc-organic-fertilizer", "/sample-submissions",
+  ]) {
+    assert.ok(!navigation.some((item) => item.href === href), href);
+    assert.ok(existsSync(new URL(`../app/(factory)${href}/page.tsx`, import.meta.url)), href);
+  }
+  assert.match(read("app/(factory)/inventory/page.tsx"), /<InventoryExplorer\s*\/>/);
+  assert.ok(!navigation.some((item) => item.title === "สต็อกวัตถุดิบ"));
 });
 
 test("sidebar keeps shared shadcn navigation and filters unavailable modules", () => {
@@ -232,10 +164,10 @@ test("sidebar keeps shared shadcn navigation and filters unavailable modules", (
   assert.doesNotMatch(shell, /href="#"|window\.location|https:\/\//);
 });
 
-test("production V1 routes stay distinct from purchasing and replace hidden V2 routes", async () => {
+test("production V1 routes stay distinct from purchasing and replace hidden V2 routes", () => {
   const { items } = catalog();
   const incoming = items.find((r) => r.title === "คำสั่งการผลิต");
-  const productV1 = items.find((r) => r.title === "ใบสั่งผลิตสินค้า V1");
+  const productV1 = items.find((r) => r.title === "ใบสั่งผลิตสินค้า");
   assert.equal(incoming.group, "PURCHASING");
   assert.equal(incoming.href, "/production-orders");
   assert.equal(productV1.group, "PRODUCTION");
@@ -246,10 +178,6 @@ test("production V1 routes stay distinct from purchasing and replace hidden V2 r
   assert.match(read("app/(factory)/product-production-orders-v1/page.tsx"), /<ProductProductionOrdersV1Workspace\s*\/>/);
   assert.match(read("app/(factory)/bulk-production-orders/page.tsx"), /redirect\("\/product-production-orders-v1"\)/);
   assert.match(read("app/(factory)/production-receipts/page.tsx"), /redirect\("\/production-receipts-v1"\)/);
-  const nav = read("src/lib/constants/navigation.ts");
-  const functionSource = nav.slice(nav.indexOf("export function isNavigationActive"), nav.indexOf("// Business navigation"));
-  const code = ts.transpileModule(functionSource, { compilerOptions: { module: ts.ModuleKind.ESNext } }).outputText;
-  const { isNavigationActive } = await import(`data:text/javascript;base64,${Buffer.from(code).toString("base64")}`);
   for (const [pathname, expected] of [[incoming.href, incoming], [`${incoming.href}/existing-id`, incoming], [productV1.href, productV1]]) {
     assert.deepEqual(items.filter((r) => r.href && !r.alias && isNavigationActive(pathname,r.href)).map((r) => r.title), [expected.title]);
   }

@@ -1,6 +1,6 @@
 "use client";
 
-import Link from "next/link";
+import Link from "@/src/components/factory/business-navigation";
 import { useState } from "react";
 import { FactoryDataTable, Pagination, StatusBadge, type Column } from "@/src/components/factory/patterns";
 import { useLocalTablePreview } from "@/src/components/factory/use-local-table-preview";

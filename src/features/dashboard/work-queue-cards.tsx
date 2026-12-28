@@ -30,8 +30,13 @@ const operations: Partial<Record<QueueKey, QueueView>> = {
   delivery: { code: "ส่ง", label: "ฉบับร่าง", detail: "ใบส่งสินค้าที่ยังไม่ส่งข้อมูล", href: "/delivery-orders", icon: Truck },
 };
 
+function QueueRow({ href, ...props }: React.HTMLAttributes<HTMLDivElement> & { href?: string }) {
+  if (!href) return <div {...props} />;
+  return <Link href={href} className={props.className} aria-label={props["aria-label"]}>{props.children}</Link>;
+}
+
 function QueueCard({
-  id, eyebrow, title, note, views, queues, tone, showAge = false,
+  id, eyebrow, title, note, views, queues, links, ordersHref, tone, showAge = false,
 }: {
   id: string;
   eyebrow: string;
@@ -41,6 +46,8 @@ function QueueCard({
   queues: DashboardQueue[];
   tone: "primary" | "success";
   showAge?: boolean;
+  links: boolean;
+  ordersHref?: string;
 }) {
   const accent = tone === "primary" ? "text-(--primary-ink)" : "text-success";
   return (
@@ -55,10 +62,11 @@ function QueueCard({
       <ul className="divide-y">
         {queues.map((queue) => {
           const view = views[queue.key]!;
+          const href = queue.key === "hub-order" ? ordersHref : links ? view.href : undefined;
+
           return (
             <li key={queue.key}>
-              <Link
-                href={view.href}
+              <QueueRow href={href}
                 aria-label={`${view.code} ${view.label} ${queue.total} รายการ${showAge ? ` เริ่มล่าช้า ${queue.warning} เกินกำหนด ${queue.overdue}` : ""}`}
                 className="group grid grid-cols-[auto_1fr_auto] items-center gap-3 rounded-lg py-4 focus-visible:outline-2 focus-visible:outline-ring"
               >
@@ -86,12 +94,12 @@ function QueueCard({
                 </span>
                 <span className="flex items-center gap-2">
                   <span className="text-2xl font-bold text-(--primary-ink) tabular-nums">{queue.total.toLocaleString("th-TH")}</span>
-                  <ArrowUpRight
+                  {href && <ArrowUpRight
                     className="size-4 text-muted-foreground/50 transition-transform duration-200 group-hover:text-(--primary-ink) motion-safe:group-hover:translate-x-0.5 motion-safe:group-hover:-translate-y-0.5"
                     aria-hidden="true"
-                  />
+                  />}
                 </span>
-              </Link>
+              </QueueRow>
             </li>
           );
         })}
@@ -100,7 +108,7 @@ function QueueCard({
   );
 }
 
-export function WorkQueueCards({ queues }: { queues: DashboardQueue[] }) {
+export function WorkQueueCards({ queues, links = true, ordersHref }: { queues: DashboardQueue[]; links?: boolean; ordersHref: string }) {
   const buying = queues.filter((queue) => procurement[queue.key]);
   const working = queues.filter((queue) => operations[queue.key]);
   if (!queues.length) return null;
@@ -113,14 +121,14 @@ export function WorkQueueCards({ queues }: { queues: DashboardQueue[] }) {
       </div>
       <div className={cn("grid gap-5", buying.length > 0 && working.length > 0 && "xl:grid-cols-2")}>
         {buying.length > 0 && (
-          <QueueCard
+          <QueueCard links={links}
             id="procurement-queue-title" eyebrow="Procurement flow" title="คิวงานจัดซื้อ" tone="primary"
             note={<Badge variant="secondary" className="rounded-full px-3 py-1">ตามสิทธิ์ของคุณ</Badge>}
             views={procurement} queues={buying}
           />
         )}
         {working.length > 0 && (
-          <QueueCard
+          <QueueCard links={links} ordersHref={ordersHref}
             id="operations-queue-title" eyebrow="Operations flow" title="คิวหน้างาน" tone="success" showAge
             note={<span className="text-right text-[11px] font-medium text-muted-foreground">SLA {WARNING_DAYS} วัน / {OVERDUE_DAYS} วัน</span>}
             views={operations} queues={working}

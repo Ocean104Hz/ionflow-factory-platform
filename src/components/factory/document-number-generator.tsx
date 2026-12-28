@@ -1,4 +1,5 @@
 "use client";
+import { businessFetch } from "@/src/lib/factory-path";
 
 import { useEffect, useId, useState, type ReactNode } from "react";
 import { LoaderCircle, Save, Settings2 } from "lucide-react";
@@ -12,7 +13,7 @@ import { normalizeNumberPrefix, validDocumentDate, resolveNumberDate, defaultNum
 type Props = { type: DocumentNumberType; date: string; disabled?: boolean; initialWarehouseCode?: string; lockedWarehouseCode?: string; onApply: (value: NumberReservation) => void };
 async function request<T>(type: DocumentNumberType, params: Record<string,string> = {}, command?: object, signal?: AbortSignal): Promise<T> {
   const query = new URLSearchParams({type,...params});
-  const response = await fetch(`/api/document-number?${query}`,{cache:"no-store",signal,...(command?{method:"POST",headers:{"Content-Type":"application/json","x-csrf-token":await readFactoryCsrfToken()},body:JSON.stringify(command)}:{})});
+  const response = await businessFetch(`/api/document-number?${query}`,{cache:"no-store",signal,...(command?{method:"POST",headers:{"Content-Type":"application/json","x-csrf-token":await readFactoryCsrfToken()},body:JSON.stringify(command)}:{})});
   const json = await response.json().catch(()=>null);
   if(!response.ok || !json?.ok) throw new Error(json?.message || "เชื่อมระบบเลขเอกสารไม่สำเร็จ");
   return json.data as T;

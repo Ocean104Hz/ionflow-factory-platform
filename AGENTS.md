@@ -2,7 +2,12 @@
 
 ## ก่อนเริ่มงาน
 
-อ่าน [ภาพรวมและโครงสร้าง](README.md) ตรวจ branch, working tree, diff, คำสั่งใน repo และเวอร์ชันจาก package files ก่อนแก้ไข ตรวจ [สถานะ](docs/STATUS.md) และ [งานส่งต่อ](handoffs/CURRENT.md) เมื่อต่องานเดิม
+อ่าน [ภาพรวมและโครงสร้าง](README.md) ตรวจ branch, working tree, diff, คำสั่งใน repo และเวอร์ชันจาก package files ก่อนแก้ไข อ่าน [สถานะ](docs/STATUS.md) และ [งานส่งต่อ](handoffs/CURRENT.md) ก่อนเริ่มงานทุกครั้ง
+
+- ใช้ [Final Roadmap](docs/ROADMAP.md) เป็นแผนหลัก ทำตามลำดับ Part 1–5 ห้ามเพิ่ม Phase หรือ Feature นอกขอบเขตโดยไม่ได้รับอนุมัติ ห้ามทำงานที่เสร็จแล้วซ้ำหากไม่มีหลักฐานว่าพบปัญหา
+- หากงานหนึ่ง BLOCKED ให้หยุดเฉพาะส่วนที่ติดเงื่อนไข ระบุหลักฐานและสิ่งที่จะปลดล็อก แล้วทำงานในขอบเขตเดิมที่ไม่ติด dependency ต่อทันที ห้ามวนตรวจเรื่องเดิมหรือเขียนแผนและเอกสารซ้ำโดยไม่มีข้อมูลใหม่
+- ตรวจ working tree เอกสารที่มีอยู่และประวัติ migration ของทั้งสอง repository ก่อนทำงานร่วมกัน รักษางานที่ยังไม่ได้ commit เมื่อมี blocker ให้หยุดเฉพาะส่วนที่ติดขัด
+- คง FACTORY_PROVISIONING_ENABLED=false และ FACTORY_SERVICES_ENABLED=false จนได้รับอนุมัติ แยกผลทดสอบจำลองจากระบบจริง การทดสอบ Cloud และ Production Build ต้องได้รับอนุมัติขอบเขตล่วงหน้า
 
 - Preserve Foliar Fertilizer production and Sales Hub integration. Use registered metadata for factory names. Never hardcode factory names, locations, codes or credentials in reusable business logic.
 - Explain changes in Thai, in plain language, with exact file paths and replacement locations. Prefer concrete implementation over repeated planning. When working with a user who edits manually, provide complete replacement code or precise before/after snippets.

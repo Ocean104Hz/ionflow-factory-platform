@@ -1,4 +1,6 @@
 "use client";
+import { usePathname } from "next/navigation";
+import { factoryPrefix, businessFetch } from "@/src/lib/factory-path";
 
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
 import { defaultBranding, themeVariables, type FactoryBranding } from "@/src/lib/branding";
@@ -13,13 +15,18 @@ const BrandingContext = createContext<{
 } | null>(null);
 
 export function BrandingProvider({ children }: { children: ReactNode }) {
+  const prefix=factoryPrefix(usePathname());
+  return <BoundBranding key={prefix}>{children}</BoundBranding>;
+}
+
+function BoundBranding({children}:{children:ReactNode}) {
   const [snapshot, setSnapshot] = useState<Snapshot>({ branding: defaultBranding, version: null });
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const branding = snapshot.branding;
   useEffect(() => {
     const controller = new AbortController();
-    fetch("/api/settings/branding", { cache: "no-store", signal: controller.signal })
+    businessFetch("/api/settings/branding", { cache: "no-store", signal: controller.signal })
       .then(async (response) => {
         if (!response.ok) throw new Error("โหลดหน้าตาโรงงานไม่สำเร็จ");
         const result = await response.json();
@@ -36,7 +43,7 @@ export function BrandingProvider({ children }: { children: ReactNode }) {
   }, [branding.primaryColor]);
 
   async function updateBranding(value: FactoryBranding) {
-    const response = await fetch("/api/settings/branding", {
+    const response = await businessFetch("/api/settings/branding", {
       method: "POST",
       headers: { "content-type": "application/json", "x-csrf-token": await readFactoryCsrfToken() },
       body: JSON.stringify({ branding: value, version: snapshot.version }),

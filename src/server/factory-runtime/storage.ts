@@ -1,4 +1,5 @@
 import "server-only";
+import { createHash } from "node:crypto";
 import { DownscopedClient, GoogleAuth } from "google-auth-library";
 import { buildFactoryDatabaseNames } from "../platform-admin/provisioning/factory-naming.ts";
 
@@ -151,4 +152,61 @@ export async function factoryFile(
     throw new Error("INVALID_OBJECT");
   await verifySpace(factoryId, jobId);
   return object(factoryId, "files/" + objectId, bytes);
+}
+
+// Document objects cannot be reached via the generic files/<uuid> API.
+// Hash the document number so no browser data can become a path or CEL expression.
+export function documentObject(
+  factoryId: string,
+  jobId: string,
+  kind: "receiving" | "sample",
+  document: string,
+  id: string,
+) {
+  buildFactoryDatabaseNames(factoryId);
+  if (!uuid.test(id) || !document) throw new Error("INVALID_DOCUMENT_OBJECT");
+  const folder = createHash("sha256").update(document).digest("hex");
+  const suffix = `documents/${kind}/${folder}/${id}`;
+  const { bucket } = storageSettings();
+  return {
+    bucket,
+    path: `factories/${factoryId}/${suffix}`,
+    async request(bytes?: Uint8Array) {
+      if (bytes && (!bytes.length || bytes.length > maxFileSize))
+        throw new Error("INVALID_OBJECT");
+      await verifySpace(factoryId, jobId);
+      const response = await object(factoryId, suffix, bytes);
+      // A lost acknowledgement may leave the object in place before DB commit.
+      // Replay succeeds only for the exact bytes under the same owner and key.
+      if (bytes && response.status === 412) {
+        await response.body?.cancel();
+        const existing = await object(factoryId, suffix);
+        if (!existing.ok || !existing.body)
+          throw new Error("FACTORY_STORAGE_DENIED");
+        const reader = existing.body.getReader();
+        let offset = 0;
+        try {
+          while (true) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            if (
+              !Buffer.from(value).equals(
+                bytes.subarray(offset, offset + value.length),
+              )
+            )
+              throw new Error("FACTORY_STORAGE_CONFLICT");
+            offset += value.length;
+          }
+          if (offset !== bytes.length)
+            throw new Error("FACTORY_STORAGE_CONFLICT");
+          return existing;
+        } finally {
+          await reader.cancel();
+          reader.releaseLock();
+        }
+      }
+      if (!response.ok) throw new Error("FACTORY_STORAGE_DENIED");
+      return response;
+    },
+  };
 }

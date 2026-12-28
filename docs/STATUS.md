@@ -1,10 +1,34 @@
 # สถานะ IonFlow Factory Platform
 
-ข้อมูล ณ 26 ธันวาคม 2026 ตามผลที่บันทึกไว้ ยังไม่พร้อมเปิดสร้างโรงงานอัตโนมัติ
+ข้อมูล ณ 28 ธันวาคม 2026 ตามผลที่บันทึกไว้ ยังไม่พร้อมเปิดสร้างโรงงานอัตโนมัติ
+
+**Part 4 BLOCKED ก่อนซ้อม 0003** ผู้ใช้ยืนยันว่ายังไม่มี Sandbox ที่อนุมัติ [ตรวจ Cloud SQL ต้นทางและสิทธิ์ผู้ตรวจ](0003-rehearsal.md) เวลา 11:25–11:28 น. ไทย ยืนยัน 18.7, backup สำเร็จ 7/7, อ่านช่วง PITR และ IAM ต้นทาง 6/6 ได้ ยังตรวจ IAM ปลายทางไม่ได้ Restore, ผู้มอบ Worker และผลต่อ 12 บัญชีบน Sandbox ยัง NOT RUN ไม่มีการเปิด session ฐานข้อมูลหรือเปลี่ยน Cloud รอบนี้
+
+**ผลล่าสุดในเครื่อง** [ตรวจข้อจำกัด 0003](0003-change-list.md) และแก้การปฏิเสธสิทธิ์ข้ามโรงงาน ตรวจ 0003–0008, 38 templates, Gateway และ Worker 44/44, Hub 72+3 และ event contract 3/3 บน PostgreSQL 18.6 ชั่วคราว ตรวจ flag และบัญชี Job 5/5 [คำสั่งและผล](../handoffs/CURRENT.md) ยังไม่มีผล Cloud SQL Sandbox หรือการรับรองบัญชีระบบ 3 ราย
+
+## สถานะตาม [Final Roadmap](ROADMAP.md)
+
+| Part | Implementation | Testing | Migration | Production Readiness |
+| --- | --- | --- | --- | --- |
+| 1 Outbox | [Worker ตามรอบ การกู้คืนและ API ผู้ดูแล](outbox-recovery.md) พร้อมในเครื่อง | PASS Factory 8/8 และ Hub 17/17 รวมบริการจำลองและฐานชั่วคราว | ไม่มี migration ใหม่ ใช้ template 0006 และสัญญา Hub เดิม | ยังไม่ตั้งรอบบน Cloud หรือยืนยัน OIDC และ Foliar จริง |
+| 2 Runtime | [41 โมดูลบนทะเบียนใหม่และสิทธิ์ผู้ดูแล](multi-tenant-runtime.md) | PASS Factory 121 และ Hub 55 เฉพาะในเครื่อง | 0007 และ Hub 20261226190000 ผ่านฐานชั่วคราว | รอทดสอบทุก workflow, การแยกหลายแท็บ, Foliar และ Cloud จริง |
+| 3 Cloud | [ออก credential, หมุนรุ่น, สร้างคู่บัญชี, Job และ Scheduler](cloud-automation.md) | PASS PostgreSQL 20, Job 5 และ Hub 17 ใช้ Cloud จำลอง | 0008 ผ่านฐานชั่วคราว ยังไม่ใช้จริง | BLOCKED รอ IAM, บริการจริงและการตรวจ release |
+| 4 Readiness | [ตรวจ Production แบบอ่านอย่างเดียว](release-verification.md) และยืนยันเกณฑ์ 29 เมนู | Build 2/2 ผ่านก่อนหน้า เมนู 10/10, Hub 2/2 และซ้อมสิทธิ์ 0003 พร้อม gateway 20/20 | Factory catalog สอดคล้องถึง 0002 ไม่มีตาราง history ใน registry ส่วน Hub 72/75 | BLOCKED เงื่อนไข 0003 สองข้อ, restore, catalog รุ่นจริงและ Cloud |
+| 5 Deployment | ผู้ใช้รับผิดชอบการ deploy | NOT RUN ทั้ง 20 ขั้น | รอ Part 4 | ยังไม่ deploy หรือเปลี่ยน traffic |
+
+[ส่งต่อ Part 5 แบบมีเงื่อนไข](../handoffs/CURRENT.md) ยังต้องปิดข้อค้าง Part 4 ก่อน deploy หรือเริ่ม E2E คงทั้งสอง flag เป็น false ผลจาก Parts ก่อนหน้าแยกจากผล Part 4
+
+Part 3 ตรวจการกู้คืนหลังขาดคำตอบจากการสร้างทรัพยากรและการหมุนแบบระงับโรงงาน คลิกดู [ข้อจำกัดเมื่อจองเพิ่ม version แล้วไม่มีหลักฐานการเขียน](cloud-automation.md) ไม่สร้าง version ซ้ำโดยคาดเดา CLI ทั้งสองหยุดทำงานเมื่อปิด flag ยังไม่สร้าง Cloud Run Job, Scheduler หรือบัญชีจริง
 
 ## Cloud SQL และระบบจริง
 
-**BLOCKED** ยังไม่ได้ยืนยันสิทธิ์ bootstrap สำหรับขั้นถัดไป ผู้ใช้รายงาน PostgreSQL 18.7 และเคยสำรองข้อมูลสำเร็จ ต้องตรวจความพร้อมกู้คืนอีกครั้ง
+[รายการเปลี่ยนสิทธิ์สำหรับ 0003](0003-change-list.md) ตรวจแบบอ่านอย่างเดียวแล้ว 12/12 บัญชี ประกอบด้วย runtime 5, owner 4 และ Cloud SQL 3 เสนอให้ DBA ใช้ postgres เป็นผู้มอบ Worker Membership ให้ platform_bootstrap_admin หลังยืนยันในสภาพแวดล้อมที่อนุมัติ ยังไม่ได้ทดสอบ GRANT จริงหรืออนุมัติถอน USAGE จาก PUBLIC ตรวจเฉพาะส่วน 7/7 บนฐานชั่วคราวและ ESLint ผ่าน ไม่นับซ้ำกับรอบก่อนหน้า
+
+[ตรวจเพิ่มเติมก่อน 0003](0003-remediation.md) พบ LOGIN ที่มี CONNECT และอาจเสีย USAGE บน public 12 บัญชี สองแอปยังมีสิทธิ์บน schema ของตัวเอง ไม่พบวัตถุใน public ที่ตรวจ แต่ยังต้องยืนยันงานภายนอก ให้ DBA ตรวจผู้มอบ membership, รายการผู้ใช้ที่ต้องคงสิทธิ์และแผนกู้คืนก่อนเปลี่ยนจริง ทดสอบบน 18.6 ชั่วคราวเท่านั้น
+
+**BLOCKED** ตรวจฐานจริง PostgreSQL 18.7 แบบอ่านอย่างเดียว 28 ธันวาคม 2026 ไม่พบ direct membership ของ bootstrap ตามเงื่อนไข 0003 และ Worker มี USAGE บน schema public ผ่าน PUBLIC ห้ามปรับสิทธิ์ร่วมเอง ตรวจ backup อัตโนมัติล่าสุด 3 รอบสำเร็จและ PITR เปิดอยู่ ยังไม่ทดสอบ restore ดู [รายงาน](release-verification.md)
+
+ยืนยันทะเบียน Foliar เปิด 48/50 รายการ ผู้ดูแลมีสิทธิ์ครบทุกเส้นทาง รวมสองเมนูคลัง ยืนยัน Sidebar สูงสุด 29 รายการแล้ว ยังไม่ได้ตรวจการใช้งานใน browser จริง
 
 APPLIED หมายถึงผู้ใช้ให้ผลการใช้และตรวจ migration แล้ว ส่วน PREPARED หมายถึงมีโค้ดที่จัดเตรียมไว้ ยังไม่ได้ตรวจยืนยันในเครื่อง
 
@@ -16,15 +40,17 @@ APPLIED หมายถึงผู้ใช้ให้ผลการใช้
 | Existing Foliar registration | GET returned FF-001, ACTIVE, ID 43fab040-d93d-4769-b5f7-48f21deedfd2 |
 | Real factory list and create dialog | GET observed; POST code prepared, no real production creation tested |
 | Worker permission migration 0002 | APPLIED and verified; worker NOLOGIN |
-| 0003–0006 และ migration event ฝั่ง Hub | ยังไม่ได้ใช้บนระบบจริง |
+| 0003–0008 และ migration event ฝั่ง Hub | ยังไม่พบผล 0003–0008 ใน catalog และ Hub ค้าง 3 รายการ ตรวจประวัติ 72 รายการตรงเมื่อเทียบ LF/CRLF |
 | Runtime access และผู้ดูแลโรงงาน | [ทดสอบเฉพาะในเครื่อง](factory-runtime-access.md) ยังไม่ยืนยัน Secret Manager และ Firebase จริง |
 | Storage และ Sales Hub ของโรงงานใหม่ | เชื่อมโค้ดสอง repository และทดสอบในเครื่องแล้ว ยังไม่ยืนยัน GCS, OIDC, IAM และการอนุมัติจริง ดู [ขอบเขต](factory-services.md) |
+| Login และ Dashboard รายโรงงาน | [ผลตรวจการเลือกโรงงาน](factory-runtime-routing.md) ผ่านในเครื่อง ยังไม่ได้ตั้งกุญแจ session หรือตรวจบนระบบจริง |
+| คำสั่งผลิตจาก Sales Hub รายโรงงาน | [ทดสอบ 57 รายการ](factory-order-status.md) บนโค้ดสอง repository และฐานชั่วคราว คงบริการปิด ยังไม่ได้ใช้ migration 20261226180000 บน Hub จริง |
 | Cloud Run Job and application deployment | Not performed |
 
 - 0001 ยืนยันตาราง `factories`, `platform_admins`, `factory_database_configs`, `factory_provisioning_jobs` และ `factory_audit_logs` ใน `platform_admin` โดยคง schema โรงงานเดิมไว้ ยังไม่ได้พิสูจน์การแยกสิทธิ์ครบทุกโรงงาน
 - 0002 ผ่าน `scripts/bootstrap-provisioning-worker.mjs --apply` และ `--verify` ตามที่ผู้ใช้รายงาน worker อัปเดต registry และสถานะงานได้จำกัด เพิ่ม config และ audit ได้ ไม่มีสิทธิ์ใช้ schema น่าน เป็นสมาชิก owner อ่านข้อมูล admin ลบโรงงาน หรือสร้าง schema
 - ผู้ใช้อัปเดต `.env.local` และ `.env.example` แล้ว pool เลือก proxy หรือ socket ด้วย NODE_ENV ยังไม่ทดสอบ production socket
-- Platform ออก session 8 ชั่วโมงโดยไม่มี Remember Me แต่ใช้ cookie ร่วมกับ factory จึงยังยืนยันไม่ได้ว่าแยก session หรือจำกัดสิทธิ์ได้ 8 ชั่วโมงเสมอ
+- Part 2 แยก cookie ผู้ดูแล ตรวจอายุไม่เกิน 8 ชั่วโมงและตรวจ active UID ทุกคำขอ เมื่อเปลี่ยนรุ่นผู้ดูแลต้อง login ใหม่ ยังไม่ทดสอบ Firebase จริง
 
 ## ผลทดสอบบน PostgreSQL 18.6 ชั่วคราว
 
@@ -37,5 +63,8 @@ APPLIED หมายถึงผู้ใช้ให้ผลการใช้
 | 0004 | ผ่านการทดสอบ [รับงาน ลองใหม่ ป้องกันงานเก่าเขียนทับ และกู้คืนงาน](provisioning-job-recovery.md) |
 | 0005 | ทดสอบบัญชี SCRAM แยกโรงงาน การลองซ้ำ และสิทธิ์ของ UID แล้ว ดู [ผลตรวจและข้อจำกัดเมนูเดิม](factory-runtime-access.md) |
 | 0006 และสัญญา Hub | [ผลตรวจบริการรายโรงงาน](factory-services.md) ผ่านชุด Factory 36/36 และ Hub 23/23 |
+| การเลือกโรงงาน | [ทดสอบ 52 รายการ](factory-runtime-routing.md) รวมถึง UID เดียวในสองโรงงานและการอ่านคำสั่ง Hub แยกกัน |
+| 0007 และเอกสาร Hub | [ผลตรวจ Part 2](multi-tenant-runtime.md) รวมการระงับ การคืนสิทธิ์ และการปฏิเสธ Event ผิดโรงงาน |
+| 0008 | [ผลตรวจ Cloud Automation](cloud-automation.md) บน cluster ชั่วคราว ยังไม่ได้ตรวจ credential หรือ IAM จริง |
 
 ดู [แผนงาน](ROADMAP.md)

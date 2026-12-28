@@ -36,10 +36,12 @@ const day = (value: string) =>
 const time = (value: string) =>
   new Intl.DateTimeFormat("th-TH", { hour: "2-digit", minute: "2-digit", timeZone: "Asia/Bangkok" }).format(new Date(value));
 
-async function requestDashboard(range: DateRange, signal: AbortSignal): Promise<DashboardData> {
+async function requestDashboard(range: DateRange, signal: AbortSignal, factoryId?: string): Promise<DashboardData> {
   let response: Response;
   try {
-    response = await fetch(`/api/dashboard?${new URLSearchParams(range)}`, {
+    const query = new URLSearchParams(range);
+    if (factoryId) query.set("factoryId", factoryId);
+    response = await fetch(`/api/dashboard?${query}`, {
       cache: "no-store",
       signal: AbortSignal.any([signal, AbortSignal.timeout(20_000)]),
     });
@@ -72,7 +74,7 @@ function overviewCards({ totals }: DashboardData): SectionCardItem[] {
   return cards;
 }
 
-export function Dashboard() {
+export function Dashboard({ factoryId }: { factoryId?: string }) {
   const [today] = useState(() => todayInBangkok());
   const [period, setPeriod] = useState<DashboardPeriod>("week");
   const [range, setRange] = useState<DateRange>(() => periodRange("week", today));
@@ -87,7 +89,7 @@ export function Dashboard() {
 
   useEffect(() => {
     const controller = new AbortController();
-    requestDashboard(range, controller.signal).then(
+    requestDashboard(range, controller.signal, factoryId).then(
       (next) => {
         if (controller.signal.aborted) return;
         setData(next);
@@ -103,8 +105,9 @@ export function Dashboard() {
       },
     );
     return () => controller.abort();
-  }, [range, refresh]);
+  }, [range, refresh, factoryId]);
 
+  const ordersHref = factoryId ? `/factories/${factoryId}/production-orders` : "/production-orders";
   const cards = data ? overviewCards(data) : [];
   const chartTotals: Partial<Record<SeriesKey, number>> = {};
   if (data)
@@ -176,11 +179,12 @@ export function Dashboard() {
             <FactoryDailyOverviewChart
               rows={data.rows}
               totals={chartTotals}
+              ordersHref={ordersHref}
               showOrdersLink={data.queues.some((queue) => queue.key === "hub-order")}
             />
           )}
           {data.topSales && <TopSellingProducts products={data.topSales} />}
-          <WorkQueueCards queues={data.queues} />
+          <WorkQueueCards links={!factoryId} ordersHref={ordersHref} queues={data.queues} />
         </div>
       )}
     </div>

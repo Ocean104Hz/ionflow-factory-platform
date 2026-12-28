@@ -1,4 +1,5 @@
 "use client";
+import { businessFetch } from "@/src/lib/factory-path";
 import { DocumentHistoryActions } from "@/src/components/factory/row-action-menu";
 import { FactoryDataTable } from "@/src/components/factory/patterns";
 
@@ -36,7 +37,7 @@ async function writePaper(method: "POST" | "PUT" | "DELETE", data: object, id?: 
   const csrf = await fetch("/api/auth/csrf", { cache: "no-store", credentials: "same-origin" });
   const token = await csrf.json().catch(() => null) as { ok?: boolean; csrfToken?: string } | null;
   if (!csrf.ok || !token?.ok || !token.csrfToken) throw new Error("ไม่สามารถยืนยันคำขอได้");
-  return fetch(id ? `${endpoint}?id=${encodeURIComponent(id)}` : endpoint, { method, credentials: "same-origin", headers: { "Content-Type": "application/json", "x-csrf-token": token.csrfToken }, body: JSON.stringify(data) });
+  return businessFetch(id ? `${endpoint}?id=${encodeURIComponent(id)}` : endpoint, { method, credentials: "same-origin", headers: { "Content-Type": "application/json", "x-csrf-token": token.csrfToken }, body: JSON.stringify(data) });
 }
 
 // Saved-document history helpers. All exports use saved records, never unsaved drafts.
@@ -175,7 +176,7 @@ export function RawMaterialPaperWorkspace({ children }: { children: ReactNode })
   const dirty = number !== (editing?.number ?? "") || (editing ? date !== editing.date || JSON.stringify(rows) !== JSON.stringify(rowsFromPaper(editing)) : date !== initialDate || rows.some(r => Object.values(r).some(v => v !== "")));
   useEffect(() => {
     const controller = new AbortController();
-    fetch(endpoint, { cache: "no-store", credentials: "same-origin", signal: controller.signal })
+    businessFetch(endpoint, { cache: "no-store", credentials: "same-origin", signal: controller.signal })
       .then(readResponse<PaperRecord[]>).then(data => { if (!controller.signal.aborted) { setRecords(data.map(verifiedRecord)); setLoaded(true); } })
       .catch((e: unknown) => { if (!controller.signal.aborted) setLoadError(e instanceof Error ? e.message : "โหลดข้อมูลไม่สำเร็จ"); });
     return () => controller.abort();

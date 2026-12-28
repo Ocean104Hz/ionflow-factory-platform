@@ -1,4 +1,5 @@
 import "server-only";
+import { businessContext } from "../factory-runtime/business-context.ts";
 
 import { Pool } from "pg";
 import { BackendError, readDatabaseConfig } from "../database/config.ts";
@@ -53,6 +54,8 @@ const cache = globalThis as typeof globalThis & {
 };
 
 function getPool(): Pool {
+    const scoped = businessContext();
+    if (scoped) return scoped.pool;
     const config = readConfig();
 
     if (!cache.materialIssuePool) {
@@ -186,7 +189,7 @@ export async function verifyMaterialIssueDatabase(): Promise<void> {
             )
         ) AS tables_exist
       `,
-            [DATABASE_SCHEMA],
+            [businessContext()?.schema ?? DATABASE_SCHEMA],
         );
 
         const row = result.rows[0];
@@ -194,7 +197,7 @@ export async function verifyMaterialIssueDatabase(): Promise<void> {
         if (
             !row ||
             row.database_name !== DATABASE_NAME ||
-            row.connected_user !== DATABASE_USER ||
+            row.connected_user !== (businessContext() ? businessContext()!.schema + "_app" : DATABASE_USER) ||
             !row.schema_exists ||
             !row.can_use_schema ||
             row.can_create_schema_objects ||

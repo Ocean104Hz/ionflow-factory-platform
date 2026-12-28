@@ -44,7 +44,7 @@ export async function POST(request: NextRequest, context: { params: Promise<{ id
   } catch (error) {
     if (error instanceof FactoryAuthError) return authErrorResponse(error);
     const known = error instanceof HubIntegrationError;
-    if (!known) console.error("Could not update W1-FF delivery", { name: error instanceof Error ? error.name : "UnknownError" });
+    if (!known) console.error("Could not update delivery", { name: error instanceof Error ? error.name : "UnknownError" });
     return NextResponse.json({ ok: false, message: known ? error.message : "บันทึกใบส่งสินค้าไม่สำเร็จ" }, { headers, status: known ? error.status : 503 });
   }
 }

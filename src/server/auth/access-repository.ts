@@ -1,4 +1,5 @@
 import "server-only";
+import { businessContext } from "../factory-runtime/business-context.ts";
 import { Pool, type PoolClient } from "pg";
 import { readDatabaseConfig, type DatabaseConfig } from "../database/config.ts";
 import { verifyDatabaseClient } from "../database/database.ts";
@@ -80,6 +81,8 @@ function sameDatabaseConfig(
 }
 
 export function getFactoryDatabasePool(): Pool {
+  const scoped = businessContext();
+  if (scoped) return scoped.pool;
   try {
     const config = readDatabaseConfig();
 
@@ -113,6 +116,23 @@ async function withVerifiedTransaction<T>(
   work: (client: PoolClient) => Promise<T>,
   lockAccessManagement = false,
 ): Promise<T> {
+  const scoped = businessContext();
+  if (scoped) {
+    const client = await scoped.pool.connect();
+    try {
+      await client.query(readOnly ? "BEGIN READ ONLY" : "BEGIN READ WRITE");
+      if(lockAccessManagement) await client.query(
+        "SELECT pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtext($1::text),pg_catalog.hashtext($2::text))",
+        [scoped.schema, "factory-access-management"],
+      );
+      const result = await work(client);
+      await client.query("COMMIT");
+      return result;
+    } catch (error) {
+      await client.query("ROLLBACK").catch(()=>{});
+      throw error;
+    } finally {client.release(true);}
+  }
   let client: PoolClient;
   let config: DatabaseConfig;
 

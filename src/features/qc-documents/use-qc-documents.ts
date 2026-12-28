@@ -1,4 +1,5 @@
 "use client";
+import { businessFetch } from "@/src/lib/factory-path";
 
 import { useEffect, useRef, useState } from "react";
 import { readFactoryCsrfToken } from "@/src/components/factory/use-settings-postgres";
@@ -14,7 +15,7 @@ export function useQcDocuments<T extends { id: string }>(kind: QcKind) {
   const writing = useRef(false);
 
   async function request<R>(command?: object, signal?: AbortSignal, endpoint = `/api/qc-documents?kind=${kind}`): Promise<R> {
-    const response = await fetch(endpoint, {
+    const response = await businessFetch(endpoint, {
       cache: "no-store", signal,
       ...(command ? { method: "POST", headers: { "Content-Type": "application/json", "x-csrf-token": await readFactoryCsrfToken() }, body: JSON.stringify(command) } : {}),
     });

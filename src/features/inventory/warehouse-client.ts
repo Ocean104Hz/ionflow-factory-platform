@@ -1,11 +1,12 @@
 "use client";
+import { businessFetch } from "@/src/lib/factory-path";
 
 import { readFactoryCsrfToken } from "@/src/components/factory/use-settings-postgres";
 
 export async function warehouseRequest<T>(kind: "receiving" | "requisition", command?: object, date?: string, signal?: AbortSignal): Promise<T> {
   const query = new URLSearchParams({ kind });
   if (date !== undefined) query.set("date", date);
-  const response = await fetch(`/api/warehouse-documents?${query}`, {
+  const response = await businessFetch(`/api/warehouse-documents?${query}`, {
     cache: "no-store", signal,
     ...(command ? {
       method: "POST",

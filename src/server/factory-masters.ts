@@ -114,17 +114,21 @@ export class FactoryMasterDeleteBlockedError extends SettingsError {
   readonly code = "MASTER_REFERENCED";
   readonly itemName: string;
   readonly itemCode: string;
+  readonly references: readonly FactoryMasterReferenceGroup[];
+  readonly referencesIncomplete: boolean;
 
   constructor(
     master: Readonly<MasterRow>,
-    readonly references: readonly FactoryMasterReferenceGroup[],
-    readonly referencesIncomplete = false,
+    references: readonly FactoryMasterReferenceGroup[],
+    referencesIncomplete = false,
     message = "รายการนี้ถูกอ้างอิงแล้ว กรุณาปิดใช้งานแทนการลบ",
   ) {
     super(409, message);
 
     this.itemName = master.name;
     this.itemCode = master.code;
+    this.references = references;
+    this.referencesIncomplete = referencesIncomplete;
   }
 }
 

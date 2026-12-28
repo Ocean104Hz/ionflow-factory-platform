@@ -82,6 +82,34 @@ function readCsrfToken(): string {
 export default function FactoryManagementPage() {
   const [factories, setFactories] = useState<FactoryItem[]>([]);
 
+  const [changing, setChanging] = useState(false);
+
+  async function changeAvailability(factory: FactoryItem) {
+    const suspended = factory.status === "ACTIVE";
+    const label = suspended ? "ระงับการใช้งาน" : "เปิดใช้งานอีกครั้ง";
+    if (!window.confirm(`ยืนยัน${label}โรงงาน ${factory.name} (${factory.code}) หรือไม่`)) return;
+    setChanging(true);
+    setSuccessMessage(null);
+    try {
+      const response = await fetch("/api/platform-admin/factories", {
+        method: "PATCH",
+        headers: {"content-type":"application/json","x-csrf-token":readCsrfToken()},
+        cache: "no-store",
+        body: JSON.stringify({id:factory.id,updatedAt:factory.updatedAt,suspended}),
+      });
+      if (!response.ok) {
+        setError(response.status === 409 ? "สถานะโรงงานเปลี่ยนไปหรือยังไม่พร้อม กรุณาโหลดข้อมูลใหม่" : "เปลี่ยนสถานะโรงงานไม่สำเร็จ");
+        return;
+      }
+      setSuccessMessage(`${label}โรงงาน ${factory.name} แล้ว`);
+      setReloadKey(previous=>previous+1);
+    } catch {
+      setError("ยังยืนยันผลไม่ได้ กรุณาโหลดข้อมูลโรงงานใหม่");
+    } finally {
+      setChanging(false);
+    }
+  }
+
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
@@ -509,11 +537,11 @@ export default function FactoryManagementPage() {
                         <Button
                           variant="outline"
                           className="w-full"
-                          disabled
-                          title="ระบบแก้ไขข้อมูลโรงงานยังไม่เปิดใช้งาน"
+                          disabled={changing || !["ACTIVE","INACTIVE"].includes(factory.status)}
+                          onClick={() => void changeAvailability(factory)}
                         >
                           <Settings className="size-4" />
-                          จัดการโรงงาน
+                          {factory.status==="ACTIVE"?"ระงับการใช้งาน":factory.status==="INACTIVE"?"เปิดใช้งานอีกครั้ง":"ยังไม่พร้อมใช้งาน"}
                         </Button>
                       </CardContent>
                     </Card>

@@ -1,4 +1,5 @@
 "use client";
+import { businessFetch } from "@/src/lib/factory-path";
 
 import { useId, useMemo, useRef, useState, type ReactNode } from "react";
 import {
@@ -591,7 +592,7 @@ async function requestImport(
 
   let response: Response;
   try {
-    response = await fetch(STOCK_API, {
+    response = await businessFetch(STOCK_API, {
       method: "POST",
       headers: { "x-csrf-token": csrfToken },
       credentials: "same-origin",

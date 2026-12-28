@@ -1,6 +1,7 @@
 "use client";
-import Link from "next/link";
-import { usePathname, useRouter } from "next/navigation";
+import Link from "@/src/components/factory/business-navigation";
+import { useRouter } from "next/navigation";
+import { useModulePath as usePathname } from "@/src/components/factory/business-navigation";
 import {
   useSyncExternalStore,
   type ReactNode,

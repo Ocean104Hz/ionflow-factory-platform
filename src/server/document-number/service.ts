@@ -32,11 +32,13 @@ import {
 } from "../../lib/document-number/contract.ts";
 
 export class DocumentNumberError extends Error {
+  readonly status: number;
   constructor(
-    readonly status: number,
+    status: number,
     message: string,
   ) {
     super(message);
+    this.status = status;
   }
 }
 type Database = Pick<PoolClient, "query">;

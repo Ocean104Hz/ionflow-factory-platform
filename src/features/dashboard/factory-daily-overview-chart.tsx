@@ -43,11 +43,13 @@ export function FactoryDailyOverviewChart({
   rows,
   totals,
   showOrdersLink,
+  ordersHref,
 }: {
   rows: AnalyticsRow[];
   /** Only the series this user may see, with their totals for the period. */
   totals: Partial<Record<SeriesKey, number>>;
   showOrdersLink: boolean;
+  ordersHref: string;
 }) {
   const gradientId = `trend-${useId().replaceAll(":", "")}`;
   const [picked, setPicked] = useState<SeriesKey>("producedLitres");
@@ -67,7 +69,7 @@ export function FactoryDailyOverviewChart({
         </div>
         {showOrdersLink && (
           <Button variant="link" size="sm" className="px-0 font-bold text-(--primary-ink)" asChild>
-            <Link href="/production-orders">ดูคำสั่งการผลิต<ArrowUpRight aria-hidden="true" /></Link>
+            <Link href={ordersHref}>ดูคำสั่งการผลิต<ArrowUpRight aria-hidden="true" /></Link>
           </Button>
         )}
       </div>

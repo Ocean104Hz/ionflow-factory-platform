@@ -1,4 +1,5 @@
 import "server-only";
+import { businessContext } from "../factory-runtime/business-context.ts";
 import { randomUUID } from "node:crypto";
 import type { PoolClient } from "pg";
 import { getFactoryDatabasePool } from "../auth/access-repository.ts";
@@ -63,9 +64,11 @@ export async function listHubDocuments(kind: DocumentKind) {
 export async function createHubDocument(kind: DocumentKind, orderId: unknown, email: string, connect?: () => Promise<PoolClient>) {
   if (!isUuid(orderId)) throw new HubIntegrationError("INVALID_ORDER_ID", "เลือกคำสั่งผลิต", 422);
   const actor = email.trim().toLowerCase();
+  const scope = businessContext();
+  const code = scope?.factory.code ?? "W1-FF";
   return hubTransaction(async client => {
     const { rows: [order] } = await client.query<HubOrderRow>("SELECT * FROM foliar_fertilizer.hub_orders WHERE id=$1 FOR UPDATE", [orderId]);
-    if (!order) throw new HubIntegrationError("NOT_FOUND", "ไม่พบคำสั่งผลิต", 404);
+    if (!order || (scope && (order.command.factory.code!==code || order.document.id!==order.id || order.command.order.hubOrderId!==order.hub_order_id || order.command.routeId!==order.route_id))) throw new HubIntegrationError("NOT_FOUND", "ไม่พบคำสั่งผลิต", 404);
     const { rows: [previous] } = await client.query<{ id: string; number: string }>(
       "SELECT id,number FROM foliar_fertilizer.hub_documents WHERE kind=$1 AND order_id=$2", [kind, orderId],
     );
@@ -83,7 +86,7 @@ export async function createHubDocument(kind: DocumentKind, orderId: unknown, em
       [kind, period],
     );
     if (counter > 9999) throw conflict("เลขเอกสารเต็มสำหรับเดือนนี้");
-    const number = `${delivery ? "DO" : "INV"}-W1-FF${period}${String(counter).padStart(4, "0")}`;
+    const number = `${delivery ? "DO" : "INV"}-${code}${period}${String(counter).padStart(4, "0")}`;
     const parent = { hubOrderId: order.hub_order_id };
     let payload: Record<string, unknown>;
     if (delivery) {
@@ -102,7 +105,7 @@ export async function createHubDocument(kind: DocumentKind, orderId: unknown, em
       let subtotal = BigInt(0);
       const items = order.command.payload.items.map(item => {
         const price = item.hubProductId ? index.get(item.hubProductId) : undefined;
-        if (!price || price.unit_name !== item.unitName) throw conflict(`ยังไม่มีราคากลาง W1-FF ตรงหน่วยสำหรับ ${item.sku ?? item.productName}`);
+        if (!price || price.unit_name !== item.unitName) throw conflict(`ยังไม่มีราคากลาง ${code} ตรงหน่วยสำหรับ ${item.sku ?? item.productName}`);
         const quantity = item.quantity.toFixed(4);
         const amount = (scaled(quantity) * scaled(price.unit_price) + BigInt(5000)) / BigInt(10000);
         subtotal += amount;
@@ -110,8 +113,8 @@ export async function createHubDocument(kind: DocumentKind, orderId: unknown, em
           productNameSnapshot: item.productName, productTypeSnapshot: item.productType, quantity, quantityUom: item.unitName,
           unitPriceSnapshot: price.unit_price, lineAmount: money(amount), discountAmount: "0.0000", netAmount: money(amount) };
       });
-      payload = { foliarInvoiceId: id, invoiceNumber: number, invoiceDate: date, status: "ISSUED",
-        productionOrder: { ...parent, foliarFactoryOrderId: orderId }, items, subtotal: money(subtotal),
+      payload = { [scope ? "platformInvoiceId" : "foliarInvoiceId"]: id, invoiceNumber: number, invoiceDate: date, status: "ISSUED",
+        productionOrder: { ...parent, [scope ? "platformFactoryOrderId" : "foliarFactoryOrderId"]: orderId }, items, subtotal: money(subtotal),
         discountAmount: "0.0000", taxAmount: "0.0000", grandTotal: money(subtotal) };
     }
     await client.query(`INSERT INTO foliar_fertilizer.hub_documents (id,order_id,kind,number,period,counter,payload,created_at,created_by,status)
@@ -120,9 +123,9 @@ export async function createHubDocument(kind: DocumentKind, orderId: unknown, em
       event_id: randomUUID(), event_type: delivery ? "DELIVERY_ORDER_CREATED" : "INVOICE_ISSUED",
       event_version: 2, occurred_at: at, recorded_at: at, aggregate_type: kind, aggregate_id: id, aggregate_version: 1,
       hub_order_id: order.hub_order_id, factory_order_id: orderId, ...(delivery ? { delivery_order_id: id } : { invoice_id: id }),
-      route_id: order.route_id, factory_code: "W1-FF", source: "foliar", actor_type: "USER", actor_id: actor,
+      route_id: order.route_id, factory_code: code, source: scope ? "platform" : "foliar", actor_type: "USER", actor_id: actor,
       correlation_id: order.command.correlationId, causation_id: null, payload,
-    });
+    },scope?.factory.id);
     return { id, number };
   }, connect);
 }

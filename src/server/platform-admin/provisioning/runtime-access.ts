@@ -6,9 +6,10 @@ import { resolveFactoryAdmin } from "../../auth/firebase-admin.ts";
 import { readAdminMembership } from "../../factory-runtime/membership.ts";
 import { inspectRuntimeLogin } from "../../factory-runtime/runtime-role.ts";
 import {
-  readRuntimePassword,
-  runtimeSecretReference,
-} from "../../factory-runtime/secret.ts";
+  operation,
+  prepareCredential,
+  verifyCredential,
+} from "./cloud-resources.ts";
 import { lockVerifiedDatabase } from "./database-gateway.ts";
 import {
   withJobTransaction,
@@ -18,7 +19,7 @@ import type { ProvisioningJob } from "./provisioning-repository.ts";
 
 // PostgreSQL SCRAM verifier for the restricted ASCII secret format. Never
 // interpolate a plaintext password or verifier into a client SQL statement.
-async function scramVerifier(password: string) {
+export async function scramVerifier(password: string) {
   const salt = randomBytes(16);
   const rounds = 16384;
   const key = await promisify(pbkdf2)(password, salt, rounds, 32, "sha256");
@@ -73,10 +74,14 @@ async function requireMembership(
 export async function ensureAccess(job: ProvisioningJob) {
   if (job.step !== "CONFIGURING_ACCESS") throw new Error("INVALID_ACCESS_STEP");
   const identity = await identityFor(job);
-  const ref = runtimeSecretReference(job.factoryId);
-  const verifier = await scramVerifier(
-    await readRuntimePassword(job.factoryId, ref),
+  await withProvisioningTransaction(
+    (worker) => fence(worker, job, identity),
+    "write",
   );
+  const prepared = await prepareCredential(job);
+  if (prepared.published) throw new Error("INVALID_ACCESS_STEP");
+  const { ref, password } = prepared;
+  const verifier = await scramVerifier(password);
   await withProvisioningTransaction(async (worker) => {
     await fence(worker, job, identity);
     await withJobTransaction(
@@ -139,12 +144,12 @@ export async function ensureAccess(job: ProvisioningJob) {
 
 export async function withAccessFence<T>(
   job: ProvisioningJob,
-  work: () => Promise<T>,
+  work: (worker: PoolClient) => Promise<T>,
 ) {
   const identity = await identityFor(job);
   return withProvisioningTransaction(async (worker) => {
     await fence(worker, job, identity);
-    const result = await work();
+    const result = await work(worker);
     await fence(worker, job, identity);
     return result;
   }, "write");
@@ -158,7 +163,11 @@ export async function verifyAccess(job: ProvisioningJob) {
   )
     throw new Error("INVALID_ACCESS_STEP");
   const identity = await identityFor(job);
-  const secretReference = runtimeSecretReference(job.factoryId);
+  const pin = await withProvisioningTransaction(async (worker) => {
+    await fence(worker, job, identity);
+    return operation(worker, job, "", "READ");
+  }, "write");
+  const secretReference = await verifyCredential(job, pin);
   await requireMembership(job.factoryId, secretReference, identity);
   await withProvisioningTransaction(
     (worker) => fence(worker, job, identity),

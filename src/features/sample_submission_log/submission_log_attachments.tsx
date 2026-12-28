@@ -1,5 +1,7 @@
 "use client";
 import Image from "next/image";
+import { usePathname } from "next/navigation";
+import { moduleUrl } from "@/src/lib/factory-path";
 import { CloudUpload, FileText, X } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
 import { SectionCard } from "@/src/components/factory/patterns";
@@ -7,6 +9,7 @@ import { Button } from "@/src/components/ui/button";
 import { attachmentLimit, isAttachmentMime, MAX_ATTACHMENTS, type SampleLogAttachment } from "./submission_log_attachment_contract";
 
 function AttachmentPreview({ item, documentId }: { item: SampleLogAttachment; documentId: string }) {
+  const pathname = usePathname();
   const [localUrl, setLocalUrl] = useState("");
   const file = item.file;
   useEffect(() => {
@@ -16,7 +19,7 @@ function AttachmentPreview({ item, documentId }: { item: SampleLogAttachment; do
     reader.readAsDataURL(file);
     return () => { if (reader.readyState === FileReader.LOADING) reader.abort(); };
   }, [file]);
-  const url = file ? localUrl : `/api/sample-submission-log/attachments?documentId=${encodeURIComponent(documentId)}&attachmentId=${encodeURIComponent(item.id)}`;
+  const url = file ? localUrl : moduleUrl(`/api/sample-submission-log/attachments?documentId=${encodeURIComponent(documentId)}&attachmentId=${encodeURIComponent(item.id)}`,pathname);
   return (
     <a href={url || undefined} target={file ? undefined : "_blank"} download={file ? item.name : undefined} rel="noreferrer" aria-label={`เปิด ${item.name}`} className="flex min-w-0 flex-1 items-center gap-3 rounded-md focus-visible:outline-2">
       <span className="relative flex size-14 shrink-0 items-center justify-center overflow-hidden rounded border bg-muted/30">

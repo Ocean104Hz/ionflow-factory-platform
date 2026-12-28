@@ -1,3 +1,4 @@
+import { businessContext } from "@/src/server/factory-runtime/business-context";
 import { createHash } from "node:crypto";
 
 import { NextResponse, type NextRequest } from "next/server";
@@ -107,7 +108,7 @@ async function authorize(): Promise<AuthenticatedFactoryUser> {
     throw new FactoryAuthError("INVALID_CREDENTIALS", 401);
   }
 
-  if (!skipPermissionCheck) {
+  if (businessContext() || !skipPermissionCheck) {
     requireFactoryModule(user, moduleKey);
   }
 
@@ -425,7 +426,7 @@ async function deleteMaterial(body: Record<string, unknown>) {
            AND confrelid = pg_catalog.to_regclass($1::text)
            AND confdeltype IN ('c', 'n', 'd')
        ) AS unsafe_delete`,
-      [tableName],
+      [businessContext() ? businessContext()!.schema + ".m_stock_raw_material_codes" : tableName],
     );
 
     if (dependencies.length !== 1 || dependencies[0]?.unsafe_delete !== false) {

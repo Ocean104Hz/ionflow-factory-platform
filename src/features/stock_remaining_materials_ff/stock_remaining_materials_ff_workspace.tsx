@@ -1,4 +1,5 @@
 "use client";
+import { businessFetch } from "@/src/lib/factory-path";
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -438,7 +439,7 @@ async function requestMaterialJson(
 ): Promise<unknown> {
   let response: Response;
   try {
-    response = await fetch(url, {
+    response = await businessFetch(url, {
       ...init,
       credentials: "same-origin",
       cache: "no-store",

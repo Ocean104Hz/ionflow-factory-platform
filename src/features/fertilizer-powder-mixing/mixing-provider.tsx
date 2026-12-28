@@ -8,7 +8,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { usePathname } from "next/navigation";
+import { useModulePath as usePathname } from "@/src/components/factory/business-navigation";
 import {
   masterKinds,
   type MasterReferences,

@@ -1,10 +1,11 @@
 "use client";
+import { businessFetch } from "@/src/lib/factory-path";
 
 import { readFactoryCsrfToken } from "@/src/components/factory/use-settings-postgres";
 import { useEffect, useState } from "react";
 
 export async function productionRequest<T>(area: "bom" | "order" | "report" | "receipt", command?: Record<string, unknown>, signal?: AbortSignal): Promise<T> {
-  const response = await fetch(`/api/production-v1?area=${area}`, {
+  const response = await businessFetch(`/api/production-v1?area=${area}`, {
     cache: "no-store", signal,
     ...(command && {
       method: "POST",

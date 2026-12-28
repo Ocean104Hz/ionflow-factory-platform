@@ -1,4 +1,5 @@
 "use client";
+import { businessFetch } from "@/src/lib/factory-path";
 
 import {
   createContext,
@@ -132,7 +133,7 @@ function useSettingsStore() {
             "x-csrf-token": await readFactoryCsrfToken(),
           }
         : undefined;
-      response = await fetch("/api/settings/masters", {
+      response = await businessFetch("/api/settings/masters", {
         method,
         cache: "no-store",
         credentials: "same-origin",

@@ -100,9 +100,15 @@ async function readCatalogDigests(
 export async function verifyCatalog(
   client: PoolClient,
   names: FactoryDatabaseNames,
+  stage: "template" | "runtime" = "template",
 ) {
   const actual = await readCatalogDigests(client, names);
-  for (const [section, digest] of Object.entries(expected)) {
+  // Independent PG18 pin after createFresh grants business DML on five tables.
+  const contract = stage === "template" ? expected : {
+    ...expected,
+    privileges: "53be50472c4134891d27aaae2e514776195338169fbf66229776754a438051cf",
+  };
+  for (const [section, digest] of Object.entries(contract)) {
     if (actual[section] !== digest) {
       throw new Error(`FACTORY_CATALOG_MISMATCH: ${section}`);
     }

@@ -1,31 +1,31 @@
 import "server-only";
-import type { PoolClient } from "pg";
+import type { ReadSource as Database } from "./factory-runtime/read.ts";
 import { todayInBangkok } from "../lib/date/thai-date.ts";
 import {
   ageQueue, awaitingReceipt, buildTrend, round, toNumber, topSales, validRange,
   type DashboardData, type DashboardQueue, type DashboardSection, type DateRange, type SalesLine, type TrendEntry,
 } from "../features/dashboard/dashboard-domain.ts";
 import type { ProductionOrder } from "../lib/mock-data/index.ts";
-import { getFactoryDatabasePool } from "./auth/access-repository.ts";
 import { requireFactoryModule, type AuthenticatedFactoryUser } from "./auth/auth-service.ts";
 
 export class DashboardError extends Error {
-  constructor(readonly status: number, message: string) { super(message); }
+  readonly status: number;
+  constructor(status: number, message: string) { super(message); this.status = status; }
 }
-type Database = Pick<PoolClient, "query">;
+
 
 async function readPurchasing(db: Database, today: string, showPr: boolean, showPo: boolean) {
   const queues: DashboardQueue[] = [];
   if (showPr) {
-    const { rows } = await db.query<{ since: string }>(`
+    const { rows } = await db.client.query<{ since: string }>(`
       SELECT coalesce(((SELECT max(e->>'at') FROM jsonb_array_elements(payload->'history') e
           WHERE e->>'to'='pending_approval')::timestamptz AT TIME ZONE 'Asia/Bangkok')::date::text, payload->>'date') AS since
-      FROM foliar_fertilizer.purchasing_documents
+      FROM "${db.schema}".purchasing_documents
       WHERE kind='pr' AND NOT deleted AND payload->>'status'='pending_approval'`);
     queues.push(ageQueue("pr-approval", rows.map((row) => row.since), today));
   }
   if (showPo) {
-    const { rows } = await db.query<{
+    const { rows } = await db.client.query<{
       status: string; since: string; lines: Parameters<typeof awaitingReceipt>[0]; receipts: Parameters<typeof awaitingReceipt>[1];
     }>(`
       SELECT p.payload->>'status' AS status,
@@ -36,9 +36,9 @@ async function readPurchasing(db: Database, today: string, showPr: boolean, show
           FROM jsonb_array_elements(p.payload->'items') i) AS lines,
         (SELECT coalesce(jsonb_agg(jsonb_build_object('code',coalesce(i->>'materialCode',''),
           'name',coalesce(i->>'description',''),'unit',coalesce(i->>'unit',''),'quantity',i->>'quantity')),'[]')
-          FROM foliar_fertilizer.warehouse_receipts r, jsonb_array_elements(r.payload->'items') i
+          FROM "${db.schema}".warehouse_receipts r, jsonb_array_elements(r.payload->'items') i
           WHERE r.payload IS NOT NULL AND r.deleted_at IS NULL AND r.payload#>>'{header,poNo}'=p.document_no) AS receipts
-      FROM foliar_fertilizer.purchasing_documents p
+      FROM "${db.schema}".purchasing_documents p
       WHERE p.kind='po' AND NOT p.deleted AND p.payload->>'status' IN ('pending_approval','approved','partial_received')`);
     const waiting = rows.filter((row) => row.status !== "pending_approval" && awaitingReceipt(row.lines, row.receipts));
     queues.push(
@@ -51,15 +51,15 @@ async function readPurchasing(db: Database, today: string, showPr: boolean, show
 }
 
 async function readQc(db: Database, today: string) {
-  const { rows } = await db.query<{ since: string }>(
-    "SELECT document_date::text AS since FROM foliar_fertilizer.m_qc_raw_material WHERE archived_at IS NULL AND NOT finalized");
+  const { rows } = await db.client.query<{ since: string }>(
+    `SELECT document_date::text AS since FROM "${db.schema}".m_qc_raw_material WHERE archived_at IS NULL AND NOT finalized`);
   return [ageQueue("qc-raw", rows.map((row) => row.since), today)];
 }
 
 async function readSales(db: Database, range: DateRange) {
-  const { rows } = await db.query<{ date: string; total: string; items: Record<string, string | null>[] }>(`
+  const { rows } = await db.client.query<{ date: string; total: string; items: Record<string, string | null>[] }>(`
     SELECT payload->>'invoiceDate' AS date, payload->>'grandTotal' AS total, payload->'items' AS items
-    FROM foliar_fertilizer.hub_documents
+    FROM "${db.schema}".hub_documents
     WHERE kind='INVOICE' AND status='ISSUED' AND payload->>'invoiceDate' BETWEEN $1 AND $2`, [range.from, range.to]);
   return {
     count: rows.length,
@@ -72,10 +72,10 @@ async function readSales(db: Database, range: DateRange) {
 }
 
 async function readHubOrders(db: Database, today: string) {
-  const { rows } = await db.query<Pick<ProductionOrder, "date" | "received" | "updated" | "material" | "approval">>(`
+  const { rows } = await db.client.query<Pick<ProductionOrder, "date" | "received" | "updated" | "material" | "approval">>(`
     SELECT document->>'date' AS date, document->>'received' AS received, document->>'updated' AS updated,
       document->>'material' AS material, document->>'approval' AS approval
-    FROM foliar_fertilizer.hub_orders WHERE document->>'document' IS DISTINCT FROM 'ยกเลิกแล้ว'`);
+    FROM "${db.schema}".hub_orders WHERE document->>'document' IS DISTINCT FROM 'ยกเลิกแล้ว'`);
   // An order waits from arrival until materials are checked, then from its last change until the factory decides.
   const waiting = rows.filter((row) => row.approval === "รอการอนุมัติจากโรงงาน")
     .map((row) => todayInBangkok(new Date(row.material === "รอตรวจสอบวัตถุดิบ" ? row.received : row.updated)));
@@ -83,38 +83,38 @@ async function readHubOrders(db: Database, today: string) {
 }
 
 async function readProductOrders(db: Database, today: string) {
-  const { rows } = await db.query<{ date: string; amount: string | null; produced: string }>(`
+  const { rows } = await db.client.query<{ date: string; amount: string | null; produced: string }>(`
     SELECT o.document_date::text AS date, o.payload->>'amount' AS amount,
-      (SELECT coalesce(sum((r.payload->>'goodQuantity')::numeric),0)::text FROM foliar_fertilizer.production_v1_documents r
+      (SELECT coalesce(sum((r.payload->>'goodQuantity')::numeric),0)::text FROM "${db.schema}".production_v1_documents r
         WHERE r.kind='report' AND r.order_id=o.id AND r.payload->>'status'='RECORDED') AS produced
-    FROM foliar_fertilizer.production_v1_documents o WHERE o.kind='order' AND NOT o.payload ? 'deletedAt'`);
+    FROM "${db.schema}".production_v1_documents o WHERE o.kind='order' AND NOT o.payload ? 'deletedAt'`);
   const pending = rows.filter((row) => toNumber(row.produced) < toNumber(row.amount)).map((row) => row.date);
   return { dates: rows.map((row) => row.date), queue: ageQueue("production", pending, today) };
 }
 
 async function readFinishedOrders(db: Database, range: DateRange) {
-  const { rows } = await db.query<{ date: string }>(`
-    SELECT document_date::text AS date FROM foliar_fertilizer.finished_goods_orders
+  const { rows } = await db.client.query<{ date: string }>(`
+    SELECT document_date::text AS date FROM "${db.schema}".finished_goods_orders
     WHERE document_date BETWEEN $1 AND $2`, [range.from, range.to]);
   return rows.map((row) => row.date);
 }
 
 async function readProduced(db: Database, range: DateRange) {
-  const { rows } = await db.query<{ date: string; quantity: string | null }>(`
-    SELECT document_date::text AS date, payload->>'goodQuantity' AS quantity FROM foliar_fertilizer.production_v1_documents
+  const { rows } = await db.client.query<{ date: string; quantity: string | null }>(`
+    SELECT document_date::text AS date, payload->>'goodQuantity' AS quantity FROM "${db.schema}".production_v1_documents
     WHERE kind='report' AND payload->>'status'='RECORDED' AND document_date BETWEEN $1 AND $2`, [range.from, range.to]);
   return rows.map((row): TrendEntry => ({ date: row.date, key: "producedLitres", value: toNumber(row.quantity) }));
 }
 
 async function readPacking(db: Database, range: DateRange, today: string) {
   const [packed, reports] = [
-    await db.query<{ items: { sizeKg: string; quantity: string }[] }>(`
-      SELECT payload->'items' AS items FROM foliar_fertilizer.packing_summaries
+    await db.client.query<{ items: { sizeKg: string; quantity: string }[] }>(`
+      SELECT payload->'items' AS items FROM "${db.schema}".packing_summaries
       WHERE NOT payload ? 'deletedAt' AND payload->>'date' BETWEEN $1 AND $2`, [range.from, range.to]),
-    await db.query<{ since: string }>(`
-      SELECT payload->>'documentDate' AS since FROM foliar_fertilizer.packaging_reports r
+    await db.client.query<{ since: string }>(`
+      SELECT payload->>'documentDate' AS since FROM "${db.schema}".packaging_reports r
       WHERE deleted_at IS NULL AND payload->>'status'='RECORDED'
-        AND NOT EXISTS (SELECT 1 FROM foliar_fertilizer.packing_summary_reports s WHERE s.report_id=r.id)`),
+        AND NOT EXISTS (SELECT 1 FROM "${db.schema}".packing_summary_reports s WHERE s.report_id=r.id)`),
   ];
   return {
     packedTon: round(packed.rows.flatMap((row) => row.items)
@@ -124,25 +124,34 @@ async function readPacking(db: Database, range: DateRange, today: string) {
 }
 
 async function readDelivery(db: Database, today: string) {
-  const { rows } = await db.query<{ since: string }>(`
-    SELECT (created_at AT TIME ZONE 'Asia/Bangkok')::date::text AS since FROM foliar_fertilizer.hub_documents
+  const { rows } = await db.client.query<{ since: string }>(`
+    SELECT (created_at AT TIME ZONE 'Asia/Bangkok')::date::text AS since FROM "${db.schema}".hub_documents
     WHERE kind='DELIVERY_ORDER' AND status='DRAFT'`);
   return [ageQueue("delivery", rows.map((row) => row.since), today)];
 }
 
-/** Read-only summary. Every figure needs the same module as the page it comes from, and one broken section never hides the rest. */
+/** Read-only summary. Each figure requires access to its source module. */
 export async function readDashboard(
-  user: AuthenticatedFactoryUser, range: DateRange, db: Database = getFactoryDatabasePool(), now = new Date(),
+  user: AuthenticatedFactoryUser, range: DateRange, db: Database, now = new Date(),
 ): Promise<DashboardData> {
   requireFactoryModule(user, "dashboard");
+  if (!/^[a-z_][a-z0-9_]{0,62}$/.test(db.schema)) throw new Error("INVALID_DASHBOARD_SCHEMA");
   if (!validRange(range)) throw new DashboardError(400, "ช่วงวันที่ไม่ถูกต้อง หรือยาวเกิน 366 วัน");
   const can = (key: string) => user.modules.includes(key);
   const today = todayInBangkok(now);
   const failed: DashboardSection[] = [];
+  // The tenant transaction has one client. Serialize its reads and abort on
+  // any database error. Independent legacy pool reads can still run in parallel.
+  let pending = Promise.resolve();
   async function section<T>(name: DashboardSection, visible: boolean, read: () => Promise<T>): Promise<T | null> {
     if (!visible) return null;
-    try { return await read(); } catch (error) {
-      console.error("DASHBOARD_SECTION_FAILED", name, error instanceof Error ? error.message : "unknown");
+    if (db.transactional) {
+      const result = pending.then(read);
+      pending = result.then(() => undefined);
+      return result;
+    }
+    try { return await read(); } catch {
+      console.error("DASHBOARD_SECTION_FAILED", name);
       if (!failed.includes(name)) failed.push(name);
       return null;
     }
@@ -158,6 +167,7 @@ export async function readDashboard(
     section("production", showProduct || can("production_reports"), () => readProduced(db, range)),
     section("packing", can("packing_summary"), () => readPacking(db, range, today)),
     section("delivery", can("delivery_orders"), () => readDelivery(db, today)),
+    pending,
   ]);
 
   // A partial order count would look like a real, lower total, so any failed source hides the combined figure.

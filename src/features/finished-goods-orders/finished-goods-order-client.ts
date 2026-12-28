@@ -1,3 +1,4 @@
+import { businessFetch } from "@/src/lib/factory-path";
 import type { NumberReservation } from "../../lib/document-number/contract";
 import type { FinishedGoodsOrder, FinishedGoodsOrderDraft } from "./finished-goods-order-domain";
 
@@ -22,7 +23,7 @@ function isOrder(value: unknown): value is FinishedGoodsOrder {
   return Boolean(row && typeof row.id === "string" && row.id && typeof row.documentNumber === "string" && typeof row.date === "string" && typeof row.location === "string" && typeof row.locationName === "string" && typeof row.reason === "string" && Array.isArray(row.items) && row.items.every((item:unknown) => { const entry=object(item); return entry && typeof entry.code === "string" && typeof entry.name === "string"; }));
 }
 async function request(init: RequestInit): Promise<unknown> {
-  const response = await fetch("/api/finished-goods-orders", { cache:"no-store", credentials:"same-origin", ...init });
+  const response = await businessFetch("/api/finished-goods-orders", { cache:"no-store", credentials:"same-origin", ...init });
   const body = object(await response.json().catch(() => null));
   if (!response.ok || body?.ok !== true) throw new Error(typeof body?.message === "string" ? body.message : "เชื่อมต่อใบสั่งผลิตสินค้าสำเร็จรูปไม่สำเร็จ");
   return body.data;

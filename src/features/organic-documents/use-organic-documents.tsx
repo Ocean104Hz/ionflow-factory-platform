@@ -1,4 +1,5 @@
 "use client";
+import { businessFetch } from "@/src/lib/factory-path";
 
 import { useEffect, useRef, useState } from "react";
 import { readFactoryCsrfToken } from "@/src/components/factory/use-settings-postgres";
@@ -9,7 +10,7 @@ type Identity = { id: string; updated_at: string };
 type Command<T> = { action: "save"; document: T; numberReservationId?: string } | ({ action: "delete" } & Identity);
 
 async function request<T>(kind: OrganicKind, command?: unknown, signal?: AbortSignal): Promise<T> {
-  const response = await fetch(`/api/organic-documents?kind=${kind}`, {
+  const response = await businessFetch(`/api/organic-documents?kind=${kind}`, {
     cache: "no-store", signal,
     ...(command ? {
       method: "POST",

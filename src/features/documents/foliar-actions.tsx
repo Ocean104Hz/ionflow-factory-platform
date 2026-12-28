@@ -1,4 +1,5 @@
 "use client";
+import { businessFetch } from "@/src/lib/factory-path";
 
 import { ThaiDateInput } from "@/src/components/ui/thai-date-input";
 import { useRouter } from "next/navigation";
@@ -11,13 +12,13 @@ import { Input } from "@/src/components/ui/input";
 import type { DocumentKind } from "@/src/server/sales-hub/documents";
 
 async function save(input: object) {
-  const response = await fetch("/api/sales-hub/documents", {
+  const response = await businessFetch("/api/sales-hub/documents", {
     method: "POST",
     headers: { "Content-Type": "application/json", "x-csrf-token": await readFactoryCsrfToken() },
     body: JSON.stringify(input),
   });
   const result = await response.json().catch(() => null);
-  if (!response.ok || !result?.ok) throw new Error(result?.message ?? "บันทึกข้อมูล W1-FF ไม่สำเร็จ");
+  if (!response.ok || !result?.ok) throw new Error(result?.message ?? "บันทึกข้อมูลเอกสาร ไม่สำเร็จ");
 }
 
 export function CreateFoliarDocument({ orderId, kind }: { orderId: string; kind: DocumentKind }) {
@@ -25,7 +26,7 @@ export function CreateFoliarDocument({ orderId, kind }: { orderId: string; kind:
   const action = kind === "INVOICE" ? "ออกใบแจ้งหนี้" : "บันทึกผลิตเสร็จและสร้างใบส่งสินค้า";
   return <ConfirmDialog
     title={action}
-    description={kind === "INVOICE" ? "ระบบจะบันทึกราคากลาง W1-FF ที่ใช้ ณ ตอนออกเอกสาร" : "ยืนยันว่าผลิตเสร็จแล้ว ระบบจะสร้างใบส่งสินค้าฉบับร่าง"}
+    description={kind === "INVOICE" ? "ระบบจะบันทึกราคากลางของโรงงาน ที่ใช้ ณ ตอนออกเอกสาร" : "ยืนยันว่าผลิตเสร็จแล้ว ระบบจะสร้างใบส่งสินค้าฉบับร่าง"}
     trigger={<Button size="sm">{action}</Button>}
     onConfirm={async () => {
       await save({ kind, orderId });
@@ -70,7 +71,7 @@ export function UpdateFoliarDelivery({ id, status }: { id: string; status: strin
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   async function update(form?: FormData) {
-    const response = await fetch(`/api/sales-hub/delivery/${id}${form ? "" : "?action=pickup"}`, {
+    const response = await businessFetch(`/api/sales-hub/delivery/${id}${form ? "" : "?action=pickup"}`, {
       method: "POST",
       headers: { "x-csrf-token": await readFactoryCsrfToken() },
       body: form,

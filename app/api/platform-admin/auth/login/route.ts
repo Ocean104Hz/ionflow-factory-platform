@@ -8,6 +8,7 @@ import {
 
 import {
   CSRF_COOKIE,
+  PLATFORM_SESSION_COOKIE,
   SESSION_COOKIE,
   assertCsrf,
   assertTrustedAuthRequest,
@@ -118,8 +119,9 @@ export async function POST(request: NextRequest) {
       },
     );
 
+    response.cookies.set(SESSION_COOKIE, "", { ...sessionCookieOptions, maxAge: 0 });
     response.cookies.set(
-      SESSION_COOKIE,
+      PLATFORM_SESSION_COOKIE,
       sessionCookie,
       {
         ...sessionCookieOptions,

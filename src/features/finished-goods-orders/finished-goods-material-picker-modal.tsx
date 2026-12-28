@@ -1,4 +1,5 @@
 "use client";
+import { businessFetch } from "@/src/lib/factory-path";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { RefreshCw, Search, } from "lucide-react";
@@ -23,7 +24,7 @@ function periodLabel(period: string): string { const match = /^(\d{4})-(\d{2})$/
 const maxVisible = 200;
 
 async function loadMaterials(signal?: AbortSignal): Promise<FinishedGoodsMaterial[]> {
-  const response = await fetch("/api/finished-goods-orders/materials", { cache: "no-store", signal });
+  const response = await businessFetch("/api/finished-goods-orders/materials", { cache: "no-store", signal });
   const body = (await response.json().catch(() => null)) as { ok?: boolean; data?: FinishedGoodsMaterial[]; message?: string } | null;
   if (!response.ok || !body?.ok || !Array.isArray(body.data)) throw new Error(body?.message ?? "โหลดรายการวัสดุไม่สำเร็จ");
   return body.data;

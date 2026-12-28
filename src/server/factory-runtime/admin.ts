@@ -7,7 +7,7 @@ import { withPlatformTransaction } from "../platform-admin/database.ts";
 import { buildFactoryDatabaseNames } from "../platform-admin/provisioning/factory-naming.ts";
 import { runtimeInstance } from "./connection.ts";
 import { readAdminMembership } from "./membership.ts";
-import { runtimeSecretReference } from "./secret.ts";
+import { validRuntimeReference } from "./secret.ts";
 
 export async function currentFactoryAdmin(factoryId: string, idToken: string) {
   assertFactoryIdentityReady();
@@ -24,14 +24,13 @@ export async function currentFactoryAdmin(factoryId: string, idToken: string) {
 
 export async function activeFactory(factoryId: string) {
   const names = buildFactoryDatabaseNames(factoryId);
-  const ref = runtimeSecretReference(factoryId);
   return withPlatformTransaction(async (client) => {
     const result = await client.query(
-      `SELECT f.code,j.id AS job FROM platform_admin.factories f
+      `SELECT f.code,f.name,j.id AS job,c.secret_reference AS ref FROM platform_admin.factories f
     JOIN platform_admin.factory_database_configs c ON c.factory_id=f.id
     JOIN platform_admin.factory_provisioning_jobs j ON j.factory_id=f.id
     WHERE f.id=$1 AND f.status='ACTIVE' AND c.schema_name=$2 AND c.owner_role=$3 AND c.app_role=$4
-      AND c.instance_connection_name=$5 AND c.database_name='production' AND c.secret_reference=$6
+      AND c.instance_connection_name=$5 AND c.database_name='production'
       AND j.status='COMPLETED' AND j.current_step='COMPLETED' AND j.completed_at IS NOT NULL AND j.error_code IS NULL AND j.lease_until IS NULL`,
       [
         factoryId,
@@ -39,14 +38,15 @@ export async function activeFactory(factoryId: string) {
         names.ownerRole,
         names.appRole,
         runtimeInstance,
-        ref,
       ],
     );
-    return result.rowCount === 1
+    const ref: unknown = result.rows[0]?.ref;
+    return result.rowCount === 1 && validRuntimeReference(factoryId, ref)
       ? {
           factoryId,
           ref,
           code: result.rows[0].code as string,
+          name: result.rows[0].name as string,
           jobId: result.rows[0].job as string,
         }
       : null;

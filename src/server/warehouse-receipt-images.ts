@@ -1,3 +1,10 @@
+import { businessContext } from "./factory-runtime/business-context.ts";
+import { documentObject } from "./factory-runtime/storage.ts";
+
+function scopedObject(document:string,id:string) {
+  const ctx=businessContext();
+  return ctx && documentObject(ctx.factory.id,ctx.jobId,"receiving",document,id);
+}
 import "server-only";
 import { createHash } from "node:crypto";
 import { GoogleAuth } from "google-auth-library";
@@ -58,12 +65,19 @@ export async function syncReceivingImages(database: Pick<PoolClient, "query">, d
   try {
     for (const file of incoming) {
       const id = file.id;
-      const bucket = bucketName();
-      const path = `warehouse-receipts/${encodeURIComponent(documentNo)}/${id}`;
-      const response = await storageRequest(`https://storage.googleapis.com/upload/storage/v1/b/${encodeURIComponent(bucket)}/o?uploadType=media&ifGenerationMatch=0&name=${encodeURIComponent(path)}`, { method: "POST", headers: { "Content-Type": file.mime }, body: new Uint8Array(file.bytes) });
+      const target = scopedObject(documentNo,id);
+      const bucket = target?.bucket ?? bucketName();
+      const path = target?.path ?? `warehouse-receipts/${encodeURIComponent(documentNo)}/${id}`;
+      if(target) {
+        // The scoped role can only create or read. Never delete with legacy ADC.
+        const response=await target.request(new Uint8Array(file.bytes));
+        await response.body?.cancel();
+      } else {
+        const response = await storageRequest(`https://storage.googleapis.com/upload/storage/v1/b/${encodeURIComponent(bucket)}/o?uploadType=media&ifGenerationMatch=0&name=${encodeURIComponent(path)}`, { method: "POST", headers: { "Content-Type": file.mime }, body: new Uint8Array(file.bytes) });
       const result = object(await response.json());
       if (typeof result.generation !== "string" || !/^\d+$/.test(result.generation)) throw new Error("Storage generation unavailable");
       uploaded.push({ bucket, path, generation: result.generation });
+      }
       created.push({ id, display_name: file.name, mime_type: file.mime, size_bytes: file.bytes.length, sha256: file.hash, bucket_name: bucket, object_path: path });
     }
     const selectedFresh = selection.filter((id) => !old.has(id));
@@ -86,8 +100,9 @@ export async function openReceivingImage(database: Pick<PoolClient, "query">, do
   const result = await database.query<Row>(`SELECT a.id,a.display_name,a.mime_type,a.size_bytes,a.sha256,a.bucket_name,a.object_path FROM ${table} a JOIN foliar_fertilizer.warehouse_receipts r ON r.document_no=a.document_no WHERE a.document_no=$1 AND a.id=$2 AND a.removed_at IS NULL AND r.deleted_at IS NULL AND r.payload IS NOT NULL`, [documentNo, imageId]);
   const row = result.rows[0];
   if (!row) throw new WarehouseDocumentError(404, "ไม่พบรูปภาพ");
-  if (row.bucket_name !== bucketName() || row.object_path !== `warehouse-receipts/${encodeURIComponent(documentNo)}/${imageId}` || !isReceivingImageMime(row.mime_type)) throw new WarehouseDocumentError(503, "ข้อมูลพื้นที่จัดเก็บรูปภาพไม่ถูกต้อง");
-  const response = await storageRequest(`${objectUrl(row.bucket_name, row.object_path)}?alt=media`);
+  const target=scopedObject(documentNo,imageId);
+  if (row.bucket_name !== (target?.bucket ?? bucketName()) || row.object_path !== (target?.path ?? `warehouse-receipts/${encodeURIComponent(documentNo)}/${imageId}`) || !isReceivingImageMime(row.mime_type)) throw new WarehouseDocumentError(503, "ข้อมูลพื้นที่จัดเก็บรูปภาพไม่ถูกต้อง");
+  const response = target ? await target.request() : await storageRequest(`${objectUrl(row.bucket_name, row.object_path)}?alt=media`);
   const bytes = new Uint8Array(await response.arrayBuffer());
   if (bytes.length !== row.size_bytes || createHash("sha256").update(bytes).digest("hex") !== row.sha256 || !matchesReceivingImageSignature(row.mime_type, bytes)) throw new WarehouseDocumentError(503, "ข้อมูลรูปภาพไม่ตรงกับเอกสาร");
   return { bytes, mime: row.mime_type, name: row.display_name };

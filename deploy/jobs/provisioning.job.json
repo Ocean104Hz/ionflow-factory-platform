@@ -1,0 +1,139 @@
+{
+  "name": "projects/__FACTORY_PROJECT__/locations/__REGION__/jobs/ionflow-factory-provisioner",
+  "template": {
+    "parallelism": 1,
+    "taskCount": 1,
+    "template": {
+      "serviceAccount": "__PROVISIONING_SERVICE_ACCOUNT__",
+      "maxRetries": 0,
+      "timeout": "600s",
+      "volumes": [
+        {
+          "name": "cloudsql",
+          "cloudSqlInstance": {
+            "instances": [
+              "ionflow-data-prod:asia-southeast3:ionflow-central-postgres"
+            ]
+          }
+        }
+      ],
+      "containers": [
+        {
+          "image": "__IMAGE_URI__@sha256:__IMAGE_DIGEST__",
+          "env": [
+            {
+              "name": "FACTORY_SERVICES_ENABLED",
+              "value": "false"
+            },
+            {
+              "name": "FACTORY_PLATFORM_ORIGIN",
+              "value": "__FACTORY_PLATFORM_ORIGIN__"
+            },
+            {
+              "name": "FACTORY_SALES_HUB_ORIGIN",
+              "value": "__FACTORY_SALES_HUB_ORIGIN__"
+            },
+            {
+              "name": "FACTORY_HUB_CALLER_PROJECT",
+              "value": "__FACTORY_HUB_CALLER_PROJECT__"
+            },
+            {
+              "name": "FACTORY_EVENT_CALLER_PROJECT",
+              "value": "__FACTORY_EVENT_CALLER_PROJECT__"
+            },
+            {
+              "name": "FACTORY_PROVISIONING_ENABLED",
+              "value": "false"
+            },
+            {
+              "name": "FACTORY_RUNTIME_SECRET_PROJECT_NUMBER",
+              "value": "__FACTORY_RUNTIME_SECRET_PROJECT_NUMBER__"
+            },
+            {
+              "name": "FACTORY_STORAGE_PROJECT_NUMBER",
+              "value": "__FACTORY_STORAGE_PROJECT_NUMBER__"
+            },
+            {
+              "name": "FACTORY_PRIVATE_BUCKET",
+              "value": "__FACTORY_PRIVATE_BUCKET__"
+            },
+            {
+              "name": "FIREBASE_PROJECT_ID",
+              "value": "ionflow-central-identity"
+            },
+            {
+              "name": "PROVISIONING_DB_USER",
+              "value": "platform_provisioning_worker_login"
+            },
+            {
+              "name": "PROVISIONING_DB_NAME",
+              "value": "production"
+            },
+            {
+              "name": "PROVISIONING_DB_INSTANCE_CONNECTION_NAME",
+              "value": "ionflow-data-prod:asia-southeast3:ionflow-central-postgres"
+            },
+            {
+              "name": "PROVISIONING_DB_HOST",
+              "value": "/cloudsql/ionflow-data-prod:asia-southeast3:ionflow-central-postgres"
+            },
+            {
+              "name": "PROVISIONING_DB_PORT",
+              "value": "5432"
+            },
+            {
+              "name": "SCHEMA_PROVISIONER_DB_USER",
+              "value": "platform_schema_provisioner_login"
+            },
+            {
+              "name": "SCHEMA_PROVISIONER_DB_NAME",
+              "value": "production"
+            },
+            {
+              "name": "SCHEMA_PROVISIONER_DB_INSTANCE_CONNECTION_NAME",
+              "value": "ionflow-data-prod:asia-southeast3:ionflow-central-postgres"
+            },
+            {
+              "name": "SCHEMA_PROVISIONER_DB_HOST",
+              "value": "/cloudsql/ionflow-data-prod:asia-southeast3:ionflow-central-postgres"
+            },
+            {
+              "name": "SCHEMA_PROVISIONER_DB_PORT",
+              "value": "5432"
+            },
+            {
+              "name": "PROVISIONING_DB_PASSWORD",
+              "valueSource": {
+                "secretKeyRef": {
+                  "secret": "__PROVISIONING_DB_PASSWORD_SECRET_ID__",
+                  "version": "__PROVISIONING_DB_PASSWORD_VERSION__"
+                }
+              }
+            },
+            {
+              "name": "SCHEMA_PROVISIONER_DB_PASSWORD",
+              "valueSource": {
+                "secretKeyRef": {
+                  "secret": "__SCHEMA_PROVISIONER_DB_PASSWORD_SECRET_ID__",
+                  "version": "__SCHEMA_PROVISIONER_DB_PASSWORD_VERSION__"
+                }
+              }
+            }
+          ],
+          "volumeMounts": [
+            {
+              "name": "cloudsql",
+              "mountPath": "/cloudsql"
+            }
+          ],
+          "resources": {
+            "limits": {
+              "cpu": "1",
+              "memory": "512Mi"
+            }
+          }
+        }
+      ]
+    }
+  }
+}

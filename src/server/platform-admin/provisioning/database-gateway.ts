@@ -1,4 +1,5 @@
 import "server-only";
+import { unsafePublicAccess } from "../../factory-runtime/public-access.ts";
 
 import type { PoolClient } from "pg";
 import type { FactoryProvisioningGateway } from "./database-backend.ts";
@@ -68,10 +69,11 @@ async function inspect(client: PoolClient, names: FactoryDatabaseNames) {
              AND NOT EXISTS (
                SELECT 1 FROM pg_namespace other
                WHERE other.oid <> n.oid AND other.nspname !~ '^pg_'
-                 AND other.nspname <> 'information_schema'
+                 AND other.nspname NOT IN ('information_schema','public')
                  AND (has_schema_privilege(a.oid, other.oid, 'USAGE, CREATE')
                    OR has_schema_privilege(o.oid, other.oid, 'USAGE, CREATE'))
-             ) AS isolated
+             ) AND NOT EXISTS (SELECT FROM pg_namespace pub CROSS JOIN (VALUES (o.oid),(a.oid)) guarded(id)
+        WHERE pub.nspname='public' AND (${unsafePublicAccess})) AS isolated
     FROM (VALUES (1)) AS base(i)
     LEFT JOIN pg_namespace n ON n.nspname = $1::text
     LEFT JOIN pg_roles o ON o.rolname = $2
@@ -138,6 +140,27 @@ async function createFresh(client: PoolClient, plan: Plan) {
       migration.checksum,
     );
   }
+  // Verify the untouched template before adding the business DML grants.
+  // Only for a new database, never repair grants during reconciliation.
+  await verifyCatalog(client, plan.names, "template");
+  // Initial application configuration only. Preserve the legacy seed and all
+  // existing factories. Demo stores have no tenant persistence or authorization.
+  const hidden = await client.query(`UPDATE "${schemaName}".app_modules SET is_active=false
+    WHERE is_active AND module_key IN ('inventory','equipment','repair_requests','maintenance_work','maintenance_reports')`);
+  if (hidden.rowCount !== 5) throw new Error("FACTORY_MODULE_SEED_INVALID");
+  await client.query(`INSERT INTO "${schemaName}".app_modules(module_key,title,group_key,href,sort_order) VALUES
+    ('stock_raw_material_codes','ทะเบียนรหัสวัตถุดิบ RM','WAREHOUSE','/stock_raw_material_codes',201),
+    ('stock_customer_materials','วัสดุคงเหลือลูกค้า','WAREHOUSE','/stock_customer_materials',202)`);
+  const assigned = await client.query(`INSERT INTO "${schemaName}".app_role_modules(role_id,module_key)
+    SELECT r.id,m.module_key FROM "${schemaName}".app_roles r CROSS JOIN "${schemaName}".app_modules m
+    WHERE r.is_active AND r.is_system AND r.code='factory_admin'
+      AND m.module_key IN ('stock_raw_material_codes','stock_customer_materials')`);
+  if (assigned.rowCount !== 2) throw new Error("FACTORY_MODULE_GRANTS_INVALID");
+  await client.query(`GRANT DELETE ON TABLE
+    "${schemaName}".settings_masters, "${schemaName}".m_stock_items,
+    "${schemaName}".m_stock_documents, "${schemaName}".r_stock_document_lines TO "${appRole}"`);
+  await client.query(`GRANT INSERT, UPDATE, DELETE ON TABLE
+    "${schemaName}".m_stock_raw_material_codes TO "${appRole}"`);
   await client.query(`SET LOCAL ROLE "${roles.provisioner}"`);
   await client.query("SET LOCAL search_path TO pg_catalog, pg_temp");
 }
@@ -146,7 +169,7 @@ async function verifyComplete(client: PoolClient, plan: Plan) {
   const { names, migrations } = plan;
   // Check object types, owners, grants and constraints before selecting from
   // any existing tenant object. Never try to patch an unfamiliar schema.
-  const tableCount = await verifyCatalog(client, names);
+  const tableCount = await verifyCatalog(client, names, "runtime");
   await client.query(`SET LOCAL ROLE "${names.ownerRole}"`);
   const { rows } = await client.query<{ filename: string; checksum: string }>(`
     SELECT filename, checksum FROM "${names.schemaName}"."_platform_migrations"

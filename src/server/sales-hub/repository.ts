@@ -1,4 +1,5 @@
 import "server-only";
+import { businessContext } from "../factory-runtime/business-context.ts";
 import { buildFactoryDatabaseNames } from "../platform-admin/provisioning/factory-naming.ts";
 
 function hubSchema(factoryId?: string) {
@@ -28,7 +29,9 @@ export async function hubTransaction<T>(work: (client: PoolClient) => Promise<T>
   let broken = false;
   try {
     await client.query("BEGIN");
-    await client.query("SELECT pg_catalog.pg_advisory_xact_lock(20261128, 1)");
+    const scope=businessContext();
+    if(scope)await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))",[scope.schema+"/hub"]);
+    else await client.query("SELECT pg_catalog.pg_advisory_xact_lock(20261128, 1)");
     const result = await work(client);
     await client.query("COMMIT");
     return result;
@@ -60,6 +63,7 @@ export async function appendOrderEvent(client: PoolClient, command: HubProductio
     correlation_id: command.correlationId, causation_id: causationId, payload,
   };
   await enqueueHubEvent(client, orderId, event, factoryId);
+  return id;
 }
 
 type Product = ReturnType<typeof parseHubProduct>;
@@ -155,7 +159,7 @@ export async function acceptHubOrderInTransaction(client: PoolClient, command: H
       }
     }
     const id = old?.id ?? randomUUID();
-    const at = new Date().toISOString();
+    const at = new Date(old && factoryId ? Math.max(Date.now(), Date.parse(old.document.updated) + 1) : Date.now()).toISOString();
     if (!replay) {
       const doc = old ? { ...old.document, updated: at, revision } : projectOrder(command, id, at);
       await client.query(

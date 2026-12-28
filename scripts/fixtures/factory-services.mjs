@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
+import { randomUUID, randomBytes } from "node:crypto";
 import { buildFactoryDatabaseNames } from "../../src/server/platform-admin/provisioning/factory-naming.ts";
 
 const platform = "https://factory.example.test",
@@ -113,11 +113,15 @@ export function mockServices(t) {
     const key = init.headers["idempotency-key"];
     if (action === "events") {
       assert.equal(key, body.event_id);
+      const replay = mock.events.find((event) => event.event_id === key);
+      if (replay) assert.deepEqual(replay, body);
       mock.events.push(body);
+      if (mock.respond) return mock.respond(body);
+      if (mock.loseAck) throw new Error("ack lost");
       return Response.json({
         data: {
           eventId: key,
-          status: "APPLIED",
+          status: replay ? "IDEMPOTENT_REPLAY" : "APPLIED",
           factoryOrderId: body.hub_order_id,
         },
       });
@@ -327,6 +331,36 @@ export async function exerciseServices({
     ).rowCount,
     0,
   );
+  const { activeFactory } = await import(
+    "../../src/server/factory-runtime/admin.ts"
+  );
+  const { withRuntimeTransaction } = await import(
+    "../../src/server/factory-runtime/membership.ts"
+  );
+  const { readHubOrders } = await import(
+    "../../src/server/sales-hub/production.ts"
+  );
+  for (const [id, expected] of [
+    [a.id, 1],
+    [b.id, 0],
+  ]) {
+    const { ref, code } = await activeFactory(id);
+    const snapshot = await withRuntimeTransaction(
+      id,
+      ref,
+      "read",
+      (client, schema) =>
+        readHubOrders({
+          client,
+          schema,
+          transactional: true,
+          factoryCode: code,
+        }),
+    );
+    assert.equal(snapshot.orders.length, expected);
+    assert.equal(Object.keys(snapshot.history).length, expected);
+    assert.equal(Object.keys(snapshot.versions).length, expected);
+  }
   assert.equal(
     (await (await receive(a.id, "outbox:deliver", {})).json()).delivered,
     1,
@@ -334,6 +368,181 @@ export async function exerciseServices({
   assert.equal(external.events.length, 1);
   assert.equal(external.events[0].factory_code, a.code);
   assert.equal(external.events[0].source, "platform");
+  const { sealFactorySession } = await import(
+    "../../src/server/factory-runtime/session.ts"
+  );
+  const { changeFactoryOrder } = await import(
+    "../../src/server/sales-hub/production.ts"
+  );
+  const { flushFactoryOutbox } = await import(
+    "../../src/server/sales-hub/outbox.ts"
+  );
+  const oldKey = process.env.FACTORY_SESSION_KEY;
+  process.env.FACTORY_SESSION_KEY = randomBytes(32).toString("hex");
+  try {
+    const session = sealFactorySession(a.id, token);
+    const schema = buildFactoryDatabaseNames(a.id).schemaName;
+    const snapshot = async () => {
+      const { ref } = await activeFactory(a.id);
+      return withRuntimeTransaction(a.id, ref, "read", (client, schema) =>
+        readHubOrders({
+          client,
+          schema,
+          transactional: true,
+          factoryCode: a.code,
+        }),
+      );
+    };
+    const id = (await snapshot()).orders[0].id;
+    const input = {
+      id,
+      expectedVersion: (await snapshot()).versions[id],
+      status: "วัตถุดิบพร้อม",
+    };
+    const key = randomUUID();
+    const commit = (body = input, requestKey = key) =>
+      changeFactoryOrder(session, a.id, requestKey, body);
+    await assert.rejects(changeFactoryOrder(session, b.id, key, input), {
+      status: 403,
+    });
+    await assert.rejects(
+      changeFactoryOrder(sealFactorySession(b.id, token), b.id, key, input),
+      { status: 404 },
+    );
+    await assert.rejects(commit({ ...input, actor: "other" }), { status: 400 });
+    await assert.rejects(commit(input, null), { status: 400 });
+    await assert.rejects(commit({ ...input, status: "โรงงานอนุมัติ" }), {
+      status: 422,
+    });
+    await assert.rejects(
+      commit({ ...input, status: "วัตถุดิบไม่พร้อม", reason: "a".repeat(501) }),
+      { status: 400 },
+    );
+    await query(
+      `INSERT INTO "${schema}".app_role_modules SELECT id,'production_orders' FROM "${schema}".app_roles WHERE code='factory_user'`,
+    );
+    await query(
+      `UPDATE "${schema}".app_user_roles SET role_id=(SELECT id FROM "${schema}".app_roles WHERE code='factory_user')`,
+    );
+    await assert.rejects(commit(), { status: 403 });
+    await query(
+      `UPDATE "${schema}".app_user_roles SET role_id=(SELECT id FROM "${schema}".app_roles WHERE code='factory_admin')`,
+    );
+    await query(
+      `ALTER TABLE "${schema}".hub_commands ADD CONSTRAINT test_failure CHECK (acknowledgement->>'kind' IS DISTINCT FROM 'order-status')`,
+    );
+    await assert.rejects(commit(), { code: "23514" });
+    assert.equal((await snapshot()).versions[id], input.expectedVersion);
+    assert.equal((await snapshot()).history[id].length, 1);
+    await query(
+      `ALTER TABLE "${schema}".hub_commands DROP CONSTRAINT test_failure`,
+    );
+    const results = await Promise.all([commit(), commit()]);
+    assert.equal(results[0].eventId, results[1].eventId);
+    assert.equal(results.filter((r) => r.replay).length, 1);
+    await assert.rejects(commit({ ...input, status: "โรงงานอนุมัติ" }), {
+      status: 409,
+    });
+    await assert.rejects(commit(input, randomUUID()), { status: 409 });
+    for (const status of ["โรงงานอนุมัติ", "กำลังผลิต"]) {
+      await commit(
+        { id, expectedVersion: (await snapshot()).versions[id], status },
+        randomUUID(),
+      );
+    }
+    assert.equal((await commit()).replay, true);
+    assert.equal((await snapshot()).history[id].length, 4);
+    assert.equal((await snapshot()).delivery[id], "PENDING");
+    external.loseAck = true;
+    assert.equal((await flushFactoryOutbox(a.id, id)).delivered, 0);
+    external.loseAck = false;
+    assert.equal(external.events.length, 2);
+    assert.equal(external.events[1].causation_id, key);
+    assert.equal(external.events[1].actor_id, record.email);
+    await query(
+      `UPDATE "${schema}".hub_events SET available_at=now() WHERE state='PENDING'`,
+    );
+    await Promise.all([
+      flushFactoryOutbox(a.id, id),
+      flushFactoryOutbox(a.id, id),
+    ]);
+    assert.deepEqual(
+      external.events.map((e) => e.event_type),
+      [
+        "FACTORY_ORDER_RECEIVED",
+        "MATERIAL_READY",
+        "MATERIAL_READY",
+        "FACTORY_ORDER_APPROVED",
+        "PRODUCTION_STARTED",
+      ],
+    );
+    assert.deepEqual(external.events[1], external.events[2]);
+    assert.equal(new Set(external.events.map((e) => e.event_id)).size, 4);
+    assert.equal((await snapshot()).delivery[id], "DELIVERED");
+    assert.equal((await flushFactoryOutbox(a.id, id)).delivered, 0);
+    const nextOrder = {
+      ...wire,
+      commandId: randomUUID(),
+      idempotencyKey: randomUUID(),
+      routeId: randomUUID(),
+      order: {
+        ...wire.order,
+        hubOrderId: randomUUID(),
+        hubOrderNumber: "PDO-2",
+      },
+    };
+    const ack = await (
+      await receive(a.id, "factory-orders:upsert", nextOrder)
+    ).json();
+    assert.equal(ack.status, "APPLIED");
+    const secondId = ack.factoryOrderId;
+    for (const status of ["วัตถุดิบไม่พร้อม", "โรงงานปฏิเสธ"]) {
+      const body = {
+        id: secondId,
+        status,
+        expectedVersion: (await snapshot()).versions[secondId],
+      };
+      await assert.rejects(commit(body, randomUUID()), { status: 422 });
+      await commit({ ...body, reason: "วัสดุไม่เพียงพอ" }, randomUUID());
+    }
+    assert.equal((await flushFactoryOutbox(a.id, secondId)).delivered, 3);
+    assert.deepEqual(
+      external.events.slice(-2).map((e) => e.event_type),
+      ["MATERIAL_NOT_READY", "FACTORY_ORDER_REJECTED"],
+    );
+    const { exerciseBusiness } = await import("./business-runtime.mjs");
+    await exerciseBusiness({a,b,session,otherSession:sealFactorySession(b.id,token),query,schema,id,wire,external});
+    const { exerciseOutbox } = await import("./outbox-recovery.mjs");
+    await exerciseOutbox({
+      a, b, schema, receive, query, session, otherSession: sealFactorySession(b.id, token),
+      external, wire, commit, snapshot,
+    });
+    if (process.env.SALES_HUB_CHECKOUT) {
+      const { createJiti } = await import("jiti");
+      const { resolve } = await import("node:path");
+      const { parsePlatformEvent, validateFactoryEventIdempotencyKey } =
+        await createJiti(import.meta.url, { fsCache: false }).import(
+          resolve(
+            process.env.SALES_HUB_CHECKOUT,
+            "src/server/factory-events/validation.ts",
+          ),
+        );
+      const jiti=createJiti(import.meta.url,{fsCache:false});
+      const {parseInvoiceEvent}=await jiti.import(resolve(process.env.SALES_HUB_CHECKOUT,"src/server/invoices/validation.ts"));
+      const {parseDeliveryEvent}=await jiti.import(resolve(process.env.SALES_HUB_CHECKOUT,"src/server/delivery-orders/events-validation.ts"));
+      for (const event of external.events) {
+        const parse=event.aggregate_type==="DELIVERY_ORDER"?parseDeliveryEvent:event.aggregate_type==="INVOICE"?parseInvoiceEvent:parsePlatformEvent;
+        const parsed = parse(event, a.code);
+        if(parse!==parsePlatformEvent)assert.throws(()=>parse(event));
+        validateFactoryEventIdempotencyKey(event.event_id, parsed.eventId);
+        assert.equal(parsed.eventType, event.event_type);
+        assert.throws(() => parse(event, b.code));
+      }
+    }
+  } finally {
+    if (oldKey === undefined) delete process.env.FACTORY_SESSION_KEY;
+    else process.env.FACTORY_SESSION_KEY = oldKey;
+  }
   external.wrong = true;
   const wrong = await enqueue();
   assert.equal((await run()).status, "FAILED");

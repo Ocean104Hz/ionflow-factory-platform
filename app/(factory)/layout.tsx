@@ -1,4 +1,8 @@
 import { Suspense } from "react";
+import { cookies } from "next/headers";
+import { redirect } from "next/navigation";
+import { SESSION_COOKIE } from "@/src/server/auth/auth-http";
+import { isFactorySession, openFactorySession } from "@/src/server/factory-runtime/session";
 import { connection } from "next/server";
 import { AppShell } from "@/src/components/factory/app-shell";
 import { DemoProvider } from "@/src/components/factory/demo-provider";
@@ -35,6 +39,16 @@ async function AuthenticatedFactory({
 }) {
   await connection();
 
+  const session = (await cookies()).get(SESSION_COOKIE)?.value;
+  if (isFactorySession(session)) {
+    let factoryId: string;
+    try {
+      factoryId = openFactorySession(session).factoryId;
+    } catch {
+      redirect("/login");
+    }
+    redirect(`/factories/${factoryId}/dashboard`);
+  }
   const user = await requireAuthenticatedFactoryUser();
   return (
     <SettingsPostgresProvider>

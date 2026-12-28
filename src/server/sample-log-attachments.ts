@@ -1,3 +1,10 @@
+import { businessContext } from "./factory-runtime/business-context.ts";
+import { documentObject } from "./factory-runtime/storage.ts";
+
+function scopedObject(document:string,id:string) {
+  const ctx=businessContext();
+  return ctx && documentObject(ctx.factory.id,ctx.jobId,"sample",document,id);
+}
 import "server-only";
 import { createHash, randomUUID } from "node:crypto";
 import { GoogleAuth } from "google-auth-library";
@@ -76,13 +83,20 @@ export async function prepareSampleLogAttachments(client: PoolClient, documentId
     if (!item.fresh) throw new Error("Missing attachment");
     const fresh = item.fresh;
     const id = randomUUID();
-    const bucket = bucketName();
-    const path = `sample-submission-log/${documentId}/${id}`;
-    const response = await storageRequest(`https://storage.googleapis.com/upload/storage/v1/b/${encodeURIComponent(bucket)}/o?uploadType=media&ifGenerationMatch=0&name=${encodeURIComponent(path)}`, { method: "POST", headers: { "Content-Type": fresh.mime }, body: new Uint8Array(fresh.bytes) });
+    const target = scopedObject(documentId,id);
+      const bucket = target?.bucket ?? bucketName();
+      const path = target?.path ?? `sample-submission-log/${documentId}/${id}`;
+      if(target) {
+        // The scoped role can only create or read. Never delete with legacy ADC.
+        const response=await target.request(new Uint8Array(fresh.bytes));
+        await response.body?.cancel();
+      } else {
+        const response = await storageRequest(`https://storage.googleapis.com/upload/storage/v1/b/${encodeURIComponent(bucket)}/o?uploadType=media&ifGenerationMatch=0&name=${encodeURIComponent(path)}`, { method: "POST", headers: { "Content-Type": fresh.mime }, body: new Uint8Array(fresh.bytes) });
     const result: unknown = await response.json();
     const generation = record(result).generation;
     if (typeof generation !== "string" || !/^\d+$/.test(generation)) throw new Error("Storage generation unavailable");
     uploaded.push({ bucket, path, generation });
+      }
     records.push({ id, display_name: fresh.name, mime_type: fresh.mime, size_bytes: fresh.bytes.length, sha256: fresh.hash, bucket_name: bucket, object_path: path });
   }
   return { metadata: records.map(metadata), records, existingIds: new Set(existing.map(item => item.id)) };
@@ -99,8 +113,9 @@ export async function openSampleLogAttachment(database: Pick<PoolClient,"query">
   const result = await database.query<StoredAttachment>(`SELECT a.id,a.display_name,a.mime_type,a.size_bytes,a.sha256,a.bucket_name,a.object_path FROM ${table} a JOIN foliar_fertilizer.qc_documents d ON d.id=a.document_id WHERE d.id=$1 AND a.id=$2 AND d.kind='sample_submission_log' AND d.deleted_at IS NULL AND a.removed_at IS NULL`, [documentId, attachmentId]);
   const row = result.rows[0];
   if (!row) throw new QcError(404,"ไม่พบไฟล์แนบ");
-  if (row.bucket_name !== bucketName() || row.object_path !== `sample-submission-log/${documentId}/${attachmentId}` || !isAttachmentMime(row.mime_type)) throw new QcError(503,"ข้อมูลที่จัดเก็บไฟล์ไม่ถูกต้อง");
-  const response = await storageRequest(`${objectUrl(row.bucket_name,row.object_path)}?alt=media`);
+  const target=scopedObject(documentId,attachmentId);
+  if (row.bucket_name !== (target?.bucket ?? bucketName()) || row.object_path !== (target?.path ?? `sample-submission-log/${documentId}/${attachmentId}`) || !isAttachmentMime(row.mime_type)) throw new QcError(503,"ข้อมูลที่จัดเก็บไฟล์ไม่ถูกต้อง");
+  const response = target ? await target.request() : await storageRequest(`${objectUrl(row.bucket_name,row.object_path)}?alt=media`);
   const bytes = new Uint8Array(await response.arrayBuffer());
   if (bytes.length !== row.size_bytes || createHash("sha256").update(bytes).digest("hex") !== row.sha256) throw new QcError(503,"ข้อมูลไฟล์ไม่ตรงกับเอกสาร");
   return { bytes, mime: row.mime_type, name: row.display_name };

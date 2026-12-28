@@ -1,3 +1,4 @@
+import { Suspense } from "react";
 import type { Metadata } from "next";
 import "./globals.css";
 import { BrandingProvider } from "@/src/components/factory/branding-provider";
@@ -15,7 +16,9 @@ export default function RootLayout({
   return (
     <html lang="th">
       <body>
-        <BrandingProvider>{children}</BrandingProvider>
+        <Suspense fallback={<div role="status" className="p-6">กำลังโหลด…</div>}>
+          <BrandingProvider>{children}</BrandingProvider>
+        </Suspense>
       </body>
     </html>
   );

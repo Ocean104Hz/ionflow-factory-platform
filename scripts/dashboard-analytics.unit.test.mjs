@@ -14,7 +14,6 @@ const { ageQueue, awaitingReceipt, buildTrend, periodRange, toNumber, topSales, 
 const { readDashboard } = await import(dataUrl(compile("src/server/dashboard.ts")
   .replaceAll('"../lib/date/thai-date.ts"', JSON.stringify(dataUrl(compile("src/lib/date/thai-date.ts"))))
   .replaceAll('"../features/dashboard/dashboard-domain.ts"', JSON.stringify(domainUrl))
-  .replaceAll('"./auth/access-repository.ts"', JSON.stringify(dataUrl("export function getFactoryDatabasePool(){ throw new Error('unexpected database pool'); }")))
   .replaceAll('"./auth/auth-service.ts"', JSON.stringify(dataUrl(compile("src/server/auth/auth-service.ts"))))));
 
 const anchor = "2026-10-14";
@@ -26,6 +25,9 @@ const database = (rules) => {
   const queries = [];
   return {
     queries,
+    schema: "factory_test",
+    transactional: false,
+    get client() { return this; },
     async query(sql, values) {
       queries.push({ sql, values });
       const rule = rules.find(([token]) => sql.includes(token));
@@ -142,4 +144,15 @@ test("dashboard UI keeps the shared primitives, accessible values and no mock da
   assert.ok(source.dashboard.includes("number(totals.producedLitres)} ลิตร"));
   for (const token of ["/api/dashboard", "ลองใหม่", "<SectionCards", "<FactoryDailyOverviewChart", "<TopSellingProducts", "<WorkQueueCards", "<PeriodFilter"])
     assert.ok(source.dashboard.includes(token), token);
+});
+
+test("tenant SQL stays qualified and a failed transaction does not fall back to a pool", async () => {
+  const db = database([["purchasing_documents", new Error("down")]]);
+  db.transactional = true;
+  await assert.rejects(readDashboard(user("pr", "invoices"), week, db, now), /down/);
+  assert.equal(db.queries.length, 1);
+  assert.match(db.queries[0].sql, /FROM "factory_test"\.purchasing_documents/);
+  db.schema = 'wrong".app_users --';
+  await assert.rejects(readDashboard(user("pr"), week, db, now), /INVALID_DASHBOARD_SCHEMA/);
+  assert.equal(db.queries.length, 1);
 });

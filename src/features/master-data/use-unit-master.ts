@@ -1,4 +1,5 @@
 "use client";
+import { businessFetch } from "@/src/lib/factory-path";
 
 import { useEffect, useMemo, useState } from "react";
 
@@ -138,7 +139,7 @@ export function readUnitChoices(payload: unknown): UnitChoice[] {
 }
 
 export async function loadUnitChoices(signal: AbortSignal): Promise<UnitChoice[]> {
-  const response = await fetch(MASTER_API, {
+  const response = await businessFetch(MASTER_API, {
     method: "GET",
     credentials: "same-origin",
     cache: "no-store",

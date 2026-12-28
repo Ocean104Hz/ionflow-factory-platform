@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 import {
   scratchDatabase,
@@ -283,10 +284,22 @@ test("transactional provisioning on isolated PostgreSQL 18", async (t) => {
           "SELECT has_schema_privilege('platform_admin_app','public','USAGE') AS public_usage",
         );
         assert.equal(row.public_usage, true);
+        const postflight = readFileSync(
+          new URL("./release/platform-postflight.sql", import.meta.url),
+          "utf8",
+        );
+        await query("SET SESSION AUTHORIZATION platform_bootstrap_admin");
+        try {
+          await assert.rejects(query(postflight), /UNSAFE_JOB_IDENTITY/);
+        } finally {
+          await query("ROLLBACK; RESET SESSION AUTHORIZATION");
+        }
       },
     );
     // Only the disposable fixture is hardened. Gateway must never do this.
     await query("REVOKE ALL ON SCHEMA public FROM PUBLIC");
+    // Preserve a legacy consumer without sharing public with any future role.
+    await query("GRANT USAGE ON SCHEMA public TO platform_admin_app");
     await t.test(
       "rejects a shared privileged identity before creating either role",
       async () => {

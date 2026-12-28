@@ -1,4 +1,5 @@
-import Link from "next/link";
+import { businessContext } from "@/src/server/factory-runtime/business-context";
+import Link from "@/src/components/factory/business-navigation";
 import { notFound } from "next/navigation";
 import { PageHeader } from "@/src/components/factory/patterns";
 import { readHubDocument, type DocumentKind } from "@/src/server/sales-hub/documents";
@@ -17,7 +18,7 @@ export async function FoliarDocumentDetail({ id, kind }: { id: string; kind: Doc
     quantityUom: item.unit, unitPriceSnapshot: "", netAmount: "",
   }));
   return <>
-    <PageHeader title={row.number} description={`W1-FF · ${row.company} · ${row.customer}`}
+    <PageHeader title={row.number} description={`${businessContext()?.factory.code ?? "W1-FF"} · ${row.company} · ${row.customer}`}
       parent={{ title, href: invoice ? "/invoices" : "/delivery-orders" }}
       actions={!invoice && <UpdateFoliarDelivery id={id} status={row.status} />} />
     <Link className="underline" href={`/production-orders/${row.order_id}`}>คำสั่งผลิต {row.order_number}</Link>

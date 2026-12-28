@@ -3,16 +3,8 @@ import { randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
 
 // Minimal facsimile of the already-applied registry grants. Never rerun 0001/0002.
-export async function installTestIdentities(admin, connect) {
-  const migration = readFileSync(
-    new URL(
-      "../../migrations/platform/0003_factory_provisioning_gateway.up.sql",
-      import.meta.url,
-    ),
-    "utf8",
-  );
-  const query = (sql) => admin.query(sql);
-  await query(`
+export async function installRegistryBaseline(admin) {
+  await admin.query(`
     CREATE ROLE platform_bootstrap_admin LOGIN NOINHERIT CREATEROLE;
     GRANT CREATE, CONNECT ON DATABASE production TO platform_bootstrap_admin WITH GRANT OPTION;
     CREATE ROLE platform_admin_owner NOLOGIN;
@@ -54,6 +46,18 @@ export async function installTestIdentities(admin, connect) {
     GRANT INSERT ON platform_admin.factory_audit_logs TO platform_provisioning_worker;
     RESET ROLE;
   `);
+}
+
+export async function installTestIdentities(admin, connect) {
+  const migration = readFileSync(
+    new URL(
+      "../../migrations/platform/0003_factory_provisioning_gateway.up.sql",
+      import.meta.url,
+    ),
+    "utf8",
+  );
+  const query = (sql) => admin.query(sql);
+  await installRegistryBaseline(admin);
   await assert.rejects(query(migration), /INVALID_BOOTSTRAP_TARGET/);
   await query(`ROLLBACK;
     GRANT UPDATE(name) ON platform_admin.factories TO platform_provisioning_worker;
@@ -63,6 +67,14 @@ export async function installTestIdentities(admin, connect) {
     REVOKE UPDATE(name) ON platform_admin.factories FROM platform_provisioning_worker;
     SET SESSION AUTHORIZATION platform_bootstrap_admin`);
   await assert.rejects(query(migration), /UNSAFE_PROVISIONING_GRANTS/);
+  const preflight = readFileSync(
+    new URL("../release/platform-preflight.sql", import.meta.url), "utf8",
+  );
+  const postflight = readFileSync(
+    new URL("../release/platform-postflight.sql", import.meta.url), "utf8",
+  );
+  await query("ROLLBACK");
+  await assert.rejects(query(preflight), /CHECK_WORKER_WEB_AND_PUBLIC_GRANTS/);
   await query("ROLLBACK; RESET SESSION AUTHORIZATION");
   assert.equal(
     (await query("SELECT to_regrole('platform_schema_provisioner') AS role"))
@@ -73,6 +85,7 @@ export async function installTestIdentities(admin, connect) {
   await query(
     "REVOKE ALL ON SCHEMA public FROM PUBLIC; SET SESSION AUTHORIZATION platform_bootstrap_admin",
   );
+  await query(preflight);
   await query(migration);
   await assert.rejects(
     query(migration),
@@ -109,6 +122,11 @@ export async function installTestIdentities(admin, connect) {
       "utf8",
     ),
   );
+  await query(readFileSync(new URL("../../migrations/platform/0007_factory_suspension.up.sql",import.meta.url),"utf8"));
+  await query(readFileSync(new URL("../../migrations/platform/0008_factory_cloud_operations.up.sql",import.meta.url),"utf8"));
+  await query(postflight);
+  await assert.rejects(query(preflight), /EXPECTED_0002_BASELINE/);
+  await query("ROLLBACK");
   await query("RESET SESSION AUTHORIZATION");
   const {
     rows: [state],

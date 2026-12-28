@@ -2,7 +2,6 @@
 
 import Image from "next/image";
 import { useId, useState } from "react";
-import { useRouter } from "next/navigation";
 import {
   ArrowUpRight,
   Eye,
@@ -69,7 +68,6 @@ export function Login({
   const redirectPath = isPlatform ? "/admin/factories" : "/dashboard";
   const { branding } = useBranding();
   const id = useId();
-  const router = useRouter();
 
   const [showPassword, setShowPassword] = useState(false);
   const [pending, setPending] = useState(false);
@@ -303,6 +301,9 @@ export function Login({
 
                 const form = event.currentTarget;
                 const values = new FormData(form);
+                const factoryCode = isPlatform
+                  ? undefined
+                  : String(values.get("factoryCode") ?? "").trim() || undefined;
 
                 let firebaseAuth: ReturnType<typeof getAuth> | null = null;
 
@@ -357,13 +358,14 @@ export function Login({
                     },
                     body: JSON.stringify({
                       idToken,
+                      factoryCode,
                       remember: !isPlatform && values.get("remember") === "on",
                     }),
                   });
 
                   const result = await response.json().catch(() => null);
 
-                  if (!response.ok) {
+                  if (!response.ok || !result?.ok || (factoryCode && !result.factory?.id)) {
                     throw new Error(
                       result?.message ?? "เข้าสู่ระบบไม่สำเร็จ กรุณาลองใหม่",
                     );
@@ -372,8 +374,12 @@ export function Login({
                   form.reset();
                   setShowPassword(false);
 
-                  router.replace(redirectPath);
-                  router.refresh();
+                  // Reset cached layouts and branding when changing sessions.
+                  window.location.replace(
+                    factoryCode
+                      ? `/factories/${encodeURIComponent(result.factory.id)}/dashboard`
+                      : redirectPath,
+                  );
                 } catch (reason) {
                   setError(
                     reason instanceof Error
@@ -396,6 +402,16 @@ export function Login({
                 }
               }}
             >
+              {!isPlatform && (
+                <div className="space-y-2">
+                  <Label htmlFor={`${id}-factory`} className="text-sm font-semibold text-primary">
+                    รหัสโรงงาน
+                  </Label>
+                  <Input id={`${id}-factory`} name="factoryCode" autoComplete="off"
+                    maxLength={30} placeholder="เว้นว่างสำหรับโรงงานเดิม"
+                    className="h-13 rounded-xl border-slate-200 bg-white px-4 text-sm" />
+                </div>
+              )}
               {/* Email */}
               <div className="space-y-2">
                 <Label

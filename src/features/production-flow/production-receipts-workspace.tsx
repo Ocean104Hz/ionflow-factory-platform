@@ -2,7 +2,7 @@
 
 import { RowActionItem, RowActionMenu } from "@/src/components/factory/row-action-menu";
 import { useState } from "react";
-import Link from "next/link";
+import Link from "@/src/components/factory/business-navigation";
 import { Eye, Pencil, Plus, Search } from "lucide-react";
 import { DocumentViewActions,
   FactoryDataTable,

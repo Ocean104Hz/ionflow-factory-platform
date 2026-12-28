@@ -1,4 +1,5 @@
 "use client";
+import { businessFetch } from "@/src/lib/factory-path";
 
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { readFactoryCsrfToken } from "@/src/components/factory/use-settings-postgres";
@@ -25,7 +26,7 @@ function usePurchasing(user: User) {
   const pending = useRef(false);
 
   async function request(payload?: Record<string, unknown>, signal?: AbortSignal) {
-    const response = await fetch("/api/purchasing", {
+    const response = await businessFetch("/api/purchasing", {
       cache: "no-store", signal,
       ...(payload && {
         method: "POST",

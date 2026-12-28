@@ -1,4 +1,5 @@
 "use client";
+import { businessFetch } from "@/src/lib/factory-path";
 import { useEffect, useState } from "react";
 import { Button } from "@/src/components/ui/button";
 import { Input } from "@/src/components/ui/input";
@@ -15,7 +16,7 @@ export function ReceivingPoDialog({ onClose, onSelect }: { onClose: () => void; 
     const controller = new AbortController();
     async function load() {
       try {
-        const response = await fetch("/api/warehouse-documents?kind=receiving&approvedPOs=1", { cache: "no-store", signal: controller.signal });
+        const response = await businessFetch("/api/warehouse-documents?kind=receiving&approvedPOs=1", { cache: "no-store", signal: controller.signal });
         const result = await response.json() as { ok: boolean; data?: ReceivingPO[]; message?: string };
         if (!response.ok || !result.ok || !Array.isArray(result.data)) throw Error(result.message || "โหลดใบสั่งซื้อไม่สำเร็จ");
         if (!controller.signal.aborted) setRecords(result.data.filter(po => po.status === "approved" && po.items.length > 0));

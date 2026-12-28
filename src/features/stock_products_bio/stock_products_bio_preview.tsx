@@ -1,4 +1,5 @@
 "use client";
+import { businessFetch } from "@/src/lib/factory-path";
 
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { Boxes, CalendarDays, FileSpreadsheet, Search, Plus, RefreshCw, RotateCcw, Save, Eye, Pencil, ClipboardCheck, Trash2 } from "lucide-react";
@@ -70,7 +71,7 @@ function csrf(): string {
   return decodeURIComponent(cookie.slice(prefix.length));
 }
 async function request(form: FormData): Promise<unknown> {
-  const response = await fetch(ENDPOINT, {
+  const response = await businessFetch(ENDPOINT, {
     method: "POST", credentials: "same-origin", cache: "no-store", body: form,
     headers: { "x-csrf-token": csrf() },
   });
@@ -300,7 +301,7 @@ export function StockProductsBioPreview({ initialPeriod }: { initialPeriod: stri
       const body = JSON.stringify({ period, revision, changes });
       if (new TextEncoder().encode(body).byteLength > 4 * 1024 * 1024) throw new Error("BIO_INVALID_DRAFT");
       try {
-        const response = await fetch(DRAFT_ENDPOINT, { method: "POST", credentials: "same-origin", cache: "no-store", headers: { "Content-Type": "application/json", "x-csrf-token": csrf() }, body });
+        const response = await businessFetch(DRAFT_ENDPOINT, { method: "POST", credentials: "same-origin", cache: "no-store", headers: { "Content-Type": "application/json", "x-csrf-token": csrf() }, body });
         const result: unknown = await response.json();
         if (!response.ok) throw new Error(errorCode(result, "BIO_DRAFT_UNAVAILABLE"));
         if (typeof result !== "object" || result === null || !("ok" in result) || result.ok !== true || !("saved" in result) || result.saved !== changes.upsert.length || !("cancelled" in result) || result.cancelled !== changes.remove.length) throw new Error("BIO_DRAFT_UNAVAILABLE");

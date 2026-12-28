@@ -1,7 +1,7 @@
 "use client";
 import { useId, useState, type ReactNode } from "react";
 import { Button } from "@/src/components/ui/button";
-import Link from "next/link";
+import Link from "@/src/components/factory/business-navigation";
 import { Textarea } from "@/src/components/ui/textarea";
 import { Label } from "@/src/components/ui/label";
 import {

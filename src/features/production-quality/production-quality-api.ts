@@ -1,3 +1,4 @@
+import { businessFetch } from "@/src/lib/factory-path";
 import type { Inspection } from "./production-quality-domain";
 import { isObject, parseQualityRecord, readId, readVersion, toQualityInput, type QualityRecord } from "./production-quality-contract";
 const endpoint="/api/production-quality";
@@ -9,7 +10,7 @@ function failed(response: Response, b: unknown): never {
   throw new Error(isObject(b) && typeof b.message === "string" && b.message ? b.message : `ไม่สามารถดำเนินการได้ (${response.status})`);
 }
 async function request(url: string,init?: RequestInit): Promise<unknown> {
-  const res=await fetch(url,{...init,credentials:"same-origin",cache:"no-store"});
+  const res=await businessFetch(url,{...init,credentials:"same-origin",cache:"no-store"});
   const b=await json(res);
   if (!res.ok || !isObject(b) || b.ok !== true) return failed(res,b);
   return b.data;

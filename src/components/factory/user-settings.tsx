@@ -1,4 +1,5 @@
 "use client";
+import { businessFetch } from "@/src/lib/factory-path";
 
 import { RowActionItem, RowActionMenu } from "./row-action-menu";
 
@@ -110,7 +111,7 @@ export function UserSettings({
   useEffect(() => onDirtyChange?.(dirty), [dirty, onDirtyChange]);
   useEffect(() => {
     let active = true;
-    fetch("/api/admin/access", {
+    businessFetch("/api/admin/access", {
       credentials: "same-origin",
       cache: "no-store",
     })
@@ -193,7 +194,7 @@ export function UserSettings({
       if (!csrf.ok) throw new Error(failure);
       token = (await csrf.json()).csrfToken;
     }
-    const response = await fetch("/api/admin/access", {
+    const response = await businessFetch("/api/admin/access", {
       method: "POST",
       credentials: "same-origin",
       headers: {

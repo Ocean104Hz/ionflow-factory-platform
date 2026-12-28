@@ -1,0 +1,120 @@
+# Part 4 — ผลตรวจและเงื่อนไขก่อนเปิดใช้งาน
+
+28 ธันวาคม 2026 • [Roadmap](ROADMAP.md) • [สถานะ](STATUS.md) • [งานส่งต่อ](../handoffs/CURRENT.md)
+
+## ตรวจ Production แบบอ่านอย่างเดียว 28 ธันวาคม 2026
+
+**BLOCKED สำหรับ Part 5** ตรวจเวลา 06:11–06:14 น. เวลาไทยบน Cloud SQL `ionflow-data-prod:asia-southeast3:ionflow-central-postgres` ฐาน `production` PostgreSQL 18.7 ผ่าน Cloud SQL Auth Proxy บน loopback ตรวจชื่อ instance, พอร์ตและ process ก่อนเชื่อมต่อ ใช้ `pg` กับบัญชีเดิมของแต่ละ schema โดยบังคับ `default_transaction_read_only=on`, `BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY` ยืนยัน current_user, session_user, transaction_read_only และปลายทางก่อน SELECT แล้ว ROLLBACK ทุกครั้ง ไม่มีการเปลี่ยนข้อมูลหรือสิทธิ์ ไม่ได้เข้าระบบด้วยบัญชี bootstrap
+
+### Foliar
+
+- PASS ผู้ใช้ยืนยันเกณฑ์ 29 เมนู ชื่อกลุ่ม QC และ คลัง ตรวจด้วย foliar_fertilizer_app ตาม SELECT ใน [รายงานเมนู](../scripts/release/foliar-menu.sql) พบทะเบียน 50 รายการ เปิด 48 และ factory_admin ได้ครบ 48 ปิด V2 สองตัว ทุกเส้นทาง 33 รายการใน navigation ที่มี href ตรงกับ module_key และ href ที่เปิดอยู่ ในจำนวนนี้ซ่อนซ่อมบำรุง 4 รายการ จึงแสดงสูงสุด 29 รายการตามสิทธิ์ ผู้ใช้แต่ละคนอาจเห็นน้อยกว่า 29
+- `stock_raw_material_codes` และ `stock_customer_materials` เปิดอยู่ทั้งสองตัว มี role ที่ active รายการละหนึ่งคือ factory_admin ไม่เพิ่ม seed หรือขยายสิทธิ์ เอกสารนี้ไม่ยืนยันว่า 0001 จะสร้างสิทธิ์ทั้งสองในฐานเปล่า ไม่พบตาราง history ชื่อ migration หรือ schema_version ใน schema Foliar
+- [identity-access](../scripts/identity-access.unit.test.mjs) ตรวจ seed เดิม 43 รายการแยกจาก migration ที่ตามมาและ pin ข้อยกเว้นสองรายการที่ยืนยันแล้ว [sidebar-menu](../scripts/sidebar-menu.contract.test.mjs) ตรวจชื่อกลุ่ม ลำดับ ชื่อและ URL จาก export จริง ตรวจหน้าซ่อนและ V1/V2 แยกจากเมนู ตัวเลข 46 เดิมรวม comment 13 เส้นทาง ไม่ได้เปลี่ยนหน้าจอหรือสิทธิ์
+- การตรวจเดิมเลือก 2 กรณีและล้มเหลวทั้งสอง รอบนี้ขยายเฉพาะสองไฟล์ ก่อนแก้ PASS 4 FAIL 6 หลังแก้ PASS 10/10
+
+### Factory registry
+
+ตรวจเพิ่มเติมวันที่ 28 ธันวาคม 2026 ดู [วิธีแก้ membership และ PUBLIC พร้อมเงื่อนไขหยุด](0003-remediation.md) ประเมินผลกระทบจาก catalog แล้ว สองเงื่อนไขยังไม่ผ่านในระบบจริง ไม่ได้เปลี่ยนสิทธิ์
+
+- ฐานจริงสอดคล้องกับผลของ 0001–0002 ตามหลักฐานเดิม ตรวจด้วย platform_admin_app พบตารางเจ้าของถูกต้อง 5 ตาราง ไม่มีฟังก์ชันใน platform_admin, ไม่มี attempt, suspension, cloud operations หรือ login ของงาน ไม่พบตาราง migration history ใน schema นี้ จึงยืนยันจาก catalog และรายงานเดิมเท่านั้น 0003–0008 ยังไม่พบผลการใช้ ห้ามรัน 0001–0002 ซ้ำ
+- คิวไม่มี PENDING/RUNNING ขณะตรวจ index ถูกต้อง ไม่พบ reference UUID ผิดตามเกณฑ์ 0008 เว็บไม่มีสิทธิ์เขียน status และไม่ได้เป็นสมาชิก Worker ส่วน Worker เป็น NOLOGIN, NOINHERIT และสิทธิ์เดิมผ่าน predicate PLATFORM_PREREQUISITES_INVALID ของ [0003](../migrations/platform/0003_factory_provisioning_gateway.up.sql) ตรวจด้วย SELECT แยก ไม่ได้รัน migration หรือ preflight ในฐานะ bootstrap
+- **BLOCKED 0003** ไม่พบแถวใน pg_auth_members เชื่อม bootstrap กับ Worker โดยตรงแบบ ADMIN TRUE, SET FALSE, INHERIT FALSE ตามเงื่อนไข INVALID_WORKER_MEMBERSHIP แม้ pg_has_role แบบ MEMBER WITH ADMIN OPTION ให้ true การตรวจ MEMBER, SET และ USAGE เป็น false ห้ามอนุมานว่า bootstrap ไม่มีความสามารถดูแล role หรือแก้เงื่อนไขเพื่อให้ผ่าน ให้ DBA ตรวจยืนยันใน session ที่อนุญาตและทบทวนทางแก้ก่อนเสนอเปลี่ยน grant
+- **BLOCKED 0003** schema public ให้ USAGE ผ่าน PUBLIC ผู้ใช้ Worker ใช้ schema นี้ได้จริง แม้ไม่มี CREATE ขัดกับ UNSAFE_PROVISIONING_GRANTS ห้ามถอน PUBLIC อัตโนมัติ ให้ DBA สำรวจผลกระทบต่อ Foliar, Hub, extension และผู้ใช้ร่วม วางแผนสิทธิ์ทดแทนและ rollback ก่อนขออนุมัติแยก แล้วทวน [preflight](../scripts/release/platform-preflight.sql) ใน session ที่ได้รับอนุญาต
+
+### Sales Hub
+
+- PASS อ่าน `ionflow_sales_hub._prisma_migrations` ด้วย ionflow_sales_hub_owner สำเร็จ 72 จาก 75 รายการใน repo ไม่มี failed, rolled back, ชื่อแปลกหรือประวัติซ้ำ ล่าสุด `20261215120000_sales_stock_check_guard` ยังค้าง 20261226170000, 20261226180000 และ 20261226190000 ตามลำดับด้านล่าง app เข้าไม่ถึงตารางประวัติและไม่มี CREATE บน schema
+- SHA-256 ตรงแบบ byte ต่อ byte 46/72 ใน working tree และ 39/72 กับ Git HEAD c4a48a1 ของ Hub ทุกไฟล์ตรงเมื่อตรวจเฉพาะความต่าง LF/CRLF ครบ 72/72 ห้ามเปลี่ยน history ให้เทียบกับ artifact ที่จะใช้จริงอีกครั้ง ยืนยัน constraint เดิม 4 รายการ validated และ trigger เปิดอยู่ เนื้อหาฟังก์ชันตรงกับ preflight ของ 190000
+- พบลำดับต่างจากชื่อไฟล์ 3 ช่วง ได้แก่ executive_reports ก่อน ifoam_production_completion, invoice_sales_pricing ก่อน accounting_role และ invoice_independent_approvals ก่อน sales_stock_rework_approval [ทดสอบ Prisma](../scripts/hub-migrations.postgres.test.mjs) แบ่ง stage ตามลำดับจริง ตรวจ digest ของ SQL เรียงตามเวลาจริงและนิยาม constraint ทั้งสี่ แล้วใช้ 3 รายการที่ค้างและ replay บนฐานชั่วคราว 18.6 ทั้งลำดับชื่อและลำดับจริง PASS 2/2 ไม่ได้คัดลอกข้อมูล Production ยังต้องตรวจบนสำเนาที่ได้รับอนุญาตก่อน apply
+
+### ความพร้อมและคำสั่งที่ตรวจรอบนี้
+
+- Backup อัตโนมัติสำเร็จ 3 รอบล่าสุด ณ เวลาตรวจ รอบล่าสุดสิ้นสุด 28 ธันวาคม 2026 เวลา 01:55:51 น. ไทย เปิด PITR และตั้ง transaction log retention 7 วัน ยังไม่ยืนยันช่วงที่กู้ได้จริงหรือผล restore ต้องทดสอบ restore แยกและทวน catalog บนรุ่น 18.7 ก่อนอนุมัติ ส่วน Firebase, Secret Manager, GCS, OIDC และ E2E ไม่อยู่ในสิทธิ์อ่านฐานข้อมูลรอบนี้ ไม่รัน Build ซ้ำเพราะเปลี่ยนเฉพาะ test และเอกสาร
+- ตรวจผ่าน CLI เดิมและ SQL อ่านอย่างเดียว ไม่ใช้ Prisma migrate deploy กับฐานจริง คำสั่ง Node ด้านล่างรันจาก Factory root สำหรับกรณี Prisma ใช้เฉพาะ cluster ชั่วคราวและ configuration ที่สร้างแยก สองไฟล์เมนูผ่าน 10/10, Hub 2/2 และ ESLint ผ่าน
+
+```powershell
+gcloud sql instances describe ionflow-central-postgres --project=ionflow-data-prod --quiet --format="json(connectionName,state,databaseVersion,databaseInstalledVersion,settings.backupConfiguration.enabled,settings.backupConfiguration.pointInTimeRecoveryEnabled,settings.backupConfiguration.transactionLogRetentionDays)"
+gcloud sql backups list --instance=ionflow-central-postgres --project=ionflow-data-prod --limit=3 --quiet --format="table(status,type,startTime,endTime)"
+node --experimental-strip-types --test --test-isolation=none scripts/identity-access.unit.test.mjs scripts/sidebar-menu.contract.test.mjs
+$env:SALES_HUB_CHECKOUT=(Resolve-Path ../ionflow-sales-hub).Path; $env:PG18_BIN='C:\Program Files\PostgreSQL\18\bin'; node --conditions=react-server --experimental-strip-types --experimental-test-module-mocks --test scripts/hub-migrations.postgres.test.mjs
+node node_modules/eslint/bin/eslint.js scripts/identity-access.unit.test.mjs scripts/sidebar-menu.contract.test.mjs scripts/hub-migrations.postgres.test.mjs
+```
+
+คำสั่งอ่านย้ำเงื่อนไข 0003 หลังยืนยันเป้าหมายแล้ว ไม่ใช้แทนการตรวจสิทธิ์ bootstrap
+
+```sql
+BEGIN READ ONLY;
+SET LOCAL search_path = pg_catalog,pg_temp;
+SELECT current_database(), current_user, session_user, current_setting('transaction_read_only');
+SELECT EXISTS (
+  SELECT FROM pg_auth_members
+  WHERE member='platform_bootstrap_admin'::regrole
+    AND roleid='platform_provisioning_worker'::regrole
+    AND admin_option AND NOT set_option AND NOT inherit_option
+) AS direct_admin_only,
+pg_has_role('platform_bootstrap_admin','platform_provisioning_worker','MEMBER WITH ADMIN OPTION') AS can_admin,
+has_schema_privilege('platform_provisioning_worker','public','USAGE') AS public_usage,
+has_schema_privilege('platform_provisioning_worker','public','CREATE') AS public_create;
+ROLLBACK;
+```
+
+## ประวัติการตรวจในเครื่องก่อนอ่าน Production
+
+คง `FACTORY_PROVISIONING_ENABLED=false`, `FACTORY_SERVICES_ENABLED=false` และปิด Job
+
+- PASS 22/22 ด้วย Node 24.21.0 และ PostgreSQL 18.6 ใน [ชุดตรวจ template](../scripts/factory-template.postgres.test.mjs), [gateway](../scripts/factory-gateway.postgres.test.mjs), Hub, Foliar และการตรวจสิทธิ์ นับตาม runner รวม parent และไม่นับการรันซ้ำ
+- Factory ใช้ [fixture](../scripts/fixtures/job-identities.mjs) แทนโครงสร้างเดิมของ registry ไม่รัน 0001 หรือ 0002 ซ้ำ การตรวจรอบแรกพบว่า bootstrap ไม่มี USAGE บน platform_admin จึงย้ายส่วนอ่าน catalog ของตารางไปหลัง SET LOCAL ROLE platform_admin_owner โดยไม่เพิ่มสิทธิ์ ตรวจ preflight ก่อน 0003 และ postflight หลัง 0008 มีกรณี PUBLIC กว้างเกิน, login ผิดสิทธิ์, drift, transaction rollback, COMMIT ขาดคำตอบและงานพร้อมกัน ฐานชั่วคราวแยกจาก Cloud SQL ไม่ยืนยัน grants ของ instance จริง
+- [Manifest](../migrations/factory-template/manifest.json) ตรงกับ 38 ไฟล์ตามลำดับและ SHA-256 ทุกไฟล์ digest ของคู่ชื่อและ checksum คือ `05c18042938f67600cc649eaf64093f4ebef20a0b4ece2ac848542115e256fdd` ทดสอบสอง schema แยกกัน มี 61 ตารางรวม history ต่อ schema ตรวจ [catalog](../src/server/platform-admin/provisioning/database-contract.ts) รวม constraints, indexes, owner, privileges, ข้ามรายการที่ใช้แล้ว 38 รายการและปฏิเสธ checksum ผิด ค่า REVIEW_REQUIRED, executable=false และรายการ trusted release ว่างตามเดิม ผู้ใช้เคยรายงานรุ่น 18.7 ต้องยืนยันและผ่านการตรวจบนรุ่นเป้าหมายและ E2E ที่อนุมัติก่อนอนุมัติ template
+- [ทดสอบ Hub](../scripts/hub-migrations.postgres.test.mjs) ด้วย Prisma CLI 7.10.0 บน cluster เปล่า สร้าง role จำลอง owner และ app, schema Hub กับ shared เปล่า ใช้ SQL เดิม 72 รายการแล้วเพิ่ม 3 รายการ ตรวจ checksum, finished_at, rolled_back_at, ID ของประวัติเดิมและทดสอบรันซ้ำ ตรวจ constraint, trigger, สิทธิ์เขียน event และการป้องกันตารางประวัติ ไม่พบการเขียน relation ใน shared และทดสอบ [สัญญา event กับข้อมูลตัวอย่าง](../scripts/factory-hub-contract.postgres.test.mjs) แยกต่างหาก ยังไม่ครอบคลุมข้อมูลที่สะสมใน Production
+- PASS 5/5 สำหรับ Job, socket, สิทธิ์แยกและการปิด flags กับ 11/11 สำหรับ Origin, CSRF, session, RBAC และเส้นทางธุรกิจ CLI ฝั่ง Factory รายงาน DISABLED และ Hub visited=0 การทดสอบใช้บริการจำลอง
+- PASS Production Build ในเครื่องที่ได้รับอนุมัติ รัน `npm.cmd run build` ในสำเนาทั้งสอง repo แยกจาก .env และ .next เดิม ใช้ node_modules ที่มีอยู่ ปิด flags ฝั่ง Hub ใช้ APP_ENV=staging และค่าทดสอบแทนบริการจริง Factory Next.js 16.4.6 สร้าง 104/104 และ Hub 16.3.0 สร้าง 22/22 ตรวจ .next/standalone/server.js ผ่านทั้งคู่ Build Factory ครั้งแรก FAIL จากลำดับ import ใน [ใบเบิกวัสดุ](../src/features/material-issues/material-issue-workspace.tsx) ย้าย use client ไว้ก่อน import รอบสองพบ WIP_STOCK_SETUP_READ_FAILED ตอน prerender จึงให้ [WIP balances](../app/api/stock/wip-ff/balances/route.ts) รอ connection ก่อน try ตรวจสิทธิ์ รอบสุดท้ายไม่พบข้อความดังกล่าวและ route เป็น dynamic เพิ่ม regression ใน [factory-login-boundary](../scripts/factory-login-boundary.unit.test.mjs) ตรวจ ESLint เฉพาะไฟล์ผ่าน
+- NOT RUN สำหรับ Cloud จริง, container image, traffic และ E2E ของผู้ใช้ ไม่มีการสร้าง resource หรือเปลี่ยน IAM
+
+## การใช้ migration บนเป้าหมายที่ได้รับอนุมัติ
+
+1. ยืนยัน project, instance `ionflow-data-prod:asia-southeast3:ionflow-central-postgres`, database `production`, เวอร์ชัน, session_user และ current_user จากการเชื่อมต่อที่ตรวจสอบแล้ว ตรวจ schema ทั้งสองกับเจ้าของจริง ตรวจเวลาของ backup ล่าสุด ช่วง PITR และผล restore ไป instance แยก พร้อมผู้รับผิดชอบและเวลาที่ใช้กู้คืน ต้องผ่านทุกข้อก่อนเขียน ระงับ Scheduler และงานใหม่ ทบทวนคิวค้างและ lock โดยเฉพาะ ACCESS EXCLUSIVE ของ 0004 และการตรวจ constraint บนตารางใหญ่ หยุดถ้ามี drift, lock timeout หรือประวัติไม่ชัด
+2. ตรวจประวัติของ Hub ด้วย ionflow_sales_hub_owner แบบ read-only เปรียบเทียบทุกรายการกับ artifact ที่จะใช้และตรวจ pending จริง ไม่มี migration อื่นแทรก ห้ามใช้ migrate deploy โดยไม่ตรวจรายการ ตรวจ constraint เดิมและ body จาก 20261125120000 รวมถึงข้อมูลจริงบนสำเนาที่อนุญาตก่อนใช้จริง ใช้เฉพาะรายการที่ยังขาดตามลำดับ 170000 → 180000 → 190000 ในตารางด้านล่าง ตรวจหลังแต่ละรายการและประวัติอีกครั้ง ต้องยังรองรับ source เดิมรวม FOLIAR และแยก event ของ platform ตรวจ receipt, status, delivery, invoice, guard และสิทธิ์ app ด้วย [ขั้นตอน Hub](../scripts/hub-migrations.postgres.test.mjs) บนสำเนาเท่านั้น
+3. Factory ใช้ platform_bootstrap_admin เฉพาะช่วงที่ได้รับอนุมัติ ตรวจประวัติของ platform_admin กับหลักฐานจากผู้ดูแล อย่าใช้ _platform_migrations รายโรงงานแทนประวัติ registry ห้ามรัน 0001–0002 ซ้ำ [preflight](../scripts/release/platform-preflight.sql) ใช้เฉพาะเมื่อยืนยันว่าอยู่ที่ 0002 เท่านั้น หากผ่านบางส่วนแล้วให้เทียบ catalog, grants และ history ทีละขั้น ห้ามย้อนรันไฟล์ที่ใช้แล้ว ใช้ SQL ใน session แยกที่หยุดทันทีเมื่อ error ทั้ง preflight และ postflight เป็นธุรกรรมอ่านอย่างเดียว ไม่เปลี่ยน PUBLIC
+4. ตรวจ 0003 แยก NOLOGIN และ *_login โดยยังไม่มี password ตรวจ [แผน identity](provisioning-identities.md) ก่อนจัดการ secret แยก ตรวจ 0004 ถอนสิทธิ์เขียนตรงและคิวไม่มีงานค้าง 0005 ตรวจ UID และ reference 0006 ตรวจ Hub approval 0007 ตรวจ suspension และ 0008 ตรวจ version, guard, heartbeat แล้วใช้ [postflight](../scripts/release/platform-postflight.sql) ตรวจ ACL และ function ต่อด้วยทดสอบ login ที่ได้รับอนุญาตแยก ตาม [คู่มือ Cloud](cloud-automation.md) ห้ามให้สิทธิ์ Worker กับเว็บ
+5. ตรวจ Hub ก่อนเปิดผู้ส่ง Factory เพราะผู้รับต้องยอมรับ event ใหม่ก่อน ไม่มีขั้นตอนนี้เปิด flag อัตโนมัติ ตรวจฐานและ API เดิม, เก็บ revision เก่า และยืนยัน legacy routes ก่อนส่ง traffic ตาม [คู่มือ Deployment](DEPLOYMENT.md) ถ้าขั้นใดผิดพลาดให้หยุด เก็บหลักฐาน rollback เฉพาะ transaction ที่ยังไม่ commit หลัง commit คง flag ปิดและใช้ forward fix ที่ได้รับอนุมัติ ห้ามลบข้อมูล แก้ history หรือย้อน constraint ที่ไม่รองรับข้อมูลใหม่ หากต้องกู้คืนให้ restore แยก ตรวจทั้งสอง schema และผลกระทบ Foliar ก่อนตกลงสลับปลายทาง
+
+```sql
+BEGIN READ ONLY;
+SELECT current_database(), current_user, session_user, current_setting('server_version');
+SELECT migration_name, checksum, finished_at, rolled_back_at
+FROM ionflow_sales_hub._prisma_migrations ORDER BY started_at, id;
+ROLLBACK;
+```
+
+## SHA-256 ของไฟล์ใน working tree ที่ทดสอบ
+
+เทียบ bytes จริงก่อน apply รวม line endings หยุดตรวจถ้าต่างกัน ไม่เปลี่ยน checksum ในฐานเพื่อให้ตรงกัน
+
+```text
+0003_factory_provisioning_gateway.up.sql 92c6173e99a70d4f46ee89fd315d0722ecec80112f64240ed7fc51417b2092bc
+0004_provisioning_job_recovery.up.sql 63b3a1ac52f43fb06dcf2afec3b5a52aee4a129dad69b4424234fc334f1fc570
+0005_factory_runtime_access.up.sql e96976819cdd287d215a9207f75315d1e0f0906cbcc08c3ef75a4d1d83d33d1a
+0006_factory_hub_approval.up.sql 66bcec379e1d8918add038a8df5fdb574c3f6d208c346f3f021bfb60118c0111
+0007_factory_suspension.up.sql 2eb66e2956348d49e6fe01f18edf6c182cd3e98bcb0d94bdb27931fc58266a63
+0008_factory_cloud_operations.up.sql fa1952860df3c56143ff5d2dc48c665b7c9e0303337d6e73327ae153cbb55613
+20261226170000_platform_factory_events 5c923aac31ff11dd4d080ece982ff97714f162115c567d3c60b8e258b45ad1e8
+20261226180000_platform_order_status_events 6a84af5c7258647aa564c6dd7734f5c50255a36fd6a1808e98470e293869e710
+20261226190000_platform_documents fcbb7d828e3fdc87e61f86cd9d4cdcc7751c820520f76fbf603123bb581d76d5
+```
+
+## ประวัติคำสั่งตรวจครั้งแรกก่อนแก้ test เมนู
+
+เริ่มแต่ละบรรทัดจาก Factory root แยกกันใน PowerShell ตัวทดสอบ Prisma อ่าน checkout ของ Hub แล้วย้ายเฉพาะสำเนา schema และ migration เข้า directory ชั่วคราว ไม่โหลด .env ของ Hub
+
+```powershell
+$env:SALES_HUB_CHECKOUT=(Resolve-Path ../ionflow-sales-hub).Path; $env:PG18_BIN='C:\Program Files\PostgreSQL\18\bin'; node --conditions=react-server --experimental-strip-types --experimental-test-module-mocks --test --test-concurrency=1 scripts/factory-template.unit.test.mjs scripts/factory-template.postgres.test.mjs scripts/factory-gateway.postgres.test.mjs scripts/factory-hub-contract.postgres.test.mjs scripts/legacy-outbox.postgres.test.mjs scripts/hub-migrations.postgres.test.mjs scripts/foliar-menu.postgres.test.mjs
+$env:SALES_HUB_CHECKOUT=(Resolve-Path ../ionflow-sales-hub).Path; node --conditions=react-server --experimental-strip-types --test --test-isolation=none scripts/cloud-jobs.unit.test.mjs scripts/job-database.unit.test.mjs
+node --experimental-strip-types --test --test-isolation=none --test-name-pattern="^Cloud Run standalone|^production |^CSRF |^login |^business |^material issues|^WIP balances" scripts/factory-login-boundary.unit.test.mjs
+node --test --test-isolation=none --test-name-pattern="every implemented sidebar route has a seeded module|sidebar has canonical items" scripts/identity-access.unit.test.mjs scripts/sidebar-menu.contract.test.mjs
+$env:FACTORY_SERVICES_ENABLED='false'; $env:FACTORY_PROVISIONING_ENABLED='false'; node --conditions=react-server --experimental-strip-types scripts/run-provisioning.mjs
+Set-Location ../ionflow-sales-hub; $env:FACTORY_SERVICES_ENABLED='false'; $env:JITI_FS_CACHE='false'; node node_modules/jiti/lib/jiti-cli.mjs scripts/recover-platform-outbox.ts
+node node_modules/eslint/bin/eslint.js scripts/fixtures/job-identities.mjs scripts/hub-migrations.postgres.test.mjs scripts/foliar-menu.postgres.test.mjs scripts/factory-login-boundary.unit.test.mjs app/api/stock/wip-ff/balances/route.ts src/features/material-issues/material-issue-workspace.tsx
+node -e 'const fs=require("node:fs"),sha=f=>require("node:crypto").createHash("sha256").update(fs.readFileSync(f)).digest("hex");for(const d of ["migrations/platform","../ionflow-sales-hub/prisma/migrations"]){for(const f of fs.readdirSync(d).filter(f=>/^000[3-8]_|^20261226/.test(f)).sort()){console.log(f,sha(d+"/"+f+(f.endsWith(".sql")?"":"/migration.sql")))}}'
+node -e 'const fs=require("node:fs"),ts=require("typescript"),source=fs.readFileSync("src/lib/constants/navigation.ts","utf8"),ast=ts.createSourceFile("navigation.ts",source,ts.ScriptTarget.Latest),nav=ast.statements.filter(ts.isVariableStatement).flatMap(n=>n.declarationList.declarations).find(d=>d.name.getText(ast)==="navigation").initializer.elements,links=nav.map(n=>n.properties.find(p=>p.name.getText(ast)==="href")?.initializer.text).filter(Boolean);console.log(new Set(links).size,links.filter(h=>!fs.existsSync("app/(factory)"+h+"/page.tsx")),links.join(" "))'
+```

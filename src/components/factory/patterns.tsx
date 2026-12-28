@@ -1,7 +1,7 @@
 "use client";
 
 import { ThaiDateInput } from "@/src/components/ui/thai-date-input";
-import Link from "next/link";
+import Link from "@/src/components/factory/business-navigation";
 import {
   useEffect,
   useId,

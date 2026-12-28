@@ -1,0 +1,21 @@
+{
+  "name": "projects/__FACTORY_PROJECT__/locations/__REGION__/jobs/ionflow-factory-provisioner-schedule",
+  "schedule": "* * * * *",
+  "timeZone": "Etc/UTC",
+  "attemptDeadline": "30s",
+  "retryConfig": {
+    "retryCount": 0
+  },
+  "httpTarget": {
+    "uri": "https://run.googleapis.com/v2/projects/__FACTORY_PROJECT__/locations/__REGION__/jobs/ionflow-factory-provisioner:run",
+    "httpMethod": "POST",
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "body": "e30=",
+    "oauthToken": {
+      "serviceAccountEmail": "__PROVISIONING_SCHEDULER_ACCOUNT__",
+      "scope": "https://www.googleapis.com/auth/cloud-platform"
+    }
+  }
+}

@@ -1,4 +1,5 @@
 import "server-only";
+import { businessContext } from "./factory-runtime/business-context.ts";
 import type { PoolClient } from "pg";
 import type { MasterRow } from "../features/master-data/master-domain.ts";
 import type { CheckFactoryMasterReferences } from "./factory-masters.ts";
@@ -124,7 +125,7 @@ const sources: readonly ReferenceSource[] = [
   },
 ];
 
-const schema = "foliar_fertilizer";
+const masterSchema = () => businessContext()?.schema ?? "foliar_fertilizer";
 
 type CatalogColumn = {
   table_name: string;
@@ -212,7 +213,7 @@ async function readAvailableColumns(client: PoolClient) {
         AND a.attnum > 0 AND NOT a.attisdropped
         AND pg_catalog.has_schema_privilege(n.oid, 'USAGE')
         AND pg_catalog.has_column_privilege(c.oid, a.attnum, 'SELECT')`,
-    [schema, sources.map((source) => source.table)],
+    [masterSchema(), sources.map((source) => source.table)],
   );
   const available = new Map<string, Set<string>>();
   for (const row of result.rows) {
@@ -315,7 +316,7 @@ async function readMatchingReferences(
   availableColumns: ReadonlySet<string>,
   tokens: ReturnType<typeof referenceTokens>,
 ): Promise<FactoryMasterReferenceGroup[]> {
-  const table = `${quoteIdentifier(schema)}.${quoteIdentifier(source.table)}`;
+  const table = `${quoteIdentifier(masterSchema())}.${quoteIdentifier(source.table)}`;
 
   const fields = columns
     .map((column) => `d.${quoteIdentifier(column)}`)

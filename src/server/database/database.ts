@@ -1,4 +1,5 @@
 import "server-only";
+import { businessContext } from "../factory-runtime/business-context.ts";
 import { Pool, type PoolConfig } from "pg";
 import {
   BackendError,
@@ -269,6 +270,27 @@ const cache = globalThis as typeof globalThis & {
 };
 
 export function getDevelopmentDatabase(): DevelopmentDatabase {
+  const scoped = businessContext();
+  if (scoped) {
+    async function run<T>(write:boolean,work:(db:WriteQueries)=>Promise<T>):Promise<T>{
+      const client=await scoped!.pool.connect();
+      try{
+        await client.query(write?"BEGIN READ WRITE":"BEGIN READ ONLY");
+        const result=await work({query:async (sql,values=[]) => (await client.query(sql,[...values])).rows});
+        await client.query("COMMIT");
+        return result;
+      } catch(error){
+        await client.query("ROLLBACK").catch(()=>{});
+        throw error;
+      } finally {client.release(true)}
+    }
+    return {
+      readOnly: work=>run(false,work),
+      write: work=>run(true,work),
+      query: (text,values)=>run(false,db=>db.query(text,values)),
+      async close(){ /* Each scoped checkout is discarded on release. */ },
+    };
+  }
   const config = readDatabaseConfig();
 
   if (cache.factoryDevelopmentDatabase) {

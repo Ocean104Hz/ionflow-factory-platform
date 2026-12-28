@@ -1,4 +1,5 @@
 "use client";
+import { businessFetch } from "@/src/lib/factory-path";
 
 import { useId, useRef, useState } from "react";
 import {
@@ -601,7 +602,7 @@ export async function requestStockRemainingMaterialsFfImport(
   const csrfToken = getCsrfToken();
   let response: Response;
   try {
-    response = await fetch(IMPORT_API, {
+    response = await businessFetch(IMPORT_API, {
       method: "POST",
       credentials: "same-origin",
       cache: "no-store",

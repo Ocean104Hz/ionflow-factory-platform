@@ -8,6 +8,7 @@ import {
 import { FactoryAuthBoundaryError } from "./auth-boundary.ts";
 export { assertTrustedAuthRequest } from "./auth-boundary.ts";
 
+export const PLATFORM_SESSION_COOKIE = "ionflow_platform_session";
 export const SESSION_COOKIE = "ionflow_factory_session";
 export const CSRF_COOKIE = "ionflow_factory_csrf";
 

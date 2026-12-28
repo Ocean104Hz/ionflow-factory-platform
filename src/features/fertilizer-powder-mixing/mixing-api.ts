@@ -1,3 +1,4 @@
+import { businessFetch } from "@/src/lib/factory-path";
 import type { NumberReservation, NumberState } from "@/src/lib/document-number/contract";
 
 /** Client contract for app/api/fertilizer-powder-mixing/route.ts (branch nan). */
@@ -110,7 +111,7 @@ async function readJson(response: Response): Promise<unknown> {
   }
 }
 async function request<T>(url: string, guard: (value: unknown) => value is T, init?: RequestInit): Promise<T> {
-  const response = await fetch(url, { ...init, credentials: "same-origin", cache: "no-store" });
+  const response = await businessFetch(url, { ...init, credentials: "same-origin", cache: "no-store" });
   const body = await readJson(response);
   if (!response.ok || !isObject(body) || body.ok !== true) failResponse(response, body);
   if (!guard(body.data)) throw new MixingApiError("Invalid mixing data", response.status);

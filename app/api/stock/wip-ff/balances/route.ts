@@ -1,4 +1,4 @@
-import { NextResponse, type NextRequest } from "next/server";
+import { connection, NextResponse, type NextRequest } from "next/server";
 
 import { authErrorResponse } from "@/src/server/auth/auth-http.ts";
 import {
@@ -322,6 +322,8 @@ function readDocumentOpeningRequest(
 
 /** Preserve legacy reference data independently from ledger and form balances. */
 export async function GET(request: NextRequest) {
+  // Let Next defer prerendering before the stock error handler runs.
+  await connection();
   try {
     const user = await readCurrentFactoryUser();
     if (!user) {

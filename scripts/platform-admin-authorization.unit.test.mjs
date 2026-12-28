@@ -47,8 +47,8 @@ const doubles = asModule(`
   export async function connection() { state.calls.push("connection"); }
   export async function cookies() {
     return { get(name) {
-      if (name !== "ionflow_factory_session") throw Error("unexpected cookie");
-      return state.session ? { value: "fixture-session" } : undefined;
+      if (name !== "ionflow_platform_session") throw Error("unexpected cookie");
+      return state.session ? { value: state.session === "scoped" ? "factory1_fixture" : "fixture-session" } : undefined;
     } };
   }
   export function redirect(path) {
@@ -58,7 +58,7 @@ const doubles = asModule(`
     state.calls.push("verify");
     if (state.revoked) throw new FactoryAuthError("INVALID_CREDENTIALS", 401);
     if (state.identityUnavailable) throw new FactoryAuthError("AUTH_UNAVAILABLE", 503);
-    return { uid: "fixture-uid", email: "admin@example.test", email_verified: state.verifiedEmail };
+    return {iat:1,exp: state.longSession ? 28802 : 28801, uid: "fixture-uid", email: "admin@example.test", email_verified: state.verifiedEmail };
   }
   export async function verifyFirebaseIdToken() {
     state.calls.push("verify-id");
@@ -78,6 +78,10 @@ const doubles = asModule(`
     state.calls.push(["transaction", mode]);
     if (state.databaseUnavailable) throw new Error("fixture database outage");
     return callback({ async query(sql, params) {
+      if (sql.includes("platform_admin.set_factory_suspended")) {
+        state.calls.push(["suspension", params]);
+        return {rows:[{changed:state.changed}]};
+      }
       if (sql.includes("FROM platform_admin.platform_admins")) {
         state.calls.push(["check-admin", params, sql]);
         return { rows: state.activeAdmin ? [{
@@ -115,6 +119,10 @@ const authorization = compile("src/server/platform-admin/authorization.ts", {
   "next/headers": doubles,
   "next/navigation": doubles,
   "next/server": doubles,
+  "../factory-runtime/session.ts": compile("src/server/factory-runtime/session.ts", {
+    "../auth/auth-service.ts": authService,
+    "../platform-admin/provisioning/factory-naming.ts": compile("src/server/platform-admin/provisioning/factory-naming.ts", {}),
+  }),
   "../auth/auth-http.ts": authHttp,
   "../auth/auth-service.ts": authService,
   "../auth/firebase-admin.ts": doubles,
@@ -128,7 +136,7 @@ const service = compile("src/server/platform-admin/factory-service.ts", {
   "./authorization.ts": authorization,
   "./factory-repository.ts": repository,
 });
-const { GET, POST } = await import(compile("app/api/platform-admin/factories/route.ts", {
+const { GET, POST, PATCH } = await import(compile("app/api/platform-admin/factories/route.ts", {
   "next/server": next,
   "@/src/server/platform-admin/factory-service.ts": service,
   "@/src/server/platform-admin/authorization.ts": authorization,
@@ -148,7 +156,7 @@ const { POST: login } = await import(compile("app/api/platform-admin/auth/login/
 
 beforeEach(() => {
   Object.assign(state, {
-    calls: [], session: true, revoked: false, verifiedEmail: true,
+    calls: [], longSession:false, session: true, revoked: false, verifiedEmail: true,
     activeAdmin: true, databaseUnavailable: false, identityUnavailable: false, lookupFails:false,
   });
 });
@@ -166,9 +174,9 @@ test("active Super Admin is authorized by verified UID and active registry membe
 
 test("no session, revoked session, and unverified email redirect to platform login", async () => {
   for (const flags of [
-    { session: false }, { revoked: true }, { verifiedEmail: false },
+    { longSession:true }, { session: false }, { session: "scoped" }, { revoked: true }, { verifiedEmail: false },
   ]) {
-    Object.assign(state, { session: true, revoked: false, verifiedEmail: true, calls: [] }, flags);
+    Object.assign(state, { longSession:false, session: true, revoked: false, verifiedEmail: true, calls: [] }, flags);
     assert.equal(await readCurrentPlatformAdmin(), null);
     await assert.rejects(requireAuthenticatedPlatformAdmin(), redirected);
     assert.ok(!state.calls.some((call) => Array.isArray(call) && call[0] === "transaction"));
@@ -299,7 +307,7 @@ test("platform login requires request gates, verified email and active admin bef
       Object.assign(state, { revoked: false, verifiedEmail: true, activeAdmin: true, calls: [] }, flags);
       const response = await login(request());
       assert.equal(response.status, 401);
-      assert.equal(response.cookies.get("ionflow_factory_session"), undefined);
+      assert.equal(response.cookies.get("ionflow_platform_session"), undefined);
       assert.ok(!state.calls.some((call) => Array.isArray(call) && call[0] === "create-session"));
     }
     Object.assign(state, { revoked: false, verifiedEmail: true, activeAdmin: true, calls: [] });
@@ -308,7 +316,8 @@ test("platform login requires request gates, verified email and active admin bef
     assert.equal(response.headers.get("cache-control"), "no-store");
     assert.equal((await response.json()).redirectTo, "/admin/factories");
     assert.deepEqual(state.calls.at(-1), ["create-session", 8 * 60 * 60 * 1000]);
-    const session = response.cookies.get("ionflow_factory_session");
+    assert.equal(response.cookies.get("ionflow_factory_session").maxAge,0);
+    const session = response.cookies.get("ionflow_platform_session");
     assert.equal(session.httpOnly, true);
     assert.equal(session.sameSite, "strict");
   } finally {
@@ -324,4 +333,30 @@ test("factories page preserves its server-only guard and does not protect the lo
   assert.match(page, /<Suspense\b/);
   assert.match(page, /await readCurrentPlatformAdmin\(\);\s*if \(!admin\) \{\s*redirect\("\/admin\/login"\);\s*\}\s*return <FactoryManagementClient\s*\/>/);
   assert.doesNotMatch(login, /requireAuthenticatedPlatformAdmin|readCurrentPlatformAdmin/);
+});
+
+test("PATCH checks origin, CSRF, Super Admin and version before suspension",async()=>{
+  const old=process.env.NODE_ENV;
+  process.env.NODE_ENV="development";
+  try {
+    const id="11111111-1111-4111-8111-111111111111";
+    const updatedAt="2026-12-27T00:00:00.000Z";
+    const body={id,suspended:true,updatedAt};
+    const patch=(data=body,csrf,origin)=>PATCH(createRequest(csrf,origin,undefined,data));
+    assert.equal((await patch(body,"bad")).status,403);
+    assert.equal((await patch(body,undefined,"https://other.example")).status,403);
+    state.activeAdmin=false;
+    assert.equal((await patch()).status,403);
+    state.activeAdmin=true;
+    assert.equal((await patch({...body,uid:"forged"})).status,400);
+    assert.equal((await patch({...body,updatedAt:"invalid"})).status,400);
+    assert.equal(state.calls.some(c=>c[0]==="suspension"),false);
+    state.changed=false;
+    assert.equal((await patch()).status,409);
+    state.changed=true;
+    assert.equal((await patch()).status,200);
+    assert.deepEqual(state.calls.at(-1),["suspension",[id,"fixture-uid",true,updatedAt]]);
+  } finally {
+    if(old===undefined)delete process.env.NODE_ENV;else process.env.NODE_ENV=old;
+  }
 });

@@ -5,7 +5,8 @@ import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { connection } from "next/server";
 
-import { SESSION_COOKIE } from "../auth/auth-http.ts";
+import { isFactorySession } from "../factory-runtime/session.ts";
+import { PLATFORM_SESSION_COOKIE } from "../auth/auth-http.ts";
 import { FactoryAuthError } from "../auth/auth-service.ts";
 import { verifyFirebaseSessionCookie } from "../auth/firebase-admin.ts";
 
@@ -37,9 +38,9 @@ async function requirePlatformIdentity(): Promise<string> {
   await connection();
 
   const session = (await cookies())
-    .get(SESSION_COOKIE)?.value;
+    .get(PLATFORM_SESSION_COOKIE)?.value;
 
-  if (!session) {
+  if (!session || isFactorySession(session)) {
     throw new PlatformAuthError(
       401,
       "Authentication required",
@@ -50,9 +51,10 @@ async function requirePlatformIdentity(): Promise<string> {
     const decoded =
       await verifyFirebaseSessionCookie(session);
 
-    // Platform login already requires a verified email. Enforce the same
-    // requirement when reusing a session created by either login flow.
-    if (!decoded.email || !decoded.email_verified) {
+    // A copied legacy Remember Me credential must not extend admin access.
+    if (!Number.isSafeInteger(decoded.iat) || !Number.isSafeInteger(decoded.exp) ||
+        decoded.exp <= decoded.iat || decoded.exp - decoded.iat > 8 * 3600 ||
+        !decoded.email || !decoded.email_verified) {
       throw new PlatformAuthError(
         401,
         "Invalid or unverified platform identity",

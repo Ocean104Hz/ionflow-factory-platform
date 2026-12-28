@@ -1,4 +1,5 @@
 "use client";
+import { businessFetch } from "@/src/lib/factory-path";
 
 import { RowActionItem, RowActionMenu } from "@/src/components/factory/row-action-menu";
 import { useState, useEffect, useId, useRef } from "react";
@@ -95,7 +96,7 @@ async function readApi<T>(response: Response): Promise<T> {
 }
 
 async function loadInspectionRecords(signal?: AbortSignal): Promise<InspectionRecord[]> {
-  const response = await fetch("/api/qc-raw-material", {
+  const response = await businessFetch("/api/qc-raw-material", {
     cache: "no-store", credentials: "same-origin", signal,
   });
   const data = await readApi<InspectionRecord[]>(response);
@@ -112,7 +113,7 @@ async function persistInspection(row: Inspection, version?: string): Promise<Ins
   if (!csrfResponse.ok || !csrf?.ok || !csrf.csrfToken) {
     throw new Error("ไม่สามารถยืนยันคำขอบันทึกข้อมูลได้");
   }
-  const response = await fetch(row.id
+  const response = await businessFetch(row.id
     ? `/api/qc-raw-material?id=${encodeURIComponent(row.id)}`
     : "/api/qc-raw-material", {
     method: row.id ? "PUT" : "POST",
@@ -245,7 +246,7 @@ export function RawMaterialInspections() {
         );
       }
 
-      const response = await fetch(
+      const response = await businessFetch(
         `/api/qc-raw-material?id=${encodeURIComponent(record.id)}`,
         {
           method: "DELETE",

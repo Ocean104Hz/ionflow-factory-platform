@@ -259,3 +259,13 @@ export async function createFactory(
     "write",
   );
 }
+
+export function setFactorySuspended(id: string, uid: string, suspended: boolean, updatedAt: string) {
+  return withPlatformTransaction(async client => {
+    const {rows} = await client.query<{changed: boolean}>(
+      "SELECT platform_admin.set_factory_suspended($1,$2,$3,$4) AS changed",
+      [id,uid,suspended,updatedAt],
+    );
+    return rows[0]?.changed === true;
+  }, "write");
+}

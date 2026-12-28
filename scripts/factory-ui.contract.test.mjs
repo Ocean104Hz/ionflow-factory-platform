@@ -350,14 +350,29 @@ test("unsaved changes use themed AlertDialog instead of browser confirms", () =>
 
 test("Login submits only to the local auth API and never stores credentials", () => {
   const login = read("src/features/login/login.tsx");
-  assert.match(login, /fetch\("\/api\/auth\/login"/);
+  assert.match(login, /const loginEndpoint = isPlatform\s*\? "\/api\/platform-admin\/auth\/login"\s*: "\/api\/auth\/login";/);
+  assert.match(login, /fetch\(loginEndpoint,/);
   assert.match(login, /credentials: "same-origin"/);
-  assert.match(login, /router\.replace\("\/dashboard"\)/);
+  assert.match(login, /const redirectPath = isPlatform \? "\/admin\/factories" : "\/dashboard";/);
+  assert.match(login, /const factoryCode = isPlatform\s*\? undefined/);
+  assert.match(login, /window\.location\.replace\(\s*factoryCode/);
+  assert.ok(login.includes("`/factories/${encodeURIComponent(result.factory.id)}/dashboard`"));
   assert.match(login, /form\.reset\(\)/);
   assert.doesNotMatch(login, /localStorage|sessionStorage/);
   assert.match(read("app/layout.tsx"), /<BrandingProvider>/);
-  assert.match(read("app/page.tsx"), /redirect\("\/login"\)/);
-  assert.match(read("app/login/page.tsx"), /<Login \/>/);
+  assert.match(read("app/page.tsx"), /redirect\("\/dashboard"\)/);
+  assert.match(read("app/(factory)/layout.tsx"), /await requireAuthenticatedFactoryUser\(\)/);
+  assert.match(read("src/server/auth/server-auth.ts"), /redirect\("\/login"\)/);
+  assert.match(read("app/login/page.tsx"), /<Login firebaseConfig=\{firebaseConfig\}/);
+  assert.match(read("app/(platform-admin)/admin/login/page.tsx"), /mode="platform"/);
+  const scoped = read("app/factories/[factoryId]/workspace.tsx");
+  assert.match(read("app/factories/[factoryId]/dashboard/page.tsx"), /moduleKey="dashboard"/);
+  assert.match(read("app/factories/[factoryId]/production-orders/page.tsx"), /moduleKey="production_orders"/);
+  assert.match(scoped, /user\.modules\.includes\(moduleKey\)/);
+  assert.match(scoped, /withFactorySession\(\s*session,\s*factoryId,/);
+  assert.match(scoped, /user\.modules\.includes\("dashboard"\)/);
+  assert.doesNotMatch(scoped, /AppShell|DemoProvider/);
+  assert.match(read("src/features/dashboard/dashboard.tsx"), /<WorkQueueCards links=\{!factoryId\}/);
 });
 
 test("shared polish keeps local typography, mobile targets and reduced-motion support", () => {
@@ -368,4 +383,27 @@ test("shared polish keeps local typography, mobile targets and reduced-motion su
   assert.match(css, /min-height: 44px/);
   assert.match(read("src/components/factory/app-shell.tsx"), /factory-sidebar/);
   assert.match(read("src/features/login/login.tsx"), /login-form-card/);
+});
+
+test("scoped production orders use only the factory Hub endpoint and scoped links", () => {
+  const dashboard = read("src/features/dashboard/dashboard.tsx");
+  assert.ok(dashboard.includes("/factories/${factoryId}/production-orders"));
+  assert.ok(read("src/features/dashboard/work-queue-cards.tsx").includes('queue.key === "hub-order" ? ordersHref'));
+  const orders = read("src/features/production-orders/factory-hub-orders.tsx");
+  for (const token of ["/api/sales-hub/orders?factoryId=", "expectedVersion", "idempotency-key", "x-csrf-token", "canChange", "data.history"]) assert.ok(orders.includes(token));
+  assert.doesNotMatch(orders, /127\.0\.0\.1|useProductionOrders|ProductionOrdersProvider|DemoProvider|Datalink/);
+});
+
+test("outbox retry keeps a scoped endpoint and uses the failed version and stable request key", () => {
+  const orders = read("src/features/production-orders/factory-hub-orders.tsx");
+  for (const token of [
+    '/api/factories/${encodeURIComponent(factoryId)}/outbox',
+    'canChange && data.delivery?.[order.id] === "FAILED"',
+    '?state=FAILED&orderId=',
+    '"idempotency-key": failed.key',
+    'eventId: failed.eventId',
+    'version: failed.version',
+    'response.status !== 202',
+    'ยืนยันส่งซ้ำ',
+  ]) assert.ok(orders.includes(token), token);
 });

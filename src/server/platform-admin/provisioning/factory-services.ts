@@ -1,3 +1,4 @@
+import { assertCloudJob } from "./cloud-resources.ts";
 import "server-only";
 import { checkBucket, verifySpace } from "../../factory-runtime/storage.ts";
 import { callHub } from "../../factory-runtime/hub-client.ts";
@@ -51,6 +52,7 @@ async function binding(job: Binding, action: "bind" | "verify") {
 
 export const factoryServices: ProvisioningServices = {
   async assertReady() {
+    assertCloudJob();
     platformOrigins();
     for (const direction of ["hf", "fh"] as const)
       serviceEmail("00000000-0000-4000-8000-000000000000", direction);
@@ -62,7 +64,10 @@ export const factoryServices: ProvisioningServices = {
   async ensureSalesHub(job) {
     await withAccessFence(job, () => binding(job, "bind"));
   },
-  verifyStorage: (job) => verifySpace(job.factoryId, job.id),
+  async verifyStorage(job) {
+    await checkBucket();
+    return verifySpace(job.factoryId, job.id);
+  },
   verifySalesHub: (job) => binding(job, "verify"),
 };
 

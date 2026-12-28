@@ -29,6 +29,21 @@ export async function readAdminMembership(
   );
 }
 
+export async function verifyRuntimeConnection(
+  client: PoolClient,
+  names: ReturnType<typeof buildFactoryDatabaseNames>,
+) {
+  const login = names.schemaName + "_login";
+  const {
+    rows: [session],
+  } = await client.query(
+    "SELECT session_user=$1 AND current_user=session_user AND system_user='scram-sha-256:' || session_user AS valid",
+    [login],
+  );
+  if (session.valid !== true || !(await inspectRuntimeLogin(client, names)))
+    throw new Error("INVALID_RUNTIME_SESSION");
+}
+
 export async function withRuntimeTransaction<T>(
   factoryId: string,
   secretReference: string,
@@ -51,14 +66,7 @@ export async function withRuntimeTransaction<T>(
         mode === "read" ? "BEGIN READ ONLY" : "BEGIN READ WRITE",
       );
       await client.query("SET LOCAL search_path TO pg_catalog, pg_temp");
-      const {
-        rows: [session],
-      } = await client.query(
-        "SELECT session_user=$1 AND current_user=session_user AND system_user='scram-sha-256:' || session_user AS valid",
-        [login],
-      );
-      if (session.valid !== true || !(await inspectRuntimeLogin(client, names)))
-        throw new Error("INVALID_RUNTIME_SESSION");
+      await verifyRuntimeConnection(client, names);
       await client.query(`SET LOCAL ROLE "${appRole}"`);
       const result = await work(client, schemaName, appRole);
       if ((await client.query("COMMIT")).command !== "COMMIT")

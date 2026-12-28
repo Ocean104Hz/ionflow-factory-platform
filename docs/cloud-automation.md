@@ -1,0 +1,79 @@
+# Part 3 — การจัดเตรียม Cloud และการกู้คืน
+
+27 ธันวาคม 2026 • [แผนงาน](ROADMAP.md) • [สถานะ](STATUS.md) • [ขั้นตอนก่อนเผยแพร่](DEPLOYMENT.md)
+
+**ขอบเขตที่ตรวจแล้ว** เฉพาะเครื่องพัฒนา PostgreSQL 18.6 ชั่วคราวและบริการจำลอง ไฟล์ Job และ Scheduler เป็นแม่แบบ ยังไม่ได้ตรวจโดย Cloud API หรือสร้างทรัพยากรจริง ผู้ใช้เป็นผู้ deploy ห้ามนำผลทดสอบในเครื่องไปอนุมัติ release หรือเปิด flag
+
+## การตั้งค่าครั้งแรกที่ต้องได้รับอนุมัติ
+
+1. ยืนยัน project ID และ project number แยก environment, region, Cloud SQL socket, ชื่อฐาน, ผู้ดูแลการกู้คืน, private bucket, origin HTTPS ทั้งสองฝั่ง และบัญชีแยกสำหรับเว็บ, Provisioning Job, Outbox Job และ Scheduler ของแต่ละ Job เปิด API เฉพาะบริการที่ใช้หลังอนุมัติ ได้แก่ Cloud Run, Cloud Scheduler, Cloud SQL Admin, Secret Manager, IAM, IAM Credentials, Storage, Security Token Service และ Firebase Authentication/Identity Platform ตรวจสิทธิ์ข้าม project ก่อน
+2. ตั้ง `FACTORY_RUNTIME_SECRET_PROJECT_NUMBER` สำหรับ secret ฐานโรงงานโดยเฉพาะ แยกจากที่เก็บ credential สองตัวของ Job และ secret เว็บ ตรวจนโยบายพื้นที่จัดเก็บของ Secret Manager ก่อนเลือก automatic replication ตัว adapter รุ่นนี้ปฏิเสธ policy คนละแบบ การตั้งค่า web, Firebase, session key และ credential ระดับระบบยังเป็นงานครั้งแรก ห้ามส่งค่าเหล่านี้ใน build args, Git, registry หรือ logs
+3. ใช้ `FACTORY_PRIVATE_BUCKET` และ `FACTORY_STORAGE_PROJECT_NUMBER` เดิม เปิด uniform bucket-level access และ public access prevention แบบ enforced ตรวจการแลก token สำหรับสิทธิ์ object เดียว อ่าน [ข้อตกลง Storage](factory-services.md) ทุกโรงงานใช้ prefix `factories/<uuid>/` ใน bucket นี้
+4. ตั้ง `FACTORY_HUB_CALLER_PROJECT` สำหรับ hf และ `FACTORY_EVENT_CALLER_PROJECT` สำหรับ fh ให้ตรงทั้งสองระบบ แยก project ตามทิศทางและ environment ห้ามใช้บัญชีส่ง event ของระบบเก่า ตั้ง `FACTORY_PLATFORM_ORIGIN` และ `FACTORY_SALES_HUB_ORIGIN` เป็น origin HTTPS คนละค่า ไม่มี path หรือ slash ต่อท้าย ตรวจ Hub allowed hosts และ environment ของ connection
+5. ตรวจข้อจำกัด IAM ในตารางด้านล่างก่อนสร้างทรัพยากร ตรวจว่าบัญชีใหม่จะได้รับสิทธิ์ mint token ตามขอบเขตที่ต้องใช้จริงผ่าน policy ที่อนุมัติ หากทำแบบจำกัดขอบเขตไม่ได้ ให้หยุดที่ gate นี้ ห้ามเพิ่มสิทธิ์ทั้งโครงการรวมเพื่อแก้ปัญหา Worker ไม่เขียน IAM policy ไม่สร้าง key และไม่อนุมัติ Hub เอง
+6. ตรวจ [แผน migration](#migration) และยืนยัน 38 template, digest ของ release และ catalog บน PostgreSQL รุ่นเป้าหมายตาม Part 4 ก่อนรันจริง สถานะใน Git ยังคง REVIEW_REQUIRED, executable=false และรายการ release ที่ไว้ใจว่างเปล่า
+
+## แผนสิทธิ์ขั้นต่ำ
+
+| ตัวตน | ขอบเขตที่ต้องตรวจ |
+| --- | --- |
+| Factory web | Cloud SQL Client เฉพาะ instance ผ่าน platform_admin_app และ runtime login เลือกตามทะเบียน มี secretmanager.versions.access เฉพาะกลุ่ม secret runtime และ secret เว็บที่จำเป็น ห้ามเข้าถึง Job, schema owner หรือ bootstrap มีสิทธิ์อ่าน/สร้าง object ตามโมดูลที่ใช้งานและ mint ID token ของ fh ที่อนุญาตสำหรับส่ง event |
+| Provisioning Job | Cloud SQL Client และ access เฉพาะสอง secret ของ Job ที่แยกกัน ใช้ platform_provisioning_worker_login และ platform_schema_provisioner_login แบบ SET ROLE เดิม มี firebaseauth.users.get เฉพาะโปรเจกต์กลาง ตรวจ UID และบัญชีที่ยืนยันแล้ว ไม่ต้องมีสิทธิ์สร้างผู้ใช้บริหารแพลตฟอร์ม |
+| Provisioning Job ใน project เก็บ runtime secrets | secretmanager.secrets.create, secretmanager.secrets.get, secretmanager.versions.list, secretmanager.versions.add และ secretmanager.versions.access จำกัด project สร้างแยกและ resource prefix สำหรับสิทธิ์ระดับ secret ที่รองรับ ไม่ให้ลบ ทำลาย หรือแก้นโยบาย |
+| Provisioning Job สำหรับการเชื่อมต่อ | iam.serviceAccounts.create และ iam.serviceAccounts.get ในสอง project ที่แยกไว้ ตรวจข้อจำกัดการสร้างและ quota ล่วงหน้า ให้ iam.serviceAccounts.getOpenIdToken เฉพาะ fh ที่ใช้เรียก Hub ห้ามใช้สิทธิ์สร้าง key, actAs หรือ access token ทั่วไปเพื่อแทนสิทธิ์นี้ |
+| Job และเว็บฝั่ง Storage | storage.buckets.get เมื่อจำเป็นต้องตรวจ bucket, storage.objects.create และ storage.objects.get บน prefix ที่ต้องใช้ ร่วมกับ [Credential Access Boundaries](https://cloud.google.com/iam/docs/downscoping-short-lived-credentials) ไม่ต้องให้ลบหรือเขียนทับทั้ง bucket |
+| Hub และ Outbox Job | ใช้ iam.serviceAccounts.getOpenIdToken เฉพาะ hf ที่ส่งไป Factory, aud ตรง platform origin และ connection ที่ผ่านการอนุมัติ Outbox ใช้บัญชีฐานแบบอ่านเฉพาะ connection และ factory กับ secret DATABASE_URL ของ Job เท่านั้น ตรวจสิทธิ์ Cloud Run Invoker เฉพาะปลายทางถ้าใช้ IAM ที่ชั้นบริการ |
+| Scheduler | แยกบัญชีต่อ Job ใช้ run.jobs.run เฉพาะ Job ของตน ไม่มี run.jobs.runWithOverrides ไม่มี secret, SQL หรือสิทธิ์ deploy ผู้ทำ rotation ต้องแยกสิทธิ์จาก Scheduler |
+| ผู้ดูแล release | สิทธิ์สร้าง revision, Job และ Scheduler และผูก service account เฉพาะรายการที่อนุมัติ ตรวจ effective IAM และ audit ก่อนใช้งาน ไม่ใช้ Owner หรือ Editor |
+
+ชื่อสิทธิ์อ้างอิง [Secret Manager](https://cloud.google.com/secret-manager/docs/access-control) และ [IAM](https://cloud.google.com/iam/docs/roles-permissions/iam) ตารางนี้เป็นแผนสำหรับตรวจสอบ ไม่ได้ยืนยัน grants จริงหรือเปลี่ยน IAM
+
+## การสร้างและรับช่วงงาน
+
+- [Worker](../src/server/platform-admin/provisioning/provisioning-worker.ts) รับครั้งละหนึ่งงานจาก registry เดิม งานเว็บไม่มีสิทธิ์เรียกฟังก์ชันจัดเตรียม เช็กทั้งสอง flag, template และความพร้อมก่อนรับงาน ใช้ [ธุรกรรมเดิม](provisioning-job-recovery.md) ทั้ง 38 ไฟล์ เฉพาะฐานที่ยังไม่มี
+- [Cloud resources](../src/server/platform-admin/provisioning/cloud-resources.ts) ใช้ ADC และชื่อ secret `projects/<number>/secrets/ionflow-factory_<uuid32>-db` สร้างเฉพาะเมื่อไม่พบ ตรวจ label โรงงานและ job กับ automatic replication ไม่รับทรัพยากรของงานอื่น เก็บ password สุ่ม 32 ไบต์ใน Secret Manager พร้อม UUID และรหัสปฏิบัติการ ไม่มี plaintext ใน SQL ส่งเฉพาะ SCRAM verifier ตามวิธีเดิม ห้ามเปิดการบันทึก bind parameters
+- บันทึกคำขอด้วยคู่ job และ previous_ref ใน factory_cloud_operations แยก PREPARE, RESERVE, PIN และ PUBLISH ออกจากค่าลับ [addVersion](https://cloud.google.com/secret-manager/docs/reference/rest/v1/projects.secrets/addVersion) ทำครั้งเดียวหลัง commit การจอง หากคำตอบหาย ใช้ [รายการ version](https://cloud.google.com/secret-manager/docs/reference/rest/v1/projects.secrets.versions/list) หา candidate แล้วอ่านเลขรุ่นนั้นโดยตรงเพื่อตรวจ operation และ UUID ก่อน pin การใช้จริงอ่านเฉพาะ reference ในทะเบียน ปฏิเสธ latest, รุ่นศูนย์, project หรือ UUID ผิด และชื่อที่ response ส่งกลับไม่ตรง
+- หาก Worker หยุดหลังจองแต่ก่อนส่ง หรือไม่พบหลักฐานว่าการเพิ่ม version สำเร็จ ห้ามส่ง addVersion ซ้ำโดยเดา ระบบลองตรวจซ้ำตามเพดานงานแล้วหยุดอย่างปลอดภัย ให้ตรวจ audit ของ Secret Manager, operation และเวลาที่จอง ถ้าไม่พบ version ตรงกันให้หยุดและจัดทำ forward fix ที่ได้รับอนุมัติ ไม่มีการรีเซ็ตงานหรือสร้าง secret สำรองโดยพลการ
+- หลังตรวจ Firebase, login จริงและ membership ใช้ marker ใน private bucket พร้อมเงื่อนไขห้ามเขียนทับ สร้าง [service accounts](https://cloud.google.com/iam/docs/reference/rest/v1/projects.serviceAccounts/create) hf และ fh ตาม UUID เท่านั้น บัญชีที่มีอยู่ต้องตรง project, email, description และไม่ disabled ตรวจ uniqueId ทั้งคู่ก่อน bind และตรวจซ้ำก่อน ACTIVE หากบัญชีถูกสร้างใหม่แทนของเดิมจะหยุด
+- การรอ Hub เป็น PENDING กับ HUB_APPROVAL_REQUIRED ตรวจ handshake อีกครั้งก่อนรับงานต่อ ตรวจ marker, ความเป็นส่วนตัวของ bucket, สถานะการอนุมัติจริงใน Hub, ฐาน, secret, Firebase และสิทธิ์ผู้ดูแลก่อน commit สุดท้าย ใช้ job เดิม ไม่เริ่มสร้างฐานใหม่ การรออนุมัติในรอบสุดท้ายไม่มี attempt ที่สี่ ต้องตรวจ queue ก่อนถึงเพดาน
+
+## การหมุนรหัสผ่านแบบมีช่วงระงับ
+
+1. สำหรับโรงงานที่ใช้ credential แบบจัดการโดย Worker เท่านั้น ตรวจรุ่นปัจจุบันจาก registry สิทธิ์และ recovery ก่อน ขออนุมัติช่วงระงับ หยุดการรับข้อมูลใหม่และรอธุรกรรมเดิมจบ ใช้การระงับของ Super Admin จาก 0007 การปิดฐานเองหรือแก้ status ตรงไม่เพียงพอ
+2. เจ้าหน้าที่ที่ได้รับอนุมัติเรียก Job เดิมด้วย arguments `--rotate-runtime <factory-uuid> <current-version-number>` ใน execution แยก ห้ามส่งรหัสผ่านหรือชื่อ secret ไม่ให้เว็บหรือ Scheduler ส่ง arguments ทับ
+3. [rotate-runtime.ts](../src/server/platform-admin/provisioning/rotate-runtime.ts) ตรวจ job ที่จบแล้ว อายุการระงับ และ reference ปัจจุบัน สร้างรุ่นใหม่ ล็อกทะเบียนและ login ตรวจฐานและ role ก่อนเปลี่ยน SCRAM ตรวจ login ใหม่แล้วค่อยเปลี่ยน reference และเพิ่ม audit ในธุรกรรมเดียวกันของ registry หากผล ALTER ไม่แน่นอน ให้รัน arguments เดิมซ้ำ ระบบตรวจ login ด้วย candidate ก่อนเปลี่ยนอีกรอบ ขณะค้างอยู่ trigger ป้องกันเปิดโรงงานกลับ
+4. ตรวจ audit FACTORY_CREDENTIAL_ROTATED และ reference ใหม่ก่อนเปิดโรงงานผ่าน Super Admin ตรวจ Dashboard และการเชื่อมต่อ จากนั้นให้ผู้รับผิดชอบปิดรุ่นเก่าตามนโยบายเก็บรักษาและการอนุมัติแยก Job ไม่ disable หรือ destroy version เอง การหมุนรุ่นนี้ไม่ใช่ zero downtime ห้ามย้อน reference อย่างเดียวเพราะ password ใน PostgreSQL อาจเปลี่ยนแล้ว
+5. โรงงานเก่าที่มี reference เลขรุ่นเดิมยังอ่านได้ แม้ payload เก่ามีเพียง UUID และ password การรับ secret เดิมที่ไม่มี label เข้าสู่ automation ต้องตรวจ ownership ก่อน ไม่ยึดทรัพยากรเดิมอัตโนมัติ
+
+## Migration
+
+[0008_factory_cloud_operations.up.sql](../migrations/platform/0008_factory_cloud_operations.up.sql) ต่อจาก 0007 ใช้ platform_bootstrap_admin เฉพาะช่วง migration ที่อนุมัติ ตรวจ instance `ionflow-data-prod:asia-southeast3:ionflow-central-postgres`, database `production`, schema `platform_admin`, server version, history, checksum, ACL, backup, PITR และการทดสอบ restore ก่อนดำเนินการจริง ห้ามใช้ 0001 หรือ 0002 ซ้ำ หยุด Scheduler และตรวจว่าไม่มี RUNNING หรือ PENDING ที่เริ่มงานแล้ว รวมถึงงานรออนุมัติ ตรวจ UUID และ version เดิมก่อน VALIDATE CONSTRAINT เตรียมช่วงสำหรับ lock และ scan ของ config ไม่มีการแก้ข้อมูล Foliar
+
+การตรวจหลังใช้ต้องยืนยัน constraint รับเฉพาะเลขรุ่นและ UUID ที่ตรงกัน ฟังก์ชันและ trigger มี owner ถูกต้อง worker ผ่าน SET ROLE และไม่มีสิทธิ์เขียนตารางโดยตรง เว็บไม่มีสิทธิ์อ่านหรือเรียก cloud operations ทดสอบ suspend, rotation และ recovery บนสำเนาที่อนุญาตก่อนเปิด Job หากล้มเหลวก่อน COMMIT ให้ rollback หลัง COMMIT ให้ผู้ดูแลหยุด Scheduler ของ Jobและรักษาทะเบียนกับ version ไว้เพื่อ forward fix ไม่ย้อนเป็นระบบที่อ่านได้เฉพาะรุ่น 1 หลังมีการหมุนแล้ว
+
+## Job และการเฝ้าระวัง
+
+- ใช้ [Dockerfile.provisioning](../Dockerfile.provisioning), [Cloud Run Job](../deploy/jobs/provisioning.job.json) และ [Scheduler](../deploy/jobs/provisioning.scheduler.json) ฝั่ง Factory ส่วน Hub ใช้ `Dockerfile.outbox` และ `deploy/jobs/outbox.{job,scheduler}.json` ใน checkout Hub แยกจาก image เว็บ ใช้ digest ที่ตรวจแล้วแทน placeholder ทุกตัว ห้ามใส่ secret value ลงไฟล์ ค่า secretKeyRef ใช้ ID และเลขรุ่นของ credential ระดับ Job ไม่ใช้ latest
+- ผู้ดูแลตรวจ [Cloud Run v2 TaskTemplate](https://docs.cloud.google.com/run/docs/reference/rest/v2/TaskTemplate) และ [การตั้งเวลา Job](https://cloud.google.com/run/docs/execute/jobs-on-schedule) ใช้ project/region ที่อนุมัติ ใช้ jobId จากส่วนท้าย name ตรวจชื่อ Scheduler แยกกัน ส่ง OAuth POST ไปยัง [jobs.run](https://docs.cloud.google.com/run/docs/reference/rest/v2/projects.locations.jobs/run) ด้วย body ว่างแบบ JSON ห้าม overrides การตอบรับของ API ยืนยันเพียงเริ่ม execution ต้องตรวจผล execution ด้วย
+- Provisioning ใช้ 1 task, timeout 600 วินาที, maxRetries 0 ต่อ execution รอบเวลาหนึ่งนาที heartbeat แบบตรวจ job, attempt และ step เมื่อเข้าขั้นและต่อ lease เมื่อ ADVANCE อายุ lease 720 วินาที ยาวกว่า task จึงไม่ต้องมี timer ต่ออายุงานที่ค้าง รับช่วงหลังหมด lease โดยไม่ซ้ำ migration จำกัด 3 attempts ที่ registry
+- Hub ใช้ 1 task, timeout 900 วินาที ขนานไม่เกิน 4 โรงงาน HTTP 55 วินาทีต่อโรงงาน lease 60 วินาทีต่อ event ตรวจขนาด backlog และเวลาทั้งรอบก่อนเลือกความถี่จริง หากรอบยาวกว่าช่วงเวลา ให้ตรวจการซ้อนและความครอบคลุมโรงงานท้ายรายการก่อนเปิดใช้งาน
+- ปิด scheduler ไว้จนผ่าน Part 4 และผู้ใช้อนุมัติ ตรวจ BLOCKED, DEFERRED, FAILED, lease หมดอายุ, รออนุมัตินาน, การหมุนค้าง, failedFactories และอายุ event เก่าสุด เก็บเฉพาะรหัสงานและผลลัพธ์ ไม่มี token, password, SQL parameter หรือ response body ใน log หากผิดปกติหยุดรอบใหม่ก่อน ตรวจงานที่ทำไปแล้วและรักษาคิวเดิมตาม [outbox recovery](outbox-recovery.md)
+
+## หลักฐานในเครื่อง
+
+PASS Factory 20 จาก runner PostgreSQL รวมรายการแม่ และ 5 จากตัวตรวจ Job และ socket ส่วน Hub 17 จาก jiti ทดสอบ ack หายหลังสร้าง secret, เพิ่ม version และสร้างบัญชี, การเปลี่ยน uniqueId, บัญชี disabled, label ต่างโรงงาน, stale heartbeat, การถอน Firebase และการกู้คืนหลัง ALTER สำเร็จแต่ขาดคำตอบ ตัวตรวจ config ใช้ parser ของ Hub กับค่าทดสอบ ตรวจ TypeScript และ ESLint เฉพาะส่วนผ่าน CLI เมื่อปิด flag รายงาน DISABLED และ Hub visited=0
+
+PostgreSQL เป็นฐานชั่วคราวกับ registry fixture และบัญชีจริงในเครื่อง ส่วน Firebase, Secret Manager, IAM, GCS, OIDC, HTTP และ Prisma ในชุดทดสอบเป็นตัวจำลอง NOT RUN สำหรับ Cloud จริง, การ build image และ Production Build ไม่มีการ deploy หรือแก้ IAM
+
+เริ่มแต่ละบรรทัดจาก Factory root ใน PowerShell
+
+```powershell
+$env:SALES_HUB_CHECKOUT=(Resolve-Path ../ionflow-sales-hub).Path; $env:PG18_BIN='C:\Program Files\PostgreSQL\18\bin'; node --conditions=react-server --experimental-strip-types --experimental-test-module-mocks --test --test-skip-pattern='real logins cannot read|read-only checks never create|rejects a shared privileged|late migration failure|pre-commit drift|connection lost before COMMIT|lost COMMIT reply|unavailable reconciliation|two concurrent calls|partial objects and unexpected|retry refuses history' scripts/provisioning-worker.postgres.test.mjs scripts/factory-gateway.postgres.test.mjs
+$env:SALES_HUB_CHECKOUT=(Resolve-Path ../ionflow-sales-hub).Path; node --conditions=react-server --experimental-strip-types --test --test-isolation=none scripts/cloud-jobs.unit.test.mjs scripts/job-database.unit.test.mjs
+Set-Location ../ionflow-sales-hub; $env:JITI_FS_CACHE='false'; node node_modules/jiti/lib/jiti-cli.mjs scripts/platform-outbox.unit.test.ts
+Set-Location ../ionflow-sales-hub; $env:JITI_FS_CACHE='false'; node node_modules/jiti/lib/jiti-cli.mjs scripts/factory-events.unit.test.ts; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }; node node_modules/jiti/lib/jiti-cli.mjs scripts/platform-factories.unit.test.ts
+$env:FACTORY_SERVICES_ENABLED='false'; $env:FACTORY_PROVISIONING_ENABLED='false'; node --conditions=react-server --experimental-strip-types scripts/run-provisioning.mjs
+Set-Location ../ionflow-sales-hub; $env:FACTORY_SERVICES_ENABLED='false'; $env:JITI_FS_CACHE='false'; node node_modules/jiti/lib/jiti-cli.mjs scripts/recover-platform-outbox.ts
+node -e 'const ts=require("typescript"), c=ts.readConfigFile("tsconfig.json",ts.sys.readFile).config, options=ts.convertCompilerOptionsFromJson(c.compilerOptions,process.cwd()).options; const p=ts.createProgram(process.argv.slice(1),{...options,incremental:false}); const d=ts.getPreEmitDiagnostics(p); console.log(ts.formatDiagnostics(d,{getCurrentDirectory:process.cwd,getCanonicalFileName:x=>x,getNewLine:()=>"\n"})); process.exitCode=d.length?1:0' src/server/platform-admin/provisioning/provisioning-worker.ts src/server/platform-admin/provisioning/rotate-runtime.ts src/server/factory-runtime/admin.ts
+node node_modules/eslint/bin/eslint.js scripts/run-provisioning.mjs scripts/cloud-jobs.unit.test.mjs scripts/fixtures/cloud-automation.mjs scripts/fixtures/cloud-resources.mjs src/server/factory-runtime/secret.ts src/server/factory-runtime/admin.ts src/server/platform-admin/provisioning/cloud-resources.ts src/server/platform-admin/provisioning/rotate-runtime.ts src/server/platform-admin/provisioning/runtime-access.ts src/server/platform-admin/provisioning/provisioning-worker.ts src/server/platform-admin/provisioning/factory-services.ts src/server/platform-admin/provisioning/job-identity.ts scripts/fixtures/job-identities.mjs scripts/provisioning-worker.postgres.test.mjs
+```

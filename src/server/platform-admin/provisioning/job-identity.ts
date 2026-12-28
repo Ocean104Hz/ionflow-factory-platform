@@ -1,4 +1,5 @@
 import "server-only";
+import { unsafePublicAccess } from "../../factory-runtime/public-access.ts";
 import type { PoolClient } from "pg";
 import { roles, type JobKind } from "./job-pools.ts";
 
@@ -48,12 +49,13 @@ export async function activateJobRole(client: PoolClient, kind: JobKind) {
       )
       AND NOT EXISTS (
         SELECT 1 FROM pg_namespace n
-        WHERE n.nspname !~ '^pg_' AND n.nspname <> 'information_schema'
+        WHERE n.nspname !~ '^pg_' AND n.nspname NOT IN ('information_schema','public')
           AND (has_schema_privilege(l.oid,n.oid,'USAGE,CREATE')
             OR has_schema_privilege(r.oid,n.oid,'CREATE')
             OR (has_schema_privilege(r.oid,n.oid,'USAGE')
                 AND ($3 OR n.nspname <> 'platform_admin')))
-      ) AS valid
+      ) AND NOT EXISTS (SELECT FROM pg_namespace pub CROSS JOIN (VALUES (l.oid),(r.oid)) guarded(id)
+        WHERE pub.nspname='public' AND (${unsafePublicAccess})) AS valid
     FROM pg_roles l, pg_roles r WHERE l.rolname=$1 AND r.rolname=$2
   `,
     [login, role, kind === "provisioner"],
@@ -79,9 +81,11 @@ async function checkWorkerGrants(client: PoolClient) {
       SELECT c.oid, c.relname, c.relowner FROM pg_class c
       WHERE c.relnamespace='platform_admin'::regnamespace AND c.relkind='r'
         AND c.relname IN ('factories','factory_provisioning_jobs','factory_database_configs',
-                          'factory_audit_logs','platform_admins')
+                          'factory_audit_logs','platform_admins','factory_cloud_operations','factory_suspensions')
     ), api AS (
       SELECT * FROM pg_proc WHERE oid IN (
+        'platform_admin.heartbeat_factory_job(uuid,uuid,integer,text)'::regprocedure,
+        'platform_admin.cloud_operation(uuid,uuid,integer,text,text,text)'::regprocedure,
         'platform_admin.claim_factory_job()'::regprocedure,
         'platform_admin.factory_hub_approval(uuid,uuid,integer,text)'::regprocedure,
         'platform_admin.lock_factory_access(uuid,uuid,integer,text,text,text)'::regprocedure,
@@ -90,7 +94,9 @@ async function checkWorkerGrants(client: PoolClient) {
     SELECT has_schema_privilege(current_user,'platform_admin','USAGE')
       AND NOT has_schema_privilege(current_user,'platform_admin','USAGE WITH GRANT OPTION')
       AND (SELECT nspowner FROM pg_namespace WHERE nspname='platform_admin')='platform_admin_owner'::regrole
-      AND (SELECT count(*) FROM registry)=5 AND (SELECT count(*) FROM api)=4
+      AND (SELECT count(*) FROM registry)=7 AND (SELECT count(*) FROM api)=6
+      AND NOT EXISTS (SELECT FROM pg_proc p WHERE p.pronamespace='platform_admin'::regnamespace
+        AND p.oid NOT IN (SELECT oid FROM api) AND has_function_privilege(p.oid,'EXECUTE'))
       AND NOT EXISTS (SELECT 1 FROM api WHERE NOT prosecdef OR proowner <> 'platform_admin_owner'::regrole
         OR NOT has_function_privilege(oid,'EXECUTE') OR has_function_privilege(oid,'EXECUTE WITH GRANT OPTION')
         OR has_function_privilege('platform_admin_app',oid,'EXECUTE')

@@ -1,4 +1,5 @@
 "use client";
+import { businessFetch } from "@/src/lib/factory-path";
 
 import { useEffect, useRef, useState } from "react";
 import { readFactoryCsrfToken } from "@/src/components/factory/use-settings-postgres";
@@ -6,7 +7,7 @@ import { Button } from "@/src/components/ui/button";
 import type { PackagingKind } from "@/src/server/packaging-documents";
 
 async function request<T>(kind: PackagingKind, command?: object, signal?: AbortSignal): Promise<T> {
-  const response = await fetch(`/api/packaging-documents?kind=${kind}`, {
+  const response = await businessFetch(`/api/packaging-documents?kind=${kind}`, {
     cache: "no-store", signal,
     ...(command ? {
       method: "POST",

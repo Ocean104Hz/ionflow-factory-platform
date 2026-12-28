@@ -6,11 +6,19 @@ import {
   resumeApprovedFactory,
 } from "./factory-services.ts";
 import { factoryDatabaseExecutor } from "./database-executor.ts";
-import { ensureAccess, verifyAccess } from "./runtime-access.ts";
+import { checkServiceIdentities } from "./cloud-resources.ts";
+import {
+  ensureAccess,
+  verifyAccess,
+  withAccessFence,
+} from "./runtime-access.ts";
 import { assertFactoryIdentityReady } from "../../auth/firebase-admin.ts";
-import { runtimeSecretReference } from "../../factory-runtime/secret.ts";
+import { runtimeSecretName } from "../../factory-runtime/secret.ts";
 import { verifyFactoryDatabase } from "./database-gateway.ts";
-import { JobCommitUncertain } from "./provisioning-database.ts";
+import {
+  JobCommitUncertain,
+  withProvisioningTransaction,
+} from "./provisioning-database.ts";
 import {
   claimNextProvisioningJob,
   transitionJob,
@@ -90,7 +98,11 @@ async function ensureDatabase(job: ProvisioningJob) {
 export async function runProvisioningWorker(
   services: ProvisioningServices = factoryServices,
 ): Promise<ProvisioningResult> {
-  if (process.env.FACTORY_PROVISIONING_ENABLED !== "true")
+  if (
+    process.env.K_SERVICE ||
+    process.env.FACTORY_SERVICES_ENABLED !== "true" ||
+    process.env.FACTORY_PROVISIONING_ENABLED !== "true"
+  )
     return { status: "BLOCKED", errorCode: "PROVISIONING_DISABLED" };
   if (
     !services ||
@@ -106,7 +118,7 @@ export async function runProvisioningWorker(
   try {
     await services.assertReady();
     assertFactoryIdentityReady();
-    runtimeSecretReference("00000000-0000-4000-8000-000000000000");
+    runtimeSecretName("00000000-0000-4000-8000-000000000000");
     await factoryDatabaseExecutor.prepare(
       "00000000-0000-4000-8000-000000000000",
     );
@@ -144,6 +156,20 @@ export async function runProvisioningWorker(
   for (;;) {
     const operation = { ...job, idempotencyKey: job.id + ":" + job.step };
     try {
+      // Also renew on entry after a claim, not just on an ADVANCE checkpoint.
+      const alive = await withProvisioningTransaction(async (client) => {
+        const result = await client.query(
+          "SELECT platform_admin.heartbeat_factory_job($1,$2,$3,$4) AS alive",
+          [
+            operation.id,
+            operation.factoryId,
+            operation.attempt,
+            operation.step,
+          ],
+        );
+        return result.rows[0]?.alive === true;
+      }, "write");
+      if (!alive) return deferred("JOB_FENCE_REJECTED");
       if (resume) {
         await verifyFactoryDatabase(job.factoryId);
         if (
@@ -164,9 +190,15 @@ export async function runProvisioningWorker(
           await services.ensureStorage(operation);
           break;
         case "CONFIGURING_SALES_HUB":
+          await withAccessFence(operation, (client) =>
+            checkServiceIdentities(operation, true, client),
+          );
           await services.ensureSalesHub(operation);
           break;
         case "VERIFYING":
+          await withAccessFence(operation, (client) =>
+            checkServiceIdentities(operation, false, client),
+          );
           await completeProvisioningJob(job, services);
           return { ...ids, status: "COMPLETED" };
       }

@@ -1,0 +1,11 @@
+FROM node:24-bookworm-slim
+WORKDIR /app
+COPY package.json package-lock.json ./
+RUN npm ci --omit=dev
+COPY src/server/ ./src/server/
+COPY src/lib/ ./src/lib/
+COPY migrations/factory-template/ ./migrations/factory-template/
+COPY scripts/run-provisioning.mjs ./scripts/
+ENV NODE_ENV=production FACTORY_PROVISIONING_ENABLED=false FACTORY_SERVICES_ENABLED=false
+USER node
+ENTRYPOINT ["node","--conditions=react-server","--experimental-strip-types","scripts/run-provisioning.mjs"]

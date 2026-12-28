@@ -1,4 +1,5 @@
 import "server-only";
+import { businessContext } from "../factory-runtime/business-context.ts";
 import { createHash, randomUUID } from "node:crypto";
 import type { PoolClient } from "pg";
 import { getFactoryDatabasePool } from "../auth/access-repository.ts";
@@ -37,6 +38,7 @@ async function readEvidence(form: FormData) {
 
 export async function submitHubDelivery(id: unknown, input: FormData | null, actorInput: string, connect?: () => Promise<PoolClient>) {
   if (!isUuid(id)) throw invalid("รหัสใบส่งสินค้าไม่ถูกต้อง");
+  const scope = businessContext();
   const actor = actorInput.trim().toLowerCase();
   const files = input ? await readEvidence(input) : [];
   const driver = input ? { name: field(input, "driverName", "ชื่อคนขับ", 200), phone: field(input, "driverPhone", "เบอร์คนขับ", 50),
@@ -57,6 +59,7 @@ export async function submitHubDelivery(id: unknown, input: FormData | null, act
     const status = input ? "SUBMITTED" : "PICKED_UP";
     if (delivery.status !== (input ? "DRAFT" : "SUBMITTED")) throw invalid("สถานะใบส่งสินค้าเปลี่ยนแล้ว กรุณารีเฟรช", 409);
     const { rows: [order] } = await client.query<HubOrderRow>("SELECT * FROM foliar_fertilizer.hub_orders WHERE id=$1", [delivery.order_id]);
+    if(!order || (scope && (order.command.factory.code!==scope.factory.code || order.document.id!==order.id || order.command.order.hubOrderId!==order.hub_order_id || order.command.routeId!==order.route_id)))throw invalid("ไม่พบคำสั่งผลิต",404);
     const at = new Date().toISOString();
     const productionOrder = { hubOrderId: order.hub_order_id, iconFactoryOrderId: order.id };
     const common = { iconDeliveryOrderId: id, deliveryOrderNumber: delivery.number, status, productionOrder, purpose: "INITIAL",
@@ -74,19 +77,21 @@ export async function submitHubDelivery(id: unknown, input: FormData | null, act
       event_id: randomUUID(), event_type: input ? "DELIVERY_ORDER_SUBMITTED" : "DELIVERY_ORDER_PICKED_UP",
       event_version: 2, occurred_at: at, recorded_at: at, aggregate_type: "DELIVERY_ORDER", aggregate_id: id, aggregate_version: input ? 2 : 3,
       hub_order_id: order.hub_order_id, factory_order_id: order.id, delivery_order_id: id, route_id: order.route_id,
-      factory_code: "W1-FF", source: "foliar", actor_type: "USER", actor_id: actor, correlation_id: order.command.correlationId,
+      factory_code: scope?.factory.code ?? "W1-FF", source: scope ? "platform" : "foliar", actor_type: "USER", actor_id: actor, correlation_id: order.command.correlationId,
       causation_id: null, payload,
-    });
+    },scope?.factory.id);
   }, connect);
 }
 
-export async function readHubDeliveryEvidence(id: string, attachment: string, order: string | null, route: string | null, factory: string | null) {
-  if (!isUuid(id) || !isUuid(attachment) || !isUuid(order) || !route || factory !== "W1-FF") return null;
-  const { rows: [file] } = await getFactoryDatabasePool().query<{ content: Buffer; mime_type: string }>(`
-    SELECT a.content,a.mime_type FROM foliar_fertilizer.hub_delivery_evidence a
-    JOIN foliar_fertilizer.hub_documents d ON d.id=a.delivery_id
-    JOIN foliar_fertilizer.hub_orders o ON o.id=d.order_id
-    WHERE d.id=$1 AND a.id=$2 AND o.hub_order_id=$3 AND o.route_id=$4 AND d.kind='DELIVERY_ORDER' AND d.status IN ('SUBMITTED','PICKED_UP')`,
-  [id, attachment, order, route]);
+export async function readHubDeliveryEvidence(id: string, attachment: string, order: string | null, route: string | null, factory: string | null, scope?: {code:string;schema:string;client:PoolClient}) {
+  if (!isUuid(id) || !isUuid(attachment) || !isUuid(order) || !route || factory !== (scope?.code ?? "W1-FF")) return null;
+  const schema=scope?.schema ?? "foliar_fertilizer";
+  if (!/^(?:factory_[0-9a-f]{32}|foliar_fertilizer)$/.test(schema))throw invalid("ไม่พบข้อมูล",404);
+  const { rows: [file] } = await (scope?.client ?? getFactoryDatabasePool()).query<{ content: Buffer; mime_type: string }>(`
+    SELECT a.content,a.mime_type FROM "${schema}".hub_delivery_evidence a
+    JOIN "${schema}".hub_documents d ON d.id=a.delivery_id
+    JOIN "${schema}".hub_orders o ON o.id=d.order_id
+    WHERE d.id=$1 AND a.id=$2 AND o.hub_order_id=$3 AND o.route_id=$4 AND ($5::text IS NULL OR o.command#>>'{factory,code}'=$5) AND d.kind='DELIVERY_ORDER' AND d.status IN ('SUBMITTED','PICKED_UP')`,
+  [id, attachment, order, route,scope?.code ?? null]);
   return file ?? null;
 }

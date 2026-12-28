@@ -58,6 +58,11 @@ test("worker with real executor and isolated registry", async (t) => {
       exports: {
         getAuth: () => ({
           getUserByEmail: async () => record,
+          verifySessionCookie: async (provided, revoke) => {
+            assert.equal(revoke, true);
+            if (provided !== token) throw Object.assign(new Error(), { code: "auth/session-cookie-revoked" });
+            return { uid: record.uid, email: record.email, email_verified: record.emailVerified };
+          },
           verifyIdToken: async (provided, revoke) => {
             assert.equal(revoke, true);
             if (provided !== token) throw new Error("revoked");
@@ -73,6 +78,7 @@ test("worker with real executor and isolated registry", async (t) => {
     });
     const cloud = await import("./fixtures/factory-services.mjs");
     const external = cloud.mockServices(t);
+    const resources=(await import("./fixtures/cloud-resources.mjs")).cloudResources(secrets,external,()=>secretFault);
     t.mock.module("google-auth-library", {
       exports: {
         ...external.auth,
@@ -80,36 +86,7 @@ test("worker with real executor and isolated registry", async (t) => {
           async getClient() {
             return {};
           }
-          async request({ url }) {
-            if (!url.startsWith("https://secretmanager.googleapis.com/"))
-              return external.request(url);
-            if (secretFault === "unavailable")
-              throw new Error("sensitive details");
-            const [, name, hex] = url.match(
-              /^https:\/\/secretmanager\.googleapis\.com\/v1\/(projects\/123456789012\/secrets\/ionflow-factory_([a-f0-9]{32})-db\/versions\/1):access$/,
-            );
-            const factoryId = hex.replace(
-              /^(........)(....)(....)(....)(.*)$/,
-              "$1-$2-$3-$4-$5",
-            );
-            if (!secrets.has(factoryId))
-              secrets.set(factoryId, randomBytes(32).toString("base64url"));
-            const payload = {
-              factoryId: secretFault === "mismatch" ? randomUUID() : factoryId,
-              password:
-                secretFault === "wrong"
-                  ? randomBytes(32).toString("base64url")
-                  : secrets.get(factoryId),
-            };
-            return {
-              data: {
-                name,
-                payload: {
-                  data: Buffer.from(JSON.stringify(payload)).toString("base64"),
-                },
-              },
-            };
-          }
+          async request(options) {return resources.request(options)}
         },
       },
     });
@@ -148,6 +125,7 @@ test("worker with real executor and isolated registry", async (t) => {
                     action = sql.includes("'COMPLETE'")
                       ? "COMPLETE"
                       : params[4];
+                  if(sql.includes("ALTER ROLE %I"))action="ROTATE";
                   if (sql.startsWith("CREATE ROLE")) dbWrites++;
                   if (sql.includes("CREATE ROLE %I")) action = "ACCESS";
                   if (
@@ -268,6 +246,9 @@ test("worker with real executor and isolated registry", async (t) => {
     assert.equal((await run(services)).errorCode, "PROVISIONING_DISABLED");
     // The isolated node:test process has no route to the production pools.
     process.env.FACTORY_PROVISIONING_ENABLED = "true";
+    process.env.FACTORY_SERVICES_ENABLED = "true";
+    process.env.FACTORY_HUB_CALLER_PROJECT = "hub-project";
+    process.env.FACTORY_EVENT_CALLER_PROJECT = "factory-project";
 
     await t.test(
       "unauthorized, incomplete and disabled requests cannot be claimed",
@@ -604,7 +585,7 @@ test("worker with real executor and isolated registry", async (t) => {
     await t.test(
       "completion rechecks credential and Firebase after access",
       async () => {
-        for (const mode of ["wrong", "revoked"]) {
+        for (const mode of ["wrong", "revoked", "revoked-final"]) {
           const { jobId } = await enqueue();
           try {
             assert.equal(
@@ -613,14 +594,18 @@ test("worker with real executor and isolated registry", async (t) => {
                   ...services,
                   ensureStorage: async () => {
                     if (mode === "wrong") secretFault = "wrong";
-                    else record.disabled = true;
+                    else if(mode==="revoked")record.disabled = true;
+                  },
+                  verifySalesHub:async job=>{
+                    if(mode==="revoked-final")record.disabled=true;
+                    return evidence(job);
                   },
                 })
               ).status,
               "FAILED",
             );
             const current = await state(jobId);
-            assert.equal(current.error_code, "VERIFYING_FAILED");
+            assert.equal(current.error_code, mode==="revoked" ? "CONFIGURING_SALES_HUB_FAILED" : "VERIFYING_FAILED");
             assert.equal(current.secret_reference, null);
           } finally {
             record = { ...identity };
@@ -725,8 +710,83 @@ test("worker with real executor and isolated registry", async (t) => {
         );
         assert.equal((await requestAdmin(first)).status, 503);
         await query(`REVOKE "${y.appRole}" FROM "${x.schemaName}_login"`);
+        for (const [schema, role] of [
+          [y.schemaName, x.ownerRole],
+          [x.schemaName, y.appRole],
+        ]) {
+          await query(`GRANT USAGE ON SCHEMA "${schema}" TO "${role}"`);
+          try {
+            assert.equal((await requestAdmin(first)).status, 503);
+          } finally {
+            await query(`REVOKE USAGE ON SCHEMA "${schema}" FROM "${role}"`);
+          }
+          assert.equal((await requestAdmin(first)).status, 200);
+        }
       },
     );
+    await t.test("session routes the same UID to isolated dashboards and rechecks live access", async () => {
+      const { resolveFactoryLogin, withFactorySession } = await import("../src/server/factory-runtime/routing.ts");
+      const { sealFactorySession } = await import("../src/server/factory-runtime/session.ts");
+      const { readDashboard } = await import("../src/server/dashboard.ts");
+      const previousKey = process.env.FACTORY_SESSION_KEY;
+      process.env.FACTORY_SESSION_KEY = randomBytes(32).toString("hex");
+      try {
+        const login = (code) => resolveFactoryLogin(code, {
+          uid: record.uid, email: record.email, email_verified: record.emailVerified,
+        });
+        const dashboard = (session, id) => withFactorySession(session, id, ({ user, client, schema }) =>
+          readDashboard(user, { from: "2026-01-01", to: "2026-01-02" }, { client, schema, transactional: true }));
+        const provision = async (count) => {
+          const { factory } = await enqueue();
+          assert.equal((await run(services)).status, "COMPLETED");
+          const { schemaName } = buildFactoryDatabaseNames(factory.id);
+          await query(`INSERT INTO "${schemaName}".purchasing_documents(id,kind,document_no,payload)
+            SELECT i::text,'pr',i::text,'{"status":"pending_approval","date":"2026-01-01"}'::jsonb
+            FROM generate_series(1,$1::int) i`, [count]);
+          const resolved = await login(factory.code.toLowerCase());
+          assert.deepEqual(resolved.factory, { id: factory.id, code: factory.code, name: factory.name });
+          const session = sealFactorySession(resolved.factory.id, token);
+          const data = await dashboard(session, factory.id);
+          assert.deepEqual(data.failed, []);
+          assert.equal(data.queues.find(q => q.key === "pr-approval").total, count);
+          return { ...factory, session, schemaName };
+        };
+        const first = await provision(1);
+        const second = await provision(3);
+        const read = () => dashboard(first.session, first.id);
+        await assert.rejects(dashboard(first.session, second.id), { status: 403 });
+        await assert.rejects(dashboard(sealFactorySession(first.id, "revoked"), first.id), { status: 401 });
+        await assert.rejects(login("NO-SUCH-FACTORY"), { status: 401 });
+        await assert.rejects(login("bad.code"), { status: 400 });
+        record.uid = "missing";
+        await assert.rejects(login(first.code), { status: 401 });
+        await assert.rejects(read(), { status: 403 });
+        record = { ...identity, email: "different@example.test" };
+        await assert.rejects(read(), { status: 403 });
+        record = { ...identity, emailVerified: false };
+        await assert.rejects(read(), { status: 401 });
+        record = { ...identity };
+        secretFault = "mismatch";
+        await assert.rejects(read());
+        secretFault = undefined;
+        const schema = first.schemaName;
+        await query(`UPDATE "${schema}".app_user_roles SET role_id=(SELECT id FROM "${schema}".app_roles WHERE code='factory_user')`);
+        const limited = await read();
+        assert.deepEqual(limited.queues, []);
+        assert.equal(limited.totals.sales, null);
+        await query(`UPDATE "${schema}".app_modules SET is_active=false WHERE module_key='dashboard'`);
+        await assert.rejects(read(), { status: 403 });
+        await query(`UPDATE "${schema}".app_roles SET is_active=false WHERE code='factory_user'`);
+        await assert.rejects(login(first.code), { status: 401 });
+        await query("UPDATE platform_admin.factories SET status='INACTIVE' WHERE id=$1", [second.id]);
+        await assert.rejects(dashboard(second.session, second.id), { status: 403 });
+      } finally {
+        record = { ...identity };
+        secretFault = undefined;
+        if (previousKey === undefined) delete process.env.FACTORY_SESSION_KEY;
+        else process.env.FACTORY_SESSION_KEY = previousKey;
+      }
+    });
     await t.test(
       "default services isolate storage, pause for approval and scope live Hub SQL",
       async () => {
@@ -742,6 +802,10 @@ test("worker with real executor and isolated registry", async (t) => {
         });
       },
     );
+    await t.test("automation recovers cloud writes, fences heartbeat and rotates suspended runtime", async()=>{
+      const {exerciseAutomation}=await import("./fixtures/cloud-automation.mjs");
+      await exerciseAutomation({run,resources,external,query,due,enqueue,state,requestAdmin,claim,expire,withProvisioningTransaction,loseRotation:()=>{fault={action:"ROTATE",after:true}}});
+    });
     await t.test(
       "completion acknowledgement loss is reconciled; uncommitted completion resumes VERIFYING",
       async () => {

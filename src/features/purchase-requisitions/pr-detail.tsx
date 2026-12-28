@@ -1,6 +1,6 @@
 "use client";
-import Link from "next/link";
-import { useRouter } from "next/navigation";
+import Link from "@/src/components/factory/business-navigation";
+import { useBusinessRouter as useRouter } from "@/src/components/factory/business-navigation";
 import { useState } from "react";
 import { Button } from "@/src/components/ui/button";
 import {

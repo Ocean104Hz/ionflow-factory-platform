@@ -4,7 +4,7 @@ import {
   useContext,
   type ReactNode,
 } from "react";
-import { usePathname } from "next/navigation";
+import { useModulePath as usePathname } from "@/src/components/factory/business-navigation";
 import type { PackagingReport } from "./packaging-domain";
 import { usePackagingData } from "./packaging-client";
 const Context = createContext<{

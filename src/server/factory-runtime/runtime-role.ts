@@ -1,4 +1,5 @@
 import "server-only";
+import { unsafePublicAccess } from "./public-access.ts";
 import type { PoolClient } from "pg";
 import type { FactoryDatabaseNames } from "../platform-admin/provisioning/factory-naming.ts";
 
@@ -19,9 +20,14 @@ export async function inspectRuntimeLogin(
        OR has_database_privilege(r.oid,current_database(),'CREATE')))
    AND has_schema_privilege(a.oid,n.oid,'USAGE')
    AND NOT has_schema_privilege(a.oid,n.oid,'CREATE,USAGE WITH GRANT OPTION')
-   AND NOT EXISTS(SELECT 1 FROM pg_namespace s WHERE s.nspname !~ '^pg_' AND s.nspname<>'information_schema'
+   AND NOT EXISTS(SELECT 1 FROM aclexplode(coalesce(n.nspacl,acldefault('n',n.nspowner))) acl
+     WHERE acl.grantee NOT IN (o.oid,a.oid))
+   AND NOT EXISTS (SELECT FROM pg_namespace pub CROSS JOIN (VALUES (l.oid),(a.oid),(o.oid)) guarded(id)
+        WHERE pub.nspname='public' AND (${unsafePublicAccess}))
+   AND NOT EXISTS(SELECT 1 FROM pg_namespace s WHERE s.nspname !~ '^pg_' AND s.nspname NOT IN ('information_schema','public')
      AND (has_schema_privilege(l.oid,s.oid,'USAGE,CREATE')
-       OR (n.oid<>s.oid AND has_schema_privilege(a.oid,s.oid,'USAGE,CREATE'))))
+       OR (n.oid<>s.oid AND (has_schema_privilege(a.oid,s.oid,'USAGE,CREATE')
+         OR has_schema_privilege(o.oid,s.oid,'USAGE,CREATE')))))
    AND EXISTS(SELECT 1 FROM pg_auth_members m WHERE m.member=l.oid AND m.roleid=a.oid AND m.set_option)
    AND EXISTS(SELECT 1 FROM pg_auth_members m WHERE m.roleid=l.oid AND m.member='platform_schema_provisioner'::regrole AND m.admin_option)
    AND NOT EXISTS(SELECT 1 FROM pg_auth_members m

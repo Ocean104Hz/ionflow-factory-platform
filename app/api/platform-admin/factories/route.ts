@@ -7,9 +7,10 @@ import {
   PlatformValidationError,
 } from "@/src/server/platform-admin/factory-service.ts";
 
-import { PlatformAuthError } from "@/src/server/platform-admin/authorization.ts";
+import { requirePlatformAdmin, PlatformAuthError } from "@/src/server/platform-admin/authorization.ts";
 
 import {
+  setFactorySuspended,
   FactoryCodeConflictError,
   FactoryCreationForbiddenError,
 } from "@/src/server/platform-admin/factory-repository.ts";
@@ -174,5 +175,28 @@ export async function POST(request: NextRequest) {
       503,
       "ไม่สามารถสร้างโรงงานได้ในขณะนี้",
     );
+  }
+}
+
+export async function PATCH(request: NextRequest) {
+  try {
+    assertTrustedAuthRequest(request, 4096);
+    assertCsrf(request);
+    const admin = await requirePlatformAdmin();
+    if (request.headers.get("content-type")?.split(";")[0].trim().toLowerCase() !== "application/json")
+      return errorResponse("INVALID_CONTENT_TYPE",415);
+    const body = await request.json().catch(()=>null);
+    if (!body || Object.keys(body).sort().join(",") !== "id,suspended,updatedAt" ||
+        typeof body.id !== "string" || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(body.id) ||
+        typeof body.suspended !== "boolean" || typeof body.updatedAt !== "string" ||
+        !Number.isFinite(Date.parse(body.updatedAt)) || new Date(body.updatedAt).toISOString() !== body.updatedAt)
+      return errorResponse("INVALID_FACTORY_INPUT",400);
+    const changed=await setFactorySuspended(body.id,admin.firebaseUid,body.suspended,body.updatedAt);
+    return changed ? NextResponse.json({ok:true},{headers}) : errorResponse("FACTORY_STATE_CONFLICT",409);
+  } catch (error) {
+    if (error instanceof FactoryAuthBoundaryError) return errorResponse("REQUEST_FORBIDDEN",403);
+    if (error instanceof PlatformAuthError || error instanceof FactoryAuthError)
+      return errorResponse("PLATFORM_ACCESS_DENIED",error.status);
+    return errorResponse("PLATFORM_UNAVAILABLE",503);
   }
 }

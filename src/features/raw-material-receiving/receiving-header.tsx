@@ -1,4 +1,5 @@
 "use client";
+import { businessFetch } from "@/src/lib/factory-path";
 
 // import { formatThaiDate } from "@/src/lib/date/thai-date";
 
@@ -298,7 +299,7 @@ export function ReceivingHeaderWorkspace() {
       return { id, name: file.name, mime: file.type, data };
     }));
     const selection = [...attachments.map((image) => image.id), ...pendingImages.keys()];
-    const response = await fetch("/api/warehouse-receipt-images", { method: "POST", cache: "no-store", headers: { "Content-Type": "application/json", "x-csrf-token": await readFactoryCsrfToken() }, body: JSON.stringify({ action: "sync", documentNo, selection, files }) });
+    const response = await businessFetch("/api/warehouse-receipt-images", { method: "POST", cache: "no-store", headers: { "Content-Type": "application/json", "x-csrf-token": await readFactoryCsrfToken() }, body: JSON.stringify({ action: "sync", documentNo, selection, files }) });
     const result = await response.json().catch(() => null);
     if (!response.ok || !result?.ok) throw new Error(result?.message ?? "บันทึกรูปภาพไม่สำเร็จ");
     setAttachments(result.data as ReceivingImage[]);

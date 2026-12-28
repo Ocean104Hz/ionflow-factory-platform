@@ -59,8 +59,10 @@ export type Formula = {
 export type BOMState = { masters: Master[]; formulas: Formula[] };
 export type FieldErrors = Record<string, string>;
 export class BOMValidationError extends Error {
-  constructor(public fields: FieldErrors) {
+  fields: FieldErrors;
+  constructor(fields: FieldErrors) {
     super(Object.values(fields)[0]);
+    this.fields = fields;
   }
 }
 const normal = (v: string) => v.trim().toUpperCase();

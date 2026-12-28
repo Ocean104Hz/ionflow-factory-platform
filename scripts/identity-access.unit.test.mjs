@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
+import { navigation, navigationModuleKey } from "../src/lib/constants/navigation.ts";
 
 const read = (path) => readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
 
@@ -19,19 +20,39 @@ test("migration creates the identity access model without local credentials", ()
   assert.match(sql, /current_user <> 'foliar_fertilizer_owner'/);
 });
 
-test("every implemented sidebar route has a seeded module", () => {
-  const navigation = read("src/lib/constants/navigation.ts");
+test("Foliar navigation matches the original seed, later SQL and confirmed stock grants", () => {
   const sql = read("migrations/0001_foliar_fertilizer_access.up.sql");
-  const hrefs = [...navigation.matchAll(/href:\s*"(\/[a-z0-9_/-]+)"/g)].map(
-    (match) => match[1],
-  );
-  const seededHrefs = new Set(
-    [...sql.matchAll(/\('[a-z][a-z0-9_]+','[^']+','[^']+','(\/[a-z0-9_/-]+)',\d+\)/g)].map(
-      (match) => match[1],
-    ),
-  );
-  assert.equal(new Set(hrefs).size, 43);
-  assert.deepEqual([...new Set(hrefs)].filter((href) => !seededHrefs.has(href)), []);
+  const seed = [...sql.matchAll(/\('([a-z][a-z0-9_]+)','[^']+','[^']+','(\/[a-z0-9_/-]+)',\d+\)/g)];
+  assert.equal(seed.length, 43);
+  const modules = new Map(seed.map(([, key, href]) => [href, key]));
+  assert.equal(modules.size, 43);
+  assert.equal(new Set(modules.values()).size, 43);
+  assert.match(read("migrations/0003_factory_production_v1.up.sql"),
+    /SET is_active=false\s+WHERE module_key IN \('bulk_production_orders','production_receipts'\)/);
+  for (const href of ["/bulk-production-orders", "/production-receipts"])
+    assert.ok(modules.delete(href));
+  for (const file of [
+    "0013_finished_goods_order_access",
+    "0015_material_receiving_inspection",
+    "0030_stock_products_bio_access",
+  ]) {
+    const source = read("migrations/" + file + ".up.sql");
+    const row = source.match(/INSERT INTO foliar_fertilizer\.app_modules[^;]*?SELECT\s+'(\w+)','[^']+','[^']+','(\/[a-z0-9_/-]+)'/);
+    assert.ok(row, file);
+    assert.ok(!modules.has(row[2]), file);
+    modules.set(row[2], row[1]);
+  }
+  assert.equal(modules.size, 44);
+  // Verified in production on 2026-12-28. These two grants are not in the legacy seed.
+  // Check the exact exceptions so a new unregistered route cannot silently pass.
+  const hrefs = navigation.filter((item) => item.href).map((item) => item.href);
+  assert.equal(hrefs.length, 33);
+  assert.equal(new Set(hrefs).size, 33);
+  assert.deepEqual(hrefs.filter((href) => !modules.has(href)).sort(),
+    ["/stock_customer_materials", "/stock_raw_material_codes"]);
+  modules.set("/stock_customer_materials", "stock_customer_materials");
+  modules.set("/stock_raw_material_codes", "stock_raw_material_codes");
+  for (const href of hrefs) assert.equal(navigationModuleKey(href), modules.get(href), href);
 });
 
 test("runtime source has no development bypass or local password repository", () => {

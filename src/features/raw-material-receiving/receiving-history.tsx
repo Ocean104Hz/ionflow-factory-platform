@@ -1,6 +1,8 @@
 "use client";
 
 import Image from "next/image";
+import { usePathname } from "next/navigation";
+import { moduleUrl } from "@/src/lib/factory-path";
 import { useEffect, useRef, useState } from "react";
 import { ConfirmDialog } from "@/src/components/factory/confirm-dialog";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "@/src/components/ui/dialog";
@@ -21,6 +23,7 @@ export function ReceivingHistory({
 }: {
   onOpen: (document: SavedReceivingDocument) => void;
 }) {
+  const pathname = usePathname();
   const [result, setResult] = useState<{
     records?: SavedReceivingDocument[];
     error?: string;
@@ -310,8 +313,8 @@ export function ReceivingHistory({
         {report.attachments?.length ? <section className="space-y-3 rounded-xl border bg-card p-4">
           <h3 className="text-sm font-semibold">รูปภาพประกอบ</h3>
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
-            {report.attachments.map((image) => <a key={image.id} href={`/api/warehouse-receipt-images?documentNo=${encodeURIComponent(report.header.documentNo)}&imageId=${encodeURIComponent(image.id)}`} target="_blank" rel="noreferrer" className="block space-y-1">
-              <Image width={400} height={400} unoptimized src={`/api/warehouse-receipt-images?documentNo=${encodeURIComponent(report.header.documentNo)}&imageId=${encodeURIComponent(image.id)}`} alt={image.name} className="aspect-square w-full rounded-lg border object-cover" />
+            {report.attachments.map((image) => <a key={image.id} href={moduleUrl(`/api/warehouse-receipt-images?documentNo=${encodeURIComponent(report.header.documentNo)}&imageId=${encodeURIComponent(image.id)}`,pathname)} target="_blank" rel="noreferrer" className="block space-y-1">
+              <Image width={400} height={400} unoptimized src={moduleUrl(`/api/warehouse-receipt-images?documentNo=${encodeURIComponent(report.header.documentNo)}&imageId=${encodeURIComponent(image.id)}`,pathname)} alt={image.name} className="aspect-square w-full rounded-lg border object-cover" />
               <span className="block truncate text-xs">{image.name}</span>
             </a>)}
           </div>

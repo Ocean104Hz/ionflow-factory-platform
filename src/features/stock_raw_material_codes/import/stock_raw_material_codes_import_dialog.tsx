@@ -1,4 +1,5 @@
 "use client";
+import { businessFetch } from "@/src/lib/factory-path";
 
 import { Badge } from "@/src/components/ui/badge";
 
@@ -264,7 +265,7 @@ async function requestImport(
   let response: Response;
 
   try {
-    response = await fetch(STOCK_API, {
+    response = await businessFetch(STOCK_API, {
       method: "POST",
 
       credentials: "same-origin",
