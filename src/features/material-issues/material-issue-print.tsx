@@ -17,8 +17,7 @@ const pageStyle = `
   .mi-print-table { width: 100%; table-layout: fixed; border-collapse: collapse; border: 0.7px solid black; }
   .mi-print-table thead { display: table-header-group; }
   .mi-print-table th { border: 0.7px solid black; padding: 1mm 0.5mm; text-align: center; vertical-align: middle; overflow-wrap: anywhere; }
-  .mi-print-table td { height: 6mm; padding: 0.4mm; border-left: 0.7px solid black; border-right: 0.7px solid black; border-bottom: 0.7px dotted black; text-align: center; vertical-align: middle; white-space: pre-wrap; overflow-wrap: anywhere; }
-  .mi-print-table tbody tr:last-child td { border-bottom: 0.7px solid black; }
+  .mi-print-table td { height: 6mm; padding: 0.4mm; border: 0.7px solid black; text-align: center; vertical-align: middle; white-space: pre-wrap; overflow-wrap: anywhere; }
   .mi-print-table tr { break-inside: avoid; }
   .mi-print-table td.mi-print-name { text-align: left; }
   .mi-print-table td.mi-print-number { text-align: right; font-variant-numeric: tabular-nums; }

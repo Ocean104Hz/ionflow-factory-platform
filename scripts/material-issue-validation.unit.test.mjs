@@ -21,8 +21,8 @@ function createDraft() {
         materialName: "Test Material",
         quantity: "254",
         unit: "ขวด",
-        damagedQuantity: "",
-        additionalQuantity: "",
+        isDamaged: false,
+        isAdditional: false,
       },
       {
         id: "row-2",
@@ -30,8 +30,8 @@ function createDraft() {
         materialName: "",
         quantity: "",
         unit: "",
-        damagedQuantity: "",
-        additionalQuantity: "",
+        isDamaged: false,
+        isAdditional: false,
       },
     ],
     signers: {
@@ -131,4 +131,16 @@ test("rejects missing department", () => {
         () => validateMaterialIssueInput(draft),
         /ฝ่าย/,
     );
+});
+
+test("damaged and additional are saved as yes or no, never as a quantity", () => {
+  const draft = createDraft();
+  draft.items[0].isDamaged = true;
+  const [item] = validateMaterialIssueInput(draft).items;
+  assert.equal(item.isDamaged, true);
+  assert.equal(item.isAdditional, false);
+  draft.items[0].isAdditional = true;
+  assert.throws(() => validateMaterialIssueInput(draft), /อย่างใดอย่างหนึ่ง/);
+  draft.items[0].isAdditional = "2";
+  assert.throws(() => validateMaterialIssueInput(draft), /เบิกเพิ่มไม่ถูกต้อง/);
 });

@@ -50,6 +50,14 @@ function readText(
     return text;
 }
 
+function readFlag(value: unknown, label: string): boolean {
+    if (typeof value !== "boolean") {
+        return fail(`${label}ไม่ถูกต้อง`);
+    }
+
+    return value;
+}
+
 function readDate(value: unknown): string {
     const date = readText(value, "วันที่", true);
 
@@ -140,23 +148,15 @@ export function validateMaterialIssueInput(
                 "จำนวนวัสดุ",
             ),
             unit: readText(row.unit, "หน่วย"),
-            damagedQuantity: readText(
-                row.damagedQuantity,
-                "จำนวนชำรุด",
-            ),
-            additionalQuantity: readText(
-                row.additionalQuantity,
-                "จำนวนเบิกเพิ่ม",
-            ),
+            isDamaged: readFlag(row.isDamaged, "ชำรุด"),
+            isAdditional: readFlag(row.isAdditional, "เบิกเพิ่ม"),
         };
 
-        const hasData = [
+        const hasData = item.isDamaged || item.isAdditional || [
             item.materialCode,
             item.materialName,
             item.quantity,
             item.unit,
-            item.damagedQuantity,
-            item.additionalQuantity,
         ].some((text) => text !== "");
 
         // ไม่บันทึกแถวว่างที่แสดงอยู่ในฟอร์ม
@@ -184,6 +184,12 @@ export function validateMaterialIssueInput(
             );
         }
 
+        if (item.isDamaged && item.isAdditional) {
+            return fail(
+                `รายการที่ ${line} เลือกได้เพียงชำรุดหรือเบิกเพิ่มอย่างใดอย่างหนึ่ง`,
+            );
+        }
+
         items.push({
             ...item,
 
@@ -192,16 +198,6 @@ export function validateMaterialIssueInput(
                 `จำนวนวัสดุรายการที่ ${line}`,
                 true,
                 true,
-            ),
-
-            damagedQuantity: readQuantity(
-                item.damagedQuantity,
-                `จำนวนชำรุดรายการที่ ${line}`,
-            ),
-
-            additionalQuantity: readQuantity(
-                item.additionalQuantity,
-                `จำนวนเบิกเพิ่มรายการที่ ${line}`,
             ),
         });
     }

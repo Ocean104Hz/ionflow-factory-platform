@@ -21,17 +21,14 @@ import {
   TableRow,
 } from "@/src/components/ui/table";
 
-import {
-  createStockWipMockSheets,
-} from "@/src/lib/mock-data/stock_wip_ff";
-
-import type {
-  StockWipRow,
-} from "@/src/features/stock_wip_ff/stock_wip_ff_domain";
+import type { MaterialIssueStockItem } from "./material-issue-domain";
+import { useMaterialIssueStock } from "./use-material-issue-stock";
+import { formatThaiDate } from "@/src/lib/date/thai-date";
+import { formatThaiShortMonth } from "@/src/lib/date/thai-month";
 
 type MaterialIssueProductPickerModalProps = {
   selectedName: string;
-  onSelect: (product: StockWipRow) => void;
+  onSelect: (product: MaterialIssueStockItem) => void;
   onClose: () => void;
 };
 
@@ -47,23 +44,16 @@ export function MaterialIssueProductPickerModal({
 
   const [search, setSearch] = useState("");
 
-  const [products] = useState<StockWipRow[]>(() => {
-    const sheets = createStockWipMockSheets();
-
-    const latestSheet = sheets
-      .filter((sheet) => sheet.period.view === "MONTH")
-      .sort((a, b) => b.id.localeCompare(a.id))[0];
-
-    return latestSheet?.rows ?? [];
-  });
+  const { stock, error, loading, retry } = useMaterialIssueStock("products");
+  const products = stock?.items ?? [];
+  const period = stock?.period ?? "";
 
   const keyword = search.trim().toLowerCase();
 
   const filteredProducts = products.filter((row) =>
     [
-      row.item.code_new,
-      row.item.code_old ?? "",
-      row.item.name,
+      row.materialCode,
+      row.materialName,
     ].some((value) =>
       value.toLowerCase().includes(keyword),
     ),
@@ -153,7 +143,8 @@ export function MaterialIssueProductPickerModal({
           </div>
 
           <p className="mt-2 text-xs text-muted-foreground">
-            ข้อมูลจากสต็อกสินค้า
+            ข้อมูลจากสต็อก WIP FF
+            {period.length === 10 ? ` ณ วันที่ ${formatThaiDate(period)}` : period ? ` เดือน ${formatThaiShortMonth(period)}` : ""}
           </p>
         </div>
 
@@ -193,9 +184,9 @@ export function MaterialIssueProductPickerModal({
                 {filteredProducts.length > 0 ? (
                   filteredProducts.map((row, index) => (
                     <TableRow
-                      key={row.item.code_new}
+                      key={row.id}
                       className={
-                        selectedName === row.item.name.trim()
+                        selectedName === row.materialName
                           ? "bg-primary/5"
                           : undefined
                       }
@@ -205,19 +196,19 @@ export function MaterialIssueProductPickerModal({
                       </TableCell>
 
                       <TableCell className="font-medium">
-                        {row.item.code_new || "-"}
+                        {row.materialCode || "-"}
                       </TableCell>
 
                       <TableCell className="whitespace-normal">
-                        {row.item.name.trim()}
+                        {row.materialName}
                       </TableCell>
 
                       <TableCell className="text-right tabular-nums">
-                        {row.summary.closing_balance || "-"}
+                        {row.remainingQuantity || "-"}
                       </TableCell>
 
                       <TableCell className="text-center">
-                        —
+                        {row.unit || "-"}
                       </TableCell>
 
                       <TableCell className="text-center">
@@ -238,7 +229,14 @@ export function MaterialIssueProductPickerModal({
                       colSpan={6}
                       className="h-28 text-center text-muted-foreground"
                     >
-                      ไม่พบผลิตภัณฑ์ที่ค้นหา
+                      {loading ? (
+                        "กำลังโหลดข้อมูลสต็อก…"
+                      ) : error ? (
+                        <span role="alert" className="flex flex-col items-center gap-3">
+                          {error}
+                          <Button type="button" size="sm" variant="outline" onClick={retry}>ลองใหม่</Button>
+                        </span>
+                      ) : products.length === 0 ? "ยังไม่มีข้อมูลในสต็อก WIP FF" : "ไม่พบผลิตภัณฑ์ที่ค้นหา"}
                     </TableCell>
                   </TableRow>
                 )}

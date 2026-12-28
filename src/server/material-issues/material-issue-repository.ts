@@ -53,8 +53,8 @@ const ITEM_COLUMNS = `
   material_name_snapshot,
   quantity::text AS quantity,
   unit_snapshot,
-  damaged_quantity::text AS damaged_quantity,
-  additional_quantity::text AS additional_quantity
+  is_damaged,
+  is_additional
 `;
 
 // [เพิ่ม] โครงสร้างแถวที่อ่านจาก foliar_fertilizer.settings_masters
@@ -227,8 +227,8 @@ function mapMaterialIssueRecord(
       materialName: item.material_name_snapshot,
       quantity: item.quantity,
       unit: item.unit_snapshot,
-      damagedQuantity: item.damaged_quantity ?? "",
-      additionalQuantity: item.additional_quantity ?? "",
+      isDamaged: item.is_damaged,
+      isAdditional: item.is_additional,
     })),
 
     signers: {
@@ -420,8 +420,8 @@ async function insertMaterialIssueItems(
           material_name_snapshot,
           quantity,
           unit_snapshot,
-          damaged_quantity,
-          additional_quantity
+          is_damaged,
+          is_additional
         )
 
         VALUES (
@@ -437,8 +437,8 @@ async function insertMaterialIssueItems(
         item.materialName,
         item.quantity,
         item.unit,
-        item.damagedQuantity || null,
-        item.additionalQuantity || null,
+        item.isDamaged,
+        item.isAdditional,
       ],
     );
   }

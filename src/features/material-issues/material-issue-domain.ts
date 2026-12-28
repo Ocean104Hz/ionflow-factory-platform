@@ -12,8 +12,8 @@ export type MaterialIssueItem = {
   materialName: string;
   quantity: string;
   unit: string;
-  damagedQuantity: string;
-  additionalQuantity: string;
+  isDamaged: boolean;
+  isAdditional: boolean;
 };
 
 export type MaterialIssueSignersValues = {
@@ -47,6 +47,12 @@ export type MaterialIssueStockItem = {
   materialName: string;
   unit: string;
   remainingQuantity: string;
+};
+
+/** period: the month (YYYY-MM) or the day (YYYY-MM-DD) the balances belong to; empty when there is no stock yet. */
+export type MaterialIssueStock = {
+  period: string;
+  items: MaterialIssueStockItem[];
 };
 
 export const EMPTY_MATERIAL_ISSUE_FILTERS:
@@ -116,8 +122,8 @@ export function createEmptyMaterialIssueItem(
     materialName: "",
     quantity: "",
     unit: "",
-    damagedQuantity: "",
-    additionalQuantity: "",
+    isDamaged: false,
+    isAdditional: false,
   };
 }
 
@@ -155,12 +161,10 @@ export function createEmptyMaterialIssueDraft(): MaterialIssueDraft {
 export function hasMaterialIssueItemData(
   item: MaterialIssueItem,
 ): boolean {
-  return [
+  return item.isDamaged || item.isAdditional || [
     item.materialCode,
     item.materialName,
     item.quantity,
     item.unit,
-    item.damagedQuantity,
-    item.additionalQuantity,
   ].some((value) => value.trim() !== "");
 }

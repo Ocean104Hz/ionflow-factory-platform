@@ -39,8 +39,8 @@ export interface MaterialIssueItemRow {
   material_name_snapshot: string;
   quantity: string;
   unit_snapshot: string;
-  damaged_quantity: string | null;
-  additional_quantity: string | null;
+  is_damaged: boolean;
+  is_additional: boolean;
 }
 
 export type MaterialIssueAction =
