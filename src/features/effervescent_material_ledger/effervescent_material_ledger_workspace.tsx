@@ -1,6 +1,7 @@
 "use client";
 
 import { DocumentEditBanner } from "@/src/components/factory/document-edit-banner";
+import { canApplyNumberDate, numberMatchesDraft, type NumberReservation } from "@/src/lib/document-number/contract";
 import { formatThaiDate, todayInBangkok } from "@/src/lib/date/thai-date";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useReactToPrint } from "react-to-print";
@@ -122,6 +123,8 @@ export function EffervescentMaterialLedgerWorkspace() {
     newSheetToday(INITIAL_DOCUMENT_KEY),
   );
 
+  const [numberReservation, setNumberReservation] = useState<NumberReservation | null>(null);
+  const [docNoError, setDocNoError] = useState("");
   const [baseline, setBaseline] = useState(() =>
     JSON.stringify(
       newSheetToday(INITIAL_DOCUMENT_KEY),
@@ -150,10 +153,34 @@ export function EffervescentMaterialLedgerWorkspace() {
     ? (records.find((sheet) => sheet.id === activeDetailId) ?? null)
     : null;
 
+  function applyNumber(reservation: NumberReservation) {
+    if (draft.id || !canApplyNumberDate(draft.record_date, reservation.documentDate)) return;
+    setNumberReservation(reservation);
+    setDraft((current) => ({ ...current, doc_no: reservation.documentNo, record_date: reservation.documentDate }));
+    setDocNoError("");
+    setMessage("");
+  }
+  function clearNumber() {
+    setNumberReservation(null);
+    setDraft((current) => ({ ...current, doc_no: "" }));
+  }
+  /** A number belongs to its date, so changing the date of a new document drops it. */
+  function changeDraft(next: EffervescentMaterialLedgerSheet) {
+    const dropNumber = !next.id && next.record_date !== draft.record_date;
+    if (dropNumber) setNumberReservation(null);
+    setDraft(dropNumber ? { ...next, doc_no: "" } : next);
+  }
+  function numberError(): string {
+    if (draft.id || numberMatchesDraft(numberReservation, draft.doc_no, draft.record_date, "")) return "";
+    return draft.doc_no ? "เลขที่เอกสารหมดอายุ กรุณาล้างเลขแล้วสร้างใหม่" : "กรุณาสร้างเลขที่เอกสาร";
+  }
+
   function openSheet(sheet: EffervescentMaterialLedgerSheet) {
     const next = structuredClone(sheet);
 
     setDraft(next);
+    setNumberReservation(null);
+    setDocNoError("");
     setBaseline(JSON.stringify(next));
     setTab("form");
     setMessage("");
@@ -176,9 +203,17 @@ export function EffervescentMaterialLedgerWorkspace() {
 
   async function handleSave() {
     if (busy || loading || loadError) return;
+    const invalidNumber = numberError();
+    setDocNoError(invalidNumber);
+    if (invalidNumber) {
+      setMessageError(true);
+      setMessage("ยังบันทึกไม่ได้ กรุณาตรวจสอบข้อมูล");
+      return;
+    }
 
     try {
-      const saved = await documents.save(draft);
+      const saved = await documents.save(draft, draft.id ? undefined : numberReservation?.id);
+      setNumberReservation(null);
 
       setDraft(saved);
       setBaseline(JSON.stringify(saved));
@@ -245,6 +280,7 @@ export function EffervescentMaterialLedgerWorkspace() {
       );
 
       setDraft(next);
+      setNumberReservation(null);
       setBaseline(JSON.stringify(next));
     }
 
@@ -260,8 +296,8 @@ export function EffervescentMaterialLedgerWorkspace() {
 
       {tab === "form" && draft.id && (
         <DocumentEditBanner
-          label="กำลังแก้ไขเอกสารวันที่:"
-          documentNumber={formatThaiDate(draft.record_date) || draft.id}
+          label={draft.doc_no ? undefined : "กำลังแก้ไขเอกสารวันที่:"}
+          documentNumber={draft.doc_no || formatThaiDate(draft.record_date) || draft.id}
           unsaved={hasUnsavedChanges}
           disabled={busy}
           onCancel={() => {
@@ -306,11 +342,14 @@ export function EffervescentMaterialLedgerWorkspace() {
               <EffervescentMaterialLedgerForm
                 sheet={draft}
                 onChange={(next) => {
-                  setDraft(next);
+                  changeDraft(next);
                   setMessage("");
                 }}
                 onSave={handleSave}
                 onReset={handleNew}
+                numberError={docNoError}
+                onNumberApply={applyNumber}
+                onNumberClear={clearNumber}
               />
             </fieldset>
           </div>
@@ -402,7 +441,7 @@ export function EffervescentMaterialLedgerWorkspace() {
 
             <AlertDialogDescription>
               คุณกำลังจะลบเอกสารเลขที่{" "}
-              {deleteSheet?.id ?? ""}
+              {deleteSheet?.doc_no || "-"}
             </AlertDialogDescription>
           </AlertDialogHeader>
 

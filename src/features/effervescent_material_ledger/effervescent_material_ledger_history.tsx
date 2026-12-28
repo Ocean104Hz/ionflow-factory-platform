@@ -116,7 +116,7 @@ function filterRecords(
     }
 
     const searchableValues = [
-      sheet.id,
+      sheet.doc_no ?? "",
       sheet.record_date,
       sheet.production_list,
       sheet.prepared_by,
@@ -282,17 +282,17 @@ export function EffervescentMaterialLedgerHistory({
         minWidth={1160}
         columns={[
           {
-            key: "id",
-            label: "รหัสเอกสาร",
+            key: "doc_no",
+            label: "เลขที่เอกสาร",
             render: (sheet) => (
               <Button
                 type="button"
                 variant="link"
-                title={sheet.id}
                 className="h-auto max-w-56 justify-start whitespace-normal break-all p-0 text-left"
+                aria-label={`ดูเอกสาร ${sheet.doc_no || sheet.id}`}
                 onClick={() => onView(sheet)}
               >
-                {sheet.id || "-"}
+                {sheet.doc_no || "-"}
               </Button>
             ),
           },
@@ -358,7 +358,7 @@ export function EffervescentMaterialLedgerHistory({
             label: "จัดการ",
             render: (sheet) => (
               <DocumentHistoryActions
-                label={`จัดการ ${sheet.id}`}
+                label={`จัดการ ${sheet.doc_no || sheet.id}`}
                 onView={() => onView(sheet)}
                 onPrint={() => onPrint(sheet)}
                 onEdit={() => onEdit(sheet)}

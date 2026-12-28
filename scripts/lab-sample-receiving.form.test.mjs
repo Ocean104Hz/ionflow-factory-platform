@@ -503,7 +503,9 @@ test(
     for (const token of [
       'useQcDocuments<LabSampleReceivingSheet>("lab_sample_receiving")',
       "validateLabSheet",
-      "persist(draft)",
+      "persist(draft, draft.id ? undefined : numberReservation?.id)",
+      "onNumberApply=",
+      "onNumberClear=",
       "remove(deletedId)",
       "LabSampleReceivingForm",
       "LabSampleReceivingHistory",
@@ -554,7 +556,7 @@ test("i-Lab reuses opt-in iTech theme, shared dates and existing actions", () =>
   assert.match(source.workspace, /<TabsTrigger value="history"/);
   assert.match(source.workspace, /if \(value === "form"\) handleNew\(\)/);
   assert.match(source.workspace, /if \(hasUnsavedChanges\)/);
-  assert.match(source.workspace, /await persist\(draft\)/);
+  assert.match(source.workspace, /await persist\(draft, draft\.id \? undefined : numberReservation\?\.id\)/);
   assert.match(source.workspace, /await remove\(deletedId\)/);
   assert.match(source.form, /factory-itech-form-table/);
   assert.match(source.form, /<ThaiBuddhistDatePicker label=\{label\} value=\{value\} onChange=\{onChange\}/);

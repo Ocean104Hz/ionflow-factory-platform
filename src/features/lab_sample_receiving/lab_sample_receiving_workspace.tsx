@@ -2,7 +2,9 @@
 
 "use client";
 
+import { ConfirmDialog } from "@/src/components/factory/confirm-dialog";
 import { DocumentEditBanner } from "@/src/components/factory/document-edit-banner";
+import { canApplyNumberDate, type NumberReservation } from "@/src/lib/document-number/contract";
 import { todayInBangkok } from "@/src/lib/date/thai-date";
 import { useRef, useState } from "react";
 
@@ -34,11 +36,12 @@ import { LabSampleReceivingHistory } from "./lab_sample_receiving_history";
 import { LabSampleReceivingDetail } from "./lab_sample_receiving_detail";
 import { LabSampleReceivingPrint } from "./lab_sample_receiving_print";
 
-/** The first row of a new form starts on the day it is opened. */
+/** A new form and its first row start on the day it is opened. */
 const newSheetToday = (rowId: string) => {
   const sheet = blankLabSheet(rowId);
   return {
     ...sheet,
+    doc_date: todayInBangkok(),
     rows: sheet.rows.map((row) => ({ ...row, sent_date: todayInBangkok() })),
   };
 };
@@ -75,6 +78,9 @@ export function LabSampleReceivingWorkspace() {
 
   const [tab, setTab] = useState<TabKey>("history");
 
+  const [numberReservation, setNumberReservation] =
+    useState<NumberReservation | null>(null);
+
   const [errors, setErrors] =
     useState<LabSampleErrors>({});
 
@@ -110,6 +116,7 @@ export function LabSampleReceivingWorkspace() {
   function openSheet(sheet: LabSampleReceivingSheet) {
     const next = structuredClone(sheet);
 
+    setNumberReservation(null);
     setDraft(next);
     setBaseline(JSON.stringify(next));
 
@@ -142,6 +149,18 @@ export function LabSampleReceivingWorkspace() {
   async function handleSave() {
     const validationErrors = validateLabSheet(draft);
 
+    if (
+      !draft.id &&
+      (!numberReservation ||
+        numberReservation.documentNo !== draft.doc_no ||
+        numberReservation.documentDate !== draft.doc_date ||
+        Date.parse(numberReservation.expiresAt) <= Date.now())
+    ) {
+      validationErrors.doc_no = draft.doc_no
+        ? "เลขที่เอกสารหมดอายุ กรุณาล้างเลขแล้วสร้างใหม่"
+        : "กรุณาสร้างเลขที่เอกสาร";
+    }
+
     setErrors(validationErrors);
 
     if (Object.keys(validationErrors).length > 0) {
@@ -155,7 +174,8 @@ export function LabSampleReceivingWorkspace() {
     }
 
     try {
-      const saved = await persist(draft);
+      const saved = await persist(draft, draft.id ? undefined : numberReservation?.id);
+      setNumberReservation(null);
       setDraft(saved);
 
       setBaseline(JSON.stringify(saved));
@@ -240,7 +260,7 @@ export function LabSampleReceivingWorkspace() {
       {loadError && <p role="alert" className="text-danger">{loadError} กรุณารีเฟรชหน้าเพื่อโหลดอีกครั้ง</p>}
       {tab === "form" && isEditing && (
         <DocumentEditBanner
-          documentNumber={draft.id}
+          documentNumber={draft.doc_no || draft.id}
           unsaved={hasUnsavedChanges}
           disabled={busy}
           onCancel={() => {
@@ -309,7 +329,22 @@ export function LabSampleReceivingWorkspace() {
             <LabSampleReceivingForm
               sheet={draft}
               errors={errors}
+              onNumberApply={(reservation) => {
+                if (draft.id || !canApplyNumberDate(draft.doc_date, reservation.documentDate)) return;
+                setNumberReservation(reservation);
+                setDraft((current) => ({ ...current, doc_no: reservation.documentNo, doc_date: reservation.documentDate }));
+                setErrors((current) => Object.fromEntries(Object.entries(current).filter(([key]) => key !== "doc_no")));
+              }}
+              onNumberClear={() => {
+                setNumberReservation(null);
+                setDraft((current) => ({ ...current, doc_no: "" }));
+              }}
               onChange={(nextSheet) => {
+                // The number belongs to the document date's month.
+                if (!draft.id && nextSheet.doc_date !== draft.doc_date) {
+                  setNumberReservation(null);
+                  nextSheet = { ...nextSheet, doc_no: "" };
+                }
                 setDraft(nextSheet);
                 setMessage("");
               }}
@@ -379,39 +414,15 @@ export function LabSampleReceivingWorkspace() {
 
       {/* Confirm Delete */}
 
-      <AlertDialog
+      <ConfirmDialog
+        live
+        variant="destructive"
         open={deleteSheet !== null}
-        onOpenChange={(open) => {
-          if (!open) {
-            setDeleteSheet(null);
-          }
-        }}
-      >
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>
-              ต้องการลบแบบบันทึกนี้หรือไม่?
-            </AlertDialogTitle>
-
-            <AlertDialogDescription>
-              ข้อมูลนี้จะถูกลบออกจากรายการเอกสาร
-              และไม่สามารถเรียกคืนจากสถานะปัจจุบันได้
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-
-          <AlertDialogFooter>
-            <AlertDialogCancel>
-              ยกเลิก
-            </AlertDialogCancel>
-
-            <AlertDialogAction
-              onClick={handleDeleteConfirm}
-            >
-              ยืนยันการลบ
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+        onOpenChange={(open) => { if (!open) setDeleteSheet(null); }}
+        title="ต้องการลบเอกสารนี้หรือไม่?"
+        description={`คุณกำลังจะลบเอกสารเลขที่ ${deleteSheet?.doc_no || "-"}\nการลบนี้จะนำเอกสารออกจากประวัติ`}
+        onConfirm={() => void handleDeleteConfirm()}
+      />
 
       <LabSampleReceivingDetail
         sheet={activeSheet}

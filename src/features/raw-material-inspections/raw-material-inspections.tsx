@@ -3,7 +3,7 @@
 import { DocumentEditBanner } from "@/src/components/factory/document-edit-banner";
 import { RowActionItem, RowActionMenu } from "@/src/components/factory/row-action-menu";
 import { useState, useEffect, useId, useRef } from "react";
-import { LeaveFormDialog } from "@/src/components/factory/confirm-dialog";
+import { ConfirmDialog, LeaveFormDialog } from "@/src/components/factory/confirm-dialog";
 import { useMasterData } from "@/src/features/master-data/master-provider";
 import { MasterSelect } from "@/src/features/master-data/master-select";
 import {
@@ -54,7 +54,6 @@ import {
 } from "./inspection-domain";
 import {
   AlertDialog,
-  AlertDialogTrigger,
   AlertDialogContent,
   AlertDialogHeader,
   AlertDialogTitle,
@@ -452,40 +451,19 @@ export function RawMaterialInspections() {
           />
 
           {/* ลบเอกสาร */}
-          <AlertDialog>
-            <AlertDialogTrigger asChild>
+          <ConfirmDialog
+            live
+            variant="destructive"
+            title="ต้องการลบเอกสารนี้หรือไม่?"
+            description={`คุณกำลังจะลบเอกสารเลขที่ ${r.number}\nการลบนี้จะนำเอกสารออกจากประวัติ`}
+            trigger={
               <RowActionItem type="button" title="ลบเอกสาร" aria-label="ลบเอกสาร" disabled={deleting || savingDocument} className="w-full justify-start text-destructive">
                 <Trash2 className="size-4" />
                 ลบเอกสาร</RowActionItem>
-            </AlertDialogTrigger>
-
-            <AlertDialogContent className="bg-surface">
-              <AlertDialogHeader>
-                <AlertDialogTitle>
-                  ลบเอกสาร {r.number}?
-                </AlertDialogTitle>
-
-                <AlertDialogDescription>
-                  เอกสารจะถูกนำออกจากรายการประวัติ
-                  โดยระบบยังเก็บข้อมูลและประวัติการดำเนินการไว้
-                  ในฐานข้อมูล
-                </AlertDialogDescription>
-              </AlertDialogHeader>
-
-              <AlertDialogFooter>
-                <AlertDialogCancel>
-                  ยกเลิก
-                </AlertDialogCancel>
-
-                <AlertDialogAction
-                  disabled={deleting || savingDocument}
-                  onClick={() => void handleDelete(r)}
-                >
-                  ยืนยัน
-                </AlertDialogAction>
-              </AlertDialogFooter>
-            </AlertDialogContent>
-          </AlertDialog>
+            }
+            confirmDisabled={deleting || savingDocument}
+            onConfirm={() => void handleDelete(r)}
+          />
 
         </RowActionMenu>
       ),

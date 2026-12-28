@@ -60,6 +60,7 @@ type Props = {
   onChange: (document: QcProductWeightCheckDocument) => void;
   onSave: () => void;
   onNumberApply: (reservation: NumberReservation) => void;
+  onNumberClear: () => void;
   disabled?: boolean;
 };
 
@@ -84,6 +85,7 @@ export function QcProductWeightCheckForm({
   onChange,
   onSave,
   onNumberApply,
+  onNumberClear,
   disabled,
 }: Props) {
   /* ---------------- update header ---------------- */
@@ -316,7 +318,7 @@ export function QcProductWeightCheckForm({
             <Input
               id="qc-weight-doc-no"
               value={document.doc_no}
-              placeholder="ระบุเลขที่เอกสาร"
+              placeholder="กรุณาสร้างเลขเอกสาร"
               aria-required
               aria-invalid={Boolean(errors.doc_no)}
               aria-describedby={
@@ -328,7 +330,9 @@ export function QcProductWeightCheckForm({
               className={inputClass}
             />
 
-            {!document.id && <DocumentNumberGenerator type="qc_product_weight_check" date={document.doc_date} disabled={disabled} onApply={onNumberApply} />}
+            {!document.id && (document.doc_no
+              ? <Button type="button" variant="outline" disabled={disabled} className="h-10 shrink-0 rounded-lg" onClick={onNumberClear}>ล้างเลข</Button>
+              : <DocumentNumberGenerator type="qc_product_weight_check" date={document.doc_date} disabled={disabled} onApply={onNumberApply} />)}
             </div>
             {fieldError("doc_no")}
           </div>

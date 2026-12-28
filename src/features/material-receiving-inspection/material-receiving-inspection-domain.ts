@@ -22,6 +22,7 @@ export type InspectionRow = {
 export type InspectionGroup = { spec: string; rows: InspectionRow[] };
 export type MaterialReceivingInspection = {
   id: string;
+  document_no: string; // This inspection's own generated number.
   doc_no: string; // The PR/PO reference printed on FR-P2-21; not a generated document number.
   receive_date: string;
   quantity: string;
@@ -41,7 +42,7 @@ function blankGroup(): InspectionGroup {
 }
 export function blankInspection(receiveDate = ""): MaterialReceivingInspection {
   return {
-    id: "", doc_no: "", receive_date: receiveDate, quantity: "", supplier: "", inspector: "",
+    id: "", document_no: "", doc_no: "", receive_date: receiveDate, quantity: "", supplier: "", inspector: "",
     groups: { carton: blankGroup(), bottle: blankGroup(), cap: blankGroup() },
     created_at: "", updated_at: "",
   };

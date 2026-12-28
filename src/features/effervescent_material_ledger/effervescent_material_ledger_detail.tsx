@@ -147,9 +147,9 @@ export function EffervescentMaterialLedgerDetail({
 
                 <dl className="grid gap-x-6 gap-y-4 text-sm sm:grid-cols-2 xl:grid-cols-4">
                   <div className="min-w-0 space-y-1">
-                    <dt className="text-xs text-muted-foreground">รหัสเอกสาร</dt>
+                    <dt className="text-xs text-muted-foreground">เลขที่เอกสาร</dt>
                     <dd className="break-all font-medium">
-                      {displayText(sheet.id)}
+                      {displayText(sheet.doc_no ?? "")}
                     </dd>
                   </div>
                   <div className="min-w-0 space-y-1">

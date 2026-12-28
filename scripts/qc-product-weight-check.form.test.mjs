@@ -155,7 +155,7 @@ test("documents open directly without unsaved changes confirmation while delete 
 
   assert.match(
     source.workspace,
-    /onClick=\{handleDeleteConfirm\}/,
+    /variant="destructive"[\s\S]*?onConfirm=\{\(\) => void handleDeleteConfirm\(\)\}/,
   );
 
   assert.match(

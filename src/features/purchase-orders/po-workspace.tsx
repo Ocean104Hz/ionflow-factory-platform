@@ -776,19 +776,6 @@ function PurchaseOrdersContent({ initialPr }: { initialPr: string }) {
               ),
             },
             {
-              key: "date",
-              label: "วันที่เอกสาร",
-              width: 180,
-              render: (r, index) => (
-                <div className="space-y-1">
-                  <p>{formatThaiDate(r.po_date) || "—"}</p>
-                  <p className="text-xs text-muted-foreground">
-                    ลำดับ {(safePage - 1) * pageSize + index + 1}
-                  </p>
-                </div>
-              ),
-            },
-            {
               key: "number",
               label: "เลขที่ PO",
               width: 180,
@@ -803,6 +790,19 @@ function PurchaseOrdersContent({ initialPr }: { initialPr: string }) {
                   </Button>
                   <p className="text-xs text-muted-foreground">
                     เอกสารใบสั่งซื้อ
+                  </p>
+                </div>
+              ),
+            },
+            {
+              key: "date",
+              label: "วันที่เอกสาร",
+              width: 180,
+              render: (r, index) => (
+                <div className="space-y-1">
+                  <p>{formatThaiDate(r.po_date) || "—"}</p>
+                  <p className="text-xs text-muted-foreground">
+                    ลำดับ {(safePage - 1) * pageSize + index + 1}
                   </p>
                 </div>
               ),

@@ -20,6 +20,10 @@ export const documentNumberTypes = [
   "packing_summary",
   "finished_goods_orders",
   "finished_goods_movements",
+  "material_receiving_inspection",
+  "organic_extraction_material_ledger",
+  "effervescent_material_ledger",
+  "lab_sample_receiving",
 ] as const;
 export type DocumentNumberType = (typeof documentNumberTypes)[number];
 export type NumberReservation = {
@@ -139,6 +143,10 @@ export function selectNextNumber(prefix: string, date: string, last: number, occ
 
 // Purchasing uses the same monthly sequence and transaction lock for both number
 // allocation and document persistence; module keys are not table kind names.
+/** Types stored in organic_documents: they share its lock and keep the number in payload.doc_no. */
+export function isOrganicNumberType(type: DocumentNumberType): boolean {
+  return type === "wip_receiving_issuing" || type === "organic_extraction_material_ledger" || type === "effervescent_material_ledger";
+}
 export function purchasingNumberKind(type: DocumentNumberType): "pr" | "po" | null {
   return type === "pr" ? "pr" : type === "purchase_orders" ? "po" : null;
 }

@@ -72,6 +72,7 @@ export const EFFERVESCENT_MATERIAL_FIELD_LABELS: Record<
 
 export interface EffervescentMaterialLedgerSheet {
   id: string;
+  doc_no: string;
   record_date: string;
   production_list: string;
   prepared_by: string;
@@ -121,6 +122,7 @@ export function blankEffervescentMaterialSheet(
 ): EffervescentMaterialLedgerSheet {
   return {
     id: "",
+    doc_no: "",
     record_date: "",
     production_list: "",
     prepared_by: "",

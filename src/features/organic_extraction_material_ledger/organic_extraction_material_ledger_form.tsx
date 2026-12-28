@@ -1,5 +1,7 @@
 "use client";
 
+import { DocumentNumberField } from "@/src/components/factory/document-number-field";
+import type { NumberReservation } from "@/src/lib/document-number/contract";
 import { Button } from "@/src/components/ui/button";
 import { Input } from "@/src/components/ui/input";
 import { Textarea } from "@/src/components/ui/textarea";
@@ -33,6 +35,8 @@ type Props = {
   onChange: (sheet: OrganicExtractionMaterialLedgerSheet) => void;
   onSave: () => void;
   onReset: () => void;
+  onNumberApply: (reservation: NumberReservation) => void;
+  onNumberClear: () => void;
 };
 
 type RowEditableField = Exclude<
@@ -152,6 +156,8 @@ export function OrganicExtractionMaterialLedgerForm({
   onChange,
   onSave,
   onReset,
+  onNumberApply,
+  onNumberClear,
 }: Props) {
   function updateRow(
     rowNumber: number,
@@ -177,7 +183,17 @@ export function OrganicExtractionMaterialLedgerForm({
     >
       <SectionCard title={ORGANIC_EXTRACTION_MATERIAL_LEDGER_TITLE}>
         <div className="space-y-4">
-          <div className="grid gap-4 sm:grid-cols-2">
+          <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+            <DocumentNumberField
+              id="extraction-ledger-doc-no"
+              type="organic_extraction_material_ledger"
+              value={sheet.doc_no ?? ""}
+              date={sheet.document_date}
+              saved={Boolean(sheet.id)}
+              error={errors.doc_no}
+              onApply={onNumberApply}
+              onClear={onNumberClear}
+            />
             <div className="min-w-0 space-y-2">
               <label
                 htmlFor="extraction-ledger-document-date"

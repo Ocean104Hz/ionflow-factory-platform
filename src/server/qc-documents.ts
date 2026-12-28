@@ -172,6 +172,24 @@ const weightDefinition = define(
   validateQcWeightDocument,
   saveQcWeightDocument,
 );
+const labDefinition = define(
+  "i-Lab แบบบันทึกรับตัวอย่าง",
+  blankLabSheet("template"),
+  validateLabSheet,
+  saveLabSheet,
+);
+const inspectionDefinition = define(
+  "ใบบันทึกการตรวจรับวัสดุ",
+  blankInspection(),
+  validateInspection,
+  saveInspection,
+);
+/** The inspection's doc_no is its PR/PO reference; its own number is document_no. */
+function documentNumber(kind: QcKind, document: Document): string | undefined {
+  return kind === "material_receiving_inspection"
+    ? (document as Document & { document_no?: string }).document_no
+    : document.doc_no;
+}
 export const qcKinds = {
   qc_organic_fertilizer: define(
     "ตรวจคุณภาพปุ๋ยอินทรีย์เคมี",
@@ -221,12 +239,17 @@ export const qcKinds = {
       );
     },
   },
-  lab_sample_receiving: define(
-    "i-Lab แบบบันทึกรับตัวอย่าง",
-    blankLabSheet("template"),
-    validateLabSheet,
-    saveLabSheet,
-  ),
+  lab_sample_receiving: {
+    ...labDefinition,
+    save(input: unknown, records: Document[], at: string): Document {
+      // Sheets saved before numbering have no doc_no or doc_date.
+      return labDefinition.save(
+        { doc_no: "", doc_date: "", ...object(input) },
+        records,
+        at,
+      );
+    },
+  },
   qc_product_weight_check: {
     ...weightDefinition,
     save(input: unknown, records: Document[], at: string): Document {
@@ -239,12 +262,17 @@ export const qcKinds = {
       );
     },
   },
-  material_receiving_inspection: define(
-    "ใบบันทึกการตรวจรับวัสดุ",
-    blankInspection(),
-    validateInspection,
-    saveInspection,
-  ),
+  material_receiving_inspection: {
+    ...inspectionDefinition,
+    save(input: unknown, records: Document[], at: string): Document {
+      // Inspections saved before numbering have no document_no.
+      return inspectionDefinition.save(
+        { document_no: "", ...object(input) },
+        records,
+        at,
+      );
+    },
+  },
 };
 export type QcKind = keyof typeof qcKinds;
 
@@ -367,22 +395,29 @@ export async function writeQcDocument(
         kind === "sample_submission_log" ||
         kind === "qc_product_weight_check" ||
         kind === "sample_submissions" ||
+        kind === "material_receiving_inspection" ||
+        kind === "lab_sample_receiving" ||
         kind === "qc_organic_fertilizer") &&
       saved &&
       draft
     ) {
       if (previous) {
-        if (saved.doc_no !== previous.payload.doc_no)
+        if (
+          (documentNumber(kind, saved) ?? "") !==
+          (documentNumber(kind, previous.payload) ?? "")
+        )
           throw new QcError(409, "ไม่สามารถเปลี่ยนเลขเอกสารเดิมได้");
       } else {
         try {
           await consumeNumber(client, user, kind, {
             reservationId: command.numberReservationId,
-            documentNo: saved.doc_no,
+            documentNo: documentNumber(kind, saved),
             date:
               kind === "qc_organic_fertilizer"
                 ? object(saved).date
-                : object(saved).doc_date,
+                : kind === "material_receiving_inspection"
+                  ? object(saved).receive_date
+                  : object(saved).doc_date,
             documentId: saved.id,
           });
         } catch (error) {
@@ -439,7 +474,12 @@ export async function writeQcDocument(
     if (saved && prepared)
       await syncSampleLogAttachments(client, saved.id, prepared);
     const reference =
-      saved?.doc_no || previous?.payload.doc_no || saved?.id || id;
+      (saved && documentNumber(kind, saved)) ||
+      (previous && documentNumber(kind, previous.payload)) ||
+      saved?.doc_no ||
+      previous?.payload.doc_no ||
+      saved?.id ||
+      id;
     const action = !saved ? "DELETE" : previous ? "UPDATE" : "CREATE";
     const entry: AuditEntry = {
       id: randomUUID(),

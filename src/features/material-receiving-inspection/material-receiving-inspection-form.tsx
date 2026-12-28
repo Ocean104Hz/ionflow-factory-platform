@@ -1,5 +1,7 @@
 "use client";
 
+import { DocumentNumberField } from "@/src/components/factory/document-number-field";
+import type { NumberReservation } from "@/src/lib/document-number/contract";
 import { InspectionPurchasingReference } from "./inspection-purchasing-reference";
 import { SectionCard } from "@/src/components/factory/patterns";
 import { Input } from "@/src/components/ui/input";
@@ -8,11 +10,13 @@ import { Textarea } from "@/src/components/ui/textarea";
 import ThaiBuddhistDatePicker from "@/src/components/ui/thai-buddhist-date-picker";
 import { INSPECTION_GROUPS, INSPECTION_FORM_CODE, MEASUREMENT_LABELS, summarizeInspection, type MaterialReceivingInspection, type InspectionErrors, type InspectionRow, type GroupKey } from "./material-receiving-inspection-domain";
 
-export function MaterialReceivingInspectionForm({ draft, errors, onChange, readOnly = false }: {
+export function MaterialReceivingInspectionForm({ draft, errors, onChange, readOnly = false, onNumberApply, onNumberClear }: {
   draft: MaterialReceivingInspection;
   errors: InspectionErrors;
   onChange: (next: MaterialReceivingInspection) => void;
   readOnly?: boolean;
+  onNumberApply?: (reservation: NumberReservation) => void;
+  onNumberClear?: () => void;
 }) {
   function updateHeader(field: "doc_no" | "quantity" | "supplier" | "inspector" | "receive_date", value: string) {
     onChange({ ...draft, [field]: value });
@@ -32,7 +36,9 @@ export function MaterialReceivingInspectionForm({ draft, errors, onChange, readO
   return (
     <fieldset disabled={readOnly} className="min-w-0 space-y-4">
       <SectionCard title="ข้อมูลการตรวจรับวัสดุ" subtitle={INSPECTION_FORM_CODE}>
-        <div className="grid min-w-0 items-start gap-4 sm:grid-cols-2 xl:grid-cols-4 [&_label]:leading-5">
+        <div className="grid min-w-0 items-start gap-4 sm:grid-cols-2 xl:grid-cols-3 [&_label]:leading-5">
+          <DocumentNumberField id="inspection-document-no" type="material_receiving_inspection" value={draft.document_no ?? ""} date={draft.receive_date}
+            saved={Boolean(draft.id)} error={errors.document_no} disabled={readOnly} onApply={onNumberApply} onClear={onNumberClear} />
           <ThaiBuddhistDatePicker label="วันที่รับ *" value={draft.receive_date} error={errors.receive_date} disabled={readOnly} onChange={(value) => updateHeader("receive_date", value)} />
           {field("quantity", "จำนวน", 40)}
           <InspectionPurchasingReference value={draft.doc_no} invalid={Boolean(errors.doc_no)} readOnly={readOnly} onChange={(value) => updateHeader("doc_no", value)} />

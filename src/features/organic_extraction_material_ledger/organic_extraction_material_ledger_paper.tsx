@@ -121,6 +121,7 @@ export function OrganicExtractionMaterialLedgerPaper({
         </div>
 
         <div className="mt-[4mm] flex items-end justify-end gap-[2mm] text-[10px]">
+          <span className="mr-auto">{sheet.doc_no ? `เลขที่เอกสาร ${sheet.doc_no}` : ""}</span>
           <span>{labels.date}</span>
 
           <span className="inline-block min-w-[33mm] border-b border-dotted border-black px-1 text-center tabular-nums">

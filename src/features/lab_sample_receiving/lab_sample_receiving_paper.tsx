@@ -102,8 +102,9 @@ export function LabSampleReceivingPaper({
                 แบบบันทึกรับตัวอย่าง
               </h2>
 
-              <p className="absolute right-0 top-0 text-[9px]">
+              <p className="absolute right-0 top-0 text-right text-[9px]">
                 หน้า {pageIndex + 1} / {pages.length}
+                {sheet.doc_no && <><br />เลขที่เอกสาร {sheet.doc_no}</>}
               </p>
             </header>
 

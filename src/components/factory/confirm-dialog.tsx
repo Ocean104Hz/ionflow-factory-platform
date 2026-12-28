@@ -174,6 +174,7 @@ export function ConfirmDialog({
   confirmDisabled = false,
   open,
   onOpenChange,
+  onCloseAutoFocus,
 }: {
   title: string;
   description: ReactNode;
@@ -186,6 +187,8 @@ export function ConfirmDialog({
   confirmDisabled?: boolean;
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
+  /** Puts the focus back when the button that opened the dialog is gone, such as an item of a closed menu. */
+  onCloseAutoFocus?: (event: Event) => void;
 }) {
   const isDestructive = variant === "destructive";
 
@@ -196,6 +199,7 @@ export function ConfirmDialog({
       <AlertDialogContent
         appearance={variant}
         className={isDestructive ? undefined : "bg-surface"}
+        onCloseAutoFocus={onCloseAutoFocus}
       >
         <AlertDialogHeader>
           <AlertDialogTitle>{title}</AlertDialogTitle>

@@ -11,6 +11,7 @@ import {
 } from "../auth/auth-service.ts";
 import {
   documentNumberTypes,
+  isOrganicNumberType,
   purchasingNumberKind,
   documentPeriod,
   formatDocumentNumber,
@@ -124,7 +125,7 @@ async function lockType(
       "SELECT pg_catalog.pg_advisory_xact_lock(20261127, pg_catalog.hashtext($1))",
       [date.slice(0, 7)],
     );
-  } else if (type === "wip_receiving_issuing") {
+  } else if (isOrganicNumberType(type)) {
     await client.query(
       "SELECT pg_catalog.pg_advisory_xact_lock(20261126, hashtext($1))",
       [type],
@@ -261,7 +262,7 @@ async function nextNumber(
         WHERE left(upper(btrim(document_number)),length($1))=$1`,
               [stem],
             )
-          : type === "wip_receiving_issuing"
+          : isOrganicNumberType(type)
             ? await client.query<{ number: string }>(
                 `SELECT upper(btrim(payload->>'doc_no')) AS number FROM foliar_fertilizer.organic_documents
         WHERE kind=$1 AND left(upper(btrim(payload->>'doc_no')),length($2))=$2`,
@@ -333,6 +334,12 @@ async function nextNumber(
         WHERE left(upper(btrim(document_no)),length($1))=$1`,
                                     [stem],
                                   )
+                                : type === "material_receiving_inspection"
+                                  ? await client.query<{ number: string }>(
+                                      `SELECT upper(btrim(payload->>'document_no')) AS number FROM foliar_fertilizer.qc_documents
+        WHERE kind=$1 AND left(upper(btrim(payload->>'document_no')),length($2))=$2`,
+                                      [type, stem],
+                                    )
                                 : await client.query<{ number: string }>(
                                     `SELECT upper(btrim(payload->>'doc_no')) AS number FROM foliar_fertilizer.qc_documents
         WHERE kind=$1 AND left(upper(btrim(payload->>'doc_no')),length($2))=$2`,
@@ -643,7 +650,7 @@ export async function consumeWriteNumber(
       "SELECT pg_catalog.pg_advisory_xact_lock(20261127, pg_catalog.hashtext($1))",
       [date.slice(0, 7)],
     );
-  else if (type === "wip_receiving_issuing")
+  else if (isOrganicNumberType(type))
     await tx.query(
       "SELECT pg_catalog.pg_advisory_xact_lock(20261126, hashtext($1))",
       [type],
@@ -761,7 +768,7 @@ async function consumeNumberRows(
               "SELECT 1 FROM foliar_fertilizer.m_material_issues WHERE upper(btrim(document_number))=$1 LIMIT 1",
               [input.documentNo],
             )
-          : type === "wip_receiving_issuing"
+          : isOrganicNumberType(type)
             ? await query(
                 "SELECT 1 FROM foliar_fertilizer.organic_documents WHERE kind=$1 AND upper(btrim(payload->>'doc_no'))=$2 LIMIT 1",
                 [type, input.documentNo],
@@ -821,6 +828,11 @@ async function consumeNumberRows(
                                     "SELECT 1 FROM foliar_fertilizer.packing_summaries WHERE upper(btrim(document_no))=$1 LIMIT 1",
                                     [input.documentNo],
                                   )
+                                : type === "material_receiving_inspection"
+                                  ? await query(
+                                      "SELECT 1 FROM foliar_fertilizer.qc_documents WHERE kind=$1 AND upper(btrim(payload->>'document_no'))=$2 LIMIT 1",
+                                      [type, input.documentNo],
+                                    )
                                 : await query(
                                     "SELECT 1 FROM foliar_fertilizer.qc_documents WHERE kind=$1 AND upper(btrim(payload->>'doc_no'))=$2 LIMIT 1",
                                     [type, input.documentNo],

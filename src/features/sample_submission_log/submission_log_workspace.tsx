@@ -116,7 +116,7 @@ function SubmissionLogWorkspaceContent() {
   async function save() {
     const issues = validateLog(row, records);
     if (!row.id && (!numberReservation || numberReservation.documentNo !== row.doc_no || numberReservation.documentDate !== row.doc_date || Date.parse(numberReservation.expiresAt) <= Date.now())) {
-      issues.doc_no = "กรุณาจองเลขเอกสารก่อนบันทึก";
+      issues.doc_no = row.doc_no ? "เลขที่เอกสารหมดอายุ กรุณาล้างเลขแล้วสร้างใหม่" : "กรุณาสร้างเลขที่เอกสาร";
     }
     setErrors(issues);
 
@@ -168,7 +168,11 @@ function SubmissionLogWorkspaceContent() {
             disabled={busy || loading || !!loadError}
             onCreate={() => changeTab("form")}
             unsaved={JSON.stringify(row) !== baseline}
-            onHistory={() => changeTab("history")}
+            onHistory={() => {
+              // Close a saved document, so "สร้างเอกสาร" starts a blank one.
+              if (row.id) open(newLogDraft());
+              changeTab("history");
+            }}
           />
         }
       />
@@ -239,6 +243,11 @@ function SubmissionLogWorkspaceContent() {
                   if (row.id || !canApplyNumberDate(row.doc_date ?? "", reservation.documentDate)) return;
                   setNumberReservation(reservation);
                   setRow(current => ({ ...current, doc_no: reservation.documentNo, doc_date: reservation.documentDate }));
+                  setErrors(current => Object.fromEntries(Object.entries(current).filter(([key]) => key !== "doc_no")));
+                }}
+                onNumberClear={() => {
+                  setNumberReservation(null);
+                  setRow(current => ({ ...current, doc_no: "" }));
                 }}
                 onChange={(r) => {
                   if (!row.id && r.doc_date !== row.doc_date) {

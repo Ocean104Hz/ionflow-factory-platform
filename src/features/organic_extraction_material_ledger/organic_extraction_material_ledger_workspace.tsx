@@ -1,6 +1,7 @@
 "use client";
 
 import { DocumentEditBanner } from "@/src/components/factory/document-edit-banner";
+import { canApplyNumberDate, numberMatchesDraft, type NumberReservation } from "@/src/lib/document-number/contract";
 import { formatThaiDate, todayInBangkok } from "@/src/lib/date/thai-date";
 import {
   OrganicLoadStatus,
@@ -57,6 +58,7 @@ export function OrganicExtractionMaterialLedgerWorkspace() {
   const [draft, setDraft] = useState<OrganicExtractionMaterialLedgerSheet>(
     newSheetToday,
   );
+  const [numberReservation, setNumberReservation] = useState<NumberReservation | null>(null);
   const [baseline, setBaseline] = useState(() =>
     JSON.stringify(newSheetToday()),
   );
@@ -89,12 +91,35 @@ export function OrganicExtractionMaterialLedgerWorkspace() {
     }
   }, [errors]);
 
+  function applyNumber(reservation: NumberReservation) {
+    if (draft.id || !canApplyNumberDate(draft.document_date, reservation.documentDate)) return;
+    setNumberReservation(reservation);
+    setDraft((current) => ({ ...current, doc_no: reservation.documentNo, document_date: reservation.documentDate }));
+    setErrors((current) => Object.fromEntries(Object.entries(current).filter(([key]) => key !== "doc_no")));
+    setMessage("");
+  }
+  function clearNumber() {
+    setNumberReservation(null);
+    setDraft((current) => ({ ...current, doc_no: "" }));
+  }
+  /** A number belongs to its date, so changing the date of a new document drops it. */
+  function changeDraft(next: OrganicExtractionMaterialLedgerSheet) {
+    const dropNumber = !next.id && next.document_date !== draft.document_date;
+    if (dropNumber) setNumberReservation(null);
+    setDraft(dropNumber ? { ...next, doc_no: "" } : next);
+  }
+  function numberError(): string {
+    if (draft.id || numberMatchesDraft(numberReservation, draft.doc_no, draft.document_date, "")) return "";
+    return draft.doc_no ? "เลขที่เอกสารหมดอายุ กรุณาล้างเลขแล้วสร้างใหม่" : "กรุณาสร้างเลขที่เอกสาร";
+  }
+
   function openSheet(sheet: OrganicExtractionMaterialLedgerSheet) {
     const next = structuredClone(
       normalizeOrganicExtractionMaterialLedgerSheet(sheet),
     );
 
     setDraft(next);
+    setNumberReservation(null);
     setBaseline(JSON.stringify(next));
     setErrors({});
     setMessage("");
@@ -118,6 +143,8 @@ export function OrganicExtractionMaterialLedgerWorkspace() {
     if (busy || loading || loadError) return;
     const validationErrors =
       validateOrganicExtractionMaterialLedgerSheet(draft);
+    const invalidNumber = numberError();
+    if (invalidNumber) validationErrors.doc_no = invalidNumber;
     setErrors(validationErrors);
 
     if (Object.keys(validationErrors).length > 0) {
@@ -128,7 +155,8 @@ export function OrganicExtractionMaterialLedgerWorkspace() {
     }
 
     try {
-      const saved = await documents.save(draft);
+      const saved = await documents.save(draft, draft.id ? undefined : numberReservation?.id);
+      setNumberReservation(null);
       setDraft(saved);
       setBaseline(JSON.stringify(saved));
       setErrors({});
@@ -176,6 +204,7 @@ export function OrganicExtractionMaterialLedgerWorkspace() {
     if (draft.id === deletedId) {
       const next = newSheetToday();
       setDraft(next);
+      setNumberReservation(null);
       setBaseline(JSON.stringify(next));
       setErrors({});
     }
@@ -194,8 +223,8 @@ export function OrganicExtractionMaterialLedgerWorkspace() {
       <OrganicLoadStatus {...documents} />
       {tab === "form" && isEditing && (
         <DocumentEditBanner
-          label="กำลังแก้ไขเอกสารวันที่:"
-          documentNumber={formatThaiDate(draft.document_date) || draft.id}
+          label={draft.doc_no ? undefined : "กำลังแก้ไขเอกสารวันที่:"}
+          documentNumber={draft.doc_no || formatThaiDate(draft.document_date) || draft.id}
           unsaved={hasUnsavedChanges}
           disabled={busy}
           onCancel={() => {
@@ -259,7 +288,7 @@ export function OrganicExtractionMaterialLedgerWorkspace() {
                 sheet={draft}
                 errors={errors}
                 onChange={(nextSheet: OrganicExtractionMaterialLedgerSheet) => {
-                  setDraft(nextSheet);
+                  changeDraft(nextSheet);
                   setMessage("");
                   if (Object.keys(errors).length > 0) {
                     setErrors({});
@@ -267,6 +296,8 @@ export function OrganicExtractionMaterialLedgerWorkspace() {
                 }}
                 onSave={handleSave}
                 onReset={handleNew}
+                onNumberApply={applyNumber}
+                onNumberClear={clearNumber}
               />
             </fieldset>
           </div>
@@ -336,9 +367,8 @@ export function OrganicExtractionMaterialLedgerWorkspace() {
             </AlertDialogTitle>
 
             <AlertDialogDescription>
-              คุณกำลังจะลบบันทึกการรับ-จ่ายวัตถุดิบต้มสกัด
-              {" "}
-              {deleteSheet?.id ?? ""}
+              คุณกำลังจะลบเอกสารเลขที่{" "}
+              {deleteSheet?.doc_no || "-"}
             </AlertDialogDescription>
           </AlertDialogHeader>
 

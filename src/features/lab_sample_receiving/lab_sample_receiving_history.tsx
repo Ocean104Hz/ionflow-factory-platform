@@ -26,6 +26,7 @@ import {
   filterLabSheets,
   labFilterError,
   paginateLabSheets,
+  formatLabDate,
   formatLabDateTime,
   type LabSampleReceivingSheet,
   type LabSampleHistoryFilters,
@@ -132,38 +133,33 @@ function updateFilter<K extends keyof LabSampleHistoryFilters>(
           from={filters.from}
           to={filters.to}
           pageSize={pageSize}
-          searchPlaceholder="ค้นหา (เลขที่คำขอ/ชื่อ/รหัสตัวอย่าง)"
+          searchPlaceholder="ค้นหา (เลขที่เอกสาร/เลขที่คำขอ/ชื่อ/รหัสตัวอย่าง)"
           dateError={filterError || undefined}
           onSearchChange={(value) => updateFilter("search", value)}
           onFromChange={(value) => updateFilter("from", value)}
           onToChange={(value) => updateFilter("to", value)}
           onPageSizeChange={(value) => { setPageSize(value); setPage(1); }}
         />
-        <FactoryDataTable variant="history" rows={paginated.items} rowKey={(sheet) => sheet.id} minWidth={900} emptyMessage={filterError
+        <FactoryDataTable variant="history" rows={paginated.items} rowKey={(sheet) => sheet.id} minWidth={1080} emptyMessage={filterError
                     ? "กรุณาตรวจสอบช่วงวันที่"
                     : records.length
                       ? "ไม่พบข้อมูลตามตัวกรอง"
                       : "ยังไม่มีข้อมูลในประวัติ"} columns={[
-{ key: "request_no", label: "เลขที่คำขอ", width: 162, textOverflow: "wrap", render: (sheet) => { const requestNumbers = getUniqueValues(
-                sheet,
-                "request_no",
-              );
-return (<><Button
+{ key: "doc_no", label: "เลขที่เอกสาร", width: 140, textOverflow: "wrap", render: (sheet) => (<Button
                       type="button"
                       variant="link"
                       onClick={() => onView(sheet)}
                       className="block h-auto w-full overflow-hidden text-ellipsis whitespace-nowrap p-0 text-left font-medium text-foreground"
-                      title={requestNumbers.join(", ")}
+                      title={sheet.doc_no}
                     >
-                      {summarizeValues(requestNumbers)}
-                    </Button>
-
-                    <p
-                      className="truncate text-xs text-muted-foreground"
-                      title={sheet.id}
-                    >
-                      ID: {sheet.id}
-                    </p></>); } },
+                      {sheet.doc_no || "-"}
+                    </Button>) },
+{ key: "doc_date", label: "วันที่เอกสาร", width: 117, textOverflow: "wrap", render: (sheet) => (<span className="whitespace-nowrap">{formatLabDate(sheet.doc_date ?? "") || "-"}</span>) },
+{ key: "request_no", label: "เลขที่คำขอ", width: 140, textOverflow: "wrap", render: (sheet) => { const requestNumbers = getUniqueValues(
+                sheet,
+                "request_no",
+              );
+return (<p className="truncate" title={requestNumbers.join(", ")}>{summarizeValues(requestNumbers)}</p>); } },
 { key: "created_at", label: "วันที่บันทึก", width: 117, textOverflow: "wrap", render: (sheet) => (<><span className="whitespace-nowrap">
                       {formatLabDateTime(sheet.created_at)}
                     </span></>) },
@@ -190,11 +186,7 @@ return (<><p
 { key: "updated_at", label: "อัปเดตล่าสุด", width: 108, textOverflow: "wrap", render: (sheet) => (<><span className="whitespace-nowrap">
                       {formatLabDateTime(sheet.updated_at)}
                     </span></>) },
-{ key: "actions", label: "จัดการ", width: 140, textOverflow: "wrap", render: (sheet) => { const requestNumbers = getUniqueValues(
-                sheet,
-                "request_no",
-              );
-return (<><DocumentHistoryActions label={`จัดการ ${summarizeValues(requestNumbers)}`} onView={() => onView(sheet)} onPrint={() => onPrint(sheet)} onEdit={() => onEdit(sheet)} onDelete={() => onDelete(sheet)} /></>); } }
+{ key: "actions", label: "จัดการ", width: 140, textOverflow: "wrap", render: (sheet) => (<DocumentHistoryActions label={`จัดการ ${sheet.doc_no || summarizeValues(getUniqueValues(sheet, "request_no"))}`} onView={() => onView(sheet)} onPrint={() => onPrint(sheet)} onEdit={() => onEdit(sheet)} onDelete={() => onDelete(sheet)} />) }
 ]} pagination={<Pagination
           page={paginated.page}
           pageSize={pageSize}
