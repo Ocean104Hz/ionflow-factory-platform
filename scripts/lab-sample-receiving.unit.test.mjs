@@ -38,6 +38,8 @@ function validRow(id = "row-1") {
 function validSheet(id = "row-1") {
   return {
     ...d.blankLabSheet(id),
+    doc_no: "LAB-2611001",
+    doc_date: "2026-11-18",
     rows: [validRow(id)],
   };
 }
@@ -106,6 +108,7 @@ test(
       d.blankLabSheet("row-1"),
     );
 
+    assert.ok(errors.doc_date);
     assert.ok(errors["rows.0.sample_name"]);
     assert.ok(errors["rows.0.lot_no"]);
 
@@ -449,6 +452,9 @@ test(
 
     const secondDraft = validSheet("b-row");
 
+    secondDraft.doc_no = "LAB-2611002";
+    secondDraft.doc_date = "2026-11-19";
+
     secondDraft.rows[0].sample_code =
       "S-200";
 
@@ -484,7 +490,17 @@ test(
       ["sheet-B"],
     );
 
-    // กรองตามวันที่บันทึก
+    // ค้นหาจากเลขที่เอกสาร
+    assert.deepEqual(
+      d.filterLabSheets(all, {
+        search: "lab-2611002",
+        from: "",
+        to: "",
+      }).map((sheet) => sheet.id),
+      ["sheet-B"],
+    );
+
+    // กรองตามวันที่เอกสาร
     assert.deepEqual(
       d.filterLabSheets(all, {
         search: "",

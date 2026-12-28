@@ -1,23 +1,14 @@
 // NAN_QC_WEIGHT_ITECH_V1
 "use client";
 
+import { ConfirmDialog } from "@/src/components/factory/confirm-dialog";
+import { DocumentEditBanner } from "@/src/components/factory/document-edit-banner";
 import { canApplyNumberDate, type NumberReservation } from "@/src/lib/document-number/contract";
 import { useRef, useState } from "react";
 
 import { PageHeader, DocumentViewActions } from "@/src/components/factory/patterns";
-import { Button } from "@/src/components/ui/button";
 
 
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from "@/src/components/ui/alert-dialog";
 
 
 import { useQcDocuments } from "@/src/features/qc-documents/use-qc-documents";
@@ -141,7 +132,7 @@ export function QcProductWeightCheckWorkspace() {
       validateQcWeightDocument(draft, records);
 
     if (!draft.id && (!numberReservation || numberReservation.documentNo !== draft.doc_no || numberReservation.documentDate !== draft.doc_date || Date.parse(numberReservation.expiresAt) <= Date.now())) {
-      validationErrors.doc_no = "กรุณาจองเลขเอกสารก่อนบันทึก";
+      validationErrors.doc_no = draft.doc_no ? "เลขที่เอกสารหมดอายุ กรุณาล้างเลขแล้วสร้างใหม่" : "กรุณาสร้างเลขที่เอกสาร";
     }
     setErrors(validationErrors);
 
@@ -219,9 +210,7 @@ export function QcProductWeightCheckWorkspace() {
     }
 
     if (draft.id === deletedId) {
-      const next = blankQcWeightEntryDocument(
-        crypto.randomUUID(),
-      );
+      const next = createNewDocument(crypto.randomUUID());
 
       setDraft(next);
       setBaseline(JSON.stringify(next));
@@ -242,6 +231,17 @@ export function QcProductWeightCheckWorkspace() {
     <div className="factory-itech-theme min-w-0 space-y-3 pt-3">
       {loading && <p role="status">กำลังโหลดเอกสาร…</p>}
       {loadError && <p role="alert" className="text-danger">{loadError} กรุณารีเฟรชหน้าเพื่อโหลดอีกครั้ง</p>}
+      {tab === "form" && isEditing && (
+        <DocumentEditBanner
+          documentNumber={draft.doc_no}
+          unsaved={hasUnsavedChanges}
+          disabled={busy}
+          onCancel={() => {
+            openDocument(createNewDocument(crypto.randomUUID()));
+            setTab("history");
+          }}
+        />
+      )}
       <fieldset disabled={busy} className="min-w-0">
         <PageHeader
           title="ใบบันทึกการตรวจเช็คน้ำหนักผลิตภัณฑ์"
@@ -272,25 +272,6 @@ export function QcProductWeightCheckWorkspace() {
           {/* Form Tab */}
 
           {tab === "form" && (<div className="min-w-0 space-y-4">
-            {isEditing && (
-              <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-warning/30 bg-warning/5 px-4 py-3">
-                <div className="min-w-0 text-sm text-foreground">
-                  กำลังแก้ไขเอกสาร
-                  <span className="ml-2 font-semibold">
-                    {draft.doc_no}
-                  </span>
-                </div>
-
-                <Button
-                  type="button"
-                  variant="outline"
-                  onClick={handleNew}
-                >
-                  สร้างเอกสารใหม่
-                </Button>
-              </div>
-            )}
-
             {/* Error Summary */}
 
             <div
@@ -330,6 +311,11 @@ export function QcProductWeightCheckWorkspace() {
                 if (draft.id || !canApplyNumberDate(draft.doc_date, reservation.documentDate)) return;
                 setNumberReservation(reservation);
                 setDraft(current => ({ ...current, doc_no: reservation.documentNo, doc_date: reservation.documentDate }));
+                setErrors(current => Object.fromEntries(Object.entries(current).filter(([field]) => field !== "doc_no")));
+              }}
+              onNumberClear={() => {
+                setNumberReservation(null);
+                setDraft(current => ({ ...current, doc_no: "" }));
               }}
               onChange={(nextDocument) => {
                 if (!draft.id && nextDocument.doc_date !== draft.doc_date) {
@@ -361,42 +347,15 @@ export function QcProductWeightCheckWorkspace() {
 
       {/* Confirm Delete */}
 
-      <AlertDialog
+      <ConfirmDialog
+        live
+        variant="destructive"
         open={documentToDelete !== null}
-        onOpenChange={(open) => {
-          if (!open) {
-            setDocumentToDelete(null);
-          }
-        }}
-      >
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>
-              ต้องการลบเอกสารนี้หรือไม่?
-            </AlertDialogTitle>
-
-            <AlertDialogDescription>
-              เอกสาร{" "}
-              {documentToDelete?.doc_no || "-"}
-              {" "}
-              จะถูกนำออกจากรายการและเก็บประวัติการลบ
-              และไม่สามารถเรียกคืนจากสถานะปัจจุบันได้
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-
-          <AlertDialogFooter>
-            <AlertDialogCancel>
-              ยกเลิก
-            </AlertDialogCancel>
-
-            <AlertDialogAction
-              onClick={handleDeleteConfirm}
-            >
-              ยืนยันการลบ
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+        onOpenChange={(open) => { if (!open) setDocumentToDelete(null); }}
+        title="ต้องการลบเอกสารนี้หรือไม่?"
+        description={`คุณกำลังจะลบเอกสารเลขที่ ${documentToDelete?.doc_no ?? ""}\nการลบนี้จะนำเอกสารออกจากประวัติ`}
+        onConfirm={() => void handleDeleteConfirm()}
+      />
 
       {/* Read-only detail and separate direct print request */}
 

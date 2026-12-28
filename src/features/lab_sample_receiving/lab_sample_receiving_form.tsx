@@ -2,6 +2,7 @@
 
 "use client";
 
+import { todayInBangkok } from "@/src/lib/date/thai-date";
 import { Plus, Trash2 } from "lucide-react";
 
 import { Button } from "@/src/components/ui/button";
@@ -19,6 +20,8 @@ import {
   TableCell,
 } from "@/src/components/ui/table";
 
+import { DocumentNumberField } from "@/src/components/factory/document-number-field";
+import type { NumberReservation } from "@/src/lib/document-number/contract";
 import { SectionCard } from "@/src/components/factory/patterns";
 
 import {
@@ -36,6 +39,8 @@ type Props = {
   errors: LabSampleErrors;
   onChange: (sheet: LabSampleReceivingSheet) => void;
   onSave: () => void;
+  onNumberApply: (reservation: NumberReservation) => void;
+  onNumberClear: () => void;
 };
 
 type CellFieldProps = {
@@ -147,6 +152,8 @@ export function LabSampleReceivingForm({
   errors,
   onChange,
   onSave,
+  onNumberApply,
+  onNumberClear,
 }: Props) {
   /* ---------------- update row ---------------- */
 
@@ -168,9 +175,10 @@ export function LabSampleReceivingForm({
   /* ---------------- add row ---------------- */
 
   function addRow() {
-    const newRow = blankLabSampleRow(
-      crypto.randomUUID(),
-    );
+    const newRow = {
+      ...blankLabSampleRow(crypto.randomUUID()),
+      sent_date: todayInBangkok(),
+    };
 
     onChange({
       ...sheet,
@@ -189,7 +197,12 @@ export function LabSampleReceivingForm({
       ...sheet,
       rows: remainingRows.length
         ? remainingRows
-        : [blankLabSampleRow(crypto.randomUUID())],
+        : [
+            {
+              ...blankLabSampleRow(crypto.randomUUID()),
+              sent_date: todayInBangkok(),
+            },
+          ],
     });
   }
 
@@ -249,6 +262,29 @@ export function LabSampleReceivingForm({
         subtitle="กรอกข้อมูลการส่งและรับตัวอย่างสำหรับงานวิเคราะห์"
       >
         <div className="space-y-4">
+          {/* Document number and date */}
+
+          <div className="grid items-start gap-4 sm:grid-cols-2 lg:grid-cols-[2fr_1fr]">
+            <DocumentNumberField
+              id="lab-doc-no"
+              type="lab_sample_receiving"
+              value={sheet.doc_no ?? ""}
+              date={sheet.doc_date ?? ""}
+              saved={Boolean(sheet.id)}
+              error={errors.doc_no}
+              onApply={onNumberApply}
+              onClear={onNumberClear}
+            />
+
+            <ThaiBuddhistDatePicker
+              labelClassName="leading-5"
+              label="วันที่เอกสาร"
+              value={sheet.doc_date ?? ""}
+              onChange={(doc_date) => onChange({ ...sheet, doc_date })}
+              error={errors.doc_date}
+            />
+          </div>
+
           {/* Information */}
 
           <div className="flex flex-wrap items-center justify-between gap-3">

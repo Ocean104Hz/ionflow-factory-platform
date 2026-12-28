@@ -1,4 +1,5 @@
 "use client";
+import { ConfirmDialog } from "@/src/components/factory/confirm-dialog";
 import { DocumentHistoryActions } from "@/src/components/factory/row-action-menu";
 import { SlidersHorizontal } from "lucide-react";
 
@@ -30,16 +31,6 @@ import {
   PopoverTrigger,
 } from "@/src/components/ui/popover";
 
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from "@/src/components/ui/alert-dialog";
 
 import { formatThaiDate } from "@/src/lib/date/thai-date";
 
@@ -293,57 +284,22 @@ return (<><div className="flex flex-wrap gap-1">
 { key: "actions", label: "จัดการ", width: 140, textOverflow: "wrap", render: (r) => (<><DocumentHistoryActions label={`จัดการ ${r.doc_no}`} onView={() => onView(r)} onPrint={() => onPrint(r)} onEdit={() => onEdit(r)} readOnly={readOnly} triggerRef={(node) => { if (node) manageTriggers.current.set(r.id, node); else manageTriggers.current.delete(r.id); }} onCloseAutoFocus={(event) => { if (deleteTrigger.current) event.preventDefault(); }} onDelete={() => { deleteTrigger.current = manageTriggers.current.get(r.id) ?? null; setDeleteTarget(r); }} /></>) }
 ]} pagination={<Pagination page={paged.page} pageSize={size} total={rows.length} onChange={setPage} />} />
 
-      <AlertDialog
+      <ConfirmDialog
+        live
+        variant="destructive"
         open={!readOnly && !!deleteTarget}
-        onOpenChange={(open) => {
-          if (!open) {
-            setDeleteTarget(null);
-          }
+        onOpenChange={(open) => { if (!open) setDeleteTarget(null); }}
+        title="ต้องการลบเอกสารนี้หรือไม่?"
+        description={`คุณกำลังจะลบเอกสารเลขที่ ${deleteTarget?.doc_no ?? ""}\nการลบนี้จะนำเอกสารออกจากประวัติ`}
+        confirmDisabled={readOnly}
+        onCloseAutoFocus={(event) => {
+          event.preventDefault();
+          if (deleteTrigger.current?.isConnected) deleteTrigger.current.focus();
+          else searchRef.current?.querySelector("input")?.focus();
+          deleteTrigger.current = null;
         }}
-      >
-        <AlertDialogContent
-          onCloseAutoFocus={(event) => {
-            event.preventDefault();
-
-            if (deleteTrigger.current?.isConnected) {
-              deleteTrigger.current.focus();
-            } else {
-              searchRef.current?.querySelector("input")?.focus();
-            }
-
-            deleteTrigger.current = null;
-          }}
-        >
-          <AlertDialogHeader>
-            <AlertDialogTitle>
-              ลบเอกสาร {deleteTarget?.doc_no}?
-            </AlertDialogTitle>
-
-            <AlertDialogDescription>
-              นำเอกสารออกจากรายการและเก็บประวัติการลบ
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-
-          <AlertDialogFooter>
-            <AlertDialogCancel>
-              ยกเลิก
-            </AlertDialogCancel>
-
-            <AlertDialogAction
-              disabled={readOnly}
-              onClick={() => {
-                if (!readOnly && deleteTarget) {
-                  onDelete(deleteTarget);
-                }
-
-                setDeleteTarget(null);
-              }}
-            >
-              ยืนยัน
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+        onConfirm={() => { if (!readOnly && deleteTarget) onDelete(deleteTarget); setDeleteTarget(null); }}
+      />
     </div>
   );
 }

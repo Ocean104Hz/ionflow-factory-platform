@@ -266,13 +266,11 @@ export function MaterialIssueDetailModal({
                           </TableCell>
 
                           <TableCell className="border-r text-center">
-                            {item.damagedQuantity ||
-                              "-"}
+                            {item.isDamaged ? "✓" : "-"}
                           </TableCell>
 
                           <TableCell className="text-center">
-                            {item.additionalQuantity ||
-                              "-"}
+                            {item.isAdditional ? "✓" : "-"}
                           </TableCell>
                         </TableRow>
                       ),

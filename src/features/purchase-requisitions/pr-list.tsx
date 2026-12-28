@@ -242,19 +242,6 @@ export function PRList() {
       ),
     },
     {
-      key: "date",
-      label: "วันที่เอกสาร",
-      width: 180,
-      render: (pr, index) => (
-        <div className="space-y-1">
-          <div>{prDate(pr.date)}</div>
-          <p className="text-xs text-muted-foreground">
-            ลำดับ {(currentPage - 1) * Number(pageSize) + index + 1}
-          </p>
-        </div>
-      ),
-    },
-    {
       key: "number",
       label: "เลขที่ PR",
       width: 180,
@@ -268,6 +255,19 @@ export function PRList() {
             {pr.number}
           </Button>
           <p className="text-xs text-muted-foreground">เอกสารใบขอซื้อ</p>
+        </div>
+      ),
+    },
+    {
+      key: "date",
+      label: "วันที่เอกสาร",
+      width: 180,
+      render: (pr, index) => (
+        <div className="space-y-1">
+          <div>{prDate(pr.date)}</div>
+          <p className="text-xs text-muted-foreground">
+            ลำดับ {(currentPage - 1) * Number(pageSize) + index + 1}
+          </p>
         </div>
       ),
     },

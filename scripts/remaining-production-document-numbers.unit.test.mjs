@@ -36,7 +36,8 @@ const packagingSource = compile("src/server/packaging-documents.ts")
   .replaceAll('"./auth/auth-service.ts"', JSON.stringify(authUrl))
   .replaceAll('"./document-number/service.ts"', JSON.stringify(dataUrl(serviceSource)))
   .replaceAll('"../features/packaging-reports/packaging-domain.ts"', JSON.stringify(packagingDomainUrl))
-  .replaceAll('"../features/packing-summary/packing-summary-domain.ts"', JSON.stringify(summaryDomainUrl));
+  .replaceAll('"../features/packing-summary/packing-summary-domain.ts"', JSON.stringify(summaryDomainUrl))
+  .replaceAll('"../features/stock_products/stock_products_domain.ts"', JSON.stringify(dataUrl(compile("src/features/stock_products/stock_products_domain.ts"))));
 const { writePackaging } = await import(dataUrl(packagingSource));
 
 const user = (module = "fertilizer_powder_mixing") => ({
@@ -188,6 +189,23 @@ test("packaging report and packing summary persist only after their own reservat
   await writePackaging(summaryDb.typeUser, "packing_summary", { action: "save", document: summary, numberReservationId: reservationId }, summaryDb.connect);
   assert.deepEqual(summaryDb.events, ["begin", "document-insert", "commit"]);
   assert.ok(summaryDb.calls.findIndex(({ sql }) => sql.startsWith("UPDATE foliar_fertilizer.document_number_reservations")) < summaryDb.calls.findIndex(({ sql }) => sql.startsWith("INSERT INTO foliar_fertilizer.packing_summaries")));
+});
+
+test("a packing item keeps its size unit, and a new size needs one", async () => {
+  const save = async (item) => {
+    const db = packagingClient({ kind: "packing_summary" });
+    const document = { id: "", documentNo: db.documentNo, location: "Plant", date, updatedAt: "", items: [{ id: "item-1", productName: "Fertilizer", sizeKg: "20", quantity: "1", unit: "ถัง", remark: "", ...item }], signers: { packer: "", supervisor: "", packingHead: "", approver: "" }, reportIds: [] };
+    return { db, saved: await writePackaging(db.typeUser, "packing_summary", { action: "save", document, numberReservationId: reservationId }, db.connect) };
+  };
+  const { db } = await save({ sizeUnit: " ลิตร " });
+  const insert = db.calls.find(({ sql }) => sql.startsWith("INSERT INTO foliar_fertilizer.packing_summaries"));
+  assert.match(JSON.stringify(insert.values), /sizeUnit[^,]*ลิตร/);
+  await assert.rejects(save({ sizeUnit: "" }), /หน่วยนับ\(ขนาด\)/);
+  await save({ sizeKg: "", sizeUnit: "" });
+  await save({}); // Saved before the unit existed: kg.
+  const { packingSizeUnit, tonnesPerSizeUnit } = await import(summaryDomainUrl);
+  assert.deepEqual([{ sizeKg: "25" }, { sizeKg: "" }, { sizeKg: "20", sizeUnit: "ลิตร" }].map(packingSizeUnit), ["กิโลกรัม", "", "ลิตร"]);
+  assert.deepEqual(["กก.", "ก.ก", "กิโลกรัม", "ตัน", "ลิตร", ""].map(tonnesPerSizeUnit), [0.001, 0.001, 0.001, 1, null, null]);
 });
 
 test("packaging backend keeps issued numbers immutable on edit", async () => {

@@ -1,9 +1,10 @@
 "use client";
 import { businessFetch } from "@/src/lib/factory-path";
 
+import { DocumentEditBanner } from "@/src/components/factory/document-edit-banner";
 import { RowActionItem, RowActionMenu } from "@/src/components/factory/row-action-menu";
 import { useState, useEffect, useId, useRef } from "react";
-import { LeaveFormDialog } from "@/src/components/factory/confirm-dialog";
+import { ConfirmDialog, LeaveFormDialog } from "@/src/components/factory/confirm-dialog";
 import { useMasterData } from "@/src/features/master-data/master-provider";
 import { MasterSelect } from "@/src/features/master-data/master-select";
 import {
@@ -54,7 +55,6 @@ import {
 } from "./inspection-domain";
 import {
   AlertDialog,
-  AlertDialogTrigger,
   AlertDialogContent,
   AlertDialogHeader,
   AlertDialogTitle,
@@ -452,40 +452,19 @@ export function RawMaterialInspections() {
           />
 
           {/* ลบเอกสาร */}
-          <AlertDialog>
-            <AlertDialogTrigger asChild>
+          <ConfirmDialog
+            live
+            variant="destructive"
+            title="ต้องการลบเอกสารนี้หรือไม่?"
+            description={`คุณกำลังจะลบเอกสารเลขที่ ${r.number}\nการลบนี้จะนำเอกสารออกจากประวัติ`}
+            trigger={
               <RowActionItem type="button" title="ลบเอกสาร" aria-label="ลบเอกสาร" disabled={deleting || savingDocument} className="w-full justify-start text-destructive">
                 <Trash2 className="size-4" />
                 ลบเอกสาร</RowActionItem>
-            </AlertDialogTrigger>
-
-            <AlertDialogContent className="bg-surface">
-              <AlertDialogHeader>
-                <AlertDialogTitle>
-                  ลบเอกสาร {r.number}?
-                </AlertDialogTitle>
-
-                <AlertDialogDescription>
-                  เอกสารจะถูกนำออกจากรายการประวัติ
-                  โดยระบบยังเก็บข้อมูลและประวัติการดำเนินการไว้
-                  ในฐานข้อมูล
-                </AlertDialogDescription>
-              </AlertDialogHeader>
-
-              <AlertDialogFooter>
-                <AlertDialogCancel>
-                  ยกเลิก
-                </AlertDialogCancel>
-
-                <AlertDialogAction
-                  disabled={deleting || savingDocument}
-                  onClick={() => void handleDelete(r)}
-                >
-                  ยืนยัน
-                </AlertDialogAction>
-              </AlertDialogFooter>
-            </AlertDialogContent>
-          </AlertDialog>
+            }
+            confirmDisabled={deleting || savingDocument}
+            onConfirm={() => void handleDelete(r)}
+          />
 
         </RowActionMenu>
       ),
@@ -493,6 +472,17 @@ export function RawMaterialInspections() {
   ];
   return (
     <div className="min-w-0 space-y-5">
+      {tab === "form" && editingRecord && (
+        <DocumentEditBanner
+          documentNumber={editingRecord.number}
+          unsaved={draftDirty}
+          disabled={savingDocument || deleting}
+          onCancel={() => {
+            resetForm();
+            setTab("history");
+          }}
+        />
+      )}
       <PageHeader
         title="ใบตรวจสอบคุณภาพวัตถุดิบ"
         description="บันทึกผลตรวจรับวัตถุดิบและติดตามคุณภาพราย Lot"
@@ -514,23 +504,6 @@ export function RawMaterialInspections() {
       <div className="min-w-0">
 
         <div className="mt-3 min-w-0" hidden={tab !== "form"}>
-          {editingRecord && (
-            <div className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-card px-4 py-3">
-              <p className="text-sm text-primary">
-                กำลังแก้ไขใบตรวจสอบคุณภาพวัตถุดิบ: {" "}
-                <span className="font-medium">{editingRecord.number}</span>
-              </p>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                disabled={savingDocument || deleting}
-                onClick={requestNewDocument}
-              >
-                สร้างเอกสารใหม่
-              </Button>
-            </div>
-          )}
           <InspectionForm
             key={formVersion}
             initial={newInspection}

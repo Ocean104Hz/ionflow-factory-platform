@@ -4,6 +4,7 @@ import { businessFetch } from "@/src/lib/factory-path";
 import { useEffect, useMemo, useState } from "react";
 import { RefreshCw, Search } from "lucide-react";
 import { Button } from "@/src/components/ui/button";
+import { Checkbox } from "@/src/components/ui/checkbox";
 import { Input } from "@/src/components/ui/input";
 import { Label } from "@/src/components/ui/label";
 import {
@@ -59,23 +60,28 @@ function isObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+const keyOf = (product: PackingStockProductOption) =>
+  `${product.periodDate}:${product.itemId}`;
+
 type Props = {
   /** คงไว้แบบ optional เพื่อให้ไฟล์ที่เรียกส่งค่าเดิมได้โดยไม่ติด type error */
   documentDate?: string;
   selectedItemId?: string | null;
   selectedProductName?: string;
-  onSelect: (product: PackingStockProductOption) => void;
+  /** Products in the order they were ticked. */
+  onConfirm: (products: PackingStockProductOption[]) => void;
   onClose: () => void;
 };
 
 export function PackingSummaryStockProductModal({
   selectedItemId,
   selectedProductName = "",
-  onSelect,
+  onConfirm,
   onClose,
 }: Props) {
   const [search, setSearch] = useState("");
   const [reloadCount, setReloadCount] = useState(0);
+  const [selectedKeys, setSelectedKeys] = useState<readonly string[]>([]);
 
   const requestKey = String(reloadCount);
   const [result, setResult] = useState<{
@@ -164,6 +170,18 @@ export function PackingSummaryStockProductModal({
     );
   }, [rows, search]);
 
+  const selectedProducts = selectedKeys.flatMap(
+    (key) => rows.find((row) => keyOf(row) === key) ?? [],
+  );
+
+  function toggle(key: string) {
+    setSelectedKeys((current) =>
+      current.includes(key)
+        ? current.filter((entry) => entry !== key)
+        : [...current, key],
+    );
+  }
+
   return (
     <Dialog
       open
@@ -171,13 +189,13 @@ export function PackingSummaryStockProductModal({
         if (!open) onClose();
       }}
     >
-      <DialogContent className="flex max-h-[85dvh] flex-col sm:max-w-5xl">
+      <DialogContent className="factory-itech-theme flex max-h-[85dvh] flex-col sm:max-w-5xl">
         <DialogHeader>
           <DialogTitle>เลือกสินค้าจากสต๊อกสินค้า</DialogTitle>
           <DialogDescription>
             ค้นหาจากรายการสินค้าทั้งหมดทุกงวด
-            เพื่อเติมชื่อและหน่วยนับลงใบแจ้งสั่งแพ็ค (กรอกขนาด kg
-            เองและไม่ตัดยอดสต็อก)
+            ติ๊กเลือกได้หลายรายการ เพื่อเติมชื่อและหน่วยนับลงใบแจ้งสั่งแพ็ค
+            (กรอกขนาดและหน่วยของขนาดเอง และไม่ตัดยอดสต็อก)
           </DialogDescription>
         </DialogHeader>
 
@@ -239,6 +257,7 @@ export function PackingSummaryStockProductModal({
             <table className="w-full min-w-185 text-sm">
               <thead className="sticky top-0 bg-muted/80 backdrop-blur">
                 <tr className="border-b text-left">
+                  <th className="px-3 py-2.5 text-center font-medium">เลือก</th>
                   <th className="px-3 py-2.5 font-medium">รหัสสินค้า</th>
                   <th className="px-3 py-2.5 font-medium">ชื่อสินค้า</th>
                   <th className="px-3 py-2.5 font-medium">กลุ่ม</th>
@@ -247,23 +266,34 @@ export function PackingSummaryStockProductModal({
                     คงเหลือ
                   </th>
                   <th className="px-3 py-2.5 font-medium">หน่วย</th>
-                  <th className="px-3 py-2.5 text-center font-medium">เลือก</th>
                 </tr>
               </thead>
               <tbody>
                 {filtered.map((product) => {
-                  const isSelected =
+                  const key = keyOf(product);
+                  const checked = selectedKeys.includes(key);
+                  const isCurrent =
                     (selectedItemId && selectedItemId === product.itemId) ||
                     (!selectedItemId &&
                       selectedProductName.trim() !== "" &&
                       selectedProductName.trim() === product.name.trim());
                   return (
                     <tr
-                      key={`${product.periodDate}:${product.itemId}`}
-                      className={`border-b last:border-0 hover:bg-muted/40 ${
-                        isSelected ? "bg-primary/5" : ""
+                      key={key}
+                      onClick={() => toggle(key)}
+                      className={`cursor-pointer border-b last:border-0 hover:bg-muted/40 ${
+                        checked || isCurrent ? "bg-primary/5" : ""
                       }`}
                     >
+                      <td className="px-3 py-2 text-center">
+                        <Checkbox
+                          className="rounded-[4px]"
+                          aria-label={`เลือก ${product.code ?? ""} ${product.name}`}
+                          checked={checked}
+                          onClick={(event) => event.stopPropagation()}
+                          onCheckedChange={() => toggle(key)}
+                        />
+                      </td>
                       <td className="px-3 py-2 tabular-nums">
                         {product.code || "—"}
                       </td>
@@ -278,16 +308,6 @@ export function PackingSummaryStockProductModal({
                         {product.remainingQuantity || "—"}
                       </td>
                       <td className="px-3 py-2">{product.unit || "—"}</td>
-                      <td className="px-3 py-2 text-center">
-                        <Button
-                          type="button"
-                          size="sm"
-                          variant={isSelected ? "default" : "outline"}
-                          onClick={() => onSelect(product)}
-                        >
-                          เลือก
-                        </Button>
-                      </td>
                     </tr>
                   );
                 })}
@@ -296,13 +316,27 @@ export function PackingSummaryStockProductModal({
           )}
         </div>
 
-        <div className="flex items-center justify-between text-xs text-muted-foreground">
+        <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
           <span>
             แสดง {filtered.length} จาก {rows.length} รายการ (ทั้งหมด)
           </span>
-          <Button type="button" variant="outline" size="sm" onClick={onClose}>
-            ปิด
-          </Button>
+          <div className="flex items-center gap-2">
+            <span role="status" className="text-sm">
+              เลือกแล้ว {selectedProducts.length} รายการ
+            </span>
+            <Button type="button" variant="outline" size="sm" onClick={onClose}>
+              ปิด
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              className="factory-itech-button-primary"
+              disabled={selectedProducts.length === 0}
+              onClick={() => onConfirm(selectedProducts)}
+            >
+              เพิ่มรายการที่เลือก
+            </Button>
+          </div>
         </div>
       </DialogContent>
     </Dialog>

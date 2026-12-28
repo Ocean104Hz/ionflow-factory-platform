@@ -26,7 +26,7 @@ const server = compile("src/server/finished-goods-movements.ts", {
 });
 const user = { id: "42", modules: ["finished_goods_movements"] };
 const id = "11111111-1111-4111-8111-111111111111";
-const line = (patch = {}) => ({ group: "IAT", code: "LNIA01L004", name: "ปุ๋ยเคมี", unit: "กล่อง", opening: "18", produced: "240", issued: "", remark: "", ...patch });
+const line = (patch = {}) => ({ group: "IAT", groupCode: "", code: "LNIA01L004", name: "ปุ๋ยเคมี", unit: "กล่อง", opening: "18", produced: "240", issued: "", remark: "", ...patch });
 const report = (patch = {}) => ({ documentNumber: "FGM2612001", date: "2026-12-26", productType: "ODM", preparedBy: "A", checkedBy: "B", lines: [line()], ...patch });
 
 function database({ revision = 1, duplicate = false } = {}) {
@@ -72,6 +72,33 @@ test("saving writes the header and lines in one transaction; empty quantities st
   assert.equal(db.calls[0].q, "BEGIN READ WRITE"); assert.equal(db.calls.at(-1).q, "COMMIT");
   const [stored] = JSON.parse(db.calls.find(({ q }) => q.includes("_report_lines (report_id")).args[1]);
   assert.equal(stored.issued, null); assert.equal(stored.line_no, 1); assert.equal(stored.remaining, undefined);
+});
+
+test("a group keeps the brand code and name it was saved with; an older client may leave the code out", async () => {
+  const stored = async (patch) => {
+    const db = database();
+    await server.saveMovementReport(user, { report: report({ lines: [line(patch)] }) }, db.connect);
+    const insert = db.calls.find(({ q }) => q.includes("_report_lines (report_id"));
+    assert.match(insert.q, /group_name,group_code,/);
+    return JSON.parse(insert.args[1])[0];
+  };
+  const kept = await stored({ group: "ฟ้าสยาม", groupCode: "SAT" });
+  assert.deepEqual([kept.group, kept.groupCode], ["ฟ้าสยาม", "SAT"]);
+  assert.equal((await stored({ groupCode: undefined })).groupCode, "");
+  await assert.rejects(stored({ groupCode: "x".repeat(101) }), (error) => error.status === 400);
+  assert.deepEqual(plain(domain.groupLines([line({ groupCode: "A" }), line({ groupCode: "A" }), line({ groupCode: "B" })]).map(({ code, lines }) => [code, lines.length])), [["A", 2], ["B", 1]]);
+});
+
+test("stock products carry their remaining quantity; text that is not a number is left empty", async () => {
+  let sql = "";
+  const connect = async () => ({ release() {}, async query(q) {
+    if (!q.includes("m_stock_items")) return { rows: [] };
+    sql = q;
+    return { rows: ["12", "0", "-3", "1,250.5", "", "หมด"].map((balance) => ({ group: "", code: "", name: "x", unit: "ขวด", balance })) };
+  } });
+  const products = await server.listMovementProducts(user, connect);
+  assert.match(sql, /remaining_quantity/);
+  assert.deepEqual(plain(products.map(({ balance }) => balance)), ["12", "0", "-3", "1250.5", "", ""]);
 });
 
 test("bad input, duplicates, stale edits and missing access are refused", async () => {

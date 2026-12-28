@@ -18,7 +18,7 @@ html,body { margin:0 !important; padding:0 !important; background:#fff; color:#0
 .lab-receiving-print header p, .lab-receiving-print header h2 { margin:0; font-weight:700; line-height:1.5; }
 .lab-receiving-print header p:first-child { font-size:12px; }
 .lab-receiving-print header h2 { font-size:13px; }
-.lab-receiving-print header p:last-child { position:absolute; right:0; top:0; font-size:9px; font-weight:400; }
+.lab-receiving-print header p:last-child { position:absolute; right:0; top:0; text-align:right; font-size:9px; font-weight:400; }
 .lab-receiving-print [data-slot="table-container"] { width:100%; overflow:visible; }
 .lab-receiving-print table { width:100%; table-layout:fixed; border-collapse:collapse; border-spacing:0; color:#000; text-indent:0; }
 .lab-receiving-print col:nth-child(1),.lab-receiving-print col:nth-child(2) { width:5%; }
@@ -55,7 +55,7 @@ export function LabSampleReceivingPrint({ sheet, onFinish }: Props) {
     contentRef,
     pageStyle: labReceivingPrintPageStyle,
     ignoreGlobalStyles: true,
-    documentTitle: `LAB-${sheet.id.replace(/[^a-zA-Z0-9_-]/g, "_")}`,
+    documentTitle: `${(sheet.doc_no || `LAB-${sheet.id}`).replace(/[^a-zA-Z0-9_-]/g, "_")}`,
     onAfterPrint: () => finish(),
     onPrintError: () => finish("ไม่สามารถเปิดหน้าต่างพิมพ์ได้"),
   });

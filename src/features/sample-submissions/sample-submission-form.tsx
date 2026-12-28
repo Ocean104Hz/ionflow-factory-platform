@@ -61,11 +61,6 @@ export function SampleSubmissionForm({
         onSave();
       }}
     >
-      {report.id && (
-        <p className="break-all text-sm text-primary">
-          กำลังแก้ไขเอกสาร: {report.doc_no}
-        </p>
-      )}
       <SectionCard
         title="ข้อมูลเอกสาร"
         subtitle="UI Mock · ไม่มีการส่งข้อมูลหรือเชื่อม Inventory"

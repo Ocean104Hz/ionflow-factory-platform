@@ -37,8 +37,8 @@ export function MaterialIssuePaper({ record }: { record: MaterialIssueRecord }) 
             <td>{page * MATERIAL_ISSUE_PRINT_ROWS + index + 1}</td>
             <td>{item.materialCode}</td><td className="mi-print-name">{item.materialName}</td>
             <td className="mi-print-number">{item.quantity}</td><td>{item.unit}</td>
-            <td className="mi-print-number">{item.damagedQuantity}</td>
-            <td className="mi-print-number">{item.additionalQuantity}</td>
+            <td>{item.isDamaged ? "✓" : ""}</td>
+            <td>{item.isAdditional ? "✓" : ""}</td>
           </tr>)}
           {Array.from({ length: MATERIAL_ISSUE_PRINT_ROWS - rows.length }, (_, index) => <tr key={`blank-${index}`} aria-hidden="true">{Array.from({ length: 7 }, (_, col) => <td key={col}> </td>)}</tr>)}
         </tbody>

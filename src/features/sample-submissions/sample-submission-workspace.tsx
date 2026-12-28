@@ -1,4 +1,6 @@
 "use client";
+import { DocumentEditBanner } from "@/src/components/factory/document-edit-banner";
+import { todayInBangkok } from "@/src/lib/date/thai-date";
 import { useState } from "react";
 import { useLocalTablePreview } from "@/src/components/factory/use-local-table-preview";
 import { localSubmissionExamples } from "@/src/features/qc-documents/local-history-examples";
@@ -26,14 +28,20 @@ import { SampleSubmissionDetail } from "./sample-submission-detail";
 import { DocumentNumberGeneratorDialog } from "@/src/components/factory/document-number-generator";
 import type { NumberReservation } from "@/src/lib/document-number/contract";
 
+/** A new form starts on the day it is opened. */
+const newSubmissionToday = () => ({
+  ...newSubmission(),
+  doc_date: todayInBangkok(),
+});
+
 export function SampleSubmissionWorkspace() {
   const { records, persist, remove, loading, loadError, busy } = useQcDocuments<SampleSubmission>("sample_submissions");
   const localPreview = useLocalTablePreview() && !loading && !loadError && records.length === 0;
   const historyRecords = localPreview ? localSubmissionExamples : records;
   const
-    [report, setReport] = useState(newSubmission);
+    [report, setReport] = useState(newSubmissionToday);
   const [baseline, setBaseline] = useState(() =>
-      JSON.stringify(newSubmission()),
+      JSON.stringify(newSubmissionToday()),
     ),
     [tab, setTab] = useState("history"),
     [errors, setErrors] = useState<SampleErrors>({}),
@@ -74,10 +82,21 @@ export function SampleSubmissionWorkspace() {
   }
   return (
     <div className="min-w-0 space-y-5">
+      {tab === "form" && report.id && (
+        <DocumentEditBanner
+          documentNumber={report.doc_no}
+          unsaved={JSON.stringify(report) !== baseline}
+          disabled={busy}
+          onCancel={() => {
+            open(newSubmissionToday());
+            setTab("history");
+          }}
+        />
+      )}
       <PageHeader
         title="ใบส่งตัวอย่าง"
         description="จัดการตัวอย่างที่นำส่งวิเคราะห์และบันทึกผลรายตัวอย่าง"
-        actions={<DocumentViewActions showingForm={tab === "form"} disabled={busy || loading || !!loadError} onCreate={() => request(newSubmission())} unsaved={JSON.stringify(report) !== baseline} onHistory={() => setTab("history")} />}
+        actions={<DocumentViewActions showingForm={tab === "form"} disabled={busy || loading || !!loadError} onCreate={() => request(newSubmissionToday())} unsaved={JSON.stringify(report) !== baseline} onHistory={() => setTab("history")} />}
       />
       {loading && <p role="status">กำลังโหลดเอกสาร…</p>}
       {loadError && <p role="alert" className="text-danger">{loadError} กรุณารีเฟรชหน้าเพื่อโหลดอีกครั้ง</p>}
@@ -97,7 +116,7 @@ export function SampleSubmissionWorkspace() {
               setMessage("");
             }}
             onSave={save}
-            onReset={() => request(newSubmission())}
+            onReset={() => request(newSubmissionToday())}
             onGenerate={() => setNumberOpen(true)}
           />
         </div>)}
@@ -114,7 +133,7 @@ export function SampleSubmissionWorkspace() {
                 setMessage(error instanceof Error ? error.message : "ลบเอกสารไม่สำเร็จ");
                 return;
               }
-              if (report.id === r.id) open(newSubmission());
+              if (report.id === r.id) open(newSubmissionToday());
               if (view?.id === r.id) setView(null);
               setMessage("ลบเอกสารจากรายการแล้ว");
             }}

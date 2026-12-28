@@ -1,6 +1,8 @@
 
 "use client";
 
+import { DocumentEditBanner } from "@/src/components/factory/document-edit-banner";
+import { todayInBangkok } from "@/src/lib/date/thai-date";
 import { useState } from "react";
 import { canApplyNumberDate, type NumberReservation } from "@/src/lib/document-number/contract";
 import { PageHeader, DocumentViewActions } from "@/src/components/factory/patterns";
@@ -26,6 +28,12 @@ import { NCReportHistory } from "./nc-report-history";
 import { NCReportDetail } from "./nc-report-detail";
 import { NCReportPrintPreview } from "./nc-report-print-preview";
 
+/** A new form starts on the day it is opened. */
+const newNCToday = () => ({
+  ...blankNC(),
+  doc_date: todayInBangkok(),
+});
+
 export function NCReportWorkspace() {
   const {
     records,
@@ -46,11 +54,11 @@ export function NCReportWorkspace() {
     ? localNCExamples
     : records;
 
-  const [report, setReport] = useState(blankNC);
+  const [report, setReport] = useState(newNCToday);
   const [numberReservation, setNumberReservation] = useState<NumberReservation | null>(null);
 
   const [baseline, setBaseline] = useState(
-    () => JSON.stringify(blankNC()),
+    () => JSON.stringify(newNCToday()),
   );
 
   const [tab, setTab] = useState("history");
@@ -83,7 +91,7 @@ export function NCReportWorkspace() {
     if (busy || loading || loadError) return;
 
     if (value === "form" && tab !== "form") {
-      request(blankNC());
+      request(newNCToday());
     } else if (value === "history") {
       setTab("history");
     }
@@ -108,7 +116,7 @@ export function NCReportWorkspace() {
     try {
       await persist(report, report.id ? undefined : numberReservation?.id);
 
-      const next = blankNC();
+      const next = newNCToday();
 
       setNumberReservation(null);
       setReport(next);
@@ -127,6 +135,17 @@ export function NCReportWorkspace() {
 
   return (
     <div className="min-w-0 space-y-5 pt-3">
+      {tab === "form" && report.id && (
+        <DocumentEditBanner
+          documentNumber={report.doc_no}
+          unsaved={dirty}
+          disabled={busy}
+          onCancel={() => {
+            open(newNCToday());
+            setTab("history");
+          }}
+        />
+      )}
       <PageHeader
         title="ใบรายงาน NC"
         description="จัดการเอกสารรายงานผลิตภัณฑ์ที่ไม่เป็นไปตามข้อกำหนด"
@@ -183,7 +202,7 @@ export function NCReportWorkspace() {
                 setMessage("");
               }}
               onSave={save}
-              onCancel={() => request(blankNC())}
+              onCancel={() => request(newNCToday())}
             />
           )}
 
@@ -219,7 +238,7 @@ export function NCReportWorkspace() {
                   }
 
                   if (report.id === r.id) {
-                    open(blankNC());
+                    open(newNCToday());
                   }
 
                   if (viewId === r.id) {

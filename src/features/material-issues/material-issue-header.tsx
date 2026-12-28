@@ -124,7 +124,7 @@ export function MaterialIssueHeader({
                             onSelect={(product) => {
                                 onChange(
                                     "productName",
-                                    product.item.name.trim(),
+                                    product.materialName,
                                 );
 
                                 setProductPickerOpen(false);

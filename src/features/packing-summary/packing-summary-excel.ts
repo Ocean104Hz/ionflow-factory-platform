@@ -1,6 +1,6 @@
 import { formatThaiDate } from "@/src/lib/date/thai-date";
 
-import type { PackingSummary } from "./packing-summary-domain";
+import { packingSizeUnit, tonnesPerSizeUnit, type PackingSummary } from "./packing-summary-domain";
 
 const EXCEL_MIME =
   "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
@@ -9,6 +9,7 @@ const COLUMNS = [
   { header: "ลำดับ", width: 10, align: "center" },
   { header: "รายการ", width: 42, align: "left" },
   { header: "ขนาด", width: 12, align: "right" },
+  { header: "หน่วยนับ(ขนาด)", width: 16, align: "center" },
   { header: "จำนวน(กระสอบ)", width: 14, align: "right" },
   { header: "จำนวน(ตัน)", width: 14, align: "right" },
   { header: "หน่วย", width: 14, align: "center" },
@@ -24,13 +25,16 @@ export function packingSummaryExcelRows(record: PackingSummary) {
   return record.items.map((item, index) => {
     const sizeKg = toNumber(item.sizeKg);
     const quantity = toNumber(item.quantity);
+    const sizeUnit = packingSizeUnit(item);
+    const tonnes = tonnesPerSizeUnit(sizeUnit);
 
     return [
       index + 1,
       item.productName.trim(),
       sizeKg > 0 ? sizeKg : "",
+      sizeUnit.trim(),
       quantity,
-      sizeKg > 0 ? (sizeKg * quantity) / 1000 : "",
+      sizeKg > 0 && tonnes !== null ? Number((sizeKg * quantity * tonnes).toFixed(6)) : "",
       item.unit.trim(),
       record.documentNo,
       formatThaiDate(record.date) || "-",
@@ -74,13 +78,13 @@ export async function exportPackingSummaryExcel(record: PackingSummary) {
         bottom: { style: "thin" },
         right: { style: "thin" },
       };
-      if (!isHeader && index >= 2 && index <= 4) {
+      if (!isHeader && [2, 4, 5].includes(index)) {
         cell.numFmt = "#,##0.######";
       }
     });
   });
 
-  sheet.autoFilter = "A1:I1";
+  sheet.autoFilter = "A1:J1";
   sheet.views = [{ state: "frozen", ySplit: 1 }];
 
   const bytes = await workbook.xlsx.writeBuffer();

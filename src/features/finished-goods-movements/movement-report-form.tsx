@@ -2,7 +2,7 @@
 import { useDocumentHeading } from "@/src/components/factory/branding-provider";
 
 import { useEffect, useRef, useState } from "react";
-import { PackageSearch, Plus, Trash2 } from "lucide-react";
+import { PackageSearch, Plus, Search, Trash2 } from "lucide-react";
 import { ConfirmDialog } from "@/src/components/factory/confirm-dialog";
 import { DocumentNumberGeneratorDialog } from "@/src/components/factory/document-number-generator";
 import { SectionCard } from "@/src/components/factory/patterns";
@@ -14,9 +14,9 @@ import { RadioGroup, RadioGroupItem } from "@/src/components/ui/radio-group";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/src/components/ui/select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/src/components/ui/table";
 import ThaiBuddhistDatePicker from "@/src/components/ui/thai-buddhist-date-picker";
+import { MasterSelect } from "@/src/features/master-data/master-select";
 import { canApplyNumberDate, numberMatchesDraft, type NumberReservation } from "@/src/lib/document-number/contract";
 import { todayInBangkok } from "@/src/lib/date/thai-date";
-import { MovementProductCombobox } from "./movement-product-combobox";
 import { MovementProductPicker } from "./movement-product-picker";
 import { loadProducts, saveReport } from "./movement-report-client";
 import {
@@ -25,15 +25,15 @@ import {
 } from "./movement-report-domain";
 
 type Line = MovementReportInput["lines"][number];
-type Row = Omit<Line, "group"> & { id: string };
-type Group = { id: string; name: string; rows: Row[] };
+type Row = Omit<Line, "group" | "groupCode"> & { id: string };
+type Group = { id: string; name: string; code: string; rows: Row[] };
 type Field = Exclude<keyof Row, "id">;
 
 const blankRow = (patch: Partial<Row> = {}): Row => ({ code: "", name: "", unit: "", opening: "", produced: "", issued: "", remark: "", ...patch, id: crypto.randomUUID() });
-const blankGroup = (): Group => ({ id: crypto.randomUUID(), name: "", rows: Array.from({ length: 5 }, () => blankRow()) });
+const blankGroup = (): Group => ({ id: crypto.randomUUID(), name: "", code: "", rows: Array.from({ length: 5 }, () => blankRow()) });
 const isBlank = ({ id, ...values }: Row) => Boolean(id) && Object.values(values).every((value) => !value.trim());
-const toGroups = (lines: Line[]): Group[] => groupLines(lines).map(({ name, lines: rows }) => ({
-  id: crypto.randomUUID(), name,
+const toGroups = (lines: Line[]): Group[] => groupLines(lines).map(({ name, code: groupCode, lines: rows }) => ({
+  id: crypto.randomUUID(), name, code: groupCode,
   rows: rows.map(({ code, name: product, unit, opening, produced, issued, remark }) => blankRow({ code, name: product, unit, opening, produced, issued, remark })),
 }));
 const isUsable = (value: NumberReservation | null, date: string) => numberMatchesDraft(value, value?.documentNo ?? "", date, value?.warehouseCode ?? "");
@@ -52,7 +52,7 @@ export function MovementReportForm({ editing, onSaved, onDirty }: {
   const [groups, setGroups] = useState<Group[]>(() => editing ? toGroups(editing.lines) : [blankGroup()]);
   const [preparedBy, setPreparedBy] = useState(editing?.preparedBy ?? "");
   const [checkedBy, setCheckedBy] = useState(editing?.checkedBy ?? "");
-  const [pickerGroup, setPickerGroup] = useState<string | null>(null);
+  const [picker, setPicker] = useState<{ groupId: string; rowId?: string } | null>(null);
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
   const busy = useRef(false);
@@ -61,6 +61,13 @@ export function MovementReportForm({ editing, onSaved, onDirty }: {
   const [productsAttempt, setProductsAttempt] = useState(0);
   const { state, loadError, retry } = useSettingsPostgres();
   const unitNames = [...new Set(state.rows.filter((row) => row.kind === "units" && row.active).map((row) => row.name))];
+  const brands = state.rows.filter((row) => row.kind === "brands" && row.active);
+  /** The stock heading fills the group only when it is a brand from the settings. */
+  const brandFor = (heading: string) => {
+    const key = heading.trim().toLowerCase();
+    const brand = key ? brands.find((row) => row.name.trim().toLowerCase() === key || row.code.trim().toLowerCase() === key) : undefined;
+    return { name: brand?.name ?? "", code: brand?.code ?? "" };
+  };
   const starts = groups.map((_, index) => groups.slice(0, index).reduce((sum, group) => sum + group.rows.length, 0));
 
   useEffect(() => {
@@ -78,14 +85,22 @@ export function MovementReportForm({ editing, onSaved, onDirty }: {
   function changeRow(groupId: string, rowId: string, field: Field, value: string) {
     changeGroup(groupId, (group) => ({ ...group, rows: group.rows.map((row) => row.id === rowId ? { ...row, [field]: value } : row) }));
   }
-  function pickProduct(groupId: string, rowId: string, { code, name, unit, group: heading }: ProductOption) {
-    changeGroup(groupId, (group) => ({ ...group, name: group.name || heading, rows: group.rows.map((row) => row.id === rowId ? { ...row, code, name, unit } : row) }));
-  }
+  /** Opened from a row, that row is filled first, then the blank rows, then new rows at the end. */
   function addProducts(products: ProductOption[]) {
-    const added = products.map(({ code, name, unit }) => blankRow({ code, name, unit }));
+    const { groupId, rowId } = picker!;
+    const picked = products.map(({ code, name, unit, balance }) => ({ code, name, unit, opening: balance }));
     const heading = products.every((item) => item.group === products[0].group) ? products[0].group : "";
-    changeGroup(pickerGroup!, (group) => ({ ...group, name: group.name || heading, rows: [...group.rows.filter((row) => !isBlank(row)), ...added] }));
-    setPickerGroup(null);
+    changeGroup(groupId, (group) => {
+      let rows = group.rows.filter((row) => !isBlank(row));
+      const queue = [...picked];
+      if (rowId) {
+        const first = queue.shift()!;
+        rows = group.rows.map((row) => row.id === rowId ? { ...row, ...first } : row)
+          .map((row) => row.id !== rowId && isBlank(row) && queue.length ? { ...row, ...queue.shift()! } : row);
+      }
+      return { ...group, ...(group.name ? {} : brandFor(heading)), rows: [...rows, ...queue.map((item) => blankRow(item))] };
+    });
+    setPicker(null);
   }
 
   async function save() {
@@ -101,7 +116,7 @@ export function MovementReportForm({ editing, onSaved, onDirty }: {
     for (const group of groups) for (const { id, ...row } of group.rows) {
       position += 1;
       if (isBlank({ id, ...row })) continue;
-      const line = { ...row, group: group.name.trim() };
+      const line = { ...row, group: group.name.trim(), groupCode: group.code || brandFor(group.name).code };
       const issue = lineError(line, position);
       if (issue) { setError(issue); return; }
       lines.push(line);
@@ -138,7 +153,7 @@ export function MovementReportForm({ editing, onSaved, onDirty }: {
         </div>
       </SectionCard>
 
-      {loadError && <div role="alert" className="flex items-center gap-2 text-sm text-danger">โหลดหน่วยนับไม่สำเร็จ: {loadError}<Button type="button" variant="outline" onClick={retry}>ลองใหม่</Button></div>}
+      {loadError && <div role="alert" className="flex items-center gap-2 text-sm text-danger">โหลดหน่วยนับและแบรนด์ไม่สำเร็จ: {loadError}<Button type="button" variant="outline" onClick={retry}>ลองใหม่</Button></div>}
 
       {groups.map((group, groupIndex) => (
         <SectionCard key={group.id} title={`กลุ่มสินค้า ${groupIndex + 1}`} action={
@@ -147,9 +162,9 @@ export function MovementReportForm({ editing, onSaved, onDirty }: {
             onConfirm={() => changeGroups((current) => current.filter((item) => item.id !== group.id))}
             trigger={<Button type="button" variant="ghost" className="text-danger" disabled={groups.length === 1}><Trash2 />ลบกลุ่ม</Button>} />}>
           <div className="space-y-3">
-            <div className="max-w-sm space-y-2">
-              <Label htmlFor={`group-${group.id}`}>ชื่อกลุ่ม / ลูกค้า</Label>
-              <Input id={`group-${group.id}`} maxLength={200} placeholder="เช่น IAT" value={group.name} onChange={(event) => { const name = event.currentTarget.value; changeGroup(group.id, (item) => ({ ...item, name })); }} />
+            <div className="max-w-sm">
+              <MasterSelect kind="brands" label="ชื่อกลุ่ม / ลูกค้า" showCode={false} value={group.name}
+                onChange={(name, brand) => changeGroup(group.id, (item) => ({ ...item, name, code: brand?.code ?? "" }))} />
             </div>
             <Table className="min-w-325 table-fixed" containerProps={{ role: "region", "aria-label": `รายการสินค้ากลุ่ม ${groupIndex + 1} เลื่อนแนวนอนได้`, tabIndex: 0 }}>
               <TableHeader variant="history"><TableRow>{headings.map((label, index) => <TableHead key={label} scope="col" className={`${widths[index]} text-center`}>{label}</TableHead>)}</TableRow></TableHeader>
@@ -162,9 +177,11 @@ export function MovementReportForm({ editing, onSaved, onDirty }: {
                       value={row[field]} onChange={(event) => changeRow(group.id, row.id, field, event.currentTarget.value)} />
                   );
                   const productInput = (field: "code" | "name", label: string, placeholder: string) => (
-                    <MovementProductCombobox label={`${label} แถว ${no}`} placeholder={placeholder} value={row[field]} products={products} loadError={productsError}
-                      onRetry={retryProducts}
-                      onChange={(value) => changeRow(group.id, row.id, field, value)} onPick={(product) => pickProduct(group.id, row.id, product)} />
+                    <Button type="button" variant="outline" aria-haspopup="dialog" aria-label={`${label} แถว ${no}: ${row[field] || "ยังไม่ได้เลือก"}`} title={row[field] || undefined}
+                      className="h-9 w-full min-w-0 justify-between gap-2 px-3 font-normal" onClick={() => setPicker({ groupId: group.id, rowId: row.id })}>
+                      <span className={`min-w-0 flex-1 truncate text-left ${row[field] ? "text-foreground" : "text-muted-foreground"}`}>{row[field] || (row.name ? "-" : placeholder)}</span>
+                      <span aria-hidden className="flex h-5 shrink-0 items-center border-l pl-2 text-muted-foreground"><Search className="size-4" /></span>
+                    </Button>
                   );
                   return (
                     <TableRow key={row.id}>
@@ -188,7 +205,7 @@ export function MovementReportForm({ editing, onSaved, onDirty }: {
               </TableBody>
             </Table>
             <div className="flex flex-wrap gap-2">
-              <Button type="button" variant="outline" className="factory-itech-button-outline" onClick={() => setPickerGroup(group.id)}><PackageSearch />เลือกจากสต็อก</Button>
+              <Button type="button" variant="outline" className="factory-itech-button-outline" onClick={() => setPicker({ groupId: group.id })}><PackageSearch />เลือกจากสต็อก</Button>
               <Button type="button" variant="outline" onClick={() => changeGroup(group.id, (item) => ({ ...item, rows: [...item.rows, blankRow()] }))}><Plus />เพิ่มแถว</Button>
             </div>
           </div>
@@ -211,7 +228,7 @@ export function MovementReportForm({ editing, onSaved, onDirty }: {
         if (busy.current || !canApplyNumberDate(date, value.documentDate) || !isUsable(value, value.documentDate)) throw new Error("เลขที่จองไม่ตรงกับวันที่เอกสารหรือหมดอายุ");
         setDate(value.documentDate); setReservation(value); setError(""); onDirty(); setNumberOpen(false);
       }} />
-      {pickerGroup && <MovementProductPicker products={products} loadError={productsError} onRetry={retryProducts} onClose={() => setPickerGroup(null)} onConfirm={addProducts} />}
+      {picker && <MovementProductPicker products={products} loadError={productsError} onRetry={retryProducts} onClose={() => setPicker(null)} onConfirm={addProducts} />}
     </fieldset>
   );
 }

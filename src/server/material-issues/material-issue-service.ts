@@ -20,7 +20,7 @@ import {
 } from "./material-issue-repository";
 import type { MaterialIssueRecord } from "./material-issue-types";
 
-async function requireMaterialIssueUser() {
+export async function requireMaterialIssueUser() {
     const user = await readCurrentFactoryUser();
     if (!user) {
         throw new FactoryAuthError("INVALID_CREDENTIALS", 401);

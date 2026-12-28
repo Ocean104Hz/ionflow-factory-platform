@@ -1,10 +1,15 @@
+import type { OrderedProduct, RefillList, StockPosition } from "./dashboard-stock.ts";
+
 export type DashboardPeriod = "today" | "week" | "month" | "year" | "custom";
 export type DateRange = { from: string; to: string };
 export type AnalyticsRow = {
   date: string;
   sales: number;
   orders: number;
+  /** Finished goods entering stock, worked out from the size in each product name. */
   producedLitres: number;
+  rawUsedKg: number;
+  salesOrders: number;
 };
 export type SeriesKey = Exclude<keyof AnalyticsRow, "date">;
 export type TrendEntry = { date: string; key: SeriesKey; value: number };
@@ -13,7 +18,8 @@ export type QueueKey =
   | "qc-raw" | "hub-order" | "production" | "packing" | "delivery";
 export type DashboardQueue = { key: QueueKey; total: number; warning: number; overdue: number };
 export type SalesLine = { sku: string; name: string; unit: string; quantity: number; amount: number };
-export type DashboardSection = "purchasing" | "qc" | "sales" | "orders" | "production" | "packing" | "delivery";
+export type DashboardSection = "purchasing" | "qc" | "sales" | "orders" | "production" | "packing" | "delivery"
+  | "salesOrders" | "rawUse" | "stock";
 export type DashboardData = {
   today: string;
   range: DateRange;
@@ -24,12 +30,26 @@ export type DashboardData = {
     sales: number | null;
     invoices: number | null;
     orders: number | null;
+    salesOrders: number | null;
+    /** Orders without a date; they belong to no period. */
+    undatedSalesOrders: number | null;
+    salesCustomers: number | null;
     producedLitres: number | null;
-    productionReports: number | null;
-    /** Reports not measured in litres; left out of producedLitres. */
-    otherUnitReports: number | null;
-    packedTon: number | null;
+    producedKg: number | null;
+    /** Receipts whose product name has no size, so they are in neither figure. */
+    producedUnknown: number | null;
+    rawUsedKg: number | null;
+    packedLitres: number | null;
+    packedKg: number | null;
   };
+  /** The same number of days just before the range; null for a range in the future. */
+  previousRange: DateRange | null;
+  previous: Partial<Record<SeriesKey, number>>;
+  /** Newest day with data in each source, whatever the range. */
+  latest: Partial<Record<SeriesKey, string | null>>;
+  orderedProducts: OrderedProduct[] | null;
+  stock: StockPosition[];
+  refill: { raw: RefillList | null; packaging: RefillList | null };
   topSales: SalesLine[] | null;
   queues: DashboardQueue[];
   failed: DashboardSection[];
@@ -102,7 +122,7 @@ export function buildTrend(
   const buckets = new Map<string, AnalyticsRow>();
   for (let day = range.from; day <= range.to; day = iso(new Date(parse(day).getTime() + dayMs)))
     if (!buckets.has(bucketOf(day)))
-      buckets.set(bucketOf(day), { date: bucketOf(day), sales: 0, orders: 0, producedLitres: 0 });
+      buckets.set(bucketOf(day), { date: bucketOf(day), sales: 0, orders: 0, producedLitres: 0, rawUsedKg: 0, salesOrders: 0 });
   for (const entry of entries) {
     if (entry.date < range.from || entry.date > range.to) continue;
     const bucket = buckets.get(bucketOf(entry.date))!;

@@ -233,26 +233,28 @@ export function WipReceivingIssuingHistory({
         minWidth={1080}
         columns={[
           {
+            key: "doc_no",
+            label: "เลขที่เอกสาร",
+            render: (sheet) => (
+              <Button
+                type="button"
+                variant="link"
+                className="h-auto max-w-full justify-start whitespace-normal break-all p-0 text-left"
+                title={sheet.doc_no || sheet.id}
+                onClick={() => onView(sheet)}
+                aria-label={`ดูเอกสาร ${sheet.doc_no || `WIP วันที่ ${formatWipDate(sheet.document_date)}`}`}
+              >
+                {sheet.doc_no || "-"}
+              </Button>
+            ),
+          },
+          {
             key: "document_date",
             label: "วันที่เอกสาร",
             render: (sheet) => (
-              <div className="max-w-48 whitespace-normal break-all">
-                <Button
-                  type="button"
-                  variant="link"
-                  className="h-auto max-w-full justify-start whitespace-normal p-0 text-left"
-                  onClick={() => onView(sheet)}
-                  aria-label={`ดูเอกสาร WIP วันที่ ${formatWipDate(sheet.document_date) || sheet.document_date}`}
-                >
-                  {formatWipDate(sheet.document_date) || "-"}
-                </Button>
-                <p
-                  className="mt-1 truncate text-xs text-muted-foreground"
-                  title={sheet.doc_no || sheet.id}
-                >
-                  {sheet.doc_no || `ID: ${sheet.id}`}
-                </p>
-              </div>
+              <span className="whitespace-nowrap">
+                {formatWipDate(sheet.document_date) || "-"}
+              </span>
             ),
           },
           {

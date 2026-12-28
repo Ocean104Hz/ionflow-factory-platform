@@ -3,10 +3,18 @@ import type { ReadSource as Database } from "./factory-runtime/read.ts";
 import { todayInBangkok } from "../lib/date/thai-date.ts";
 import {
   ageQueue, awaitingReceipt, buildTrend, round, toNumber, topSales, validRange,
-  type DashboardData, type DashboardQueue, type DashboardSection, type DateRange, type SalesLine, type TrendEntry,
+  type DashboardData, type DashboardQueue, type DashboardSection, type DateRange, type SalesLine, type SeriesKey, type TrendEntry,
 } from "../features/dashboard/dashboard-domain.ts";
+import {
+  measureTotals, newestPerItem, packagingRefill, previousRange, productSize, rawRefill, salesOrders, sizeOf, stockPosition,
+} from "../features/dashboard/dashboard-stock.ts";
+import { packingSizeUnit, type PackingItem } from "../features/packing-summary/packing-summary-domain.ts";
 import type { ProductionOrder } from "../lib/mock-data/index.ts";
 import { requireFactoryModule, type AuthenticatedFactoryUser } from "./auth/auth-service.ts";
+import {
+  readBioProductsIn, readBioStock, readCustomerMaterialStock, readPackagingStock, readProductsIn, readProductStock,
+  readRawStock, readRawUsage, readRawUsed, readSalesOrders, readWipStock,
+} from "./dashboard-stock.ts";
 
 export class DashboardError extends Error {
   readonly status: number;
@@ -56,15 +64,19 @@ async function readQc(db: Database, today: string) {
   return [ageQueue("qc-raw", rows.map((row) => row.since), today)];
 }
 
-async function readSales(db: Database, range: DateRange) {
+async function readSales(db: Database, wide: DateRange, range: DateRange, today: string) {
   const { rows } = await db.client.query<{ date: string; total: string; items: Record<string, string | null>[] }>(`
     SELECT payload->>'invoiceDate' AS date, payload->>'grandTotal' AS total, payload->'items' AS items
     FROM "${db.schema}".hub_documents
-    WHERE kind='INVOICE' AND status='ISSUED' AND payload->>'invoiceDate' BETWEEN $1 AND $2`, [range.from, range.to]);
+    WHERE kind='INVOICE' AND status='ISSUED' AND payload->>'invoiceDate' BETWEEN $1 AND $2`, [wide.from, wide.to]);
+  const { rows: [last] } = await db.client.query<{ latest: string | null }>(`
+    SELECT max(payload->>'invoiceDate') AS latest FROM "${db.schema}".hub_documents
+    WHERE kind='INVOICE' AND status='ISSUED' AND payload->>'invoiceDate'<=$1`, [today]);
+  const current = rows.filter((row) => row.date >= range.from && row.date <= range.to);
   return {
-    count: rows.length,
+    count: current.length, latest: last?.latest ?? null,
     entries: rows.map((row): TrendEntry => ({ date: row.date, key: "sales", value: toNumber(row.total) })),
-    lines: rows.flatMap((row) => row.items.map((item): SalesLine => ({
+    lines: current.flatMap((row) => row.items.map((item): SalesLine => ({
       sku: item.productCodeSnapshot ?? "", name: item.productNameSnapshot ?? "", unit: item.quantityUom ?? "",
       quantity: toNumber(item.quantity), amount: toNumber(item.netAmount),
     }))),
@@ -93,33 +105,15 @@ async function readProductOrders(db: Database, today: string) {
   return { dates: rows.map((row) => row.date), queue: ageQueue("production", pending, today) };
 }
 
-async function readFinishedOrders(db: Database, range: DateRange) {
+async function readFinishedOrders(db: Database) {
   const { rows } = await db.client.query<{ date: string }>(`
-    SELECT document_date::text AS date FROM "${db.schema}".finished_goods_orders
-    WHERE document_date BETWEEN $1 AND $2`, [range.from, range.to]);
+    SELECT document_date::text AS date FROM "${db.schema}".finished_goods_orders`);
   return rows.map((row) => row.date);
-}
-
-async function readProduced(db: Database, range: DateRange) {
-  const { rows } = await db.client.query<{ date: string; quantity: string | null; unit: string | null }>(`
-    SELECT document_date::text AS date,
-      payload->>'goodQuantity' AS quantity,
-      payload->>'unit' AS unit
-    FROM "${db.schema}".production_v1_documents
-    WHERE kind='report' AND payload->>'status'='RECORDED'
-      AND document_date BETWEEN $1 AND $2`, [range.from, range.to]);
-
-  const litres = rows.filter((row) => row.unit === "ลิตร");
-  return {
-    entries: litres.map((row): TrendEntry => ({ date: row.date, key: "producedLitres", value: toNumber(row.quantity) })),
-    reports: rows.length,
-    otherUnitReports: rows.length - litres.length,
-  };
 }
 
 async function readPacking(db: Database, range: DateRange, today: string) {
   const [packed, reports] = [
-    await db.client.query<{ items: { sizeKg: string; quantity: string }[] }>(`
+    await db.client.query<{ items: PackingItem[] }>(`
       SELECT payload->'items' AS items FROM "${db.schema}".packing_summaries
       WHERE NOT payload ? 'deletedAt' AND payload->>'date' BETWEEN $1 AND $2`, [range.from, range.to]),
     await db.client.query<{ since: string }>(`
@@ -128,8 +122,11 @@ async function readPacking(db: Database, range: DateRange, today: string) {
         AND NOT EXISTS (SELECT 1 FROM "${db.schema}".packing_summary_reports s WHERE s.report_id=r.id)`),
   ];
   return {
-    packedTon: round(packed.rows.flatMap((row) => row.items)
-      .reduce((sum, item) => sum + toNumber(item.sizeKg) * toNumber(item.quantity), 0) / 1000),
+    // The size typed on the form comes first; most rows leave it blank and only say it in the product name.
+    packed: measureTotals(packed.rows.flatMap((row) => row.items).map((item) => ({
+      quantity: item.quantity,
+      size: sizeOf(item.sizeKg, packingSizeUnit(item)) ?? productSize(item.productName, item.unit),
+    }))),
     queues: [ageQueue("packing", reports.rows.map((row) => row.since), today)],
   };
 }
@@ -167,42 +164,93 @@ export async function readDashboard(
       return null;
     }
   }
+  const previous = previousRange(range, today);
+  // One read covers both periods, so the comparison never uses a different source.
+  const wide = previous ? { from: previous.from, to: range.to } : range;
   const showHub = can("production_orders"), showProduct = can("product_production_orders_v1"), showFinished = can("finished_goods_orders");
-  const [purchasing, qc, sales, hub, product, finished, produced, packing, delivery] = await Promise.all([
+  const [purchasing, qc, sales, hub, product, finished, packing, delivery, so, rawUsed, goodsIn, bioIn, raw, rawUsage, wip, goods, bio, packaging, customer] = await Promise.all([
     section("purchasing", can("pr") || can("purchase_orders"), () => readPurchasing(db, today, can("pr"), can("purchase_orders"))),
     section("qc", can("qc_raw_material"), () => readQc(db, today)),
-    section("sales", can("invoices"), () => readSales(db, range)),
+    section("sales", can("invoices"), () => readSales(db, wide, range, today)),
     section("orders", showHub, () => readHubOrders(db, today)),
     section("orders", showProduct, () => readProductOrders(db, today)),
-    section("orders", showFinished, () => readFinishedOrders(db, range)),
-    section("production", showProduct || can("production_reports"), () => readProduced(db, range)),
+    section("orders", showFinished, () => readFinishedOrders(db)),
     section("packing", can("packing_summary"), () => readPacking(db, range, today)),
     section("delivery", can("delivery_orders"), () => readDelivery(db, today)),
+    section("salesOrders", can("stock_products"), () => readSalesOrders(db, wide, today)),
+    section("rawUse", can("stock_rm_ff"), () => readRawUsed(db, wide, today)),
+    section("production", can("stock_products"), () => readProductsIn(db, wide, today)),
+    section("production", can("stock_products_bio"), () => readBioProductsIn(db, wide, today)),
+    section("stock", can("stock_rm_ff"), () => readRawStock(db, today)),
+    section("stock", can("stock_rm_ff"), () => readRawUsage(db, today)),
+    section("stock", can("stock_wip_ff"), () => readWipStock(db, today)),
+    section("stock", can("stock_products"), () => readProductStock(db, today)),
+    section("stock", can("stock_products_bio"), () => readBioStock(db, today)),
+    section("stock", can("stock_remaining_materials_ff"), () => readPackagingStock(db, today)),
+    section("stock", can("stock_customer_materials"), () => readCustomerMaterialStock(db, today)),
     pending,
   ]);
 
-  // A partial order count would look like a real, lower total, so any failed source hides the combined figure.
+  // A partial count would look like a real, lower total, so any failed source hides the combined figure.
   const showOrders = (showHub || showProduct || showFinished) && !failed.includes("orders");
-  const orderEntries = showOrders
-    ? [...(hub?.dates ?? []), ...(product?.dates ?? []), ...(finished ?? [])]
-        .filter((date) => date >= range.from && date <= range.to)
-        .map((date): TrendEntry => ({ date, key: "orders", value: 1 }))
+  const showProduced = (goodsIn || bioIn) && !failed.includes("production");
+  const inside = (period: DateRange) => ({ date }: { date: string }) => date >= period.from && date <= period.to;
+  const inRange = inside(range), inPrevious = previous ? inside(previous) : () => false;
+
+  const orderDates = showOrders ? [...(hub?.dates ?? []), ...(product?.dates ?? []), ...(finished ?? [])] : [];
+  const received = showProduced
+    ? [...(goodsIn?.rows ?? []), ...(bioIn?.rows ?? [])].map((row) => ({ ...row, size: productSize(row.name, row.unit) }))
     : [];
-  const sum = (entries: TrendEntry[]) => round(entries.reduce((total, entry) => total + entry.value, 0));
+  const produced = showProduced ? measureTotals(received.filter(inRange)) : null;
+  const soRange = so && salesOrders(so.rows.filter(inRange));
+  const soPrevious = so && salesOrders(so.rows.filter(inPrevious));
+  const entries: Record<SeriesKey, TrendEntry[] | null> = {
+    sales: sales?.entries ?? null,
+    orders: showOrders ? orderDates.map((date) => ({ date, key: "orders", value: 1 })) : null,
+    producedLitres: showProduced
+      ? received.flatMap((row) => row.size?.measure === "litre"
+        ? [{ date: row.date, key: "producedLitres" as const, value: toNumber(row.quantity) * row.size.amount }] : [])
+      : null,
+    rawUsedKg: rawUsed?.rows.map((row) => ({ date: row.date, key: "rawUsedKg", value: toNumber(row.quantity) })) ?? null,
+    salesOrders: soRange && soPrevious
+      ? [...soRange.dates, ...soPrevious.dates].map((date) => ({ date, key: "salesOrders", value: 1 })) : null,
+  };
+  const keys = Object.keys(entries) as SeriesKey[];
+  const sum = (key: SeriesKey, within: (entry: TrendEntry) => boolean) => {
+    const found = entries[key];
+    return found && round(found.filter(within).reduce((total, entry) => total + entry.value, 0));
+  };
+  const newestDay = (days: (string | null | undefined)[]) =>
+    days.reduce<string | null>((last, value) => (value && value <= today && value > (last ?? "") ? value : last), null);
+  const latest: Record<SeriesKey, string | null> = {
+    sales: sales?.latest ?? null, orders: newestDay(orderDates), salesOrders: so?.latest ?? null,
+    producedLitres: newestDay([goodsIn?.latest, bioIn?.latest]), rawUsedKg: rawUsed?.latest ?? null,
+  };
+  const visible = <T,>(read: (key: SeriesKey) => T) =>
+    Object.fromEntries(keys.filter((key) => entries[key]).map((key) => [key, read(key)])) as Partial<Record<SeriesKey, T>>;
 
   return {
     today, range, updatedAt: now.toISOString(),
-    rows: buildTrend(range, [...(sales?.entries ?? []), ...orderEntries, ...(produced?.entries ?? [])]),
+    rows: buildTrend(range, keys.flatMap((key) => entries[key]?.filter(inRange) ?? [])),
     totals: {
-      sales: sales ? sum(sales.entries) : null,
-      invoices: sales?.count ?? null,
-      orders: showOrders ? orderEntries.length : null,
-      producedLitres: produced ? sum(produced.entries) : null,
-      productionReports: produced?.reports ?? null,
-      otherUnitReports: produced?.otherUnitReports ?? null,
-      packedTon: packing?.packedTon ?? null,
+      sales: sum("sales", inRange), invoices: sales?.count ?? null,
+      orders: sum("orders", inRange),
+      salesOrders: sum("salesOrders", inRange), undatedSalesOrders: so?.undated ?? null, salesCustomers: soRange?.customerCount ?? null,
+      producedLitres: produced?.litre ?? null, producedKg: produced?.kg ?? null, producedUnknown: produced?.unknown ?? null,
+      rawUsedKg: sum("rawUsedKg", inRange),
+      packedLitres: packing?.packed.litre ?? null, packedKg: packing?.packed.kg ?? null,
     },
+    previousRange: previous,
+    previous: previous ? visible((key) => sum(key, inPrevious) ?? 0) : {},
+    latest: visible((key) => latest[key]),
     topSales: sales ? topSales(sales.lines) : null,
+    orderedProducts: soRange?.products ?? null,
+    stock: [
+      ...(raw ? [stockPosition("raw", raw)] : []), ...(wip ? [stockPosition("wip", wip)] : []),
+      ...(goods ? [stockPosition("products", goods)] : []), ...(bio ? [stockPosition("products-bio", newestPerItem(bio))] : []),
+      ...(packaging ? [stockPosition("packaging", packaging)] : []), ...(customer ? [stockPosition("customer-materials", customer)] : []),
+    ],
+    refill: { raw: raw && rawUsage ? rawRefill(raw, rawUsage, today) : null, packaging: packaging && packagingRefill(packaging) },
     queues: [
       ...(purchasing ?? []), ...(qc ?? []), ...(hub ? [hub.queue] : []), ...(product ? [product.queue] : []),
       ...(packing?.queues ?? []), ...(delivery ?? []),

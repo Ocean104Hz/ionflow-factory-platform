@@ -76,6 +76,7 @@ export interface OrganicExtractionMaterialLedgerRow {
 
 export interface OrganicExtractionMaterialLedgerSheet {
   id: string;
+  doc_no: string;
   document_date: string;
   prepared_by: string;
   inspected_by: string;
@@ -103,6 +104,7 @@ export const emptyOrganicExtractionMaterialLedgerFilters: OrganicExtractionMater
 export function blankOrganicExtractionMaterialLedgerSheet(): OrganicExtractionMaterialLedgerSheet {
   return {
     id: "",
+    doc_no: "",
     document_date: "",
     prepared_by: "",
     inspected_by: "",
@@ -444,7 +446,7 @@ export function filterOrganicExtractionMaterialLedgerSheets(
     }
 
     const values = [
-      sheet.id,
+      sheet.doc_no ?? "",
       sheet.document_date,
       sheet.prepared_by,
       sheet.inspected_by,

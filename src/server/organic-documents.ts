@@ -4,6 +4,10 @@ import {
   consumeNumber,
   DocumentNumberError,
 } from "./document-number/service.ts";
+import {
+  documentNumberTypes,
+  type DocumentNumberType,
+} from "../lib/document-number/contract.ts";
 import { getFactoryDatabasePool } from "./auth/access-repository.ts";
 import {
   requireFactoryModule,
@@ -125,7 +129,12 @@ function defineSheet<T extends SheetIdentity>(
 ) {
   return {
     parse(input: unknown): T {
-      return parseFields(blank(), input) as T;
+      const template = blank();
+      // Documents saved before numbering have no doc_no.
+      return parseFields(
+        template,
+        template.doc_no === undefined ? input : { doc_no: "", ...object(input) },
+      ) as T;
     },
     save(
       records: SheetIdentity[],
@@ -763,6 +772,12 @@ async function validateWipDocumentOpening(
   }
 }
 
+function isNumberedOrganicKind(
+  kind: OrganicKind,
+): kind is OrganicKind & DocumentNumberType {
+  return (documentNumberTypes as readonly string[]).includes(kind);
+}
+
 export async function readOrganicDocuments(
   user: AuthenticatedFactoryUser,
   kind: OrganicKind,
@@ -899,7 +914,7 @@ export async function writeOrganicDocument(
       : definition.save(records, draft, newId, savedAt);
     const savedWip = stockOpening ? parseWipSheet(saved) : undefined;
 
-    if (kind === "wip_receiving_issuing") {
+    if (isNumberedOrganicKind(kind)) {
       const documentNo = "doc_no" in saved ? saved.doc_no : undefined;
       if (previous) {
         if ((documentNo ?? "") !== (previous.doc_no ?? ""))

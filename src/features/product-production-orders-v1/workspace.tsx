@@ -360,11 +360,11 @@ export function ProductProductionOrdersV1Workspace() {
       {saveError && <p role="alert" className="mb-4 text-sm text-danger">{saveError}</p>}
       {error && <div className="mb-4 flex items-center gap-2"><p role="alert">{error}</p><Button className="factory-itech-button-primary" onClick={refresh}>ลองใหม่</Button></div>}
       {editing && (
-        <DocumentEditBanner
+        <div className="mb-5"><DocumentEditBanner
           documentNumber={editing.documentNumber}
           onCancel={() => setCancelling(true)}
           disabled={saving || deleting}
-        />
+        /></div>
       )}
       <PageHeader
         title="ใบสั่งผลิตสินค้า"

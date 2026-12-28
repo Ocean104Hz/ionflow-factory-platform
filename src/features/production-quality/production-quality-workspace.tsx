@@ -1,4 +1,6 @@
 "use client";
+import { DocumentEditBanner } from "@/src/components/factory/document-edit-banner";
+import { todayInBangkok } from "@/src/lib/date/thai-date";
 import { useEffect, useState } from "react";
 import { Button } from "@/src/components/ui/button";
 import { DocumentNumberGeneratorDialog } from "@/src/components/factory/document-number-generator";
@@ -49,12 +51,18 @@ import { QualityYearly } from "./production-quality-yearly";
 import { QualityPrintPreview } from "./production-quality-print-preview";
 import { useProductionQuality } from "./production-quality-provider";
 
+/** A new form starts on the day it is opened. */
+const newInspectionToday = () => ({
+  ...blankInspection(),
+  inspectionDate: todayInBangkok(),
+});
+
 export function ProductionQualityWorkspace() {
   const { records, refresh, loaded, busy, loadError } = useProductionQuality();
   useEffect(() => { void refresh(); }, [refresh]);
   const [tab, setTab] = useState("history"),
-    [row, setRow] = useState<Inspection>(blankInspection),
-    [baseline, setBaseline] = useState(() => JSON.stringify(blankInspection()));
+    [row, setRow] = useState<Inspection>(newInspectionToday),
+    [baseline, setBaseline] = useState(() => JSON.stringify(newInspectionToday()));
   const [pending, setPending] = useState<Inspection | null>(null),
     [viewId, setViewId] = useState<string | null>(null);
   const [numberOpen, setNumberOpen] = useState(false);
@@ -75,10 +83,21 @@ export function ProductionQualityWorkspace() {
   }
   return (
     <div className="min-w-0 space-y-5">
+      {tab === "form" && row.id && records.some((r) => r.id === row.id) && (
+        <DocumentEditBanner
+          documentNumber={row.documentNumber}
+          unsaved={dirty}
+          disabled={busy}
+          onCancel={() => {
+            openForm(newInspectionToday());
+            setTab("history");
+          }}
+        />
+      )}
       <PageHeader
         title="ตรวจสอบคุณภาพการผลิต"
         description={loadError ? `โหลดข้อมูลไม่สำเร็จ: ${loadError} · กรุณารีเฟรชหน้า` : !loaded ? "กำลังโหลดข้อมูลจากฐานข้อมูล" : "บันทึกผลตรวจตามช่วงเวลา ติดตามประวัติ และสรุปผลรายปี · ไม่อนุมัติคุณภาพหรือเปลี่ยนสต็อก"}
-        actions={<DocumentViewActions showingForm={tab === "form"} disabled={busy || !loaded} onCreate={() => requestForm(blankInspection())} unsaved={dirty} onHistory={() => setTab("history")} />}
+        actions={<DocumentViewActions showingForm={tab === "form"} disabled={busy || !loaded} onCreate={() => requestForm(newInspectionToday())} unsaved={dirty} onHistory={() => setTab("history")} />}
       />
       <Tabs value={tab} onValueChange={(next) => { if (!busy && loaded) setTab(next); }} className="min-w-0">
         <div className="max-w-full overflow-x-auto">
@@ -91,7 +110,7 @@ export function ProductionQualityWorkspace() {
         {tab === "form" && (<div className="mt-5 min-w-0">
           {loaded && row.id && !records.some((r) => r.id === row.id) ? (
             <SectionCard title="เอกสารนี้ถูกลบแล้ว">
-              <Button onClick={() => openForm(blankInspection())}>
+              <Button onClick={() => openForm(newInspectionToday())}>
                 เปิดแบบฟอร์มใหม่
               </Button>
             </SectionCard>

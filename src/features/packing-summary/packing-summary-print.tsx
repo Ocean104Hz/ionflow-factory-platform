@@ -10,7 +10,7 @@ import {
 
 import { formatThaiDate } from "@/src/lib/date/thai-date";
 
-import type { PackingItem, PackingSummary } from "./packing-summary-domain";
+import { packingSizeUnit, type PackingItem, type PackingSummary } from "./packing-summary-domain";
 
 type Props = {
   record: PackingSummary;
@@ -20,6 +20,8 @@ type Props = {
 };
 
 type PrintRow = { itemNo: number; item: PackingItem };
+/** Shorter pages are filled up to ROWS_PER_PAGE with blank rows. */
+type PrintPage = { rows: PrintRow[]; blanks: number };
 
 const FORM_CODE = "FR-P1-43/Rev.01";
 const NBSP = "\u00A0";
@@ -28,8 +30,8 @@ const BORDER = "1px solid #000";
 
 const COLUMNS = [
   { header: "ลำดับ", width: "6%" },
-  { header: "รายการสินค้า", width: "36%" },
-  { header: "ขนาด", width: "10%" },
+  { header: "รายการสินค้า", width: "32%" },
+  { header: "ขนาด", width: "14%" },
   { header: "จำนวน", width: "15%" },
   { header: "หน่วยนับ", width: "13%" },
   { header: "หมายเหตุ", width: "20%" },
@@ -134,15 +136,19 @@ function formatQuantity(value: string | number): string {
   return quantity.toLocaleString("th-TH", { maximumFractionDigits: 3 });
 }
 
-function buildPages(items: readonly PackingItem[]): PrintRow[][] {
+function createPage(rows: PrintRow[]): PrintPage {
+  return { rows, blanks: Math.max(0, ROWS_PER_PAGE - rows.length) };
+}
+
+function buildPages(items: readonly PackingItem[]): PrintPage[] {
   const rows = items.map((item, index) => ({ itemNo: index + 1, item }));
-  const pages: PrintRow[][] = [];
+  const pages: PrintPage[] = [];
 
   for (let index = 0; index < rows.length; index += ROWS_PER_PAGE) {
-    pages.push(rows.slice(index, index + ROWS_PER_PAGE));
+    pages.push(createPage(rows.slice(index, index + ROWS_PER_PAGE)));
   }
 
-  return pages.length > 0 ? pages : [[]];
+  return pages.length > 0 ? pages : [createPage([])];
 }
 
 export function PackingSummaryPrint({ record, onReady, ref }: Props) {
@@ -155,10 +161,11 @@ export function PackingSummaryPrint({ record, onReady, ref }: Props) {
     0,
   );
 
-  // Long names can wrap: move the last row on until every page fits the paper.
+  // Long names can wrap: drop blank rows first, then move the last row on,
+  // until every page fits the paper.
   useLayoutEffect(() => {
     const frame = window.requestAnimationFrame(() => {
-      const overflowIndex = pages.findIndex((rows, index) => {
+      const overflowIndex = pages.findIndex(({ rows }, index) => {
         const page = pageRefs.current[index];
 
         return (
@@ -167,14 +174,26 @@ export function PackingSummaryPrint({ record, onReady, ref }: Props) {
         );
       });
 
-      if (overflowIndex >= 0 && pages[overflowIndex].length > 1) {
+      const overflowPage = pages[overflowIndex];
+
+      if (
+        overflowPage &&
+        (overflowPage.blanks > 0 || overflowPage.rows.length > 1)
+      ) {
         setPages((current) => {
-          const next = current.map((rows) => [...rows]);
-          const moved = next[overflowIndex].pop();
+          const next = [...current];
+          const { rows, blanks } = next[overflowIndex];
 
-          if (!moved) return current;
+          if (blanks > 0) {
+            next[overflowIndex] = { rows, blanks: blanks - 1 };
+            return next;
+          }
 
-          (next[overflowIndex + 1] ??= []).unshift(moved);
+          next[overflowIndex] = { rows: rows.slice(0, -1), blanks: 0 };
+          next[overflowIndex + 1] = createPage([
+            ...rows.slice(-1),
+            ...(next[overflowIndex + 1]?.rows ?? []),
+          ]);
           return next;
         });
         return;
@@ -191,7 +210,7 @@ export function PackingSummaryPrint({ record, onReady, ref }: Props) {
 
   return (
     <div ref={ref} style={{ width: "23cm" }}>
-      {pages.map((rows, pageIndex) => (
+      {pages.map(({ rows, blanks }, pageIndex) => (
         <section
           key={pageIndex}
           ref={(element) => {
@@ -269,12 +288,22 @@ export function PackingSummaryPrint({ record, onReady, ref }: Props) {
                 <tr key={item.id}>
                   <td style={centerCellStyle}>{itemNo}</td>
                   <td style={textCellStyle}>{item.productName || NBSP}</td>
-                  <td style={centerCellStyle}>{item.sizeKg || NBSP}</td>
+                  <td style={centerCellStyle}>{item.sizeKg ? `${item.sizeKg} ${packingSizeUnit(item)}`.trim() : NBSP}</td>
                   <td style={centerCellStyle}>
                     {formatQuantity(item.quantity)}
                   </td>
                   <td style={centerCellStyle}>{item.unit || NBSP}</td>
                   <td style={textCellStyle}>{item.remark || NBSP}</td>
+                </tr>
+              ))}
+
+              {Array.from({ length: blanks }, (_, index) => (
+                <tr key={`blank-${index}`}>
+                  {COLUMNS.map(({ header }) => (
+                    <td key={header} style={cellStyle}>
+                      {NBSP}
+                    </td>
+                  ))}
                 </tr>
               ))}
 

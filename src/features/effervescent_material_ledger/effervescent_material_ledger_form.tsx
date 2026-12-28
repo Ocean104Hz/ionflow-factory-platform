@@ -1,5 +1,7 @@
 "use client";
 
+import { DocumentNumberField } from "@/src/components/factory/document-number-field";
+import type { NumberReservation } from "@/src/lib/document-number/contract";
 import { Button } from "@/src/components/ui/button";
 import { Input } from "@/src/components/ui/input";
 import { Label } from "@/src/components/ui/label";
@@ -28,6 +30,9 @@ type Props = {
   onChange: (sheet: EffervescentMaterialLedgerSheet) => void;
   onSave: () => void;
   onReset: () => void;
+  numberError?: string;
+  onNumberApply: (reservation: NumberReservation) => void;
+  onNumberClear: () => void;
 };
 
 type DocumentField =
@@ -72,6 +77,9 @@ export function EffervescentMaterialLedgerForm({
   onChange,
   onSave,
   onReset,
+  numberError,
+  onNumberApply,
+  onNumberClear,
 }: Props) {
   function updateDocument(field: DocumentField, value: string) {
     onChange({
@@ -130,7 +138,17 @@ export function EffervescentMaterialLedgerForm({
             </span>
           </div>
 
-          <div className="grid gap-4 sm:grid-cols-2">
+          <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+            <DocumentNumberField
+              id="effervescent-doc-no"
+              type="effervescent_material_ledger"
+              value={sheet.doc_no ?? ""}
+              date={sheet.record_date}
+              saved={Boolean(sheet.id)}
+              error={numberError}
+              onApply={onNumberApply}
+              onClear={onNumberClear}
+            />
             {/* วันที่บันทึก */}
             <div className="min-w-0 space-y-2">
               <ThaiBuddhistDatePicker labelClassName="leading-none"

@@ -109,6 +109,7 @@ export function EffervescentMaterialLedgerPaper({
               </h2>
 
               <div className="mt-[2mm] flex items-end justify-end gap-2 text-[11px]">
+                <span className="mr-auto">{sheet.doc_no ? `เลขที่เอกสาร ${sheet.doc_no}` : ""}</span>
                 <span>วันที่</span>
 
                 <span className="inline-block min-w-[30mm] border-b border-black px-1 text-center tabular-nums">

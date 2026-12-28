@@ -48,7 +48,7 @@ const labels = {
   previewDescription: "ตัวอย่างรูปแบบเอกสารก่อนพิมพ์",
   readOnly: "แสดงข้อมูลแบบอ่านอย่างเดียว",
   mock: "เอกสารชุดอินทรีย์",
-  internalId: "รหัสเอกสารภายใน",
+  documentNo: "เลขที่เอกสาร",
   created: "วันที่บันทึก",
   materials: "จำนวนรายการวัตถุดิบ",
   manual: "ยอดยกมาของเอกสารนี้เป็นข้อมูลที่กรอกเอง ไม่ได้ดึงจากเอกสารก่อนหน้า",
@@ -303,7 +303,7 @@ function OrganicExtractionMaterialLedgerReport({
                   </div>
 
                   <dl className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-                    <DetailField label={labels.internalId} value={sheet.id} />
+                    <DetailField label={labels.documentNo} value={sheet.doc_no ?? ""} />
                     <DetailField
                       label={labels.formCode}
                       value={ORGANIC_EXTRACTION_MATERIAL_LEDGER_CODE}

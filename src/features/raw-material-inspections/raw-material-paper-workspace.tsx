@@ -1,6 +1,8 @@
 "use client";
 import { businessFetch } from "@/src/lib/factory-path";
 
+import { ConfirmDialog } from "@/src/components/factory/confirm-dialog";
+import { DocumentEditBanner } from "@/src/components/factory/document-edit-banner";
 import { DocumentHistoryActions } from "@/src/components/factory/row-action-menu";
 import { FactoryDataTable } from "@/src/components/factory/patterns";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
@@ -665,9 +667,9 @@ export function RawMaterialPaperWorkspace({
         throw new Error("ข้อมูลตอบกลับไม่ตรงกับเอกสาร กรุณาโหลดใหม่");
       setRecords((prev) => prev.filter((r) => r.id !== record.id));
       if (editing?.id === record.id) reset();
-      setNotice(`ยกเลิกเอกสาร ${record.number} สำเร็จ`);
+      setNotice(`ลบเอกสาร ${record.number} แล้ว`);
     } catch (e) {
-      setError(e instanceof Error ? e.message : "ยกเลิกเอกสารไม่สำเร็จ");
+      setError(e instanceof Error ? e.message : "ลบเอกสารไม่สำเร็จ");
     } finally {
       lock.current = false;
       setBusy(false);
@@ -906,6 +908,17 @@ export function RawMaterialPaperWorkspace({
       className="nan-qc-paper min-w-0 space-y-4 text-sm text-[#172033]"
       style={{ fontFamily: "Arial, Helvetica, sans-serif" }}
     >
+      {tab === "form" && editing && !viewOnly && (
+        <DocumentEditBanner
+          documentNumber={editing.number}
+          unsaved={dirty}
+          disabled={busy}
+          onCancel={() => {
+            reset();
+            setTab("history");
+          }}
+        />
+      )}
       <PageHeader
         title="ใบตรวจสอบคุณภาพวัตถุดิบ"
         description="จัดการเอกสารและประวัติการตรวจสอบคุณภาพวัตถุดิบ"
@@ -967,10 +980,10 @@ export function RawMaterialPaperWorkspace({
             void save();
           }}
         >
-          {editing && (
+          {editing && viewOnly && (
             <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-white p-3">
               <span>
-                {viewOnly ? "รายละเอียดเอกสาร" : "กำลังแก้ไข"}: {editing.number}
+                รายละเอียดเอกสาร: {editing.number}
               </span>
               <div className="flex gap-2">
                 {viewOnly && (
@@ -1568,8 +1581,17 @@ export function RawMaterialPaperWorkspace({
           {children}
         </div>
       )}
+      <ConfirmDialog
+        live
+        variant="destructive"
+        open={pending?.kind === "archive"}
+        onOpenChange={(open) => { if (!open) setPending(null); }}
+        title="ต้องการลบเอกสารนี้หรือไม่?"
+        description={`คุณกำลังจะลบเอกสารเลขที่ ${pending?.kind === "archive" ? pending.record.number : ""}\nการลบนี้จะนำเอกสารออกจากประวัติ`}
+        onConfirm={confirm}
+      />
       <AlertDialog
-        open={pending !== null}
+        open={pending !== null && pending.kind !== "archive"}
         onOpenChange={(open) => {
           if (!open) setPending(null);
         }}
@@ -1577,14 +1599,10 @@ export function RawMaterialPaperWorkspace({
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>
-              {pending?.kind === "archive"
-                ? "ยกเลิกเอกสาร?"
-                : "แทนที่ข้อมูลที่ยังไม่บันทึก?"}
+              แทนที่ข้อมูลที่ยังไม่บันทึก?
             </AlertDialogTitle>
             <AlertDialogDescription>
-              {pending?.kind === "archive"
-                ? "เอกสารจะถูกซ่อนจากประวัติ แต่ข้อมูลและประวัติการเปลี่ยนแปลงจะยังอยู่ในฐานข้อมูล"
-                : "ข้อมูลในฟอร์มปัจจุบันที่ยังไม่ได้บันทึกจะถูกแทนที่"}
+              ข้อมูลในฟอร์มปัจจุบันที่ยังไม่ได้บันทึกจะถูกแทนที่
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>

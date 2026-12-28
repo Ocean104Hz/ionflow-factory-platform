@@ -113,7 +113,7 @@ test("existing material issue repository creates, edits and archives against the
     const number = reservation.documentNo;
     const form = {
       header: { location: "โรงงานกาญ 2", productName: "ทดสอบ", quantity: "1", issueDate: "2026-11-25", department: "QC" },
-      items: [{ id: "row-1", materialCode: "QA", materialName: "ทดสอบ", quantity: "2.5", unit: "Bag", damagedQuantity: "", additionalQuantity: "" }],
+      items: [{ id: "row-1", materialCode: "QA", materialName: "ทดสอบ", quantity: "2.5", unit: "Bag", isDamaged: false, isAdditional: false }],
       signers: { requestedBy: "ผู้เบิก", issuedBy: "ผู้จ่าย", inspectedBy: "ผู้ตรวจ" },
     };
     const created = await createMaterialIssue(validateMaterialIssueInput(form), number, actor, user, reservation.id, transaction);

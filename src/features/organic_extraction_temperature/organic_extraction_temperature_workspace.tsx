@@ -1,9 +1,10 @@
 "use client";
 
+import { DocumentEditBanner } from "@/src/components/factory/document-edit-banner";
+import { formatThaiDate, todayInBangkok } from "@/src/lib/date/thai-date";
 import { OrganicLoadStatus, useOrganicDocuments } from "../organic-documents/use-organic-documents";
 import { useEffect, useRef, useState } from "react";
 
-import { Button } from "@/src/components/ui/button";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -27,6 +28,12 @@ import { OrganicExtractionTemperatureForm } from "./organic_extraction_temperatu
 import { OrganicExtractionTemperatureHistory } from "./organic_extraction_temperature_history";
 import { OrganicExtractionTemperatureDetail } from "./organic_extraction_temperature_detail";
 
+/** A new form starts on the day it is opened. */
+const newSheetToday = () => ({
+  ...blankOrganicExtractionSheet(),
+  document_date: todayInBangkok(),
+});
+
 type TabKey = "form" | "history";
 type MessageKind = "success" | "error";
 
@@ -39,10 +46,10 @@ export function OrganicExtractionTemperatureWorkspace() {
   const documents = useOrganicDocuments<OrganicExtractionTemperatureSheet>("organic_extraction_temperature");
   const { records, busy, loading, loadError } = documents;
   const [draft, setDraft] = useState<OrganicExtractionTemperatureSheet>(
-    blankOrganicExtractionSheet,
+    newSheetToday,
   );
   const [baseline, setBaseline] = useState(() =>
-    JSON.stringify(blankOrganicExtractionSheet()),
+    JSON.stringify(newSheetToday()),
   );
   const [tab, setTab] = useState<TabKey>("history");
   const [errors, setErrors] = useState<OrganicExtractionErrors>({});
@@ -86,7 +93,7 @@ export function OrganicExtractionTemperatureWorkspace() {
   }
 
   function handleNew() {
-    requestOpenSheet(blankOrganicExtractionSheet());
+    requestOpenSheet(newSheetToday());
   }
 
   async function handleSave() {
@@ -146,7 +153,7 @@ export function OrganicExtractionTemperatureWorkspace() {
     }
 
     if (draft.id === deletedId) {
-      const next = blankOrganicExtractionSheet();
+      const next = newSheetToday();
       setDraft(next);
       setBaseline(JSON.stringify(next));
       setErrors({});
@@ -164,6 +171,18 @@ export function OrganicExtractionTemperatureWorkspace() {
   return (
     <div className="factory-itech-theme min-w-0 space-y-5">
       <OrganicLoadStatus {...documents} />
+      {tab === "form" && isEditing && (
+        <DocumentEditBanner
+          label="กำลังแก้ไขเอกสารวันที่:"
+          documentNumber={formatThaiDate(draft.document_date) || draft.id}
+          unsaved={hasUnsavedChanges}
+          disabled={busy}
+          onCancel={() => {
+            openSheet(newSheetToday());
+            setTab("history");
+          }}
+        />
+      )}
       <PageHeader
         title={ORGANIC_EXTRACTION_FORM_TITLE}
         description="บันทึกการใช้วัตถุดิบ อุณหภูมิ และ pH แยก 2 รอบการผลิต"
@@ -187,18 +206,6 @@ export function OrganicExtractionTemperatureWorkspace() {
         )}
 
         {tab === "form" && (<div className="mt-3 min-w-0 space-y-4">
-          {isEditing && (
-            <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-warning/30 bg-warning/5 px-4 py-3">
-              <p className="min-w-0 wrap-break-word text-sm text-foreground">
-                กำลังแก้ไขเอกสาร
-                <span className="ml-2 font-semibold">{draft.id}</span>
-              </p>
-              <Button type="button" variant="outline" onClick={handleNew}>
-                สร้างเอกสารใหม่
-              </Button>
-            </div>
-          )}
-
           {Object.keys(errors).length > 0 && (
             <div
               ref={errorSummaryRef}

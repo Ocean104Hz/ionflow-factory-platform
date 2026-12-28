@@ -62,6 +62,8 @@ export interface LabSampleReceivingRow
 
 export interface LabSampleReceivingSheet {
   id: string;
+  doc_no: string;
+  doc_date: string;
   rows: LabSampleReceivingRow[];
   created_at: string;
   updated_at: string;
@@ -113,6 +115,8 @@ export function blankLabSheet(
 ): LabSampleReceivingSheet {
   return {
     id: "",
+    doc_no: "",
+    doc_date: "",
     rows: [blankLabSampleRow(rowId)],
     created_at: "",
     updated_at: "",
@@ -207,6 +211,11 @@ export function validateLabSheet(
   sheet: LabSampleReceivingSheet,
 ): LabSampleErrors {
   const errors: LabSampleErrors = {};
+
+  // Sheets saved before numbering may still have no document date.
+  if ((!sheet.id || sheet.doc_date) && !isValidLabDate(sheet.doc_date ?? "")) {
+    errors.doc_date = "กรุณาเลือกวันที่เอกสาร";
+  }
 
   if (sheet.rows.length === 0) {
     errors.rows =
@@ -367,20 +376,19 @@ export function filterLabSheets(
     .toLocaleLowerCase();
 
   return sheets.filter((sheet) => {
-    const createdDate = labSavedDateKey(
-      sheet.created_at,
-    );
+    const documentDate =
+      sheet.doc_date || labSavedDateKey(sheet.created_at);
 
     if (
       filters.from &&
-      createdDate < filters.from
+      documentDate < filters.from
     ) {
       return false;
     }
 
     if (
       filters.to &&
-      createdDate > filters.to
+      documentDate > filters.to
     ) {
       return false;
     }
@@ -391,6 +399,7 @@ export function filterLabSheets(
 
     return [
       sheet.id,
+      sheet.doc_no ?? "",
       ...sheet.rows.flatMap((row) =>
         LAB_SAMPLE_FIELDS.map((key) => row[key]),
       ),

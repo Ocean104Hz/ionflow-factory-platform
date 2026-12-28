@@ -24,13 +24,8 @@ import {
 import type {
   MaterialIssueStockItem,
 } from "./material-issue-domain";
-import {
-  createStockMaterialMockSheets,
-} from "@/src/lib/mock-data/stock_remaining_materials_ff";
-
-import {
-  stockMaterialRowRef,
-} from "@/src/features/stock_remaining_materials_ff/stock_remaining_materials_ff_domain";
+import { useMaterialIssueStock } from "./use-material-issue-stock";
+import { formatThaiShortMonth } from "@/src/lib/date/thai-month";
 
 type MaterialIssueStockPickerModalProps = {
   selectedCode: string;
@@ -48,26 +43,8 @@ export function MaterialIssueStockPickerModal({
   const searchRef = useRef<HTMLInputElement>(null);
 
   const [search, setSearch] = useState("");
-  const [materials] = useState<MaterialIssueStockItem[]>(() => {
-    const sheets = createStockMaterialMockSheets();
-
-    const latestSheet = sheets
-      .sort((a, b) => b.id.localeCompare(a.id))[0];
-
-    if (!latestSheet) {
-      return [];
-    }
-
-    return latestSheet.rows
-      .filter((row) => Boolean(row.item.code?.trim()))
-      .map((row) => ({
-        id: `${latestSheet.id}-${stockMaterialRowRef(row)}`,
-        materialCode: row.item.code?.trim() ?? "",
-        materialName: row.item.name.trim(),
-        unit: row.item.unit?.trim() ?? "",
-        remainingQuantity: row.summary.closing_quantity,
-      }));
-  });
+  const { stock, error, loading, retry } = useMaterialIssueStock("materials");
+  const materials = stock?.items ?? [];
 
   const keyword = search.trim().toLowerCase();
 
@@ -169,6 +146,7 @@ export function MaterialIssueStockPickerModal({
 
           <p className="mt-2 text-xs text-muted-foreground">
             ข้อมูลจากสต็อกวัสดุคงเหลือ FF
+            {stock?.period ? ` เดือน ${formatThaiShortMonth(stock.period)}` : ""}
           </p>
         </div>
 
@@ -263,7 +241,14 @@ export function MaterialIssueStockPickerModal({
                       colSpan={6}
                       className="h-28 text-center text-muted-foreground"
                     >
-                      ไม่พบรายการวัสดุที่ค้นหา
+                      {loading ? (
+                        "กำลังโหลดข้อมูลสต็อก…"
+                      ) : error ? (
+                        <span role="alert" className="flex flex-col items-center gap-3">
+                          {error}
+                          <Button type="button" size="sm" variant="outline" onClick={retry}>ลองใหม่</Button>
+                        </span>
+                      ) : materials.length === 0 ? "ยังไม่มีข้อมูลในสต็อกวัสดุคงเหลือ FF" : "ไม่พบรายการวัสดุที่ค้นหา"}
                     </TableCell>
                   </TableRow>
                 )}

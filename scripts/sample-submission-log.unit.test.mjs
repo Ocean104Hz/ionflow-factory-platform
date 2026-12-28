@@ -575,7 +575,7 @@ test("iCon history card retains search, date filters, paging, row actions and co
   assert.match(source, /onEdit\(r\)/);
   assert.match(source, /onPrint\(r\)/);
   assert.match(source, /setDeleteTarget\(r\)/);
-  assert.match(source, /<AlertDialogAction[^>]*onClick=\{\(\) => \{ if \(deleteTarget\) onDelete\(deleteTarget\)/);
+  assert.match(source, /<ConfirmDialog[\s\S]*?variant="destructive"[\s\S]*?onConfirm=\{\(\) => \{ if \((?:!readOnly && )?deleteTarget\) onDelete\(deleteTarget\)/);
   assert.doesNotMatch(source, /FactoryDataTable|RowActionMenu/);
   const heads = [];
   function visit(node) {

@@ -1,10 +1,13 @@
 "use client";
 import type { NumberReservation } from "@/src/lib/document-number/contract";
+import { Button } from "@/src/components/ui/button";
 import { DocumentNumberGenerator } from "@/src/components/factory/document-number-generator";
 import { SubmissionLogAttachments } from "./submission_log_attachments";
 import { Input } from "@/src/components/ui/input";
 import ThaiBuddhistDatePicker from "@/src/components/ui/thai-buddhist-date-picker";
 import { cn } from "@/src/lib/utils";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/src/components/ui/select";
+import { thaiAddressOptions, useThaiAddress } from "@/src/lib/thai-address";
 import { Textarea } from "@/src/components/ui/textarea";
 import { Label } from "@/src/components/ui/label";
 import { Checkbox } from "@/src/components/ui/checkbox";
@@ -32,6 +35,8 @@ import {
 // NAN_SAMPLE_LOG_CHECKBOX_V4
 const squareChoiceClass = "relative rounded-none border-input data-[state=checked]:border-[#173b63] data-[state=checked]:bg-[#173b63] [&_svg]:hidden after:absolute after:left-1/2 after:top-1/2 after:hidden after:h-2.5 after:w-1.5 after:-translate-x-1/2 after:-translate-y-[60%] after:rotate-45 after:border-r-2 after:border-b-2 after:border-white after:content-[''] data-[state=checked]:after:block";
 
+const NO_ADDRESS = "__none";
+
 // NAN_SAMPLE_LOG_THAI_DATE_V5
 export function SubmissionLogSections({
   row,
@@ -39,12 +44,14 @@ export function SubmissionLogSections({
   errors = {},
   disabled = false,
   onNumberApply,
+  onNumberClear,
 }: {
   row: SubmissionLog;
   onChange?: (row: SubmissionLog) => void;
   errors?: LogErrors;
   disabled?: boolean;
   onNumberApply?: (reservation: NumberReservation) => void;
+  onNumberClear?: () => void;
 }) {
   const readOnly = !onChange,
     prefix = readOnly ? "read-log" : "log",
@@ -52,6 +59,10 @@ export function SubmissionLogSections({
     rr = q.receive_result,
     staff = row.staff_section,
     address = parseRequesterAddress(row.requester_address);
+  const thaiAddress = useThaiAddress(!readOnly);
+  const addressOptions = thaiAddressOptions(thaiAddress.provinces ?? [], address.province, address.district);
+  // Without the address list the four fields stay plain inputs.
+  const pickAddress = !readOnly && !thaiAddress.failed;
   const patch = (value: Partial<SubmissionLog>) =>
     onChange?.({ ...row, ...value });
   const fieldError = (key: string) =>
@@ -68,6 +79,7 @@ export function SubmissionLogSections({
     required = false,
     type = "text",
     multiline = false,
+    options?: string[],
   ) {
     const id = `${prefix}-${key}`,
       issue = errors[key === "sample_code_info" ? "sample_code" : key];
@@ -106,9 +118,30 @@ export function SubmissionLogSections({
           />
         ) : key === "doc_no" ? (
           <div className="flex min-w-0 items-center gap-2">
-            <Input id={id} value={value} readOnly aria-required={required} aria-invalid={!!issue} aria-describedby={issue ? `log-error-${key}` : undefined} className="min-w-0" />
-            {!row.id && onNumberApply && <DocumentNumberGenerator type="sample_submission_log" date={row.doc_date ?? ""} disabled={disabled} onApply={onNumberApply} />}
+            <Input id={id} value={value} readOnly placeholder="กรุณาสร้างเลขเอกสาร" aria-required={required} aria-invalid={!!issue} aria-describedby={issue ? `log-error-${key}` : undefined} className="min-w-0" />
+            {!row.id && onNumberApply && (value
+              ? <Button type="button" variant="outline" disabled={disabled} className="shrink-0" onClick={onNumberClear}>ล้างเลข</Button>
+              : <DocumentNumberGenerator type="sample_submission_log" date={row.doc_date ?? ""} disabled={disabled} onApply={onNumberApply} />)}
           </div>
+        ) : options ? (
+          <Select
+            value={value || NO_ADDRESS}
+            // Radix can report "" while the list changes; only real choices count.
+            onValueChange={(next) => { if (next) set(next === NO_ADDRESS ? "" : next); }}
+            disabled={disabled || (!options.length && !value)}
+          >
+            <SelectTrigger id={id} className="w-full bg-surface" aria-invalid={!!issue}>
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent position="popper" className="max-h-72">
+              <SelectItem value={NO_ADDRESS}>{key === "requester_province" && !thaiAddress.provinces ? "กำลังโหลด..." : `เลือก${label.replaceAll(" ", "")}`}</SelectItem>
+              {/* A typed value from an older document stays selectable. */}
+              {value && !options.includes(value) && <SelectItem value={value}>{value}</SelectItem>}
+              {options.map((option) => <SelectItem key={option} value={option}>{option}</SelectItem>)}
+            </SelectContent>
+          </Select>
+        ) : key === "requester_zipcode" && pickAddress ? (
+          <Input id={id} value={value} readOnly placeholder="—" />
         ) : multiline ? (
           <Textarea
             id={id}
@@ -341,10 +374,6 @@ export function SubmissionLogSections({
             )}
           </div>
         </div>
-        <p className="mt-3 text-xs text-muted-foreground">
-          กรอกที่อยู่เอง · ไม่มีการค้นหาจากบริการภายนอก
-          ข้อความเดิมที่แยกไม่ได้จะอยู่ในรายละเอียดที่อยู่ครบถ้วน
-        </p>
         <div className="mt-4 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
           {field("requester_province", "จังหวัด", address.province, (value) =>
             patch({
@@ -354,6 +383,10 @@ export function SubmissionLogSections({
                 value,
               ),
             }),
+            false,
+            "text",
+            false,
+            pickAddress ? addressOptions.provinces : undefined,
           )}
           {field(
             "requester_district",
@@ -367,6 +400,10 @@ export function SubmissionLogSections({
                   value,
                 ),
               }),
+            false,
+            "text",
+            false,
+            pickAddress ? addressOptions.districts : undefined,
           )}
           {field(
             "requester_subdistrict",
@@ -375,11 +412,19 @@ export function SubmissionLogSections({
             (value) =>
               patch({
                 requester_address: editRequesterAddress(
-                  row.requester_address,
-                  "subdistrict",
-                  value,
+                  editRequesterAddress(
+                    row.requester_address,
+                    "subdistrict",
+                    value,
+                  ),
+                  "zipcode",
+                  addressOptions.zipcodeOf(value),
                 ),
               }),
+            false,
+            "text",
+            false,
+            pickAddress ? addressOptions.subdistricts : undefined,
           )}
           {field(
             "requester_zipcode",

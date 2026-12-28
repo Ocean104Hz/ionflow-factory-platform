@@ -85,6 +85,8 @@ function createDemoSheet(
 
   return {
     id: `ilab-demo-${sheetCode}`,
+    doc_no: `LAB-2611${sheetCode}`,
+    doc_date: sentDate,
 
     created_at: createdAt,
     updated_at: createdAt,

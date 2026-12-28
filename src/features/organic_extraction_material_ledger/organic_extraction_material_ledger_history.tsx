@@ -42,7 +42,7 @@ const labels = {
   of: "จาก",
   mockDocuments: "เอกสาร",
   search: "ค้นหา",
-  searchPlaceholder: "รหัสเอกสาร / รหัสวัตถุดิบ / ชื่อวัตถุดิบ / ผู้จัดทำ",
+  searchPlaceholder: "เลขที่เอกสาร / รหัสวัตถุดิบ / ชื่อวัตถุดิบ / ผู้จัดทำ",
   fromDate: "จากวันที่เอกสาร",
   toDate: "ถึงวันที่เอกสาร",
   resetFilters: "ล้างตัวกรอง",
@@ -237,32 +237,29 @@ export function OrganicExtractionMaterialLedgerHistory({
         minWidth={1050}
         columns={[
           {
+            key: "doc_no",
+            label: "เลขที่เอกสาร",
+            render: (sheet) => (
+              <Button
+                type="button"
+                variant="link"
+                className="h-auto max-w-56 justify-start whitespace-normal break-all p-0 text-left"
+                aria-label={`ดูเอกสาร ${sheet.doc_no || sheet.id}`}
+                onClick={() => onView(sheet)}
+              >
+                {sheet.doc_no || "-"}
+              </Button>
+            ),
+          },
+          {
             key: "document_date",
             label: labels.docDate,
-            render: (sheet) => {
-              const date =
-                formatOrganicExtractionMaterialDate(sheet.document_date) ||
-                sheet.document_date;
-              return (
-                <div className="max-w-44 min-w-0">
-                  <Button
-                    type="button"
-                    variant="link"
-                    className="h-auto max-w-full justify-start whitespace-normal p-0 text-left"
-                    aria-label={`${labels.view}${labels.doc} ${date} ${labels.identifier} ${sheet.id}`}
-                    onClick={() => onView(sheet)}
-                  >
-                    {date}
-                  </Button>
-                  <p
-                    className="mt-1 max-w-44 truncate text-xs text-muted-foreground"
-                    title={sheet.id}
-                  >
-                    ID: {sheet.id}
-                  </p>
-                </div>
-              );
-            },
+            render: (sheet) => (
+              <span className="whitespace-nowrap tabular-nums">
+                {formatOrganicExtractionMaterialDate(sheet.document_date) ||
+                  sheet.document_date}
+              </span>
+            ),
           },
           {
             key: "quantity_count",
@@ -308,7 +305,7 @@ export function OrganicExtractionMaterialLedgerHistory({
             label: labels.actions,
             render: (sheet) => (
               <DocumentHistoryActions
-                label={`จัดการ ${sheet.id}`}
+                label={`จัดการ ${sheet.doc_no || sheet.id}`}
                 onView={() => onView(sheet)}
                 onPrint={() => onPrint(sheet)}
                 onEdit={() => onEdit(sheet)}

@@ -361,7 +361,8 @@ test("iCon-style NC form retains controlled fields and decisions, without a rese
   assert.match(workspace, /const nextErrors = validateNC\(report, records\)/);
   assert.match(workspace, /onSave=\{save\}/);
   assert.doesNotMatch(workspace, /\bonReset\b/);
-  assert.match(workspace, /onCancel=\{\(\) => request\(blankNC\(\)\)\}/);
+  assert.match(workspace, /onCancel=\{\(\) => request\(newNCToday\(\)\)\}/);
+  assert.match(workspace, /\.\.\.blankNC\(\),\s*doc_date: todayInBangkok\(\)/);
   assert.match(workspace, /if \(pending\) open\(pending\)/);
 });
 
@@ -403,7 +404,7 @@ test("iCon-style history keeps NC filters, all decisions, paging and confirmed a
   for (const action of ["onView", "onPrint", "onEdit"])
     assert.ok(history.includes(`onSelect={() => ${action}(r)}`), action);
   assert.match(history, /setDeleteTarget\(r\)/);
-  assert.match(history, /<AlertDialogAction onClick=\{\(\) => \{ if \(deleteTarget\) onDelete\(deleteTarget\)/);
+  assert.match(history, /<ConfirmDialog[\s\S]*?variant="destructive"[\s\S]*?onConfirm=\{\(\) => \{ if \((?:!readOnly && )?deleteTarget\) onDelete\(deleteTarget\)/);
   assert.equal((history.match(/onDelete\(deleteTarget\)/g) || []).length, 1);
   assert.match(history, /disabled=\{paged\.page <= 1\}/);
   assert.match(history, /disabled=\{paged\.page >= pages\}/);

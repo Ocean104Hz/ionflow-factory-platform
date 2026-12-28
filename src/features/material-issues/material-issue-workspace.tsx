@@ -87,9 +87,10 @@ function isMaterialIssueRecord(
                 "materialName",
                 "quantity",
                 "unit",
-                "damagedQuantity",
-                "additionalQuantity",
-            ]),
+            ]) &&
+            isObject(item) &&
+            typeof item.isDamaged === "boolean" &&
+            typeof item.isAdditional === "boolean",
         )
     );
 }
@@ -402,14 +403,19 @@ export function MaterialIssueWorkspace() {
     function handleItemChange(
         id: string,
         field: Exclude<keyof MaterialIssueItem, "id">,
-        value: string,
+        value: string | boolean,
     ): void {
         if (savingRef.current) return;
 
         setItems((previous) =>
             previous.map((item) =>
                 item.id === id
-                    ? { ...item, [field]: value }
+                    ? {
+                          ...item,
+                          // ชำรุด กับ เบิกเพิ่ม เลือกได้อย่างเดียวต่อรายการ
+                          ...(value === true && { isDamaged: false, isAdditional: false }),
+                          [field]: value,
+                      }
                     : item,
             ),
         );
@@ -707,6 +713,17 @@ export function MaterialIssueWorkspace() {
 
     return (
         <div className="factory-itech-theme min-w-0 space-y-5">
+            {tab === "form" && editingRecord && (
+              <DocumentEditBanner
+                documentNumber={editingRecord.documentNo}
+                unsaved={hasUnsavedChanges}
+                disabled={saving}
+                onCancel={() => {
+                  resetForm();
+                  setTab("history");
+                }}
+              />
+            )}
             <PageHeader
                 title="ใบเบิกจ่ายวัสดุ"
                 description="จัดการเอกสารใบเบิกจ่ายวัสดุ"
@@ -745,14 +762,6 @@ export function MaterialIssueWorkspace() {
             <div className="min-w-0 space-y-4">
                 {tab === "form" && (
                     <div className="min-w-0 space-y-5">
-                        {editingRecord && (
-                            <DocumentEditBanner
-                                documentNumber={editingRecord.documentNo}
-                                disabled={saving}
-                                onCancel={requestNewDocument}
-                            />
-                        )}
-
                         <MaterialIssueHeader
                             documentNo={documentNo}
                             editing={Boolean(editingId)}

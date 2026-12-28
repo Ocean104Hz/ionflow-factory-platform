@@ -5,7 +5,9 @@ import { Plus, Search, Trash2 } from "lucide-react";
 
 import { SectionCard } from "@/src/components/factory/patterns";
 import { Button } from "@/src/components/ui/button";
+import { Checkbox } from "@/src/components/ui/checkbox";
 import { Input } from "@/src/components/ui/input";
+import { MasterSelect } from "@/src/features/master-data/master-select";
 
 import {
   Table,
@@ -31,7 +33,7 @@ type MaterialIssueItemsProps = {
   onChange: (
     id: string,
     field: EditableItemField,
-    value: string,
+    value: string | boolean,
   ) => void;
   onAdd: () => void;
   onRemove: (id: string) => void;
@@ -113,7 +115,7 @@ export function MaterialIssueItems({
 
                 <TableHead
                   rowSpan={2}
-                  className="w-28 border-r text-center"
+                  className="w-40 border-r text-center"
                 >
                   หน่วย
                 </TableHead>
@@ -223,57 +225,35 @@ export function MaterialIssueItems({
                     />
                   </TableCell>
 
-                  {/* หน่วย */}
+                  {/* หน่วย จากหน้าตั้งค่า */}
                   <TableCell className="border-r">
-                    <Input
-                      aria-label={`หน่วย รายการ ${index + 1}`}
-                      value={item.unit}
-                      placeholder="หน่วย"
-                      onChange={(event) =>
-                        onChange(
-                          item.id,
-                          "unit",
-                          event.target.value,
-                        )
-                      }
-                    />
+                    <div className="**:data-[slot=label]:sr-only **:data-[slot=select-trigger]:w-full">
+                      <MasterSelect
+                        kind="units"
+                        label={`หน่วย รายการ ${index + 1}`}
+                        value={item.unit}
+                        showCode={false}
+                        optional={false}
+                        onChange={(value) => onChange(item.id, "unit", value)}
+                      />
+                    </div>
                   </TableCell>
 
                   {/* ชำรุด */}
-                  <TableCell className="border-r">
-                    <Input
+                  <TableCell className="border-r text-center">
+                    <Checkbox
                       aria-label={`ชำรุด รายการ ${index + 1}`}
-                      type="number"
-                      min="0"
-                      step="any"
-                      className="text-right"
-                      value={item.damagedQuantity}
-                      onChange={(event) =>
-                        onChange(
-                          item.id,
-                          "damagedQuantity",
-                          event.target.value,
-                        )
-                      }
+                      checked={item.isDamaged}
+                      onCheckedChange={(checked) => onChange(item.id, "isDamaged", checked === true)}
                     />
                   </TableCell>
 
                   {/* เบิกเพิ่ม */}
-                  <TableCell className="border-r">
-                    <Input
+                  <TableCell className="border-r text-center">
+                    <Checkbox
                       aria-label={`เบิกเพิ่ม รายการ ${index + 1}`}
-                      type="number"
-                      min="0"
-                      step="any"
-                      className="text-right"
-                      value={item.additionalQuantity}
-                      onChange={(event) =>
-                        onChange(
-                          item.id,
-                          "additionalQuantity",
-                          event.target.value,
-                        )
-                      }
+                      checked={item.isAdditional}
+                      onCheckedChange={(checked) => onChange(item.id, "isAdditional", checked === true)}
                     />
                   </TableCell>
 

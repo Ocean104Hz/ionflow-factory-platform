@@ -1,6 +1,7 @@
 "use client";
 import { businessFetch } from "@/src/lib/factory-path";
 
+import { DocumentEditBanner } from "@/src/components/factory/document-edit-banner";
 import { useEffect, useRef, useState } from "react";
 
 import { Button } from "@/src/components/ui/button";
@@ -1132,6 +1133,17 @@ export function WipReceivingIssuingWorkspace() {
       <OrganicLoadStatus {...documents} />
       {/* Page Header */}
 
+      {tab === "form" && draft.id && (
+        <DocumentEditBanner
+          documentNumber={draft.doc_no || formatWipDate(draft.document_date)}
+          unsaved={hasUnsavedChanges}
+          disabled={busy}
+          onCancel={() => {
+            openSheet(createNewWipSheet());
+            setTab("history");
+          }}
+        />
+      )}
       <PageHeader
         title="บันทึกการรับ-จ่าย WIP"
         description="บันทึกรับ-จ่าย WIP ได้หลายใบต่อวัน และปรับยอด Stock WIP ต่อเนื่อง"

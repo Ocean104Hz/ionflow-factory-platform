@@ -1,6 +1,7 @@
 
 "use client";
 
+import { DocumentEditBanner } from "@/src/components/factory/document-edit-banner";
 import { canApplyNumberDate, type NumberReservation } from "@/src/lib/document-number/contract";
 import { useRef, useState, useSyncExternalStore } from "react";
 import { Button } from "@/src/components/ui/button";
@@ -115,7 +116,7 @@ function SubmissionLogWorkspaceContent() {
   async function save() {
     const issues = validateLog(row, records);
     if (!row.id && (!numberReservation || numberReservation.documentNo !== row.doc_no || numberReservation.documentDate !== row.doc_date || Date.parse(numberReservation.expiresAt) <= Date.now())) {
-      issues.doc_no = "กรุณาจองเลขเอกสารก่อนบันทึก";
+      issues.doc_no = row.doc_no ? "เลขที่เอกสารหมดอายุ กรุณาล้างเลขแล้วสร้างใหม่" : "กรุณาสร้างเลขที่เอกสาร";
     }
     setErrors(issues);
 
@@ -147,6 +148,17 @@ function SubmissionLogWorkspaceContent() {
 
   return (
     <div className="min-w-0 space-y-5 pt-3">
+      {tab === "form" && row.id && (
+        <DocumentEditBanner
+          documentNumber={row.doc_no}
+          unsaved={JSON.stringify(row) !== baseline}
+          disabled={busy}
+          onCancel={() => {
+            open(newLogDraft());
+            setTab("history");
+          }}
+        />
+      )}
       <PageHeader
         title="แบบบันทึกการนำส่งตัวอย่างวิเคราะห์"
         description="จัดการเอกสารการนำส่งตัวอย่างวิเคราะห์"
@@ -156,7 +168,11 @@ function SubmissionLogWorkspaceContent() {
             disabled={busy || loading || !!loadError}
             onCreate={() => changeTab("form")}
             unsaved={JSON.stringify(row) !== baseline}
-            onHistory={() => changeTab("history")}
+            onHistory={() => {
+              // Close a saved document, so "สร้างเอกสาร" starts a blank one.
+              if (row.id) open(newLogDraft());
+              changeTab("history");
+            }}
           />
         }
       />
@@ -189,26 +205,6 @@ function SubmissionLogWorkspaceContent() {
                 void save();
               }}
             >
-              {row.id && (
-                <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-warning/30 bg-warning/10 px-4 py-3 text-sm">
-                  <p className="break-all">
-                    กำลังแก้ไขเอกสาร:{" "}
-                    <span className="font-semibold">
-                      {row.doc_no}
-                    </span>
-                  </p>
-
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="sm"
-                    onClick={() => request(newLogDraft())}
-                  >
-                    ยกเลิกการแก้ไข
-                  </Button>
-                </div>
-              )}
-
               <div
                 ref={summary}
                 tabIndex={-1}
@@ -247,6 +243,11 @@ function SubmissionLogWorkspaceContent() {
                   if (row.id || !canApplyNumberDate(row.doc_date ?? "", reservation.documentDate)) return;
                   setNumberReservation(reservation);
                   setRow(current => ({ ...current, doc_no: reservation.documentNo, doc_date: reservation.documentDate }));
+                  setErrors(current => Object.fromEntries(Object.entries(current).filter(([key]) => key !== "doc_no")));
+                }}
+                onNumberClear={() => {
+                  setNumberReservation(null);
+                  setRow(current => ({ ...current, doc_no: "" }));
                 }}
                 onChange={(r) => {
                   if (!row.id && r.doc_date !== row.doc_date) {

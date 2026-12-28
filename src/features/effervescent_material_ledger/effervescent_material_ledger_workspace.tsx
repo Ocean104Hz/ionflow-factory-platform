@@ -1,5 +1,8 @@
 "use client";
 
+import { DocumentEditBanner } from "@/src/components/factory/document-edit-banner";
+import { canApplyNumberDate, numberMatchesDraft, type NumberReservation } from "@/src/lib/document-number/contract";
+import { formatThaiDate, todayInBangkok } from "@/src/lib/date/thai-date";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useReactToPrint } from "react-to-print";
 
@@ -33,6 +36,12 @@ import { EffervescentMaterialLedgerDetail } from "./effervescent_material_ledger
 import { EffervescentMaterialLedgerForm } from "./effervescent_material_ledger_form";
 import { EffervescentMaterialLedgerHistory } from "./effervescent_material_ledger_history";
 import { EffervescentMaterialLedgerPaper } from "./effervescent_material_ledger_paper";
+
+/** A new form starts on the day it is opened. */
+const newSheetToday = (documentKey: string) => ({
+  ...createBlankEffervescentMaterialLedgerSheet(documentKey),
+  record_date: todayInBangkok(),
+});
 
 type TabKey = "form" | "history";
 
@@ -111,12 +120,14 @@ export function EffervescentMaterialLedgerWorkspace() {
   const { records, busy, loading, loadError } = documents;
 
   const [draft, setDraft] = useState<EffervescentMaterialLedgerSheet>(() =>
-    createBlankEffervescentMaterialLedgerSheet(INITIAL_DOCUMENT_KEY),
+    newSheetToday(INITIAL_DOCUMENT_KEY),
   );
 
+  const [numberReservation, setNumberReservation] = useState<NumberReservation | null>(null);
+  const [docNoError, setDocNoError] = useState("");
   const [baseline, setBaseline] = useState(() =>
     JSON.stringify(
-      createBlankEffervescentMaterialLedgerSheet(INITIAL_DOCUMENT_KEY),
+      newSheetToday(INITIAL_DOCUMENT_KEY),
     ),
   );
 
@@ -142,10 +153,34 @@ export function EffervescentMaterialLedgerWorkspace() {
     ? (records.find((sheet) => sheet.id === activeDetailId) ?? null)
     : null;
 
+  function applyNumber(reservation: NumberReservation) {
+    if (draft.id || !canApplyNumberDate(draft.record_date, reservation.documentDate)) return;
+    setNumberReservation(reservation);
+    setDraft((current) => ({ ...current, doc_no: reservation.documentNo, record_date: reservation.documentDate }));
+    setDocNoError("");
+    setMessage("");
+  }
+  function clearNumber() {
+    setNumberReservation(null);
+    setDraft((current) => ({ ...current, doc_no: "" }));
+  }
+  /** A number belongs to its date, so changing the date of a new document drops it. */
+  function changeDraft(next: EffervescentMaterialLedgerSheet) {
+    const dropNumber = !next.id && next.record_date !== draft.record_date;
+    if (dropNumber) setNumberReservation(null);
+    setDraft(dropNumber ? { ...next, doc_no: "" } : next);
+  }
+  function numberError(): string {
+    if (draft.id || numberMatchesDraft(numberReservation, draft.doc_no, draft.record_date, "")) return "";
+    return draft.doc_no ? "เลขที่เอกสารหมดอายุ กรุณาล้างเลขแล้วสร้างใหม่" : "กรุณาสร้างเลขที่เอกสาร";
+  }
+
   function openSheet(sheet: EffervescentMaterialLedgerSheet) {
     const next = structuredClone(sheet);
 
     setDraft(next);
+    setNumberReservation(null);
+    setDocNoError("");
     setBaseline(JSON.stringify(next));
     setTab("form");
     setMessage("");
@@ -162,15 +197,23 @@ export function EffervescentMaterialLedgerWorkspace() {
 
   function handleNew() {
     requestOpenSheet(
-      createBlankEffervescentMaterialLedgerSheet(crypto.randomUUID()),
+      newSheetToday(crypto.randomUUID()),
     );
   }
 
   async function handleSave() {
     if (busy || loading || loadError) return;
+    const invalidNumber = numberError();
+    setDocNoError(invalidNumber);
+    if (invalidNumber) {
+      setMessageError(true);
+      setMessage("ยังบันทึกไม่ได้ กรุณาตรวจสอบข้อมูล");
+      return;
+    }
 
     try {
-      const saved = await documents.save(draft);
+      const saved = await documents.save(draft, draft.id ? undefined : numberReservation?.id);
+      setNumberReservation(null);
 
       setDraft(saved);
       setBaseline(JSON.stringify(saved));
@@ -232,11 +275,12 @@ export function EffervescentMaterialLedgerWorkspace() {
     }
 
     if (draft.id === deletedId) {
-      const next = createBlankEffervescentMaterialLedgerSheet(
+      const next = newSheetToday(
         crypto.randomUUID(),
       );
 
       setDraft(next);
+      setNumberReservation(null);
       setBaseline(JSON.stringify(next));
     }
 
@@ -250,6 +294,18 @@ export function EffervescentMaterialLedgerWorkspace() {
     <div className="factory-itech-theme min-w-0 space-y-5">
       <OrganicLoadStatus {...documents} />
 
+      {tab === "form" && draft.id && (
+        <DocumentEditBanner
+          label={draft.doc_no ? undefined : "กำลังแก้ไขเอกสารวันที่:"}
+          documentNumber={draft.doc_no || formatThaiDate(draft.record_date) || draft.id}
+          unsaved={hasUnsavedChanges}
+          disabled={busy}
+          onCancel={() => {
+            openSheet(newSheetToday(crypto.randomUUID()));
+            setTab("history");
+          }}
+        />
+      )}
       <PageHeader
         title="บันทึกการรับ - จ่าย วัตถุดิบเม็ดฟู่"
         description="แบบบันทึกวัตถุดิบเม็ดฟู่ตามเอกสาร FR-P2-36/Rev.00"
@@ -279,13 +335,6 @@ export function EffervescentMaterialLedgerWorkspace() {
         {/* Document form */}
         {tab === "form" && (
           <div className="mt-3 min-w-0 space-y-4">
-            {draft.id && (
-              <div className="rounded-lg border border-warning/30 bg-warning/5 px-4 py-3 text-sm">
-                กำลังแก้ไขเอกสาร{" "}
-                <span className="break-all font-semibold">{draft.id}</span>
-              </div>
-            )}
-
             <fieldset
               disabled={busy || loading || Boolean(loadError)}
               className="min-w-0"
@@ -293,11 +342,14 @@ export function EffervescentMaterialLedgerWorkspace() {
               <EffervescentMaterialLedgerForm
                 sheet={draft}
                 onChange={(next) => {
-                  setDraft(next);
+                  changeDraft(next);
                   setMessage("");
                 }}
                 onSave={handleSave}
                 onReset={handleNew}
+                numberError={docNoError}
+                onNumberApply={applyNumber}
+                onNumberClear={clearNumber}
               />
             </fieldset>
           </div>
@@ -389,7 +441,7 @@ export function EffervescentMaterialLedgerWorkspace() {
 
             <AlertDialogDescription>
               คุณกำลังจะลบเอกสารเลขที่{" "}
-              {deleteSheet?.id ?? ""}
+              {deleteSheet?.doc_no || "-"}
             </AlertDialogDescription>
           </AlertDialogHeader>
 

@@ -143,14 +143,24 @@ export function LabSampleReceivingDetail({
                     i-Lab แบบบันทึกรับตัวอย่าง
                   </h2>
 
-                  <div className="mt-3 grid gap-3 text-sm sm:grid-cols-2">
+                  <div className="mt-3 grid gap-3 text-sm sm:grid-cols-3">
                     <div>
                       <p className="text-xs text-muted-foreground">
-                        รหัสเอกสารภายใน
+                        เลขที่เอกสาร
                       </p>
 
                       <p className="mt-1 break-all font-medium">
-                        {sheet.id}
+                        {sheet.doc_no || "-"}
+                      </p>
+                    </div>
+
+                    <div>
+                      <p className="text-xs text-muted-foreground">
+                        วันที่เอกสาร
+                      </p>
+
+                      <p className="mt-1 font-medium">
+                        {formatLabDate(sheet.doc_date ?? "") || "-"}
                       </p>
                     </div>
 
