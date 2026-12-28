@@ -713,9 +713,9 @@ export function MaterialIssueWorkspace() {
                 actions={
                     <DocumentViewActions
                         showingForm={tab === "form"}
-                        createLabel="สร้างใบเบิกจ่ายวัสดุ"
                         disabled={saving}
                         onCreate={requestNewDocument}
+                        unsaved={hasUnsavedChanges}
                         onHistory={() => {
                             if (savingRef.current || saving) return;
                             setTab("history");

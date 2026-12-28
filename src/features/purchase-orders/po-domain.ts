@@ -102,8 +102,8 @@ export function savePo(records: readonly PurchaseOrder[], doc: PurchaseOrder, id
   return { records: old ? records.map((r) => r.id === saved.id ? saved : r) : [saved,...records], errors: {}, saved };
 }
 export const allowedActions = (status: PoStatus): PoAction[] => ({
-  draft: ["submit","cancel"], pending_approval: ["approve","reject","return_draft","cancel"],
-  approved: ["cancel"], partial_received: [], received: ["close"], rejected: ["submit","cancel"],
+  draft: ["submit", "cancel", "delete"], pending_approval: ["approve", "reject", "return_draft", "cancel"],
+  approved: ["cancel"], partial_received: [], received: ["close"], rejected: ["submit", "cancel"],
   cancelled: ["delete"], closed: [],
 })[status] as PoAction[];
 export function transitionPo(records: readonly PurchaseOrder[], ids: readonly string[], action: PoAction, at: string): PurchaseOrder[] {

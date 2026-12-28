@@ -188,6 +188,18 @@ test("raw ingredients and finite positive quantities are mandatory, duplicates r
   );
 });
 
+test("packaging can come from remaining and customer materials, but not the RM code list", () => {
+  const s = state();
+  const f = freshFormula(s);
+  const pack = (materialId, materialSource) => ({
+    ...f,
+    packaging: [{ materialId, materialSource, materialCode: "PK", materialName: "ขวด", quantity: 1, unit: "ใบ", remarks: "" }],
+  });
+  for (const args of [["rem-mat:1", "remaining_material_ff"], ["cust-mat:1", "customer_material"]])
+    assert.equal(d.saveFormula(s, pack(...args), false, "new", at).formulas.find((row) => row.id === "new").packaging[0].materialId, args[0]);
+  assert.throws(() => d.saveFormula(s, pack("rm-code:1", "raw_material_code"), false, "new", at), /ไม่พบบรรจุภัณฑ์/);
+});
+
 test("parent/material references, stock-only types, dates and statuses are checked in domain", () => {
   const s = state();
   const f = freshFormula(s);

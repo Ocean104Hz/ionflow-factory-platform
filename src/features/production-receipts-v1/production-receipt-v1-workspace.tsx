@@ -65,6 +65,7 @@ function Field({
 export function ProductionReceiptV1Workspace() {
   const [tab, setTab] = useState<"form" | "history">("history");
   const [doc, setDoc] = useState<ReceiptDocumentV1>(newReceiptDocumentV1);
+  const [blankDoc, setBlankDoc] = useState(doc);
   const [orderId, setOrderId] = useState("none");
   const [saving, setSaving] = useState(false);
   const [numberOpen, setNumberOpen] = useState(false);
@@ -105,7 +106,9 @@ export function ProductionReceiptV1Workspace() {
     try {
       const result = await productionRequest<SavedReceipt>("receipt", { action: "save", row: { ...doc, orderId, reservationId: numberReservation.id } });
       setNotice(`บันทึก ${result.documentNumber} แล้ว`);
-      setDoc(newReceiptDocumentV1());
+      const next = newReceiptDocumentV1();
+      setDoc(next);
+      setBlankDoc(next);
       setNumberReservation(null);
       setOrderId("none");
       setTab("history");
@@ -172,7 +175,7 @@ export function ProductionReceiptV1Workspace() {
 
   return (
     <div className="factory-itech-theme mx-auto w-full max-w-375 space-y-5 pb-10 [&_.factory-page-header_h1]:text-primary [&_.factory-page-header_h1]:font-bold **:data-[slot=card-title]:text-primary">
-      <PageHeader title="ใบรับยอดผลิต V1" actions={<DocumentViewActions showingForm={tab === "form"} createLabel="สร้างใบรับยอดผลิต" disabled={loading || saving} onCreate={() => setTab("form")} onHistory={() => setTab("history")} />} />
+      <PageHeader title="ใบรับยอดผลิต V1" actions={<DocumentViewActions showingForm={tab === "form"} disabled={loading || saving} onCreate={() => setTab("form")} unsaved={doc !== blankDoc || orderId !== "none"} onHistory={() => setTab("history")} />} />
       <div className="min-w-0 space-y-4">
         {notice && <p role="status">{notice}</p>}
         {saveError && <p role="alert" className="text-danger">{saveError}</p>}

@@ -4,7 +4,7 @@
 
 **Part 4 • Production BLOCKED • Sandbox ON HOLD** [ผลอ่านจริงเวลา 14:12–14:20 น.](release-verification.md) ยืนยัน ionflow-central-postgres ฐาน production 18.7 และ effective ADMIN โดยไม่มีแถวตรง Worker ไม่มีสิทธิ์ข้อมูลหรือ EXECUTE ใน public ยังไม่ได้ใช้ session bootstrap หรือพิสูจน์ GRANT จริง ตรวจ Hub ไม่พบแถวขัดกับ CHECK ทั้ง 5 ไม่มีการเปลี่ยนฐานจริง
 
-Factory `da11c0e` ยังขาดหน้าและ API ของ Foliar ที่มีใน `main@30e425b` ฐานจริงมีหลักฐานโครงสร้าง 0034–0036 แล้ว Hub `c4a48a1` ยังไม่รวม 3 migration ที่อยู่ใน working tree ชุด 38 templates ตรง checksum แต่ยังไม่อนุมัติเปิดใช้งาน
+รวม `main@30e425b` กับ `refactor/factory-clone-readiness@514d9e3` ในเครื่องแล้ว ระบบรายงานรับจ่ายสินค้าสำเร็จรูป ตรวจรับวัสดุและ QC ใช้สิทธิ์และฐานตามโรงงาน สินค้ารอบรรจุยังเป็นข้อมูลชั่วคราวในหน้าเว็บตาม main มี 43 เส้นทางใน businessModules และเมนู Foliar สูงสุด 32 รายการตามสิทธิ์ เกณฑ์เดิม 29 รายการเป็นผลก่อนรวมสาขา Hub `c4a48a1` ยังมี migration 3 ไฟล์ที่ Git ยังไม่ติดตาม
 
 **ประวัติรอบก่อนแก้ 0003** ผู้ใช้ยืนยันว่ายังไม่มี Sandbox ที่อนุมัติ [ตรวจ Cloud SQL ต้นทางและสิทธิ์ผู้ตรวจ](0003-rehearsal.md) เวลา 11:25–11:28 น. ไทย ยืนยัน 18.7, backup สำเร็จ 7/7, อ่านช่วง PITR และ IAM ต้นทาง 6/6 ได้ ยังตรวจ IAM ปลายทางไม่ได้ Restore, ผู้มอบ Worker และผลต่อ 12 บัญชีบน Sandbox ยัง NOT RUN ไม่มีการเปิด session ฐานข้อมูลหรือเปลี่ยน Cloud รอบนี้
 
@@ -15,9 +15,9 @@ Factory `da11c0e` ยังขาดหน้าและ API ของ Foliar �
 | Part | Implementation | Testing | Migration | Production Readiness |
 | --- | --- | --- | --- | --- |
 | 1 Outbox | [Worker ตามรอบ การกู้คืนและ API ผู้ดูแล](outbox-recovery.md) พร้อมในเครื่อง | PASS Factory 8/8 และ Hub 17/17 รวมบริการจำลองและฐานชั่วคราว | ไม่มี migration ใหม่ ใช้ template 0006 และสัญญา Hub เดิม | ยังไม่ตั้งรอบบน Cloud หรือยืนยัน OIDC และ Foliar จริง |
-| 2 Runtime | [41 โมดูลบนทะเบียนใหม่และสิทธิ์ผู้ดูแล](multi-tenant-runtime.md) | PASS Factory 121 และ Hub 55 เฉพาะในเครื่อง | 0007 และ Hub 20261226190000 ผ่านฐานชั่วคราว | รอทดสอบทุก workflow, การแยกหลายแท็บ, Foliar และ Cloud จริง |
+| 2 Runtime | [41 โมดูลก่อนรวม mainและสิทธิ์ผู้ดูแล](multi-tenant-runtime.md) | PASS Factory 121 และ Hub 55 เฉพาะในเครื่อง | 0007 และ Hub 20261226190000 ผ่านฐานชั่วคราว | รอทดสอบทุก workflow, การแยกหลายแท็บ, Foliar และ Cloud จริง |
 | 3 Cloud | [ออก credential, หมุนรุ่น, สร้างคู่บัญชี, Job และ Scheduler](cloud-automation.md) | PASS PostgreSQL 20, Job 5 และ Hub 17 ใช้ Cloud จำลอง | 0008 ผ่านฐานชั่วคราว ยังไม่ใช้จริง | BLOCKED รอ IAM, บริการจริงและการตรวจ release |
-| 4 Readiness | 0003 และเกณฑ์สิทธิ์อยู่ใน da11c0e | Gateway 15/15 บน 18.6 หลัง checkout ตรวจ checksum 38/38 | ฐานชั่วคราวผ่าน 0003–0008 ส่วน Production สอดคล้องถึง 0002 ไม่มีตารางประวัติ registry และ Hub 72/75 | BLOCKED ผู้มอบจริง หลักฐาน release/recovery, catalog 18.7 และความต่างจาก main |
+| 4 Readiness | รวม main และ Template 41/41, REVIEW_REQUIRED | ฟังก์ชันและ API 24/24 เมนูและเลขเอกสาร 6/6 เส้นทาง 1/1 บน PostgreSQL 18.6 ผ่าน Gateway 16/16 และ Template 2/2 | ซ้อม 0003–0008 และ Foliar 0034–0036 เฉพาะฐานชั่วคราว Production สอดคล้องถึง 0002 และ Hub 72/75 ตามหลักฐานเดิม | BLOCKED ขาด preflight ด้วย bootstrap, history, recovery, catalog 18.7, อนุมัติและตรวจชุดเผยแพร่ |
 | 5 Deployment | ผู้ใช้รับผิดชอบการ deploy | NOT RUN ทั้ง 20 ขั้น | รอ Part 4 | ยังไม่ deploy หรือเปลี่ยน traffic |
 
 [ส่งต่อ Part 5 แบบมีเงื่อนไข](../handoffs/CURRENT.md) ยังต้องปิดข้อค้าง Part 4 ก่อน deploy หรือเริ่ม E2E คงทั้งสอง flag เป็น false ผลจาก Parts ก่อนหน้าแยกจากผล Part 4
@@ -60,10 +60,10 @@ APPLIED หมายถึงผู้ใช้ให้ผลการใช้
 
 | ส่วนงาน | ผลที่บันทึกไว้ |
 | --- | --- |
-| Factory template generation | ผ่าน 38 เทมเพลตในสอง schema รวมถึงการปฏิเสธสิทธิ์บางรายการ การ rollback และ replay ดู [ขอบเขตการทดสอบ](factory-template-review.md) |
+| Factory template generation | ผ่าน 41 เทมเพลตในสอง schema รวมถึงการปฏิเสธสิทธิ์บางรายการ การ rollback และ replay ดู [ขอบเขตการทดสอบ](factory-template-review.md) |
 | 0003 | ทดสอบ [provisioning gateway และบัญชีแยก](provisioning-identities.md) แล้ว |
 | Database gateway, migration runner/history, verifier | Atomic DDL, catalog verification, rollback, locked retry and COMMIT reconciliation tested on disposable PostgreSQL 18.6. ดู [การกู้คืน](factory-database-recovery.md) |
-| Database executor/backend/gateway integration | Tested through the worker with separate disposable SCRAM logins and 38 pinned test templates |
+| Database executor/backend/gateway integration | Worker ผ่านก่อนรวมสาขากับชุดเดิม 38 ไฟล์ ชุด 41 ไฟล์ผ่านเฉพาะ Template และ Gateway กับ SCRAM สองโรงงาน ยังไม่ได้รัน Worker suite ใหม่ |
 | 0004 | ผ่านการทดสอบ [รับงาน ลองใหม่ ป้องกันงานเก่าเขียนทับ และกู้คืนงาน](provisioning-job-recovery.md) |
 | 0005 | ทดสอบบัญชี SCRAM แยกโรงงาน การลองซ้ำ และสิทธิ์ของ UID แล้ว ดู [ผลตรวจและข้อจำกัดเมนูเดิม](factory-runtime-access.md) |
 | 0006 และสัญญา Hub | [ผลตรวจบริการรายโรงงาน](factory-services.md) ผ่านชุด Factory 36/36 และ Hub 23/23 |

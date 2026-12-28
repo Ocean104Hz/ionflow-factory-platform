@@ -4,8 +4,12 @@ import type { ProductionOrder, Source } from "@/src/lib/mock-data";
 export type ProductionPurchasingFilters = Filters & { pickupToday: boolean };
 
 const bangkokDate = new Intl.DateTimeFormat("en-CA", {
-  timeZone: "Asia/Bangkok", calendar: "gregory", numberingSystem: "latn",
-  year: "numeric", month: "2-digit", day: "2-digit",
+  timeZone: "Asia/Bangkok",
+  calendar: "gregory",
+  numberingSystem: "latn",
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
 });
 
 function localDay(value: string): string {
@@ -14,7 +18,9 @@ function localDay(value: string): string {
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return "";
   const parts = bangkokDate.formatToParts(date);
-  return ["year", "month", "day"].map(type => parts.find(part => part.type === type)?.value ?? "").join("-");
+  return ["year", "month", "day"]
+    .map((type) => parts.find((part) => part.type === type)?.value ?? "")
+    .join("-");
 }
 
 export function matchesProductionPurchasingFilters(
@@ -25,7 +31,7 @@ export function matchesProductionPurchasingFilters(
 ): boolean {
   if (order.source !== source) return false;
   if (filters.from && filters.to && filters.from > filters.to) return false;
-  const search = `${order.number} ${order.customer} ${order.company} ${order.salesOrder} ${order.items.map(item => item.sku).join(" ")}`.toLowerCase();
+  const search = `${order.number} ${order.customer} ${order.company} ${order.salesOrder} ${order.items.map((item) => item.sku).join(" ")}`.toLowerCase();
   if (!search.includes(filters.search.trim().toLowerCase())) return false;
   if (filters.status !== "all" && order.document !== filters.status) return false;
   if (filters.from || filters.to) {
@@ -33,5 +39,19 @@ export function matchesProductionPurchasingFilters(
     if (!received || (filters.from && received < filters.from) || (filters.to && received > filters.to)) return false;
   }
   if (filters.pickupToday && (!today || localDay(order.pickup) !== today)) return false;
-  return filters.cancellation === "all" || (filters.cancellation === "none" ? !order.cancellation : order.cancellation?.status === "รอพิจารณา");
+  switch (filters.cancellation) {
+    case "all":
+      return true;
+    case "none":
+      return !order.cancellation;
+    case "pending":
+    case "pending_factory_decision":
+      return order.cancellation?.status === "รอพิจารณา";
+    case "accepted":
+      return order.cancellation?.status === "ยกเลิกแล้ว";
+    case "rejected":
+      return order.cancellation?.status === "โรงงานปฏิเสธ";
+    default:
+      return false;
+  }
 }

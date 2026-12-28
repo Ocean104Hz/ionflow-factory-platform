@@ -26,6 +26,8 @@ export type DashboardData = {
     orders: number | null;
     producedLitres: number | null;
     productionReports: number | null;
+    /** Reports not measured in litres; left out of producedLitres. */
+    otherUnitReports: number | null;
     packedTon: number | null;
   };
   topSales: SalesLine[] | null;

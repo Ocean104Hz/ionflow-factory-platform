@@ -1,6 +1,14 @@
 # ส่งต่องานสร้างโรงงาน
 
-## Part 4 — Production Read-only Preflight วันที่ 28 ธันวาคม 2026
+## Part 4 — รวม main ในเครื่อง วันที่ 28 ธันวาคม 2026
+
+ฐานร่วมเดิม • Production BLOCKED • Sandbox ON HOLD • ไม่ Push หรือ Deploy
+
+- ใช้ผลรวมบน `integration/factory-platform-main` ของ `514d9e3` และ `30e425b` เป็นจุดอ้างอิงสำหรับ refactor ในเครื่อง ไม่ย้อนรวมสี่ฟังก์ชันซ้ำ ไม่สันนิษฐานว่า origin มีผลรวมนี้แล้ว
+- [รายละเอียดไฟล์และคำสั่ง](../docs/release-verification.md) ครอบคลุม Template 41 ไฟล์, Gateway, API, เมนูและเส้นทางเฉพาะที่ตรวจ คงประวัติ WIP และหัวกระดาษรายโรงงาน การซ้อม 18.6 ไม่ยืนยัน 18.7 ผล Build เดิมไม่ครอบคลุมการรวมครั้งนี้
+- งานถัดไปใน Part 4 ใช้หลักฐานผู้ดูแลยืนยัน history ของ registry และ recovery ใช้ session ของ platform_bootstrap_admin รัน scripts/release/platform-preflight.sql เมื่อยืนยันฐานถึง 0002 เท่านั้น ตรวจ catalog บน 18.7 ชั่วคราวเมื่อมี binary ที่อนุมัติ เก็บ migration Hub ทั้งสามไว้ในชุดเผยแพร่ ตรวจการใช้งานจริงและ Build ผลรวมเมื่ออนุมัติ ห้ามเปิด flags หรือ Apply จนกว่าจะผ่านเงื่อนไขและอนุมัติชุดจริง
+
+## ประวัติ Part 4 — Production Read-only Preflight วันที่ 28 ธันวาคม 2026
 
 **BLOCKED สำหรับ Apply • Sandbox ON HOLD** อ่าน [หลักฐาน คำสั่งและ checksum](../docs/release-verification.md), [สถานะ](../docs/STATUS.md) และ [Roadmap](../docs/ROADMAP.md) รอบนี้กลับจาก main ที่สะอาดไป `refactor/factory-clone-readiness@da11c0e` ตามที่อนุมัติ Hub ยังอยู่ `main@c4a48a1` มีงานค้างเดิม ไม่แก้ไฟล์ Hub
 

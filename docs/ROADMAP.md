@@ -61,11 +61,11 @@
 
 ## Part 4 — Production Readiness & Database Migration
 
-**สถานะ** [ตรวจ catalog ฐานจริงหลังเปลี่ยน HEAD](release-verification.md) แล้ว คงสถาปัตยกรรมฐานร่วม Sandbox ON HOLD ยัง BLOCKED สำหรับ Apply และการปล่อยแอป
+**สถานะ** รวม `main@30e425b` กับ `refactor/factory-clone-readiness@514d9e3` บน integration ในเครื่อง [ผลตรวจและคำสั่ง](release-verification.md) ยัง BLOCKED สำหรับ Production และ Sandbox ON HOLD
 
 **ขอบเขตและสิ่งที่ต้องมี** ตรวจ preflight และ postflight รายเป้าหมาย ยืนยัน instance, ฐาน, schema, role, grants, history, ผลกระทบ lock, backup, PITR, recovery และ rollback หรือ forward fix ก่อน apply และ verify เฉพาะเป้าหมายที่อนุญาต ห้าม reset ลบข้อมูล หรือแก้ประวัติเพื่อให้ผ่าน หยุดเมื่อพบ drift
 
-- Factory ตรวจ 38 templates ตาม manifest ปัจจุบัน ลำดับ checksum dependencies และ schema isolation บน PostgreSQL ชั่วคราวรุ่นเป้าหมาย ตรวจ catalog ตาราง constraint index role ACL การทำงานพร้อมกัน rollback และการปฏิเสธ template ผิดปกติ คง REVIEW_REQUIRED, executable=false และ trusted release list ว่างจนผ่านเกณฑ์และได้รับอนุมัติ
+- Factory ตรวจ 41 templates ตาม manifest ปัจจุบัน ลำดับ checksum dependencies และ schema isolation บน PostgreSQL ชั่วคราวรุ่นเป้าหมาย ตรวจ catalog ตาราง constraint index role ACL การทำงานพร้อมกัน rollback และการปฏิเสธ template ผิดปกติ คง REVIEW_REQUIRED, executable=false และ trusted release list ว่างจนผ่านเกณฑ์และได้รับอนุมัติ
 - ไม่รัน 0001–0002 ซ้ำ ตรวจ login และ gateway ก่อน 0003 ตรวจคิวก่อน 0004 ที่ถอนสิทธิ์เขียนตรงของ Worker ตรวจ function, ACL และ lock ตรวจ 0005 กับงานเก่าที่ไม่มี UID ก่อน 0006 ตามด้วย 0007_factory_suspension และ [0008_factory_cloud_operations](cloud-automation.md#migration) ตรวจสิทธิ์และการเปิดกลับเฉพาะโรงงานที่ระงับได้ ตรวจ catalog สิทธิ์แยกก่อนและหลังตั้งค่าโมดูล
 - Hub ตรวจ `20261226170000_platform_factory_events` ก่อน `20261226180000_platform_order_status_events` ตามด้วย `20261226190000_platform_documents` ตรวจ API และฐานของเวอร์ชันเก่าและใหม่ทั้งสองฝั่งก่อนจัดลำดับเผยแพร่
 - ตรวจข้อกำหนดเมนู 43 กับ 46 โดยเฉพาะ stock_raw_material_codes และ stock_customer_materials ก่อนแก้ seed หรือ test ตรวจ config, flag ปิดไม่เรียกบริการใหม่, ADC, proxy/socket ใน production mode และความปลอดภัยของ session
@@ -74,9 +74,9 @@
 
 **เกณฑ์รับงาน** ตรวจฐานชั่วคราวและ migration ตามสิทธิ์ ทำ Production Build และตรวจ Cloud เมื่อได้รับอนุมัติเท่านั้น
 
-- [x] ตรวจ checksum และการใช้ 38 templates บนสอง schema ในฐานชั่วคราว ซ้อม Factory 0003–0008 และ Hub 72+3 แล้ว
-- [x] Production Build ในเครื่องทั้งสอง repository ผ่านด้วยค่าทดสอบ
-- [x] ตรวจทะเบียน Foliar ยืนยัน 29 เมนูและสิทธิ์คลัง ตรวจ registry catalog กับประวัติ Hub 72 รายการและซ้อมลำดับจริงบนฐานชั่วคราว
+- [x] ตรวจ checksum และการใช้ 41 templates บนสอง schema ในฐานชั่วคราว ซ้อม Factory 0003–0008 และ Hub 72+3 แล้ว
+- [x] Production Build ในเครื่องทั้งสอง repository ผ่านด้วยค่าทดสอบก่อนรวมสาขา ผลนี้ไม่ครอบคลุมโค้ดที่รวมใหม่
+- [x] ตรวจทะเบียน Foliar ยืนยัน 29 เมนูเดิมก่อนรวม main และสิทธิ์คลัง ตรวจ registry catalog กับประวัติ Hub 72 รายการและซ้อมลำดับจริงบนฐานชั่วคราว
 - [x] [ตรวจผลกระทบแบบอ่านอย่างเดียวและซ้อมวิธีแก้ 0003](0003-remediation.md) กับกรณีผู้ใช้เดิมยังต้องใช้ public บนฐานชั่วคราว
 - [x] [จำแนก 12 บัญชีและตรวจอำนาจผู้มอบผ่าน catalog](0003-change-list.md) พร้อมรายการเสนอก่อน 0003
 - [x] จัดทำ [แผนซ้อม 0003 บน Cloud SQL 18.7 แยก](0003-rehearsal.md) พร้อมตารางตรวจ 12 บัญชีและวิธีกู้คืน ทดสอบ postflight และ Rollback ด้วยบัญชีจำลองบน 18.6
@@ -85,7 +85,8 @@
 - [x] ทดสอบให้ 0003 และ Workflow เดิมทำงานบน PostgreSQL ชั่วคราวโดยคง PUBLIC USAGE และสิทธิ์ของ 12 บัญชีจำลอง ตรวจการปฏิเสธสิทธิ์เกินที่ Job, Gateway และ Runtime
 - [x] ตรวจเป้าหมาย 18.7, effective ADMIN, ACL ของ Worker, registry, Hub 72/75 และ CHECK ใหม่ทั้ง 5 แบบอ่านอย่างเดียว ตรวจ bytes หลังสลับสาขาและทดสอบ Gateway กับชุดที่ checkout
 - [ ] ยืนยันประวัติ registry จากผู้ดำเนินการและ preflight ใน session bootstrap ที่ได้รับอนุญาต ตรวจหลักฐาน recovery ก่อนขอ Apply ผล GRANT จริงพิสูจน์ไม่ได้ด้วยการอ่านเท่านั้น ห้ามใช้สิทธิ์เขียนเพื่อทดลอง
-- [ ] ก่อนปล่อยแอปต้องรักษาหน้าและ API ของ Foliar ที่เพิ่มใน main ตรวจความสอดคล้องกับ 0034–0036 และให้ชุด release ของ Hub รวม migration ค้างทั้งสาม ก่อนอนุมัติ template ต้องยืนยัน catalog รุ่นเป้าหมายตามเกณฑ์เดิม
+- [x] รวม Foliar ทั้งสี่ส่วนและงาน main เข้ากับ Factory Context ตรวจเมนู 32 รายการตามสิทธิ์ ทดสอบ SQL เดิม 0034–0036 และ Template 41 ไฟล์บน 18.6
+- [ ] ยืนยันชุดเผยแพร่ Hub มี migration ค้างทั้งสาม ตรวจ Build ของผลรวมและทดสอบใช้งานจริงในขอบเขตที่อนุมัติ
 - [ ] ตรวจ template บนรุ่นเป้าหมาย ยืนยันการอนุมัติ แผนสำรองและกู้คืน และ migration ที่จำเป็นผ่าน apply และ verify จริง
 - [ ] ไม่มี release blocker และ Firebase, Secret Manager, GCS, OIDC ผ่านใน environment ที่อนุญาต
 - [ ] ตรวจ Foliar และ Hub เดิมผ่าน พร้อมส่งมอบ configuration และขั้นตอน deployment ให้ผู้ใช้

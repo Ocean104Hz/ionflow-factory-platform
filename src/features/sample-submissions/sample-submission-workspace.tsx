@@ -77,7 +77,7 @@ export function SampleSubmissionWorkspace() {
       <PageHeader
         title="ใบส่งตัวอย่าง"
         description="จัดการตัวอย่างที่นำส่งวิเคราะห์และบันทึกผลรายตัวอย่าง"
-        actions={<DocumentViewActions showingForm={tab === "form"} createLabel="สร้างใบส่งตัวอย่าง" disabled={busy || loading || !!loadError} onCreate={() => request(newSubmission())} onHistory={() => setTab("history")} />}
+        actions={<DocumentViewActions showingForm={tab === "form"} disabled={busy || loading || !!loadError} onCreate={() => request(newSubmission())} unsaved={JSON.stringify(report) !== baseline} onHistory={() => setTab("history")} />}
       />
       {loading && <p role="status">กำลังโหลดเอกสาร…</p>}
       {loadError && <p role="alert" className="text-danger">{loadError} กรุณารีเฟรชหน้าเพื่อโหลดอีกครั้ง</p>}

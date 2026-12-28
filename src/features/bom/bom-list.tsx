@@ -5,10 +5,6 @@ import {
   Filter,
   Settings2,
   Search,
-  ArrowRight,
-  PackagePlus,
-  ClipboardList,
-  FlaskConical,
   Eye,
   Pencil,
   Box,
@@ -248,22 +244,30 @@ export function BOMList() {
       ),
     },
   ];
+  const activePanel: Panel =
+    panel?.type === "formulaNew" &&
+    state.masters.some(
+      (m) => m.id === panel.masterId && !canHaveFormula(m),
+    )
+      ? { type: "master", id: panel.masterId }
+      : panel;
   function renderPanel() {
-    if (!panel) return null;
-    if (panel.type === "masterEdit" && !panel.id)
+    if (!activePanel) return null;
+    if (activePanel.type === "masterEdit" && !activePanel.id)
       return (
         <BOMMasterForm
           onSaved={(id) => {
-            setPanel({ type: "master", id });
+            setSelectedMasterId(id);
+            setPanel({ type: "formulaNew", masterId: id });
             setMessage("สร้างข้อมูลหลักแล้ว");
           }}
           onClose={() => setPanel(null)}
         />
       );
-    if (panel.type === "master" || panel.type === "masterEdit") {
-      const master = state.masters.find((m) => m.id === panel.id);
+    if (activePanel.type === "master" || activePanel.type === "masterEdit") {
+      const master = state.masters.find((m) => m.id === activePanel.id);
       if (!master) return <EmptyState title="ไม่พบข้อมูลหลักนี้แล้ว" />;
-      return panel.type === "masterEdit" ? (
+      return activePanel.type === "masterEdit" ? (
         <BOMMasterForm
           initial={master}
           onSaved={(id) => {
@@ -288,8 +292,8 @@ export function BOMList() {
         />
       );
     }
-    if (panel.type === "formulaNew") {
-      const master = state.masters.find((m) => m.id === panel.masterId);
+    if (activePanel.type === "formulaNew") {
+      const master = state.masters.find((m) => m.id === activePanel.masterId);
       return master ? (
         <BOMFormulaForm
           master={master}
@@ -303,10 +307,10 @@ export function BOMList() {
         <EmptyState title="ไม่พบสินค้าต้นทาง" />
       );
     }
-    const formula = state.formulas.find((f) => f.id === panel.id);
+    const formula = state.formulas.find((f) => f.id === activePanel.id);
     const master = state.masters.find((m) => m.id === formula?.masterId);
     if (!formula || !master) return <EmptyState title="ไม่พบสูตรนี้แล้ว" />;
-    return panel.type === "formulaEdit" ? (
+    return activePanel.type === "formulaEdit" ? (
       <BOMFormulaForm
         master={master}
         initial={formula}
@@ -334,7 +338,7 @@ export function BOMList() {
           <p className="mt-2 text-sm text-slate-500">จัดการรายการสินค้า วัตถุดิบ และสูตรการผลิตแต่ละเวอร์ชัน</p>
         </div>
         <div className="flex min-w-0 flex-col gap-3 sm:flex-row sm:flex-wrap sm:justify-end">
-            <div className="relative block w-full min-w-0 sm:w-[280px]">
+            <div className="relative block w-full min-w-0 sm:w-70">
               <Search aria-hidden="true" className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
               <Input id="bom-search" aria-label="ค้นหาสินค้า / วัตถุดิบ" placeholder="ค้นหารหัสสินค้า หรือชื่อสินค้า..." value={draft.search} onChange={(e) => {
                 const search = e.target.value;
@@ -351,25 +355,6 @@ export function BOMList() {
         </div>
       </section>
       {error && <div><p role="alert">{error}</p><Button onClick={retry}>ลองใหม่</Button></div>}
-      <section aria-label="ขั้นตอนการจัดการสูตร" className="rounded-3xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5 dark:border-border dark:bg-card">
-        <div className="grid items-stretch gap-3 lg:grid-cols-[1fr_54px_1fr_54px_1fr]">
-          {[
-            { title: "สร้างรายการหลัก", description: "กำหนดสินค้า วัตถุดิบ หรือสินค้ากึ่งสำเร็จรูป", icon: PackagePlus },
-            { title: "เพิ่มสูตรการผลิต", description: "สร้างเวอร์ชันและส่วนประกอบของแต่ละสูตร", icon: ClipboardList },
-            { title: "ดูและจัดการสูตร", description: "ตรวจสอบ แก้ไข และกำหนดสถานะการใช้งาน", icon: FlaskConical },
-          ].map(({ title, description, icon: Icon }, index) => (
-            <div key={title} className={`flex gap-4 rounded-2xl border p-4 ${index === 0 ? "lg:col-start-1" : index === 1 ? "lg:col-start-3" : "lg:col-start-5"} ${index === 1 ? "border-teal-200 bg-teal-50/70 text-teal-700 dark:border-teal-900 dark:bg-teal-950/30 dark:text-teal-300" : "border-primary/20 bg-primary/5 text-primary dark:text-foreground"}`}>
-              <div className="relative flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl bg-white shadow-sm dark:bg-card">
-                <Icon aria-hidden="true" className="h-6 w-6" />
-                <span className={`absolute -left-1 -top-1 flex h-5 w-5 items-center justify-center rounded-full text-[10px] font-black text-white ${index === 1 ? "bg-teal-700" : "bg-itech-primary"}`}>{index + 1}</span>
-              </div>
-              <div><h2 className="font-bold">{title}</h2><p className="mt-1 text-xs leading-5 text-slate-600 dark:text-muted-foreground">{description}</p></div>
-            </div>
-          ))}
-          <div className="hidden items-center justify-center text-slate-300 lg:col-start-2 lg:row-start-1 lg:flex"><ArrowRight aria-hidden="true" className="h-6 w-6" /></div>
-          <div className="hidden items-center justify-center text-slate-300 lg:col-start-4 lg:row-start-1 lg:flex"><ArrowRight aria-hidden="true" className="h-6 w-6" /></div>
-        </div>
-      </section>
       <section aria-label="สรุปข้อมูล BOM" className="grid overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-sm sm:grid-cols-3 sm:divide-x sm:divide-slate-100 dark:border-border dark:bg-card dark:divide-border">
         {[
           { label: "รายการหลักทั้งหมด", count: state.masters.length, icon: Box, unit: "รายการ", tone: "bg-primary/10 text-primary dark:text-foreground" },
@@ -501,33 +486,33 @@ export function BOMList() {
         </div>
       </section>
       <Dialog
-        open={!!panel}
+        open={!!activePanel}
         onOpenChange={(open) => {
           if (!open) setPanel(null);
         }}
       >
-        <DialogContent showCloseButton={false} className={`factory-itech-theme flex max-h-[92vh] w-[calc(100%-2rem)] flex-col gap-0 overflow-hidden rounded-3xl border-0 bg-white p-0 shadow-2xl ${panel?.type === "masterEdit" ? "sm:max-w-3xl" : panel?.type === "formula" ? "sm:max-w-5xl" : panel?.type === "formulaNew" || panel?.type === "formulaEdit" ? "sm:max-w-6xl" : "sm:max-w-[1680px]"}`}>
+        <DialogContent showCloseButton={false} className={`factory-itech-theme flex max-h-[92vh] w-[calc(100%-2rem)] flex-col gap-0 overflow-hidden rounded-3xl border-0 bg-white p-0 shadow-2xl ${activePanel?.type === "masterEdit" ? "sm:max-w-3xl" : activePanel?.type === "formula" ? "sm:max-w-5xl" : activePanel?.type === "formulaNew" || activePanel?.type === "formulaEdit" ? "sm:max-w-6xl" : "sm:max-w-[1680px]"}`}>
           <DialogHeader className="relative shrink-0 gap-0 border-b border-slate-100 bg-white px-6 py-5 pr-16 text-left">
             <DialogTitle className="text-xl font-bold leading-normal text-primary">
-              {panel?.type === "masterEdit"
-                  ? panel.id ? "แก้ไขข้อมูลรายการหลัก" : "เพิ่มรายการหลัก"
-                  : panel?.type === "master"
-                    ? (() => { const item = state.masters.find((m) => m.id === panel.id); return item && !canHaveFormula(item) ? "ข้อมูลวัตถุดิบ" : "สูตรการผลิตภายใต้รายการนี้"; })()
-                    : panel?.type === "formulaNew"
+              {activePanel?.type === "masterEdit"
+                  ? activePanel.id ? "แก้ไขข้อมูลรายการหลัก" : "เพิ่มรายการหลัก"
+                  : activePanel?.type === "master"
+                    ? (() => { const item = state.masters.find((m) => m.id === activePanel.id); return item && !canHaveFormula(item) ? "ข้อมูลวัตถุดิบ" : "สูตรการผลิตภายใต้รายการนี้"; })()
+                    : activePanel?.type === "formulaNew"
                       ? "เพิ่มสูตรการผลิต"
-                      : panel?.type === "formulaEdit"
+                      : activePanel?.type === "formulaEdit"
                         ? "แก้ไขสูตรการผลิต"
-                        : state.formulas.find((f) => f.id === panel?.id)?.name ?? "รายละเอียดสูตร BOM"}
+                        : state.formulas.find((f) => f.id === activePanel?.id)?.name ?? "รายละเอียดสูตร BOM"}
             </DialogTitle>
             <DialogDescription className="mt-1 text-sm text-slate-500">
               {(() => {
-                if (!panel) return "";
-                if (panel.type === "masterEdit" && !panel.id) return "สร้างสินค้า วัตถุดิบ หรือสินค้ากึ่งสำเร็จรูปสำหรับผูกสูตร";
-                if (panel.type === "formula" || panel.type === "formulaEdit") {
-                  const formula = state.formulas.find((f) => f.id === panel.id);
+                if (!activePanel) return "";
+                if (activePanel.type === "masterEdit" && !activePanel.id) return "สร้างสินค้า วัตถุดิบ หรือสินค้ากึ่งสำเร็จรูปสำหรับผูกสูตร";
+                if (activePanel.type === "formula" || activePanel.type === "formulaEdit") {
+                  const formula = state.formulas.find((f) => f.id === activePanel.id);
                   return formula ? `${formula.code} · ${formula.version}` : "";
                 }
-                const id = panel.type === "formulaNew" ? panel.masterId : panel.id;
+                const id = activePanel.type === "formulaNew" ? activePanel.masterId : activePanel.id;
                 const item = state.masters.find((m) => m.id === id);
                 return item ? `${item.code} · ${item.name}` : "";
               })()}
@@ -535,12 +520,12 @@ export function BOMList() {
             <DialogClose asChild><button type="button" className="absolute right-6 top-5 rounded-xl p-2 text-slate-400 transition hover:bg-slate-100 hover:text-slate-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-ring" aria-label="ปิดหน้าต่าง"><X className="h-5 w-5" /></button></DialogClose>
           </DialogHeader>
           <div
-            className={panel?.type === "masterEdit" || panel?.type === "formulaNew" || panel?.type === "formulaEdit" ? "min-h-0 overflow-y-auto overscroll-contain bg-white" : panel?.type === "master" && state.masters.some((item) => item.id === panel.id && canHaveFormula(item)) ? "min-h-0 overflow-y-auto overscroll-contain bg-primary/5 p-4 sm:p-5" : "min-h-0 overflow-y-auto overscroll-contain p-5"}
+            className={activePanel?.type === "masterEdit" || activePanel?.type === "formulaNew" || activePanel?.type === "formulaEdit" ? "min-h-0 overflow-y-auto overscroll-contain bg-white" : activePanel?.type === "master" && state.masters.some((item) => item.id === activePanel.id && canHaveFormula(item)) ? "min-h-0 overflow-y-auto overscroll-contain bg-primary/5 p-4 sm:p-5" : "min-h-0 overflow-y-auto overscroll-contain p-5"}
             tabIndex={0}
             role="region"
             aria-label="รายละเอียด BOM เลื่อนเพื่อดูข้อมูลเพิ่มเติม"
           >
-            <div key={panel ? JSON.stringify(panel) : "closed"}>
+            <div key={activePanel ? JSON.stringify(activePanel) : "closed"}>
               {renderPanel()}
             </div>
           </div>

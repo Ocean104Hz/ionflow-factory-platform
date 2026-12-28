@@ -651,6 +651,11 @@ test("business URLs bind images, imports and navigation to the current tab",asyn
     assert.equal(moduleUrl(path,"/pr"),path);
     assert.throws(()=>moduleUrl(path,"/factories/missing/pr"));
   }
+  const stockPath="/api/packaging-documents?kind=packing_summary_stock_products";
+  const picker=readFileSync("src/features/packing-summary/packing-summary-stock-product-modal.tsx","utf8");
+  assert.match(picker,/await businessFetch\(\s*"\/api\/packaging-documents\?kind=packing_summary_stock_products"/);
+  assert.equal(moduleUrl(stockPath,prefix+"/packing-summary"),"/api"+prefix+"/modules/packaging-documents?kind=packing_summary_stock_products");
+  assert.equal(moduleUrl(stockPath,"/packing-summary"),stockPath);
   assert.equal(businessHref("/pr/new",prefix+"/pr"),prefix+"/pr/new");
   assert.equal(modulePage(["pr","123","edit"]),"pr");
   assert.equal(modulePage(["settings","admin"]),undefined);

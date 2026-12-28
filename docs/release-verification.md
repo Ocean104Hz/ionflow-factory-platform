@@ -2,6 +2,47 @@
 
 28 ธันวาคม 2026 • [Roadmap](ROADMAP.md) • [สถานะ](STATUS.md) • [งานส่งต่อ](../handoffs/CURRENT.md)
 
+## ผลรวม Factory main วันที่ 28 ธ.ค. 2026
+
+**ผ่านเฉพาะการตรวจในเครื่อง • Production BLOCKED • Sandbox ON HOLD** ใช้ merge base `901224b` เทียบ `main@30e425b` กับ Part 4 ที่เริ่มจาก `da11c0e` ก่อนมี commit ภายนอก `229e510` และ `514d9e3` รวมงานต่อจาก MERGE_HEAD ที่เปิดไว้บน `integration/factory-platform-main` ตรวจ origin ด้วย `git ls-remote --heads origin main refactor/factory-clone-readiness integration/factory-platform-main` พบสองหัวแรกตรงกับ main และ refactor ในเครื่องตามลำดับ ไม่เขียน remote
+
+### ขอบเขตที่รวมและตรวจ
+
+- [หน้าโรงงาน](../app/factories/[factoryId]/[...path]/page.tsx) และ [ตัวส่งคำขอ](../app/api/factories/[factoryId]/modules/[...path]/route.ts) ใช้ session เดิม ตรวจ module และ role ผ่าน handler เดิม ใน src/features รวม finished-goods-movements, production_pending_packing, material-receiving-inspection และ raw-material-inspections ใช้ businessFetch และทะเบียนชื่อโรงงานสำหรับหัวกระดาษ แยกแบบฟอร์ม Foliar เดิม ตัวเลือก PR/PO อ่านตามสิทธิ์ สินค้ารอบรรจุเก็บเฉพาะหน้านั้นตามขอบเขต main
+- [สิทธิ์ใน Gateway](../src/server/platform-admin/provisioning/database-gateway.ts) เพิ่ม production_pending_packing ให้ factory_admin ตอนสร้างใหม่ ส่วนรายงานรับจ่ายมาจาก 0035 และตรวจรับวัสดุมาจาก 0015 ไม่แก้ ACL เดิม ตรวจเมนู Foliar 36 ปลายทางรวมซ่อมบำรุงที่ซ่อนไว้ 4 รายการ กลุ่ม QC และ คลัง ตามเดิม
+- รวมงานส่วนอื่นจาก main ตามคำสั่งเพิ่มเติม รักษา schema ที่มาจาก server ใน src/server/dashboard.ts และตัวกรองรหัสโรงงานใน src/server/sales-hub/production.ts แก้ packing-summary-stock-product-modal.tsx ให้ผ่าน businessFetch รักษาการอ่านเอกสาร QC เดิมและเส้นกรอบพิมพ์ ใช้ deleted_at ที่ src/server/organic-documents.ts และ CANCELLED ที่ src/server/stock/wip-stock-service.ts เพื่อเก็บประวัติขณะคำนวณยอดใหม่ สิทธิ์ของ Template 0004 ไม่อนุญาตให้ลบ organic_documents
+- SQL Foliar ต้นฉบับทั้ง up/down 0034–0036 ตรง Git blob ของ main เมื่อตรวจด้วย git ls-tree และ git hash-object เตรียมสำเนาด้วย scripts/prepare-factory-template.mjs ในไดเรกทอรีชั่วคราว 38 ไฟล์แรกตรงกับชุดเก่าทุกไบต์ เพิ่มคอลัมน์ QC, สองตารางรายงานและเลขเอกสารตามลำดับ โรงงานใหม่ไม่มีข้อมูลให้ backfill จึงไม่ใช้ตารางชั่วคราวและ lock จองเลขของ Foliar ใน 0036
+- [Manifest](../migrations/factory-template/manifest.json) 41/41 ไฟล์ LF ตรวจ SHA-256 จาก bytes จริงตามลำดับ digest ทดสอบ `41f1e41f998fde5ffdfe8c9e6380ed57ddeba643fc55fe57a2eb0c2b01821552` บน 18.6 ปรับ migration-runner.ts, database-contract.ts และจำนวนไฟล์ใน tests ที่อ้างชุดเดิม คง REVIEW_REQUIRED, executable=false และรายการอนุมัติว่าง
+
+### คำสั่งที่ใช้จาก Factory root
+
+```powershell
+git merge-base HEAD main
+git diff --name-status 901224b main
+git status --porcelain -uall
+git -C ../ionflow-sales-hub status --porcelain -uall
+node --experimental-strip-types --test --test-isolation=none scripts/finished-goods-movements.unit.test.mjs scripts/material-receiving-inspection.unit.test.mjs scripts/qc-raw-material-paper.unit.test.mjs
+node --experimental-strip-types --test --test-isolation=none --test-name-pattern="^(Foliar navigation|sidebar has canonical|Foliar has 32|hidden legacy pages|sidebar keeps shared|PR and PO use distinct)" scripts/identity-access.unit.test.mjs scripts/sidebar-menu.contract.test.mjs scripts/document-number.unit.test.mjs
+node --experimental-strip-types --test --test-isolation=none --test-name-pattern="^business URLs bind" scripts/factory-login-boundary.unit.test.mjs
+$env:PG18_BIN='C:\Program Files\PostgreSQL\18\bin'; node --conditions=react-server --experimental-strip-types --experimental-test-module-mocks --test --test-concurrency=1 scripts/factory-template.postgres.test.mjs
+$env:PG18_BIN='C:\Program Files\PostgreSQL\18\bin'; node --conditions=react-server --experimental-strip-types --experimental-test-module-mocks --test --test-concurrency=1 scripts/factory-gateway.postgres.test.mjs
+node node_modules/eslint/bin/eslint.js 'app/api/factories/[factoryId]/modules/[...path]/route.ts' 'app/factories/[factoryId]/[...path]/page.tsx' 'scripts/cloud-jobs.unit.test.mjs' 'scripts/document-number.unit.test.mjs' 'scripts/factory-gateway.postgres.test.mjs' 'scripts/factory-template.postgres.test.mjs' 'scripts/factory-template.unit.test.mjs' 'scripts/fixtures/factory-postgres.mjs' 'scripts/identity-access.unit.test.mjs' 'scripts/prepare-factory-template.mjs' 'scripts/provisioning-worker.postgres.test.mjs' 'scripts/qc-raw-material-paper.unit.test.mjs' 'scripts/sidebar-menu.contract.test.mjs' 'src/components/factory/branding-provider.tsx' 'src/components/factory/confirm-dialog.tsx' 'src/components/factory/patterns.tsx' 'src/features/material-receiving-inspection/material-receiving-inspection-workspace.tsx' 'src/features/raw-material-inspections/paper-domain.ts' 'src/features/raw-material-inspections/paper-print-preview.tsx' 'src/features/raw-material-inspections/paper-print-sheet.tsx' 'src/features/raw-material-inspections/paper-print.ts' 'src/features/raw-material-inspections/raw-material-inspections.tsx' 'src/features/raw-material-inspections/raw-material-paper-workspace.tsx' 'src/lib/branding.ts' 'src/lib/business-modules.ts' 'src/lib/constants/navigation.ts' 'src/lib/document-number/contract.ts' 'src/server/document-number/service.ts' 'src/server/platform-admin/provisioning/database-contract.ts' 'src/server/platform-admin/provisioning/database-gateway.ts' 'src/server/platform-admin/provisioning/migration-runner.ts' 'src/server/raw-material-inspections/paper-repository.ts' 'app/(factory)/finished-goods-movements/page.tsx' 'app/(factory)/production_pending_packing/page.tsx' 'app/api/finished-goods-movements/route.ts' 'app/api/qc-raw-material-paper/materials/route.ts' 'scripts/finished-goods-movements.unit.test.mjs' 'src/features/finished-goods-movements/**/*.{ts,tsx}' 'src/features/production_pending_packing/**/*.{ts,tsx}' 'src/features/raw-material-inspections/use-paper-raw-materials.ts' 'src/features/raw-material-inspections/use-supplier-master.ts' 'src/server/finished-goods-movements.ts'
+node node_modules/eslint/bin/eslint.js src/components/factory/patterns.tsx src/features/packing-summary/packing-summary-stock-product-modal.tsx src/features/packing-summary/packing-summary-workspace.tsx src/features/wip_receiving_issuing/wip_receiving_issuing_workspace.tsx src/features/raw-material-inspections/paper-print-sheet.tsx src/features/raw-material-inspections/raw-material-paper-workspace.tsx src/server/organic-documents.ts src/server/stock/wip-stock-service.ts src/server/dashboard.ts src/server/sales-hub/production.ts scripts/factory-login-boundary.unit.test.mjs
+git diff --check
+git diff --cached --check
+```
+
+- PASS 24/24 ฟังก์ชันและ API รวมการจำลอง session, 6/6 เมนูและเลขที่, 1/1 เส้นทางในแท็บ ผ่าน focused ESLint และตรวจ diff ของผลรวม ทดสอบ 24 ข้อซ้ำหลังแก้ conflict ตัวพิมพ์และหน้า QC
+- PASS Template 2/2 และ Gateway 16/16 รวม parent บน PostgreSQL 18.6 ที่สร้างใหม่บน loopback ทดสอบข้อมูลเดิมจำลองกับ SQL Foliar ต้นฉบับแยกจากการใช้ 41 Template สอง schema มี 62 ตารางธุรกิจต่อโรงงานและ history อีกหนึ่ง ตรวจ ownership, constraint, index, สิทธิ์, checksum, replay, rollback และ concurrent provisioning สอง SCRAM login ใช้ SQL จริงผ่าน business session จอง FGM2612001 ได้แยกกัน ชื่อวัตถุดิบต่างกันแม้ใช้รหัสเดียวกัน ปฏิเสธการลบของอีกโรงงาน ใช้ fixture สำหรับ registry, session และ secret ไม่มี Cloud จริง
+- รอบแรกตรวจพบ catalog และ runtime ACL digest เก่าคลาดเคลื่อนหลังเพิ่มสองตาราง จึงคำนวณค่าจาก schema ว่างและตรวจซ้ำ พบหน้า QC ใน main ไม่เปิดเอกสารเดิมและเส้นพิมพ์ต่างจากข้อกำหนด จึงคงพฤติกรรมเดิมร่วมกับชื่อวัตถุดิบและปรับ regression ตรวจชื่อกับการ escape
+- NOT RUN การทดสอบทุกโมดูลที่เข้ามาจาก main รวม WIP ครบกระบวนการ, Worker suite, Full Build, Full Suite, Cloud และ E2E การทดสอบก่อนรวมไม่ได้รับรองการเปลี่ยน login จากภายนอก
+
+### Release Gate ที่ยังค้าง
+
+ตรวจ SHA-256 ของไฟล์ Factory 0003–0008 และ Hub สามรายการตรงกับหลักฐานด้านล่าง ฐานจริงอ้างอิงผลอ่านเวลา 14:12–14:20 น. ไม่มีการต่อ Production รอบรวมสาขา ไม่มี session DB ของ platform_bootstrap_admin สำหรับ preflight และไม่มีหลักฐานใหม่ของ registry history หรือการกู้คืนครบตามเกณฑ์ การอ่าน effective ADMIN ไม่พิสูจน์ว่า GRANT สำเร็จ ยังไม่มี PostgreSQL 18.7 ชั่วคราวสำหรับตรวจ catalog ใหม่ ไม่สร้าง Sandbox และไม่ซ้อมบน Production
+
+เมื่อผ่านเกณฑ์และได้รับอนุมัติให้ใช้จริง ให้ตรวจเป้าหมายซ้ำตามหัวข้อการใช้ migration ด้านล่าง รวม artifact ของ Hub ที่ยัง untracked ให้ครบ 170000 → 180000 → 190000 ตรวจผู้รับก่อนเปิดผู้ส่ง จากนั้น Factory preflight ที่ 0002 → 0003 ถึง 0008 ตามลำดับ → postflight ห้ามรัน Foliar 0034–0036 ซ้ำตามหลักฐานโครงสร้างเดิม และไม่ใช้ชุด Template กับฐาน Foliar คง FACTORY_PROVISIONING_ENABLED=false และ FACTORY_SERVICES_ENABLED=false
+
 ## ผลตรวจ Production Read-only หลังเปลี่ยน HEAD • 28 ธ.ค. 2026 เวลา 14:12–14:20 น. ไทย
 
 **BLOCKED สำหรับ Apply และ release** ตรวจ Factory `refactor/factory-clone-readiness@da11c0e` หลังสลับจาก `main@30e425b` ตามที่อนุมัติเมื่อ working tree สะอาด ตรวจ Hub `main@c4a48a1` พร้อมไฟล์ใน working tree ที่ยังไม่ commit ไม่มีการใช้สิทธิ์เขียนหรือทดลอง GRANT บน Production

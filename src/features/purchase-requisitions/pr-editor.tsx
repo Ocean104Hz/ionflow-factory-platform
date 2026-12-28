@@ -286,7 +286,7 @@ export function PREditor({
               : router.push(original ? `/pr/${original.id}` : "/pr")
           }
         >
-          กลับโดยไม่บันทึก
+          ยกเลิก
         </Button>
         <Button type="button" variant="outline" disabled={saving} onClick={() => void persist(false)}>
           บันทึกฉบับร่าง

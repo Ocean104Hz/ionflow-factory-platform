@@ -131,6 +131,8 @@ export function ProductionReportsWorkspace() {
       setSaving(false);
     }
   }
+  const hasUnsavedChanges = !!report && JSON.stringify(flow.reports.find(({ id }) => id === report.id)) !== JSON.stringify(report);
+
   return (
     <div className="min-w-0 space-y-5">
       <PageHeader
@@ -139,10 +141,10 @@ export function ProductionReportsWorkspace() {
         actions={
           <DocumentViewActions
             showingForm={tab === "form"}
-            createLabel="สร้างรายงาน"
             disabled={saving || loading || !!error}
-            confirmCreate={!!report && JSON.stringify(flow.reports.find(({ id }) => id === report.id)) !== JSON.stringify(report)}
+            confirmCreate={hasUnsavedChanges}
             onCreate={() => { setReservation(null); setReport(null); setErrors({}); setMessage(""); setTab("form"); }}
+            unsaved={hasUnsavedChanges}
             onHistory={() => setTab("history")}
           />
         }

@@ -13,9 +13,9 @@ import { blankItem, lineAmount, money, poTotals, type PurchaseOrder, type PoErro
 const columns = [
   { label: "ลำดับ", width: 60 }, { label: "ค้นหา", width: 76 }, { label: "รหัสสินค้า", width: 175 }, { label: "ชื่อสินค้า", width: 220 },
   { label: "ข้อมูลจำเพาะ", width: 210 }, { label: "จำนวน", width: 125 }, { label: "ราคา/หน่วย", width: 140 }, { label: "ภาษี", width: 130 },
-  { label: "จำนวนเงิน", width: 155 }, { label: "หน่วย", width: 120 }, { label: "วันจัดส่งสินค้า", width: 170 }, { label: "หมายเหตุ", width: 220 }, { label: "จัดการ", width: 76 },
+  { label: "จำนวนเงิน", width: 155 }, { label: "หน่วย", width: 190 }, { label: "วันจัดส่งสินค้า", width: 170 }, { label: "หมายเหตุ", width: 220 }, { label: "จัดการ", width: 76 },
 ];
-export type PickerKind = "supplier" | "warehouse" | "material" | "pr";
+export type PickerKind = "supplier" | "warehouse" | "material" | "unit" | "pr";
 export function PoForm({ doc, errors, onChange, onSave, onCancel, onPick, onNumber, readOnly = false }: {
   doc: PurchaseOrder; errors: PoErrors; onChange: (doc: PurchaseOrder) => void;
   onSave: (submit: boolean) => void; onCancel: () => void;
@@ -52,9 +52,9 @@ export function PoForm({ doc, errors, onChange, onSave, onCancel, onPick, onNumb
     </SectionCard>
     <SectionCard title="รายการสินค้า / วัตถุดิบ" subtitle="ราคากับจำนวนต้องมากกว่า 0 · ระบุภาษีเป็นจำนวนเงินตามต้นฉบับ ไม่คำนวณอัตรา VAT อัตโนมัติ" action={!readOnly && !doc.request_ref_id && <Button type="button" variant="outline" onClick={() => onChange({ ...doc, items:[...doc.items,blankItem(crypto.randomUUID())] })}><Plus aria-hidden="true" />เพิ่มรายการ</Button>}>
       <fieldset disabled={readOnly} className="min-w-0">
-        <PurchasingLineTable label="รายการใบสั่งซื้อ" columns={columns} minWidth={1877}>{doc.items.map((row,index) => {
+        <PurchasingLineTable label="รายการใบสั่งซื้อ" columns={columns} minWidth={1947}>{doc.items.map((row,index) => {
           const update = (key: keyof PoItem, value: string) => onChange({ ...doc, items: doc.items.map((item) => item.id === row.id ? { ...item,[key]:value, ...(["material_code_snapshot","material_name_snapshot"].includes(key) ? { raw_material_id:"" } : {}) } : item) });
-          const f = (key: keyof PoItem,label: string,type = "text",multiline = false) => field(`items.${row.id}.${key}`,`${label} · รายการ ${index+1}`,row[key] ?? "",(value) => update(key,value),type,multiline,["material_code_snapshot", "material_name_snapshot", "unit"].includes(key));
+          const f = (key: keyof PoItem,label: string,type = "text",multiline = false,action?: ReactNode) => field(`items.${row.id}.${key}`,`${label} · รายการ ${index+1}`,row[key] ?? "",(value) => update(key,value),type,multiline,["material_code_snapshot", "material_name_snapshot", "unit"].includes(key),action);
           return <tr key={row.id} className="hover:bg-muted/20" data-po-row={row.id}>
             <PurchasingCell className="text-center tabular-nums">{index+1}</PurchasingCell>
             <PurchasingCell><PurchasingSearchButton label={`เลือกวัตถุดิบ รายการ ${index+1}`} disabled={readOnly || Boolean(row.request_ref_item_id)} onClick={() => onPick("material",row.id)} /></PurchasingCell>
@@ -65,7 +65,7 @@ export function PoForm({ doc, errors, onChange, onSave, onCancel, onPick, onNumb
             <PurchasingCell>{f("unit_price","ราคา / หน่วย *","number")}</PurchasingCell>
             <PurchasingCell>{f("tax_amount","ภาษี (จำนวนเงิน)","number")}</PurchasingCell>
             <PurchasingCell className="text-right tabular-nums"><strong>{money(lineAmount(row))} {doc.currency_code}</strong>{row.discount_amount && <p className="text-xs text-muted-foreground">คงส่วนลดเดิม {row.discount_amount}</p>}</PurchasingCell>
-            <PurchasingCell>{f("unit","หน่วย *")}</PurchasingCell>
+            <PurchasingCell>{f("unit","หน่วย *","text",false,<PurchasingSearchButton label={`เลือกหน่วย รายการ ${index+1}`} disabled={readOnly || Boolean(row.request_ref_item_id)} onClick={() => onPick("unit",row.id)} />)}</PurchasingCell>
             <PurchasingCell>{f("expected_delivery_date","วันจัดส่งสินค้า","date")}</PurchasingCell>
             <PurchasingCell>{f("remarks","หมายเหตุรายการ","text",true)}</PurchasingCell>
             <PurchasingCell><Button type="button" size="icon" variant="ghost" aria-label={`ลบรายการ ${index+1}`} disabled={readOnly || doc.items.length <= 1} onClick={() => onChange({ ...doc,items:doc.items.filter((item) => item.id !== row.id) })}><Trash2 aria-hidden="true" /></Button></PurchasingCell>
@@ -75,6 +75,6 @@ export function PoForm({ doc, errors, onChange, onSave, onCancel, onPick, onNumb
       {errors.items && <p id="po-items" role="alert" className="mt-2 text-sm text-danger">{errors.items}</p>}
     </SectionCard>
     <SectionCard title="สรุปมูลค่า"><dl className="ml-auto grid w-full max-w-md grid-cols-2 gap-3 rounded-xl border bg-muted/20 p-4 text-sm"><dt>รวมมูลค่ารายการ</dt><dd className="text-right tabular-nums">{money(totals.subtotal)} {doc.currency_code}</dd><dt>รวมภาษี</dt><dd className="text-right tabular-nums">{money(totals.tax)} {doc.currency_code}</dd><dt className="border-t pt-3 font-semibold">ยอดรวมสุทธิ</dt><dd className="border-t pt-3 text-right text-lg font-semibold tabular-nums">{money(totals.total)} {doc.currency_code}</dd></dl></SectionCard>
-    <div className="sticky bottom-0 z-20 flex flex-wrap justify-end gap-2 border-t bg-background py-3"><Button type="button" variant="outline" onClick={onCancel}>{readOnly ? "ปิด" : "ยกเลิก"}</Button>{!readOnly && <><Button type="submit" variant="outline">บันทึกข้อมูล</Button><Button type="button" onClick={() => onSave(true)}>ส่งอนุมัติ</Button></>}</div>
+    <div className="sticky bottom-0 z-20 flex flex-wrap justify-end gap-2 border-t bg-background py-3"><Button type="button" variant="outline" onClick={onCancel}>{readOnly ? "ปิด" : "ยกเลิก"}</Button>{!readOnly && <><Button type="submit" variant="outline">บันทึกฉบับร่าง</Button><Button type="button" onClick={() => onSave(true)}>ส่งอนุมัติ</Button></>}</div>
   </form>;
 }

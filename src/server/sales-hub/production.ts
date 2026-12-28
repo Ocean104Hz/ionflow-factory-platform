@@ -8,6 +8,7 @@ import {
 import { hubHash } from "./contract.ts";
 import type { PoolClient } from "pg";
 import type { ReadSource } from "../factory-runtime/read.ts";
+import type { ProductionOrder } from "../../lib/mock-data/index.ts";
 import type { ProductionSnapshot } from "../production-orders-postgres.ts";
 import {
   appendOrderEvent,
@@ -31,6 +32,60 @@ const titles: Record<string, string> = {
   DRIVER_INFORMATION_UPDATED: "อัปเดตข้อมูลคนขับจาก Sales Hub",
 };
 
+function maskNationalId(value: string | null | undefined): string {
+  if (!value) return "ปกปิดข้อมูล";
+  const digits = value.replace(/\D/g, "");
+  if (digits.length === 13) {
+    return `x-xxxx-xxxx${digits[9]}-${digits.slice(10, 12)}-${digits[12]}`;
+  }
+  if (digits.length >= 4) return `••••${digits.slice(-4)}`;
+  return "ปกปิดข้อมูล";
+}
+
+function enrichHubOrder(
+  row: Pick<HubOrderRow, "document" | "command">,
+): ProductionOrder {
+  const payload = row.command?.payload;
+  const commandItems = Array.isArray(payload?.items) ? payload.items : [];
+  const docItems = Array.isArray(row.document.items) ? row.document.items : [];
+  return {
+    ...row.document,
+    companyCode: row.command?.sourceCompany?.code ?? null,
+    customerPhone: payload?.customer?.phone ?? null,
+    recipient: payload?.recipient
+      ? {
+          name: payload.recipient.name ?? null,
+          phone: payload.recipient.phone ?? null,
+          address: payload.recipient.address ?? null,
+        }
+      : null,
+    driver: payload?.driver
+      ? {
+          name: payload.driver.name ?? null,
+          phone: payload.driver.phone ?? null,
+          nationalIdMasked: maskNationalId(payload.driver.nationalId),
+          licensePlate: payload.driver.licensePlate ?? null,
+        }
+      : null,
+    items: docItems.map((item, index) => {
+      const cmdItem = commandItems[index];
+      const matches =
+        cmdItem &&
+        cmdItem.productName === item.name &&
+        (cmdItem.sku ?? "") === item.sku;
+      return {
+        ...item,
+        hubProductId: matches ? (cmdItem.hubProductId ?? null) : null,
+        productionDepartment: matches
+          ? (cmdItem.productionDepartment ?? null)
+          : null,
+        lotNo: matches ? (cmdItem.lotNo ?? null) : null,
+      };
+    }),
+  };
+}
+
+
 export type HubSnapshot = ProductionSnapshot & {
   delivery?: Record<string, "FAILED" | "PENDING" | "DELIVERED">;
 };
@@ -38,15 +93,17 @@ export type HubSnapshot = ProductionSnapshot & {
 export async function readHubOrders(db: ReadSource): Promise<HubSnapshot> {
   if (db.transactional && !db.factoryCode)
     throw new Error("MISSING_FACTORY_SCOPE");
+
   if (!/^[a-z_][a-z0-9_]{0,62}$/.test(db.schema))
     throw new Error("INVALID_HUB_SCHEMA");
+
   const { rows } = await db.client.query<
-    Pick<HubOrderRow, "id" | "document"> & {
+    Pick<HubOrderRow, "id" | "document" | "command"> & {
       delivery: NonNullable<HubSnapshot["delivery"]>[string];
       events: ProductionSnapshot["history"][string];
     }
   >(
-    `SELECT o.id, o.document,
+    `SELECT o.id, o.document, o.command,
       (SELECT CASE WHEN bool_or(e.state='FAILED') THEN 'FAILED'
                    WHEN bool_and(e.state='DELIVERED') THEN 'DELIVERED' ELSE 'PENDING' END
        FROM "${db.schema}".hub_events e WHERE e.order_id=o.id) AS delivery,
@@ -55,6 +112,7 @@ export async function readHubOrders(db: ReadSource): Promise<HubSnapshot> {
       ORDER BY o.updated_at DESC, o.id`,
     [db.transactional ? db.factoryCode : null],
   );
+
   return {
     ...(db.transactional
       ? {
@@ -63,7 +121,7 @@ export async function readHubOrders(db: ReadSource): Promise<HubSnapshot> {
           ),
         }
       : {}),
-    orders: rows.map((row) => row.document),
+    orders: rows.map(enrichHubOrder),
     versions: Object.fromEntries(
       rows.map((row) => [row.id, `hub:${row.document.updated}`]),
     ),
@@ -78,6 +136,7 @@ export async function readHubOrders(db: ReadSource): Promise<HubSnapshot> {
     ),
   };
 }
+
 
 export async function changeHubProduction(
   input: unknown,
