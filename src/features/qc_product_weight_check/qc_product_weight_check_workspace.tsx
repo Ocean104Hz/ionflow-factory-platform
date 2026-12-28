@@ -1,11 +1,11 @@
 // NAN_QC_WEIGHT_ITECH_V1
 "use client";
 
+import { DocumentEditBanner } from "@/src/components/factory/document-edit-banner";
 import { canApplyNumberDate, type NumberReservation } from "@/src/lib/document-number/contract";
 import { useRef, useState } from "react";
 
 import { PageHeader, DocumentViewActions } from "@/src/components/factory/patterns";
-import { Button } from "@/src/components/ui/button";
 
 
 import {
@@ -242,6 +242,17 @@ export function QcProductWeightCheckWorkspace() {
     <div className="factory-itech-theme min-w-0 space-y-3 pt-3">
       {loading && <p role="status">กำลังโหลดเอกสาร…</p>}
       {loadError && <p role="alert" className="text-danger">{loadError} กรุณารีเฟรชหน้าเพื่อโหลดอีกครั้ง</p>}
+      {tab === "form" && isEditing && (
+        <DocumentEditBanner
+          documentNumber={draft.doc_no}
+          unsaved={hasUnsavedChanges}
+          disabled={busy}
+          onCancel={() => {
+            openDocument(createNewDocument(crypto.randomUUID()));
+            setTab("history");
+          }}
+        />
+      )}
       <fieldset disabled={busy} className="min-w-0">
         <PageHeader
           title="ใบบันทึกการตรวจเช็คน้ำหนักผลิตภัณฑ์"
@@ -272,25 +283,6 @@ export function QcProductWeightCheckWorkspace() {
           {/* Form Tab */}
 
           {tab === "form" && (<div className="min-w-0 space-y-4">
-            {isEditing && (
-              <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-warning/30 bg-warning/5 px-4 py-3">
-                <div className="min-w-0 text-sm text-foreground">
-                  กำลังแก้ไขเอกสาร
-                  <span className="ml-2 font-semibold">
-                    {draft.doc_no}
-                  </span>
-                </div>
-
-                <Button
-                  type="button"
-                  variant="outline"
-                  onClick={handleNew}
-                >
-                  สร้างเอกสารใหม่
-                </Button>
-              </div>
-            )}
-
             {/* Error Summary */}
 
             <div

@@ -1,4 +1,5 @@
 "use client";
+import { DocumentEditBanner } from "@/src/components/factory/document-edit-banner";
 import { ThaiDateInput } from "@/src/components/ui/thai-date-input";
 import { useState } from "react";
 import {
@@ -1070,6 +1071,15 @@ function PurchaseOrdersContent({ initialPr }: { initialPr: string }) {
             </DialogDescription>
           </DialogHeader>
           <div className="min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto pr-1">
+            {editor?.mode === "edit" && (
+              <div className="mb-4">
+                <DocumentEditBanner
+                  documentNumber={editor.doc.po_no}
+                  disabled={busy}
+                  onCancel={closeEditor}
+                />
+              </div>
+            )}
             {editor && (
               <PoForm
                 doc={editor.doc}

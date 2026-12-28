@@ -189,11 +189,6 @@ export function NCReportForm({
         onSave();
       }}
     >
-      {report.id && (
-        <p role="status" className="rounded-xl border border-warning/20 bg-warning/8 px-4 py-3 text-sm text-warning">
-          กำลังแก้ไขเอกสาร: {report.doc_no}
-        </p>
-      )}
       <NCFormCard title="ส่วนหัวเอกสาร">
         <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
           {headerFields.map(([k, l]) => field(k, l))}

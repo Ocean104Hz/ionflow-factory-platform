@@ -2,6 +2,7 @@
 
 // import { formatThaiDate } from "@/src/lib/date/thai-date";
 
+import { DocumentEditBanner } from "@/src/components/factory/document-edit-banner";
 import { useRef, useState, type ComponentProps, type ChangeEvent } from "react";
 import {
   FileSpreadsheet,
@@ -216,7 +217,7 @@ export function ReceivingHeaderWorkspace() {
     clearSaveFeedback();
     setError("");
     setNotice(
-      `กำลังแก้ไข ${opened.header.documentNo} · ไม่สามารถเปลี่ยนเลขเอกสารหรือวันที่รับเข้าได้`,
+      "ไม่สามารถเปลี่ยนเลขเอกสารหรือวันที่รับเข้าได้",
     );
   }
 
@@ -365,6 +366,18 @@ setReservation(null);
 
   return (
     <div className="factory-itech-theme min-w-0 space-y-5">
+      {tab === "form" && editingDocumentNo && (
+        <DocumentEditBanner
+          documentNumber={editingDocumentNo}
+          unsaved={hasUnsavedChanges}
+          disabled={saving || generatingDocNo}
+          onCancel={() => {
+            resetHeader();
+            setNotice("");
+            setTab("history");
+          }}
+        />
+      )}
       <PageHeader
         title="รับวัตถุดิบและวัสดุ"
         description="บันทึกและเปิดใบรับวัตถุดิบและวัสดุ"

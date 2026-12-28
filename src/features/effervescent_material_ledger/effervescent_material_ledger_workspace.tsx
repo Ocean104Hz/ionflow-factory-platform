@@ -1,5 +1,7 @@
 "use client";
 
+import { DocumentEditBanner } from "@/src/components/factory/document-edit-banner";
+import { formatThaiDate, todayInBangkok } from "@/src/lib/date/thai-date";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useReactToPrint } from "react-to-print";
 
@@ -33,6 +35,12 @@ import { EffervescentMaterialLedgerDetail } from "./effervescent_material_ledger
 import { EffervescentMaterialLedgerForm } from "./effervescent_material_ledger_form";
 import { EffervescentMaterialLedgerHistory } from "./effervescent_material_ledger_history";
 import { EffervescentMaterialLedgerPaper } from "./effervescent_material_ledger_paper";
+
+/** A new form starts on the day it is opened. */
+const newSheetToday = (documentKey: string) => ({
+  ...createBlankEffervescentMaterialLedgerSheet(documentKey),
+  record_date: todayInBangkok(),
+});
 
 type TabKey = "form" | "history";
 
@@ -111,12 +119,12 @@ export function EffervescentMaterialLedgerWorkspace() {
   const { records, busy, loading, loadError } = documents;
 
   const [draft, setDraft] = useState<EffervescentMaterialLedgerSheet>(() =>
-    createBlankEffervescentMaterialLedgerSheet(INITIAL_DOCUMENT_KEY),
+    newSheetToday(INITIAL_DOCUMENT_KEY),
   );
 
   const [baseline, setBaseline] = useState(() =>
     JSON.stringify(
-      createBlankEffervescentMaterialLedgerSheet(INITIAL_DOCUMENT_KEY),
+      newSheetToday(INITIAL_DOCUMENT_KEY),
     ),
   );
 
@@ -162,7 +170,7 @@ export function EffervescentMaterialLedgerWorkspace() {
 
   function handleNew() {
     requestOpenSheet(
-      createBlankEffervescentMaterialLedgerSheet(crypto.randomUUID()),
+      newSheetToday(crypto.randomUUID()),
     );
   }
 
@@ -232,7 +240,7 @@ export function EffervescentMaterialLedgerWorkspace() {
     }
 
     if (draft.id === deletedId) {
-      const next = createBlankEffervescentMaterialLedgerSheet(
+      const next = newSheetToday(
         crypto.randomUUID(),
       );
 
@@ -250,6 +258,18 @@ export function EffervescentMaterialLedgerWorkspace() {
     <div className="factory-itech-theme min-w-0 space-y-5">
       <OrganicLoadStatus {...documents} />
 
+      {tab === "form" && draft.id && (
+        <DocumentEditBanner
+          label="กำลังแก้ไขเอกสารวันที่:"
+          documentNumber={formatThaiDate(draft.record_date) || draft.id}
+          unsaved={hasUnsavedChanges}
+          disabled={busy}
+          onCancel={() => {
+            openSheet(newSheetToday(crypto.randomUUID()));
+            setTab("history");
+          }}
+        />
+      )}
       <PageHeader
         title="บันทึกการรับ - จ่าย วัตถุดิบเม็ดฟู่"
         description="แบบบันทึกวัตถุดิบเม็ดฟู่ตามเอกสาร FR-P2-36/Rev.00"
@@ -279,13 +299,6 @@ export function EffervescentMaterialLedgerWorkspace() {
         {/* Document form */}
         {tab === "form" && (
           <div className="mt-3 min-w-0 space-y-4">
-            {draft.id && (
-              <div className="rounded-lg border border-warning/30 bg-warning/5 px-4 py-3 text-sm">
-                กำลังแก้ไขเอกสาร{" "}
-                <span className="break-all font-semibold">{draft.id}</span>
-              </div>
-            )}
-
             <fieldset
               disabled={busy || loading || Boolean(loadError)}
               className="min-w-0"

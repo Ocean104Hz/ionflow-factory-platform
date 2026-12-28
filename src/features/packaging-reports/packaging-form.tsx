@@ -1,4 +1,5 @@
 "use client";
+import { todayInBangkok } from "@/src/lib/date/thai-date";
 import { ThaiDateInput } from "@/src/components/ui/thai-date-input";
 import { useId, useState, type ReactNode } from "react";
 import { Plus, Trash2 } from "lucide-react";
@@ -904,7 +905,10 @@ export function PackagingForm({
             <AlertDialogAction
               onClick={() => {
                 if (profileChange) {
-                  const next = newReport(profileChange);
+                  const next = {
+                    ...newReport(profileChange),
+                    documentDate: todayInBangkok(),
+                  };
                   onChange(next);
                   setActive(next.sets[0].id);
                   setErrors({});

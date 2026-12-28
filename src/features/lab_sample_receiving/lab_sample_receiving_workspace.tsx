@@ -2,10 +2,11 @@
 
 "use client";
 
+import { DocumentEditBanner } from "@/src/components/factory/document-edit-banner";
+import { todayInBangkok } from "@/src/lib/date/thai-date";
 import { useRef, useState } from "react";
 
 import { PageHeader, DocumentViewActions } from "@/src/components/factory/patterns";
-import { Button } from "@/src/components/ui/button";
 
 import {
   AlertDialog,
@@ -33,6 +34,15 @@ import { LabSampleReceivingHistory } from "./lab_sample_receiving_history";
 import { LabSampleReceivingDetail } from "./lab_sample_receiving_detail";
 import { LabSampleReceivingPrint } from "./lab_sample_receiving_print";
 
+/** The first row of a new form starts on the day it is opened. */
+const newSheetToday = (rowId: string) => {
+  const sheet = blankLabSheet(rowId);
+  return {
+    ...sheet,
+    rows: sheet.rows.map((row) => ({ ...row, sent_date: todayInBangkok() })),
+  };
+};
+
 /* ---------------- types ---------------- */
 
 type TabKey = "form" | "history";
@@ -54,11 +64,11 @@ export function LabSampleReceivingWorkspace() {
 
   const [draft, setDraft] =
     useState<LabSampleReceivingSheet>(() =>
-      blankLabSheet(INITIAL_ROW_ID),
+      newSheetToday(INITIAL_ROW_ID),
     );
 
   const [baseline, setBaseline] = useState(() =>
-    JSON.stringify(blankLabSheet(INITIAL_ROW_ID)),
+    JSON.stringify(newSheetToday(INITIAL_ROW_ID)),
   );
 
   /* ---------------- UI state ---------------- */
@@ -123,7 +133,7 @@ export function LabSampleReceivingWorkspace() {
 
   function handleNew() {
     requestOpenSheet(
-      blankLabSheet(crypto.randomUUID()),
+      newSheetToday(crypto.randomUUID()),
     );
   }
 
@@ -201,7 +211,7 @@ export function LabSampleReceivingWorkspace() {
     }
 
     if (draft.id === deletedId) {
-      const next = blankLabSheet(
+      const next = newSheetToday(
         crypto.randomUUID(),
       );
 
@@ -228,6 +238,17 @@ export function LabSampleReceivingWorkspace() {
     <div className="factory-itech-theme min-w-0 space-y-3 pt-3">
       {loading && <p role="status">กำลังโหลดเอกสาร…</p>}
       {loadError && <p role="alert" className="text-danger">{loadError} กรุณารีเฟรชหน้าเพื่อโหลดอีกครั้ง</p>}
+      {tab === "form" && isEditing && (
+        <DocumentEditBanner
+          documentNumber={draft.id}
+          unsaved={hasUnsavedChanges}
+          disabled={busy}
+          onCancel={() => {
+            openSheet(newSheetToday(crypto.randomUUID()));
+            setTab("history");
+          }}
+        />
+      )}
       <fieldset disabled={busy} className="min-w-0">
         <PageHeader
           title="แบบบันทึกรับตัวอย่าง"
@@ -258,25 +279,6 @@ export function LabSampleReceivingWorkspace() {
           {/* Form Tab */}
 
           {tab === "form" && (<div className="min-w-0 space-y-4">
-            {isEditing && (
-              <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-warning/30 bg-warning/5 px-4 py-3">
-                <div className="text-sm text-foreground">
-                  กำลังแก้ไขแบบบันทึก
-                  <span className="ml-2 font-semibold">
-                    {draft.id}
-                  </span>
-                </div>
-
-                <Button
-                  type="button"
-                  variant="outline"
-                  onClick={handleNew}
-                >
-                  สร้างแบบบันทึกใหม่
-                </Button>
-              </div>
-            )}
-
             {/* Error Summary */}
 
             {Object.keys(errors).length > 0 && (

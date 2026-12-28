@@ -1,5 +1,6 @@
 "use client";
 
+import { DocumentEditBanner } from "@/src/components/factory/document-edit-banner";
 import { DocumentHistoryActions } from "@/src/components/factory/row-action-menu";
 import { FactoryDataTable } from "@/src/components/factory/patterns";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
@@ -905,6 +906,17 @@ export function RawMaterialPaperWorkspace({
       className="nan-qc-paper min-w-0 space-y-4 text-sm text-[#172033]"
       style={{ fontFamily: "Arial, Helvetica, sans-serif" }}
     >
+      {tab === "form" && editing && !viewOnly && (
+        <DocumentEditBanner
+          documentNumber={editing.number}
+          unsaved={dirty}
+          disabled={busy}
+          onCancel={() => {
+            reset();
+            setTab("history");
+          }}
+        />
+      )}
       <PageHeader
         title="ใบตรวจสอบคุณภาพวัตถุดิบ"
         description="จัดการเอกสารและประวัติการตรวจสอบคุณภาพวัตถุดิบ"
@@ -966,10 +978,10 @@ export function RawMaterialPaperWorkspace({
             void save();
           }}
         >
-          {editing && (
+          {editing && viewOnly && (
             <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-white p-3">
               <span>
-                {viewOnly ? "รายละเอียดเอกสาร" : "กำลังแก้ไข"}: {editing.number}
+                รายละเอียดเอกสาร: {editing.number}
               </span>
               <div className="flex gap-2">
                 {viewOnly && (

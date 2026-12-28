@@ -1,4 +1,5 @@
 "use client";
+import { DocumentEditBanner } from "@/src/components/factory/document-edit-banner";
 import { useState } from "react";
 import {
   Plus,
@@ -525,6 +526,19 @@ export function BOMList() {
             role="region"
             aria-label="รายละเอียด BOM เลื่อนเพื่อดูข้อมูลเพิ่มเติม"
           >
+            {(activePanel?.type === "formulaEdit" || (activePanel?.type === "masterEdit" && activePanel.id)) && (
+              <div className="px-6 pt-5">
+                <DocumentEditBanner
+                  label="กำลังแก้ไข:"
+                  documentNumber={activePanel.type === "formulaEdit"
+                    ? (state.formulas.find((f) => f.id === activePanel.id)?.code ?? "สูตรการผลิต")
+                    : (state.masters.find((m) => m.id === activePanel.id)?.code ?? "รายการหลัก")}
+                  unsaved
+                  unsavedMessage="หากแก้ไขข้อมูลไว้แล้วยังไม่บันทึก ข้อมูลที่แก้จะหายไป ข้อมูลเดิมยังอยู่"
+                  onCancel={() => setPanel(null)}
+                />
+              </div>
+            )}
             <div key={activePanel ? JSON.stringify(activePanel) : "closed"}>
               {renderPanel()}
             </div>

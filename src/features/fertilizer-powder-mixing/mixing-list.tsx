@@ -1,4 +1,5 @@
 "use client";
+import { DocumentEditBanner } from "@/src/components/factory/document-edit-banner";
 import { ThaiDateInput } from "@/src/components/ui/thai-date-input";
 import { RowActionItem, RowActionMenu } from "@/src/components/factory/row-action-menu";
 import { useState } from "react";
@@ -321,15 +322,21 @@ export function MixingList() {
   ];
   return (
     <div className="space-y-5">
+      {activeTab === "form" && editor?.id && (
+        <DocumentEditBanner
+          documentNumber={editor.doc_no}
+          unsaved={dirty}
+          disabled={blocked}
+          onCancel={() => {
+            setEditor(null);
+            setDirty(false);
+            setActiveTab("history");
+          }}
+        />
+      )}
       <PageHeader title="รายงานผสมปุ๋ยผง" description={error ? `โหลดข้อมูลไม่สำเร็จ: ${error} · กรุณารีโหลดหน้า` : loading ? "กำลังโหลดข้อมูลจาก API" : "รายงานผสมปุ๋ยผง · บันทึกผ่าน API"} actions={<DocumentViewActions showingForm={activeTab === "form"} disabled={busy} onCreate={openFormTab} unsaved={dirty} onHistory={() => setActiveTab("history")} />} />
       {editor && (
         <div className={activeTab === "form" ? "space-y-3" : "hidden"}>
-          {editor.id && (
-            <div className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-warning/30 bg-warning/10 px-4 py-3 text-warning">
-              <span>กำลังแก้ไขเอกสาร: {editor.doc_no}</span>
-              <Button type="button" variant="outline" size="sm" disabled={blocked} onClick={() => startEditor()}>ยกเลิกการแก้ไข</Button>
-            </div>
-          )}
           <div className="flex flex-wrap items-center justify-end gap-2">
             <MixingImportPreview />
             <Button type="button" variant="outline" disabled={blocked} onClick={() => startEditor()}>

@@ -1,4 +1,6 @@
 "use client";
+import { DocumentEditBanner } from "@/src/components/factory/document-edit-banner";
+import { todayInBangkok } from "@/src/lib/date/thai-date";
 import { useState } from "react";
 import { DocumentNumberGeneratorDialog } from "@/src/components/factory/document-number-generator";
 import type { NumberReservation } from "@/src/lib/document-number/contract";
@@ -41,12 +43,18 @@ import { PackagingHistory } from "./packaging-history";
 import { PackagingPrintPreview } from "./packaging-print-preview";
 import { usePackaging } from "./packaging-provider";
 import { PackagingLoadStatus } from "./packaging-client";
+
+/** A new form starts on the day it is opened. */
+const newReportToday = () => ({
+  ...newReport(),
+  documentDate: todayInBangkok(),
+});
 export function PackagingWorkspace() {
   const { records, loading, error, retry, busy } = usePackaging();
   const [tab, setTab] = useState("history"),
     [editorSession, setEditorSession] = useState(0),
-    [report, setReport] = useState(newReport),
-    [baseline, setBaseline] = useState(() => JSON.stringify(newReport())),
+    [report, setReport] = useState(newReportToday),
+    [baseline, setBaseline] = useState(() => JSON.stringify(newReportToday())),
     [viewId, setViewId] = useState<string | null>(null),
     [pending, setPending] = useState<PackagingReport | null>(null);
   const [numberOpen, setNumberOpen] = useState(false);
@@ -67,10 +75,21 @@ export function PackagingWorkspace() {
   };
   return (
     <div className="min-w-0 space-y-5">
+      {tab === "form" && report.id && records.some((r) => r.id === report.id) && (
+        <DocumentEditBanner
+          documentNumber={report.documentNumber}
+          unsaved={dirty}
+          disabled={busy}
+          onCancel={() => {
+            open(newReportToday());
+            setTab("history");
+          }}
+        />
+      )}
       <PageHeader
         title="ใบรายงานการบรรจุปุ๋ยอินทรีย์"
         description="บันทึกผลตรวจบรรจุ Load Cell และเทียบเครื่องชั่ง"
-        actions={<DocumentViewActions showingForm={tab === "form"} disabled={busy || loading || !!error} onCreate={() => request(newReport())} unsaved={dirty} onHistory={() => setTab("history")} />}
+        actions={<DocumentViewActions showingForm={tab === "form"} disabled={busy || loading || !!error} onCreate={() => request(newReportToday())} unsaved={dirty} onHistory={() => setTab("history")} />}
       />
       <PackagingLoadStatus loading={loading} error={error} retry={retry} />
       <div className="min-w-0">
@@ -78,7 +97,7 @@ export function PackagingWorkspace() {
         {tab === "form" && (<div className="mt-5 min-w-0">
           {report.id && !records.some((r) => r.id === report.id) ? (
             <SectionCard title="รายงานนี้ถูกลบแล้ว">
-              <Button onClick={() => open(newReport())}>
+              <Button onClick={() => open(newReportToday())}>
                 เปิดแบบฟอร์มใหม่
               </Button>
             </SectionCard>

@@ -1,5 +1,6 @@
 "use client";
 
+import { DocumentEditBanner } from "@/src/components/factory/document-edit-banner";
 import { RowActionItem, RowActionMenu } from "@/src/components/factory/row-action-menu";
 import { useState } from "react";
 import Link from "next/link";
@@ -20,7 +21,7 @@ import { productionRequest, useProductionV1Data } from "./production-v1-client";
 import { ProductionReportDialog } from "./production-report-document";
 import { newProductionReport, type ProductionFlowErrors, type ProductionFormulaSheet, type ProductionReport } from "./production-flow-domain";
 import ThaiBuddhistDatePicker from "@/src/components/ui/thai-buddhist-date-picker";
-import { formatThaiDate } from "@/src/lib/date/thai-date";
+import { formatThaiDate, todayInBangkok } from "@/src/lib/date/thai-date";
 import { DocumentNumberGeneratorDialog } from "@/src/components/factory/document-number-generator";
 import type { NumberReservation } from "@/src/lib/document-number/contract";
 
@@ -96,7 +97,7 @@ export function ProductionReportsWorkspace() {
       const source = flow.formulaSheets.find((row) => row.orderId === orderId);
       if (!source) throw new Error("ไม่พบใบสั่งผลิต V1 ต้นทาง");
       setReservation(null);
-      setReport({ ...newProductionReport(source, orderLineId, ""), reportDate: source.orderDate });
+      setReport({ ...newProductionReport(source, orderLineId, ""), reportDate: todayInBangkok() });
       setErrors({});
       setMessage("");
     } catch (error) {
@@ -135,6 +136,20 @@ export function ProductionReportsWorkspace() {
 
   return (
     <div className="min-w-0 space-y-5">
+      {tab === "form" && report?.id && (
+        <DocumentEditBanner
+          documentNumber={report.documentNumber}
+          unsaved={hasUnsavedChanges}
+          disabled={saving}
+          onCancel={() => {
+            setReservation(null);
+            setReport(null);
+            setErrors({});
+            setMessage("");
+            setTab("history");
+          }}
+        />
+      )}
       <PageHeader
         title="รายงานการผลิต"
         description="บันทึกผลผลิตจริงจากใบสั่งผลิต V1 และสูตร BOM ที่บันทึกไว้"

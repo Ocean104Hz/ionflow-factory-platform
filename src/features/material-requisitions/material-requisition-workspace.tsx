@@ -1,4 +1,6 @@
 "use client";
+import { DocumentEditBanner } from "@/src/components/factory/document-edit-banner";
+import { todayInBangkok } from "@/src/lib/date/thai-date";
 import { RowActionItem, RowActionMenu } from "@/src/components/factory/row-action-menu";
 import { useEffect, useRef, useState } from "react";
 import { Eye, Pencil, Printer, Trash2 } from "lucide-react";
@@ -39,6 +41,12 @@ import {
 import { MaterialRequisitionForm } from "./material-requisition-form";
 import { MaterialRequisitionDetail } from "./material-requisition-detail";
 
+/** A new form starts on the day it is opened. */
+const newRequisitionToday = (profile?: Requisition["profile"]) => ({
+  ...blankRequisition(profile),
+  date: todayInBangkok(),
+});
+
 const emptyFilters: HistoryFilters = {
   search: "",
   from: "",
@@ -61,9 +69,9 @@ export function MaterialRequisitionWorkspace() {
       .finally(() => { if (!controller.signal.aborted) setLoading(false); });
     return () => controller.abort();
   }, []);
-  const [row, setRow] = useState(blankRequisition);
+  const [row, setRow] = useState(() => newRequisitionToday());
   const [baseline, setBaseline] = useState(() =>
-    JSON.stringify(blankRequisition()),
+    JSON.stringify(newRequisitionToday()),
   );
   const [tab, setTab] = useState("history");
   const [errors, setErrors] = useState<Errors>({});
@@ -126,7 +134,7 @@ export function MaterialRequisitionWorkspace() {
     try {
       await warehouseRequest("requisition", { action: "delete", id: record.id, version: record.updatedAt });
       setRecords(previous => previous.filter(entry => entry.id !== record.id));
-      if (row.id === record.id) open(blankRequisition(row.profile));
+      if (row.id === record.id) open(newRequisitionToday(row.profile));
       if (view?.id === record.id) setView(null);
       setMessage("ลบใบเบิกจากรายการแล้ว");
     } catch (error) { setMessage(error instanceof Error ? error.message : "ลบใบเบิกไม่สำเร็จ"); }
@@ -134,10 +142,21 @@ export function MaterialRequisitionWorkspace() {
   }
   return (
     <div className="factory-itech-theme min-w-0 space-y-5">
+      {tab === "form" && row.id && (
+        <DocumentEditBanner
+          documentNumber={row.doc_no}
+          unsaved={JSON.stringify(row) !== baseline}
+          disabled={busy}
+          onCancel={() => {
+            open(newRequisitionToday(row.profile));
+            setTab("history");
+          }}
+        />
+      )}
       <PageHeader
         title="เบิกวัตถุดิบ"
         description="จัดการเอกสารเบิกวัสดุ วัตถุดิบ และวัตถุดิบระหว่างการผลิต"
-        actions={<DocumentViewActions showingForm={tab === "form"} disabled={busy || loading || !!loadError} onCreate={() => request(blankRequisition(row.profile))} unsaved={JSON.stringify(row) !== baseline} onHistory={() => setTab("history")} />}
+        actions={<DocumentViewActions showingForm={tab === "form"} disabled={busy || loading || !!loadError} onCreate={() => request(newRequisitionToday(row.profile))} unsaved={JSON.stringify(row) !== baseline} onHistory={() => setTab("history")} />}
       />
       {message && (
         <p role="status" className="rounded-lg border bg-muted/40 p-3 text-sm">
@@ -157,9 +176,9 @@ export function MaterialRequisitionWorkspace() {
               if (!row.id && next.date !== row.date) setNumberReservation(null);
               setRow(next);
             }}
-            onProfileChange={(profile) => request(blankRequisition(profile))}
+            onProfileChange={(profile) => request(newRequisitionToday(profile))}
             onSave={save}
-            onReset={() => request(blankRequisition(row.profile))}
+            onReset={() => request(newRequisitionToday(row.profile))}
             onGenerateNumber={() => { if (!row.id) setNumberOpen(true); }}
           />
         </div>)}

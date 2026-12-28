@@ -134,8 +134,8 @@ test("opt-in theme, form-first tabs and live document actions are preserved", ()
 test("documents open directly without unsaved changes confirmation while delete confirmation is preserved", () => {
   assert.doesNotMatch(source.workspace, /pendingDocument/);
 
-  // Only going back to the history asks about unsaved changes.
-  assert.equal(source.workspace.match(/\bhasUnsavedChanges\b/g)?.length, 2);
+  // Only going back to the history or cancelling an edit asks about unsaved changes.
+  assert.equal(source.workspace.match(/\bhasUnsavedChanges\b/g)?.length, 3);
   assert.match(source.workspace, /unsaved=\{hasUnsavedChanges\}/);
 
   assert.match(

@@ -1,9 +1,10 @@
 "use client";
 
+import { DocumentEditBanner } from "@/src/components/factory/document-edit-banner";
+import { formatThaiDate, todayInBangkok } from "@/src/lib/date/thai-date";
 import { OrganicLoadStatus, useOrganicDocuments } from "../organic-documents/use-organic-documents";
 import { useRef, useState } from "react";
 
-import { Button } from "@/src/components/ui/button";
 
 import {
   AlertDialog,
@@ -33,6 +34,12 @@ import { OrganicRawMaterialReceivingForm } from "./organic_raw_material_receivin
 import { OrganicRawMaterialReceivingHistory } from "./organic_raw_material_receiving_history";
 import { OrganicRawMaterialReceivingDetail } from "./organic_raw_material_receiving_detail";
 
+/** A new form starts on the day it is opened. */
+const newSheetToday = () => ({
+  ...blankOrganicRawMaterialSheet(),
+  document_date: todayInBangkok(),
+});
+
 /* ---------------- types ---------------- */
 
 type TabKey = "form" | "history";
@@ -53,11 +60,11 @@ export function OrganicRawMaterialReceivingWorkspace() {
   const { records, busy, loading, loadError } = documents;
   const [draft, setDraft] =
     useState<OrganicRawMaterialReceivingSheet>(() =>
-      blankOrganicRawMaterialSheet(),
+      newSheetToday(),
     );
 
   const [baseline, setBaseline] = useState(() =>
-    JSON.stringify(blankOrganicRawMaterialSheet()),
+    JSON.stringify(newSheetToday()),
   );
 
   /* ---------------- UI state ---------------- */
@@ -121,7 +128,7 @@ export function OrganicRawMaterialReceivingWorkspace() {
   /* ---------------- new document ---------------- */
 
   function handleNew() {
-    requestOpenSheet(blankOrganicRawMaterialSheet());
+    requestOpenSheet(newSheetToday());
   }
 
   /* ---------------- save ---------------- */
@@ -210,7 +217,7 @@ export function OrganicRawMaterialReceivingWorkspace() {
     }
 
     if (draft.id === deletedId) {
-      const next = blankOrganicRawMaterialSheet();
+      const next = newSheetToday();
 
       setDraft(next);
       setBaseline(JSON.stringify(next));
@@ -237,6 +244,18 @@ export function OrganicRawMaterialReceivingWorkspace() {
       <OrganicLoadStatus {...documents} />
       {/* Page Header */}
 
+      {tab === "form" && isEditing && (
+        <DocumentEditBanner
+          label="กำลังแก้ไขเอกสารวันที่:"
+          documentNumber={formatThaiDate(draft.document_date) || draft.id}
+          unsaved={hasUnsavedChanges}
+          disabled={busy}
+          onCancel={() => {
+            openSheet(newSheetToday());
+            setTab("history");
+          }}
+        />
+      )}
       <PageHeader
         title={ORGANIC_RAW_MATERIAL_FORM_TITLE}
         description="ตรวจรับและบันทึกวัตถุดิบประจำวัน"
@@ -260,25 +279,6 @@ export function OrganicRawMaterialReceivingWorkspace() {
         {/* Form Tab */}
 
         {tab === "form" && (<div className="mt-3 min-w-0 space-y-4">
-          {isEditing && (
-            <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-warning/30 bg-warning/5 px-4 py-3">
-              <div className="text-sm text-foreground">
-                กำลังแก้ไขใบตรวจรับวัตถุดิบ
-                <span className="ml-2 font-semibold">
-                  {draft.id}
-                </span>
-              </div>
-
-              <Button
-                type="button"
-                variant="outline"
-                onClick={handleNew}
-              >
-                สร้างแบบบันทึกใหม่
-              </Button>
-            </div>
-          )}
-
           {/* Error Summary */}
 
           {Object.keys(errors).length > 0 && (

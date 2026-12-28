@@ -1,4 +1,6 @@
 "use client";
+import { DocumentEditBanner } from "@/src/components/factory/document-edit-banner";
+import { todayInBangkok } from "@/src/lib/date/thai-date";
 import { ThaiDateInput } from "@/src/components/ui/thai-date-input";
 import { RowActionItem, RowActionMenu } from "@/src/components/factory/row-action-menu";
 import { useState, useRef } from "react";
@@ -47,13 +49,19 @@ import {
   type Errors,
   type Profile,
 } from "./qc-organic-domain";
+
+/** A new form starts on the day it is opened. */
+const newReportToday = (profile?: OrganicReport["profile"]) => ({
+  ...blankReport(profile),
+  date: todayInBangkok(),
+});
 const initialFilters = { search: "", profile: "all", from: "", to: "" };
 export function OrganicWorkspace() {
   const { records, persist, remove, loading, loadError, busy } = useQcDocuments<OrganicReport>("qc_organic_fertilizer");
-  const [row, setRow] = useState(() => blankReport());
+  const [row, setRow] = useState(() => newReportToday());
   const [numberOpen, setNumberOpen] = useState(false);
   const [numberReservation, setNumberReservation] = useState<NumberReservation | null>(null);
-  const [baseline, setBaseline] = useState(() => JSON.stringify(blankReport()));
+  const [baseline, setBaseline] = useState(() => JSON.stringify(newReportToday()));
   const [tab, setTab] = useState("history"),
     [errors, setErrors] = useState<Errors>({}),
     [message, setMessage] = useState("");
@@ -83,7 +91,7 @@ export function OrganicWorkspace() {
   }
   function profileChange(profile: Profile) {
     if (profile === row.profile) return;
-    guarded(() => openEditor(blankReport(profile)));
+    guarded(() => openEditor(newReportToday(profile)));
   }
   async function save() {
     const nextErrors = validateReport(row, records);
@@ -181,7 +189,7 @@ export function OrganicWorkspace() {
                 setMessage(error instanceof Error ? error.message : "ลบเอกสารไม่สำเร็จ");
                 return;
               }
-              if (row.id === r.id) openEditor(blankReport(row.profile));
+              if (row.id === r.id) openEditor(newReportToday(row.profile));
               setMessage("ลบเอกสารจากรายการแล้ว");
             }}
           />
@@ -191,10 +199,21 @@ export function OrganicWorkspace() {
   ];
   return (
     <div className="min-w-0 space-y-5">
+      {tab === "form" && row.id && (
+        <DocumentEditBanner
+          documentNumber={row.doc_no}
+          unsaved={dirty}
+          disabled={busy}
+          onCancel={() => {
+            openEditor(newReportToday(row.profile));
+            setTab("history");
+          }}
+        />
+      )}
       <PageHeader
         title="ตรวจคุณภาพปุ๋ยอินทรีย์เคมี"
         description="บันทึกและติดตามผลการตรวจสอบคุณภาพระหว่างกระบวนการผลิต"
-        actions={<DocumentViewActions showingForm={tab === "form"} disabled={busy || loading || !!loadError} onCreate={() => guarded(() => openEditor(blankReport(row.profile)))} unsaved={dirty} onHistory={() => setTab("history")} />}
+        actions={<DocumentViewActions showingForm={tab === "form"} disabled={busy || loading || !!loadError} onCreate={() => guarded(() => openEditor(newReportToday(row.profile)))} unsaved={dirty} onHistory={() => setTab("history")} />}
       />
       {message && (
         <p
@@ -251,7 +270,7 @@ export function OrganicWorkspace() {
                 type="button"
                 variant="outline"
                 onClick={() =>
-                  guarded(() => openEditor(blankReport(row.profile)))
+                  guarded(() => openEditor(newReportToday(row.profile)))
                 }
               >
                 {row.id ? "ยกเลิกการแก้ไข / เริ่มใหม่" : "ล้างข้อมูล"}

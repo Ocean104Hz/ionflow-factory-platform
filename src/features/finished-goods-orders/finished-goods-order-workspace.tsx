@@ -1,5 +1,6 @@
 "use client";
 
+import { DocumentEditBanner } from "@/src/components/factory/document-edit-banner";
 import { useEffect, useId, useRef, useState } from "react";
 import { ConfirmDialog } from "@/src/components/factory/confirm-dialog";
 import { DocumentNumberGeneratorDialog } from "@/src/components/factory/document-number-generator";
@@ -48,7 +49,7 @@ import { Checkbox } from "@/src/components/ui/checkbox";
 import { Input } from "@/src/components/ui/input";
 import { Label } from "@/src/components/ui/label";
 import ThaiBuddhistDatePicker from "@/src/components/ui/thai-buddhist-date-picker";
-import { formatThaiDate } from "@/src/lib/date/thai-date";
+import { formatThaiDate, todayInBangkok } from "@/src/lib/date/thai-date";
 import {
   Select,
   SelectContent,
@@ -143,7 +144,9 @@ export function FinishedGoodsOrderWorkspace() {
   const [pageSize, setPageSize] = useState(10);
   const [page, setPage] = useState(1);
   const [location, setLocation] = useState("");
-  const [date, setDate] = useState("");
+  // The day the blank form was opened: its starting date, not an unsaved change.
+  const [openedDate, setOpenedDate] = useState(() => todayInBangkok());
+  const [date, setDate] = useState(openedDate);
   const [numberOpen, setNumberOpen] = useState(false);
   const [reservation, setReservation] = useState<NumberReservation | null>(
     null,
@@ -180,7 +183,7 @@ export function FinishedGoodsOrderWorkspace() {
   const units = state.rows.filter((row) => row.kind === "units" && row.active);
   const dirty = Boolean(
     location ||
-    date ||
+    date !== openedDate ||
     reservation ||
     editing ||
     stock ||
@@ -197,7 +200,9 @@ export function FinishedGoodsOrderWorkspace() {
   function clearForm() {
     setEditing(null);
     setLocation("");
-    setDate("");
+    const today = todayInBangkok();
+    setOpenedDate(today);
+    setDate(today);
     setReservation(null);
     setNumberOpen(false);
     setSaveError("");
@@ -421,6 +426,14 @@ export function FinishedGoodsOrderWorkspace() {
   }
   return (
     <div className="factory-itech-theme min-w-0 space-y-5">
+      {tab === "form" && editing && (
+        <DocumentEditBanner
+          documentNumber={editing.documentNumber}
+          unsaved={dirty}
+          disabled={saving}
+          onCancel={back}
+        />
+      )}
       <PageHeader
         title={title}
         description="FR-P2-04/Rev.00 · โรงงานกาญจนบุรี 2"

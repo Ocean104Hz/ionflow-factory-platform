@@ -1,12 +1,13 @@
 "use client";
 
+import { DocumentEditBanner } from "@/src/components/factory/document-edit-banner";
+import { formatThaiDate, todayInBangkok } from "@/src/lib/date/thai-date";
 import {
   OrganicLoadStatus,
   useOrganicDocuments,
 } from "../organic-documents/use-organic-documents";
 import { useEffect, useRef, useState } from "react";
 
-import { Button } from "@/src/components/ui/button";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -34,6 +35,12 @@ import { OrganicExtractionMaterialLedgerForm } from "./organic_extraction_materi
 import { OrganicExtractionMaterialLedgerHistory } from "./organic_extraction_material_ledger_history";
 import { OrganicExtractionMaterialLedgerDetail } from "./organic_extraction_material_ledger_detail";
 
+/** A new form starts on the day it is opened. */
+const newSheetToday = () => ({
+  ...blankOrganicExtractionMaterialLedgerSheet(),
+  document_date: todayInBangkok(),
+});
+
 type TabKey = "form" | "history";
 type MessageKind = "success" | "error";
 
@@ -48,10 +55,10 @@ export function OrganicExtractionMaterialLedgerWorkspace() {
   );
   const { records, busy, loading, loadError } = documents;
   const [draft, setDraft] = useState<OrganicExtractionMaterialLedgerSheet>(
-    blankOrganicExtractionMaterialLedgerSheet,
+    newSheetToday,
   );
   const [baseline, setBaseline] = useState(() =>
-    JSON.stringify(blankOrganicExtractionMaterialLedgerSheet()),
+    JSON.stringify(newSheetToday()),
   );
   const [tab, setTab] = useState<TabKey>("history");
   const [errors, setErrors] = useState<OrganicExtractionMaterialLedgerErrors>(
@@ -104,7 +111,7 @@ export function OrganicExtractionMaterialLedgerWorkspace() {
   }
 
   function handleNew() {
-    requestOpenSheet(blankOrganicExtractionMaterialLedgerSheet());
+    requestOpenSheet(newSheetToday());
   }
 
   async function handleSave() {
@@ -167,7 +174,7 @@ export function OrganicExtractionMaterialLedgerWorkspace() {
     }
 
     if (draft.id === deletedId) {
-      const next = blankOrganicExtractionMaterialLedgerSheet();
+      const next = newSheetToday();
       setDraft(next);
       setBaseline(JSON.stringify(next));
       setErrors({});
@@ -185,6 +192,18 @@ export function OrganicExtractionMaterialLedgerWorkspace() {
   return (
     <div className="factory-itech-theme min-w-0 space-y-5">
       <OrganicLoadStatus {...documents} />
+      {tab === "form" && isEditing && (
+        <DocumentEditBanner
+          label="กำลังแก้ไขเอกสารวันที่:"
+          documentNumber={formatThaiDate(draft.document_date) || draft.id}
+          unsaved={hasUnsavedChanges}
+          disabled={busy}
+          onCancel={() => {
+            openSheet(newSheetToday());
+            setTab("history");
+          }}
+        />
+      )}
       <PageHeader
         title={ORGANIC_EXTRACTION_MATERIAL_LEDGER_TITLE}
         description="บันทึกยอดยกมา รับเข้า จ่ายใช้ผลิต ปรับค่า และยอดคงเหลือวัตถุดิบต้มสกัด"
@@ -214,18 +233,6 @@ export function OrganicExtractionMaterialLedgerWorkspace() {
 
         {tab === "form" && (
           <div className="mt-3 min-w-0 space-y-4">
-            {isEditing && (
-              <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-warning/30 bg-warning/5 px-4 py-3">
-                <p className="min-w-0 wrap-break-word text-sm text-foreground">
-                  กำลังแก้ไขเอกสาร
-                  <span className="ml-2 font-semibold">{draft.id}</span>
-                </p>
-                <Button type="button" variant="outline" onClick={handleNew}>
-                  สร้างเอกสารใหม่
-                </Button>
-              </div>
-            )}
-
             {Object.keys(errors).length > 0 && (
               <div
                 ref={errorSummaryRef}

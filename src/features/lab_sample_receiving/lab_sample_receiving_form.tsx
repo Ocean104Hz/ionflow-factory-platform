@@ -2,6 +2,7 @@
 
 "use client";
 
+import { todayInBangkok } from "@/src/lib/date/thai-date";
 import { Plus, Trash2 } from "lucide-react";
 
 import { Button } from "@/src/components/ui/button";
@@ -168,9 +169,10 @@ export function LabSampleReceivingForm({
   /* ---------------- add row ---------------- */
 
   function addRow() {
-    const newRow = blankLabSampleRow(
-      crypto.randomUUID(),
-    );
+    const newRow = {
+      ...blankLabSampleRow(crypto.randomUUID()),
+      sent_date: todayInBangkok(),
+    };
 
     onChange({
       ...sheet,
@@ -189,7 +191,12 @@ export function LabSampleReceivingForm({
       ...sheet,
       rows: remainingRows.length
         ? remainingRows
-        : [blankLabSampleRow(crypto.randomUUID())],
+        : [
+            {
+              ...blankLabSampleRow(crypto.randomUUID()),
+              sent_date: todayInBangkok(),
+            },
+          ],
     });
   }
 

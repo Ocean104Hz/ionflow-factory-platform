@@ -1,4 +1,5 @@
 "use client";
+import { DocumentEditBanner } from "@/src/components/factory/document-edit-banner";
 import { ThaiDateInput } from "@/src/components/ui/thai-date-input";
 import { useState } from "react";
 import { DocumentNumberGenerator } from "@/src/components/factory/document-number-generator";
@@ -109,6 +110,17 @@ export function PREditor({
             : "space-y-5"
         }
       >
+      {original && (
+        <DocumentEditBanner
+          documentNumber={original.number}
+          unsaved={JSON.stringify(form) !== JSON.stringify(original)}
+          disabled={saving}
+          onCancel={() => {
+            if (onCancel) onCancel();
+            else router.push(`/pr/${original.id}`);
+          }}
+        />
+      )}
       <SectionCard
         title="ข้อมูลหัวเอกสาร"
         subtitle={

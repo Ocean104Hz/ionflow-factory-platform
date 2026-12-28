@@ -1,4 +1,5 @@
 "use client";
+import { DocumentEditBanner } from "@/src/components/factory/document-edit-banner";
 import { ThaiDateInput } from "@/src/components/ui/thai-date-input";
 import { useState } from "react";
 import type { ProductionOrder, OrderItem } from "@/src/lib/mock-data";
@@ -26,6 +27,7 @@ export function ProductionOrderEditor({ existing, onClose }: { existing?: Produc
   const [discard, setDiscard] = useState(false);
   const locked = !!existing && (existing.production !== "ยังไม่เริ่มผลิต" || existing.document === "ยกเลิกแล้ว");
   return <><Dialog open onOpenChange={open => { if (!open && !busy) setDiscard(true); }}><DialogContent className="factory-itech-theme flex max-h-[94dvh] min-h-0 w-[min(96vw,1500px)] max-w-none flex-col overflow-hidden rounded-2xl sm:max-w-none [&>[data-slot=dialog-close]]:top-9 [&>[data-slot=dialog-close]]:right-9 [&>[data-slot=dialog-close]]:text-primary-foreground"><DialogHeader className={purchasingDialogHeaderClass}><DialogTitle>{existing ? "แก้ไขคำสั่ง Local" : "เพิ่มคำสั่งในฐานข้อมูล Local"}</DialogTitle><DialogDescription>บันทึกข้อมูลที่ระบุเอง ไม่ใช่การรับรองข้อมูลหรือส่งเอกสารไป Sales Hub / Datalink</DialogDescription></DialogHeader>
+    {existing && <DocumentEditBanner documentNumber={existing.number} disabled={busy} onCancel={() => setDiscard(true)} />}
     <form className="min-h-0 flex-1 space-y-4 overflow-auto" onSubmit={async (event) => { event.preventDefault(); try { await save(draft, expectedVersion); onClose(); } catch (e) { setError(e instanceof Error ? e.message : "บันทึกไม่ได้"); } }}>
       <fieldset disabled={busy} className="space-y-4" aria-busy={busy}>
         <SectionCard title="ข้อมูลคำสั่งการผลิต">

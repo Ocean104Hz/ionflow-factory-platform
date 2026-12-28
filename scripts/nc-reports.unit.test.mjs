@@ -361,7 +361,8 @@ test("iCon-style NC form retains controlled fields and decisions, without a rese
   assert.match(workspace, /const nextErrors = validateNC\(report, records\)/);
   assert.match(workspace, /onSave=\{save\}/);
   assert.doesNotMatch(workspace, /\bonReset\b/);
-  assert.match(workspace, /onCancel=\{\(\) => request\(blankNC\(\)\)\}/);
+  assert.match(workspace, /onCancel=\{\(\) => request\(newNCToday\(\)\)\}/);
+  assert.match(workspace, /\.\.\.blankNC\(\),\s*doc_date: todayInBangkok\(\)/);
   assert.match(workspace, /if \(pending\) open\(pending\)/);
 });
 

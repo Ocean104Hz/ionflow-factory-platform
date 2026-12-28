@@ -1,5 +1,6 @@
 "use client";
 
+import { DocumentEditBanner } from "@/src/components/factory/document-edit-banner";
 import { useState } from "react";
 import { PageHeader, DocumentViewActions, FactoryDataTable, HistoryFilterBar, Pagination } from "@/src/components/factory/patterns";
 import { DocumentHistoryActions } from "@/src/components/factory/row-action-menu";
@@ -67,6 +68,14 @@ export function MaterialReceivingInspectionWorkspace() {
     finally { setDeleteTarget(null); }
   }
   return <div className="factory-itech-theme min-w-0 space-y-4">
+    {screen === "form" && draft.id && (
+      <DocumentEditBanner
+        documentNumber={draft.doc_no}
+        unsaved={JSON.stringify(draft) !== baseline}
+        disabled={disabled}
+        onCancel={backToHistory}
+      />
+    )}
     <PageHeader title={INSPECTION_TITLE} description={`จัดการเอกสารการตรวจรับวัสดุ · ${INSPECTION_FORM_CODE}`}
       actions={<DocumentViewActions showingForm={screen !== "history"} disabled={disabled}
         onCreate={() => requestOpen(blankInspection(todayInBangkok()))} unsaved={screen === "form" && JSON.stringify(draft) !== baseline} unsavedMessage="ข้อมูลที่กรอกหรือแก้ไขไว้ยังไม่ได้บันทึกและจะหายไป" onHistory={backToHistory} />} />
@@ -74,7 +83,6 @@ export function MaterialReceivingInspectionWorkspace() {
     {loadError && <p role="alert" className="text-danger">{loadError} กรุณารีเฟรชหน้า</p>}
     {message && <p role="status" className="rounded-lg border bg-muted/40 p-3 text-sm">{message}</p>}
     {screen === "form" && <form noValidate className="min-w-0 space-y-4" onSubmit={(event) => { event.preventDefault(); void save(); }}>
-      {draft.id && <p className="rounded-lg border bg-muted/40 p-3 text-sm">กำลังแก้ไขเอกสาร PR/PO: {draft.doc_no}</p>}
       {Object.keys(errors).length > 0 && <div role="alert" className="rounded-lg border border-danger/30 p-3 text-sm text-danger"><ul className="list-inside list-disc">{Object.entries(errors).map(([key, error]) => <li key={key}>{error}</li>)}</ul></div>}
       <fieldset disabled={disabled} className="min-w-0 space-y-4">
         <MaterialReceivingInspectionForm draft={draft} errors={errors} onChange={setDraft} />

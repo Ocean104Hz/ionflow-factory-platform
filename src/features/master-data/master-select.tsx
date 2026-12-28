@@ -87,12 +87,6 @@ export function MasterSelect({
           {loadError}
         </p>
       )}
-      {stale && (
-        <p className="text-xs text-muted-foreground">
-          เก็บค่าเดิมไว้ · อาจเปลี่ยนชื่อ ปิดใช้งาน หรือยังไม่จับคู่
-          หากต้องเปลี่ยนให้เลือกจากรายการที่เปิดใช้งาน
-        </p>
-      )}
     </div>
   );
 }
