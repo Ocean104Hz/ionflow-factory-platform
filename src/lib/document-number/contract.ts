@@ -19,6 +19,7 @@ export const documentNumberTypes = [
   "packaging_report",
   "packing_summary",
   "finished_goods_orders",
+  "finished_goods_movements",
 ] as const;
 export type DocumentNumberType = (typeof documentNumberTypes)[number];
 export type NumberReservation = {

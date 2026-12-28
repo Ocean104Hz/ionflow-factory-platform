@@ -321,6 +321,12 @@ async function nextNumber(
         WHERE left(upper(btrim(document_no)),length($1))=$1`,
                                   [stem],
                                 )
+                              : type === "finished_goods_movements"
+                                ? await client.query<{ number: string }>(
+                                    `SELECT document_no AS number FROM foliar_fertilizer.finished_goods_movement_reports
+        WHERE left(document_no,length($1))=$1`,
+                                    [stem],
+                                  )
                               : type === "packing_summary"
                                 ? await client.query<{ number: string }>(
                                     `SELECT upper(btrim(document_no)) AS number FROM foliar_fertilizer.packing_summaries
@@ -805,6 +811,11 @@ async function consumeNumberRows(
                                   "SELECT 1 FROM foliar_fertilizer.finished_goods_orders WHERE upper(btrim(document_no))=$1 LIMIT 1",
                                   [input.documentNo],
                                 )
+                              : type === "finished_goods_movements"
+                                ? await query(
+                                    "SELECT 1 FROM foliar_fertilizer.finished_goods_movement_reports WHERE document_no=$1 LIMIT 1",
+                                    [input.documentNo],
+                                  )
                               : type === "packing_summary"
                                 ? await query(
                                     "SELECT 1 FROM foliar_fertilizer.packing_summaries WHERE upper(btrim(document_no))=$1 LIMIT 1",
