@@ -181,6 +181,13 @@ const { GET: dashboard } = await import(compile("app/api/dashboard/route.ts", {
     "./auth/auth-service.ts": auth,
     "../lib/date/thai-date.ts": compile("src/lib/date/thai-date.ts"),
     "../features/dashboard/dashboard-domain.ts": compile("src/features/dashboard/dashboard-domain.ts"),
+    "../features/dashboard/dashboard-stock.ts": compile("src/features/dashboard/dashboard-stock.ts", {
+      "./dashboard-domain.ts": compile("src/features/dashboard/dashboard-domain.ts"),
+    }),
+    "../features/packing-summary/packing-summary-domain.ts": compile("src/features/packing-summary/packing-summary-domain.ts"),
+    "./dashboard-stock.ts": compile("src/server/dashboard-stock.ts", {
+      "../features/stock_products/stock_products_domain.ts": compile("src/features/stock_products/stock_products_domain.ts"),
+    }),
   }),
 }));
 const { POST } = await import(compile("app/api/auth/login/route.ts", {
@@ -646,10 +653,17 @@ test("business URLs bind images, imports and navigation to the current tab",asyn
   const {moduleUrl,businessHref}=await import("../src/lib/factory-path.ts");
   const {modulePage,businessModules}=await import("../src/lib/business-modules.ts");
   const prefix="/factories/11111111-1111-4111-8111-111111111111";
-  for(const path of ["/api/stock/products","/api/sample-submission-log/attachments?attachmentId=123","/api/warehouse-receipt-images?documentNo=a%2Fb"]){
+  for(const path of ["/api/material-issues/stock?type=products","/api/production-pending-packing?year=2026","/api/stock/products","/api/sample-submission-log/attachments?attachmentId=123","/api/warehouse-receipt-images?documentNo=a%2Fb"]){
     assert.equal(moduleUrl(path,prefix+"/pr"),"/api"+prefix+"/modules/"+path.slice(5));
     assert.equal(moduleUrl(path,"/pr"),path);
     assert.throws(()=>moduleUrl(path,"/factories/missing/pr"));
+  }
+  for (const [api, file] of [
+    ["material-issues/stock","src/features/material-issues/use-material-issue-stock.ts"],
+    ["production-pending-packing","src/features/production_pending_packing/production_pending_packing_workspace.tsx"],
+  ]) {
+    assert.match(readFileSync(file,"utf8"), /await businessFetch\(/);
+    assert.ok(readFileSync("app/api/factories/[factoryId]/modules/[...path]/route.ts","utf8").includes('["'+api+'", () => import("@/app/api/'+api+'/route")]'));
   }
   const stockPath="/api/packaging-documents?kind=packing_summary_stock_products";
   const picker=readFileSync("src/features/packing-summary/packing-summary-stock-product-modal.tsx","utf8");

@@ -1,12 +1,13 @@
 
 "use client";
 
-import { useMemo, useState } from "react";
+import { businessFetch } from "@/src/lib/factory-path";
+import { useEffect, useMemo, useState } from "react";
 
 import {
   AlertTriangle,
-  CheckCircle2,
   FileSpreadsheet,
+  Loader2,
   Plus,
   RefreshCw,
   RotateCcw,
@@ -25,23 +26,17 @@ import { Button } from "@/src/components/ui/button";
 
 import {
   DEFAULT_PRODUCTION_PENDING_PACKING_FILTERS,
-  PRODUCTION_PENDING_PACKING_SUMMARY_FIELDS,
-  blankProductionPendingPackingSheet,
-  blankProductionPendingPackingSummary,
-  createProductionPendingPackingDailyEntries,
-  createProductionPendingPackingYearMonths,
   productionPendingPackingPeriodKey,
   productionPendingPackingPeriodLabel,
   type ProductionPendingPackingFilters as FilterValues,
-  type ProductionPendingPackingCreateInput,
-  type ProductionPendingPackingRow,
   type ProductionPendingPackingSheet,
-  type ProductionPendingPackingSummaryField,
 } from "./production_pending_packing_domain";
 
 import {
-  ProductionPendingPackingCreateForm,
-} from "./production_pending_packing_create_form";
+  buildPendingPackingReport,
+  getPendingPackingReportUrl,
+  type PendingPackingReportResponse,
+} from "./production_pending_packing_report";
 
 import {
   ProductionPendingPackingFilters,
@@ -59,16 +54,27 @@ import {
 /* Types                                                                      */
 /* -------------------------------------------------------------------------- */
 
-type Notice = {
-  tone: "success" | "error" | "info";
-  title: string;
-  text: string;
-};
+type ReportState =
+  | {
+      status: "success";
+      requestKey: string;
+      sheet: ProductionPendingPackingSheet;
+      openingDate: string;
+    }
+  | {
+      status: "error";
+      requestKey: string;
+      message: string;
+    };
 
-type SheetStore = Record<
-  string,
-  ProductionPendingPackingSheet
->;
+type ReportResponse =
+  | PendingPackingReportResponse
+  | {
+      ok: false;
+      message?: string;
+    };
+
+const EMPTY_ROWS: ProductionPendingPackingSheet["rows"] = [];
 
 /* -------------------------------------------------------------------------- */
 /* Workspace                                                                  */
@@ -79,41 +85,127 @@ export function ProductionPendingPackingWorkspace() {
     DEFAULT_PRODUCTION_PENDING_PACKING_FILTERS,
   );
 
-  const [savedSheets, setSavedSheets] =
-    useState<SheetStore>({});
+  const [reportState, setReportState] =
+    useState<ReportState | null>(null);
 
-  const [draft, setDraft] =
-    useState<ProductionPendingPackingSheet>(() =>
-      blankProductionPendingPackingSheet(
-        DEFAULT_PRODUCTION_PENDING_PACKING_FILTERS.period,
-      ),
-    );
-
-  const [isEditing, setIsEditing] = useState(false);
-
-  const [createFormOpen, setCreateFormOpen] =
-  useState(false);
-
-  const [notice, setNotice] =
-    useState<Notice | null>(null);
+  const [requestVersion, setRequestVersion] =
+    useState(0);
 
   /* ------------------------------------------------------------------------ */
   /* Current period                                                           */
   /* ------------------------------------------------------------------------ */
 
-  const periodKey = productionPendingPackingPeriodKey(
-    filters.period,
-  );
+  const period = filters.period;
 
-  const savedSheet = useMemo(
-    () =>
-      savedSheets[periodKey] ??
-      blankProductionPendingPackingSheet(filters.period),
-    [savedSheets, periodKey, filters.period],
-  );
+  const periodKey =
+    productionPendingPackingPeriodKey(period);
 
-  const hasUnsavedChanges =
-    JSON.stringify(draft) !== JSON.stringify(savedSheet);
+  const requestKey =
+    `${periodKey}:${requestVersion}`;
+
+  const reportUrl =
+    getPendingPackingReportUrl(period);
+
+  /* ------------------------------------------------------------------------ */
+  /* Load report                                                              */
+  /* ------------------------------------------------------------------------ */
+
+  useEffect(() => {
+    const controller = new AbortController();
+
+    async function loadReport() {
+      try {
+        const response = await businessFetch(reportUrl, {
+          method: "GET",
+          cache: "no-store",
+          signal: controller.signal,
+          headers: {
+            Accept: "application/json",
+          },
+        });
+
+        const result =
+          (await response.json()) as ReportResponse;
+
+        if (!response.ok || result.ok !== true) {
+          throw new Error(
+            result.ok === false
+              ? result.message ||
+                "ไม่สามารถโหลดข้อมูลสินค้ารอบรรจุได้"
+              : "ไม่สามารถโหลดข้อมูลสินค้ารอบรรจุได้",
+          );
+        }
+
+        if (
+          typeof result.opening_date !== "string" ||
+          !result.period ||
+          !Array.isArray(result.items) ||
+          !Array.isArray(result.opening_balances) ||
+          !Array.isArray(result.movements)
+        ) {
+          throw new Error(
+            "รูปแบบข้อมูลรายงานจาก API ไม่ถูกต้อง",
+          );
+        }
+
+        const sheet = buildPendingPackingReport(
+          period,
+          result,
+        );
+
+        if (controller.signal.aborted) {
+          return;
+        }
+
+        setReportState({
+          status: "success",
+          requestKey,
+          sheet,
+          openingDate: result.opening_date,
+        });
+      } catch (error) {
+        if (controller.signal.aborted) {
+          return;
+        }
+
+        setReportState({
+          status: "error",
+          requestKey,
+          message:
+            error instanceof Error
+              ? error.message
+              : "เกิดข้อผิดพลาดในการโหลดข้อมูล",
+        });
+      }
+    }
+
+    void loadReport();
+
+    return () => {
+      controller.abort();
+    };
+  }, [period, reportUrl, requestKey]);
+
+  /* ------------------------------------------------------------------------ */
+  /* Report status                                                            */
+  /* ------------------------------------------------------------------------ */
+
+  const currentReport =
+    reportState?.requestKey === requestKey
+      ? reportState
+      : null;
+
+  const isLoading = currentReport === null;
+
+  const loadError =
+    currentReport?.status === "error"
+      ? currentReport.message
+      : "";
+
+  const totalRows =
+    currentReport?.status === "success"
+      ? currentReport.sheet.rows
+      : EMPTY_ROWS;
 
   /* ------------------------------------------------------------------------ */
   /* Filtered rows                                                            */
@@ -125,21 +217,21 @@ export function ProductionPendingPackingWorkspace() {
       .toLocaleLowerCase("th-TH");
 
     if (search === "") {
-      return draft.rows;
+      return totalRows;
     }
 
-    return draft.rows.filter(({ item }) =>
+    return totalRows.filter(({ item }) =>
       [
         item.code_new,
         item.code_old ?? "",
         item.name,
       ].some((value) =>
-        value.toLocaleLowerCase("th-TH").includes(search),
+        value
+          .toLocaleLowerCase("th-TH")
+          .includes(search),
       ),
     );
-  }, [draft.rows, filters.search]);
-
-  const totalRows = draft.rows;
+  }, [totalRows, filters.search]);
 
   /* ------------------------------------------------------------------------ */
   /* Filters                                                                  */
@@ -150,28 +242,19 @@ export function ProductionPendingPackingWorkspace() {
       productionPendingPackingPeriodKey(next.period);
 
     if (nextPeriodKey === periodKey) {
-      setFilters(next);
-      return;
-    }
-
-    if (hasUnsavedChanges) {
-      setNotice({
-        tone: "error",
-        title: "มีข้อมูลที่ยังไม่ได้บันทึก",
-        text: "กรุณาบันทึกหรือยกเลิกการแก้ไขก่อนเปลี่ยนงวด",
+      setFilters({
+        ...next,
+        period,
       });
 
       return;
     }
 
-    const nextSheet =
-      savedSheets[nextPeriodKey] ??
-      blankProductionPendingPackingSheet(next.period);
-
     setFilters(next);
-    setDraft(nextSheet);
-    setIsEditing(false);
-    setNotice(null);
+
+    setRequestVersion(
+      (current) => current + 1,
+    );
   }
 
   function handleResetFilters() {
@@ -181,246 +264,14 @@ export function ProductionPendingPackingWorkspace() {
   }
 
   /* ------------------------------------------------------------------------ */
-  /* Summary changes                                                          */
-  /* ------------------------------------------------------------------------ */
-
-  function handleSummaryChange(
-    codeNew: string,
-    field: ProductionPendingPackingSummaryField,
-    value: string,
-  ) {
-    if (!isEditing) {
-      return;
-    }
-
-    setDraft((current) => ({
-      ...current,
-      rows: current.rows.map((row) =>
-        row.item.code_new === codeNew
-          ? {
-              ...row,
-              summary: {
-                ...row.summary,
-                [field]: value,
-              },
-            }
-          : row,
-      ),
-    }));
-
-    setNotice(null);
-  }
-
-  /* ------------------------------------------------------------------------ */
-  /* Edit mode                                                                */
-  /* ------------------------------------------------------------------------ */
-
-  function handleToggleEdit() {
-    if (hasUnsavedChanges) {
-      return;
-    }
-
-    setIsEditing((current) => !current);
-    setNotice(null);
-  }
-
-  /* ------------------------------------------------------------------------ */
-  /* Save                                                                     */
-  /* ------------------------------------------------------------------------ */
-
-  function handleSave() {
-    if (!isEditing || !hasUnsavedChanges) {
-      return;
-    }
-
-    const hasInvalidQuantity = draft.rows.some((row) =>
-      PRODUCTION_PENDING_PACKING_SUMMARY_FIELDS.some(
-        (field) => {
-          const value = row.summary[field].trim();
-
-          return (
-            value !== "" &&
-            !/^\d+(?:\.\d+)?$/.test(value)
-          );
-        },
-      ),
-    );
-
-    if (hasInvalidQuantity) {
-      setNotice({
-        tone: "error",
-        title: "พบข้อมูลตัวเลขไม่ถูกต้อง",
-        text: "กรุณาตรวจสอบช่องที่มีสีเตือนก่อนบันทึกข้อมูล",
-      });
-
-      return;
-    }
-
-    setSavedSheets((current) => ({
-      ...current,
-      [periodKey]: draft,
-    }));
-
-    setIsEditing(false);
-
-    setNotice({
-      tone: "success",
-      title: "บันทึกข้อมูลหน้าบ้านสำเร็จ",
-      text: "ข้อมูลถูกเก็บชั่วคราวในหน้านี้ ยังไม่ได้บันทึกลงฐานข้อมูล",
-    });
-  }
-
-  /* ------------------------------------------------------------------------ */
-  /* Discard                                                                  */
-  /* ------------------------------------------------------------------------ */
-
-  function handleDiscard() {
-    setDraft(savedSheet);
-    setIsEditing(false);
-
-    setNotice({
-      tone: "info",
-      title: "ยกเลิกการแก้ไขแล้ว",
-      text: "ข้อมูลกลับเป็นฉบับที่บันทึกไว้ล่าสุดในหน้านี้",
-    });
-  }
-
-  /* ------------------------------------------------------------------------ */
   /* Reload                                                                   */
   /* ------------------------------------------------------------------------ */
 
   function handleReload() {
-    if (hasUnsavedChanges) {
-      return;
-    }
-
-    setDraft(savedSheet);
-    setIsEditing(false);
-
-    setNotice({
-      tone: "info",
-      title: "โหลดข้อมูลใหม่แล้ว",
-      text: "แสดงข้อมูลที่เก็บไว้ชั่วคราวในหน้าบ้าน",
-    });
-  }
-
-
-  /* ------------------------------------------------------------------------ */
-  /* Create product                                                           */
-  /* ------------------------------------------------------------------------ */
-
-  function handleOpenCreateForm() {
-    if (filters.period.view !== "MONTH") {
-      return;
-    }
-
-    setNotice(null);
-    setCreateFormOpen(true);
-  }
-
-  function handleCreateProduct(
-    input: ProductionPendingPackingCreateInput,
-  ): boolean {
-    const period = filters.period;
-
-    if (period.view !== "MONTH") {
-      return false;
-    }
-
-    const codeNew = input.code_new.trim();
-    const codeOld = input.code_old.trim();
-    const name = input.name.trim();
-
-    if (codeNew === "" || name === "") {
-      return false;
-    }
-
-    const normalizedCode = codeNew.toUpperCase();
-
-    const duplicateCode = draft.rows.some(
-      (row) =>
-        row.item.code_new.trim().toUpperCase() ===
-        normalizedCode,
+    setRequestVersion(
+      (current) => current + 1,
     );
-
-    if (duplicateCode) {
-      return false;
-    }
-
-    const nextNo =
-      draft.rows.reduce(
-        (maximum, row) =>
-          Math.max(maximum, row.item.no),
-        0,
-      ) + 1;
-
-    const dailyEntries =
-      createProductionPendingPackingDailyEntries(
-        period.year_be,
-        period.month,
-      );
-
-    const submittedDaily = new Map(
-      input.daily.map((entry) => [
-        entry.date,
-        entry.values,
-      ]),
-    );
-
-    const daily = dailyEntries.map((entry) => {
-      const submittedValues = submittedDaily.get(
-        entry.date,
-      );
-
-      return {
-        date: entry.date,
-        values: submittedValues
-          ? { ...submittedValues }
-          : { ...entry.values },
-      };
-    });
-
-    const newRow: ProductionPendingPackingRow = {
-      item: {
-        no: nextNo,
-        code_new: codeNew,
-        code_old: codeOld || null,
-        name,
-      },
-
-      summary:
-        blankProductionPendingPackingSummary(),
-
-      daily,
-
-      year_months:
-        createProductionPendingPackingYearMonths(),
-
-      remark: "",
-    };
-
-    setDraft((current) => ({
-      ...current,
-      rows: [...current.rows, newRow],
-    }));
-
-    setFilters((current) => ({
-      ...current,
-      search: "",
-    }));
-
-    setIsEditing(true);
-    setCreateFormOpen(false);
-
-    setNotice({
-      tone: "success",
-      title: "เพิ่มรายการสินค้าแล้ว",
-      text: `เพิ่ม ${codeNew} ${name} ลงฉบับร่างแล้ว กรุณากดบันทึกข้อมูล`,
-    });
-
-    return true;
   }
-
 
   /* ------------------------------------------------------------------------ */
   /* Render                                                                   */
@@ -437,7 +288,7 @@ export function ProductionPendingPackingWorkspace() {
               type="button"
               variant="outline"
               disabled
-              title="ยังไม่ได้สร้างหน้าต่างนำเข้า Excel"
+              title="ยังไม่เปิดใช้งานการนำเข้า Excel"
             >
               <FileSpreadsheet
                 className="size-4"
@@ -446,26 +297,18 @@ export function ProductionPendingPackingWorkspace() {
               นำเข้า Excel
             </Button>
 
-<Button
-  type="button"
-  variant="outline"
-  onClick={handleOpenCreateForm}
-  disabled={
-    filters.period.view !== "MONTH" ||
-    createFormOpen
-  }
-  title={
-    filters.period.view !== "MONTH"
-      ? "กรุณาเลือกมุมมองรายเดือน"
-      : "เพิ่มรายการสินค้ารอบรรจุ"
-  }
->
-  <Plus
-    className="size-4"
-    aria-hidden="true"
-  />
-  เพิ่มรายการสินค้า
-</Button>
+            <Button
+              type="button"
+              variant="outline"
+              disabled
+              title="อยู่ระหว่างพัฒนาระบบเพิ่มรายการสินค้า"
+            >
+              <Plus
+                className="size-4"
+                aria-hidden="true"
+              />
+              เพิ่มรายการสินค้า
+            </Button>
           </>
         }
       />
@@ -483,25 +326,31 @@ export function ProductionPendingPackingWorkspace() {
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border bg-card px-4 py-3">
         <div className="min-w-0 space-y-1">
           <p className="text-sm font-semibold text-foreground">
-            {productionPendingPackingPeriodLabel(
-              filters.period,
+            {productionPendingPackingPeriodLabel(period)}
+          </p>
+
+          <p className="text-xs text-muted-foreground">
+            {isLoading ? (
+              "กำลังโหลดข้อมูลสินค้า..."
+            ) : loadError ? (
+              "ไม่สามารถแสดงจำนวนรายการได้"
+            ) : (
+              <>
+                แสดง{" "}
+                {visibleRows.length.toLocaleString("th-TH")}{" "}
+                จาก{" "}
+                {totalRows.length.toLocaleString("th-TH")}{" "}
+                รายการ
+              </>
             )}
           </p>
 
           <p className="text-xs text-muted-foreground">
-            แสดง{" "}
-            {visibleRows.length.toLocaleString("th-TH")}{" "}
-            จาก{" "}
-            {draft.rows.length.toLocaleString("th-TH")}{" "}
-            รายการ
-          </p>
-
-          <p className="text-xs text-muted-foreground">
-            {hasUnsavedChanges
-              ? "มีการแก้ไขที่ยังไม่ได้บันทึก"
-              : isEditing
-                ? "กำลังแก้ไขข้อมูลหน้าบ้าน"
-                : "รายงานตามงวดที่เลือก"}
+            {isLoading
+              ? "กำลังโหลดรายงาน"
+              : loadError
+                ? "โหลดข้อมูลไม่สำเร็จ"
+                : "รายงานจากฐานข้อมูลตามงวดที่เลือก"}
           </p>
         </div>
 
@@ -509,22 +358,24 @@ export function ProductionPendingPackingWorkspace() {
           <Button
             type="button"
             variant="outline"
-            onClick={handleToggleEdit}
-            disabled={hasUnsavedChanges}
+            disabled
+            title="ยอดสรุปคำนวณอัตโนมัติ"
           >
-            {isEditing
-              ? "กลับรายงานรวม"
-              : "แก้ไขข้อมูล"}
+            แก้ไขข้อมูล
           </Button>
 
           <Button
             type="button"
             variant="outline"
             onClick={handleReload}
-            disabled={hasUnsavedChanges}
+            disabled={isLoading}
           >
             <RefreshCw
-              className="size-4"
+              className={
+                isLoading
+                  ? "size-4 animate-spin"
+                  : "size-4"
+              }
               aria-hidden="true"
             />
             โหลดข้อมูลใหม่
@@ -533,8 +384,7 @@ export function ProductionPendingPackingWorkspace() {
           <Button
             type="button"
             variant="outline"
-            onClick={handleDiscard}
-            disabled={!isEditing || !hasUnsavedChanges}
+            disabled
           >
             <RotateCcw
               className="size-4"
@@ -545,8 +395,8 @@ export function ProductionPendingPackingWorkspace() {
 
           <Button
             type="button"
-            onClick={handleSave}
-            disabled={!isEditing || !hasUnsavedChanges}
+            disabled
+            title="อยู่ระหว่างพัฒนาระบบบันทึกรายการเคลื่อนไหว"
           >
             <Save
               className="size-4"
@@ -557,60 +407,64 @@ export function ProductionPendingPackingWorkspace() {
         </div>
       </div>
 
-      {/* Notice */}
-      {notice && (
-        <Alert
-          variant={
-            notice.tone === "error"
-              ? "destructive"
-              : "default"
-          }
-        >
-          {notice.tone === "success" ? (
-            <CheckCircle2
-              className="size-4"
-              aria-hidden="true"
-            />
-          ) : notice.tone === "error" ? (
-            <AlertTriangle
-              className="size-4"
-              aria-hidden="true"
-            />
-          ) : (
-            <RefreshCw
-              className="size-4"
-              aria-hidden="true"
-            />
-          )}
+      {/* Error */}
+      {loadError && (
+        <Alert variant="destructive">
+          <AlertTriangle
+            className="size-4"
+            aria-hidden="true"
+          />
 
-          <AlertTitle>{notice.title}</AlertTitle>
+          <AlertTitle>
+            โหลดข้อมูลไม่สำเร็จ
+          </AlertTitle>
 
           <AlertDescription>
-            {notice.text}
+            {loadError}
           </AlertDescription>
         </Alert>
       )}
 
-      {/* Summary */}
-      <ProductionPendingPackingSummary
-        rows={visibleRows}
-      />
+      {/* Report */}
+      <div
+        className="min-w-0 space-y-5"
+        aria-busy={isLoading}
+      >
+        {isLoading ? (
+          <div
+            role="status"
+            className="flex min-h-48 flex-col items-center justify-center gap-3 rounded-lg border bg-card p-6"
+          >
+            <Loader2
+              className="size-6 animate-spin text-muted-foreground"
+              aria-hidden="true"
+            />
 
-{/* Main table */}
-<ProductionPendingPackingTable
-  rows={visibleRows}
-  totalRows={totalRows}
-  onChange={handleSummaryChange}
-  disabled={!isEditing}
-/>
+            <p className="text-sm font-medium text-foreground">
+              กำลังโหลดข้อมูลสินค้ารอบรรจุ
+            </p>
 
-{/* Create product dialog */}
-<ProductionPendingPackingCreateForm
-  open={createFormOpen}
-  period={filters.period}
-  onOpenChange={setCreateFormOpen}
-  onCreate={handleCreateProduct}
-/>
+            <p className="text-xs text-muted-foreground">
+              กรุณารอสักครู่
+            </p>
+          </div>
+        ) : currentReport?.status === "success" ? (
+          <>
+            {/* Summary */}
+            <ProductionPendingPackingSummary
+              rows={visibleRows}
+            />
+
+            {/* Main table */}
+            <ProductionPendingPackingTable
+              rows={visibleRows}
+              totalRows={totalRows}
+              onChange={() => undefined}
+              disabled
+            />
+          </>
+        ) : null}
+      </div>
     </div>
   );
 }

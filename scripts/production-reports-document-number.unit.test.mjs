@@ -15,7 +15,7 @@ test("Production Reports uses central reservation and settings with legacy RP- f
 
 test("new reports require a reservation and consume it in the document transaction", () => {
   assert.match(production, /if \(!previous\)[\s\S]*?raw\.reservationId[\s\S]*?consumeNumber\(client, user, "production_reports"/);
-  assert.match(production, /await consumeNumber\(client, user, "production_reports",[\s\S]*?await writeDocument\(client, user, "report"/);
+  assert.match(production, /await consumeNumber\(client, user, "production_reports",[\s\S]*?await writeDocument\(\s*client,\s*user,\s*"report"/);
   assert.match(production, /previous\?\.documentNumber \?\?/);
   assert.match(service, /status='reserved' AND expires_at>clock_timestamp\(\) FOR UPDATE/);
   assert.match(service, /reserved_by=\$3 AND document_no=\$4 AND document_date=\$5/);
@@ -77,6 +77,7 @@ const { saveProduction } = loadModule(production, {
   './auth/auth-service.ts': auth,
   './document-number/service.ts': numberService,
   './factory-masters.ts': { loadMasters() { throw Error('unexpected master access'); } },
+  './production-pending-packing.ts': loadModule(await readFile(new URL('../src/server/production-pending-packing.ts', import.meta.url), 'utf8'), {'server-only': {}}),
   './production-rm-stock.ts': {},
   '../features/bom/bom-domain.ts': {},
   '../features/purchase-orders/po-domain.ts': { validDay: contract.validDocumentDate },

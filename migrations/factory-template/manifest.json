@@ -207,6 +207,31 @@
       "file": "0036_finished_goods_movement_document_numbers.up.sql",
       "sha256": "a934759808c5928ce8b510abf5ca91d4e95e0d3e7cf3f13c32c9323d1ecfef61",
       "status": "REVIEW_REQUIRED"
+    },
+    {
+      "file": "0037_material_issue_item_flags.up.sql",
+      "sha256": "2caffa55828840df919d30c0a4908208b626463a848895e1eb55fb24e73a8463",
+      "status": "REVIEW_REQUIRED"
+    },
+    {
+      "file": "0038_finished_goods_movement_group_code.up.sql",
+      "sha256": "93516924db774d933d775fca33a8e18d449ef6501086a02233f5e70edc445789",
+      "status": "REVIEW_REQUIRED"
+    },
+    {
+      "file": "0039_warehouse_ledger_document_numbers.up.sql",
+      "sha256": "d575f82ff0cf413da9de4c6d50dd1d352be6e7c646bdcd8fbb3d62a519b0c638",
+      "status": "REVIEW_REQUIRED"
+    },
+    {
+      "file": "0040_lab_sample_receiving_document_numbers.up.sql",
+      "sha256": "2940dafae596be3c9c64882b13e24e974bc1d401777a6ca6b51fe2d4d79177e5",
+      "status": "REVIEW_REQUIRED"
+    },
+    {
+      "file": "0041_production_pending_packing.up.sql",
+      "sha256": "9857cd9fb418f3929615b96d9f90e0ac063939e895f858b4382adda1aee38653",
+      "status": "REVIEW_REQUIRED"
     }
   ]
 }

@@ -312,7 +312,7 @@ type DisplayRow =
 
 function displayRowKey(entry: DisplayRow): string {
   return entry.kind === "item"
-    ? `item:${entry.row.item.code_new}`
+    ? entry.row.item.code_new ? `item:${entry.row.item.code_new}` : `old:${entry.row.item.code_old}`
     : entry.kind;
 }
 

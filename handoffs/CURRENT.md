@@ -1,6 +1,12 @@
 # ส่งต่องานสร้างโรงงาน
 
-## Part 4 — รวม main ในเครื่อง วันที่ 28 ธันวาคม 2026
+## Part 4 — รวม #43 และ #42 ต่อจาก main@69afe21
+
+ตรวจหัว main บน GitHub ก่อนเริ่มงานต่อ ใช้ประวัติ #43 และ #42 ร่วมกัน ไม่รวมซ้ำ ดู [ไฟล์ ผลตรวจและคำสั่ง](../docs/release-verification.md) Template 46 ไฟล์ ซ้อมผ่านบน 18.6 ชุดทดสอบ #43 ยังมี 13 เคสที่ไม่ผ่านเหมือนก่อนรวม
+
+ก่อนเผยแพร่ให้ตรวจ history และ schema ของ Foliar 0037–0041 โดยเฉพาะชื่อเดิม 0035_production_pending_packing ห้ามรันซ้ำ งาน preflight และ recovery ของ platform_admin กับการยืนยันชุด Hub ยัง BLOCKED ไม่ได้ Deploy คง flags ทั้งสอง false และ Sandbox ON HOLD
+
+## ประวัติ Part 4 — รวม main ในเครื่อง วันที่ 28 ธันวาคม 2026
 
 ฐานร่วมเดิม • Production BLOCKED • Sandbox ON HOLD • ไม่ Push หรือ Deploy
 

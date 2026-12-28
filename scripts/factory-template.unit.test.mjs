@@ -26,7 +26,7 @@ test("all templates match their exact bytes, wrappers and ordered filenames", ()
   const files = readdirSync(dir)
     .filter((f) => f.endsWith(".sql"))
     .sort();
-  assert.equal(files.length, 41);
+  assert.equal(files.length, 46);
   assert.deepEqual(
     manifest.migrations.map((m) => m.file),
     files,

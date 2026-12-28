@@ -367,7 +367,7 @@ test("transactional provisioning on isolated PostgreSQL 18", async (t) => {
         });
         const before = writes;
         assert.deepEqual(await gateway.provision(id), result);
-        assert.equal((await verifyFactoryDatabase(id)).tableCount, 62);
+        assert.equal((await verifyFactoryDatabase(id)).tableCount, 65);
         assert.equal(writes, before);
         assert.equal(migrations, 37 + files.length);
         const {schemaName} = names(id);
@@ -572,7 +572,61 @@ test("transactional provisioning on isolated PostgreSQL 18", async (t) => {
       const {listPaperRawMaterials} = await import("../src/server/raw-material-inspections/paper-repository.ts");
       const {saveMovementReport,listMovementReports,listMovementProducts,deleteMovementReport} =
         await import("../src/server/finished-goods-movements.ts");
+      await t.test("dashboard reads only permitted stock sections using each tenant schema",async()=>{
+        const {readDashboard} = await import("../src/server/dashboard.ts");
+        for (const [i,id] of factories.entries()) {
+          await withBusinessSession(id,id,false,async ({pool,schema})=>{
+            const db=await pool.connect();
+            try {
+              await db.query("BEGIN READ ONLY");
+              const modules = i ? ["stock_rm_ff"] : ["stock_rm_ff","stock_wip_ff","stock_products",
+                "stock_products_bio","stock_remaining_materials_ff","stock_customer_materials"];
+              const result=await readDashboard({...user,modules:["dashboard",...modules]},
+                {from:"2026-12-01",to:"2026-12-28"},{client:db,schema,transactional:true});
+              assert.deepEqual(result.failed,[]);
+              assert.equal(result.stock.length,modules.length);
+              if (i) assert.equal(result.totals.salesOrders,null);
+              await db.query("COMMIT");
+            } finally { db.release(); }
+          });
+        }
+      });
+      const packing = await import("../src/server/production-pending-packing.ts");
+      const {readIssueMaterials} = await import("../src/server/material-issues/material-issue-stock.ts");
       const date="2026-12-28", documentNumber="FGM2612001";
+      await t.test("pending packing movement retries, balances, picker and audit stay in the selected factory", async () => {
+        const movements = [];
+        for (const [i,id] of factories.entries()) {
+          await withBusinessSession(id,id,true,async ({pool})=>{
+            const db = await pool.connect();
+            try {
+              await db.query("BEGIN");
+              const input = {item:{codeOld:"OLD-1",name:id,unit:"kg"},movementDate:date,
+                movementType:"RECEIVED",quantity:String(2+i),sourceType:"PRODUCTION_ORDER",
+                sourceDocumentId:"same-id",sourceLineId:"same-line",actorId:"1"};
+              const first = await packing.savePendingPackingMovement(db,input);
+              movements.push(first);
+              assert.equal((await packing.savePendingPackingMovement(db,input)).id,first.id);
+              assert.deepEqual((await readIssueMaterials({query:async (sql,args)=>(await db.query(sql,args)).rows},date)).items,[]);
+              await db.query("COMMIT");
+              await db.query("BEGIN");
+              await assert.rejects(packing.savePendingPackingMovement(db,{
+                ...input,sourceDocumentId:"too-large",movementType:"OTHER_ISSUES",quantity:"20",
+              }),{status:409});
+              await db.query("ROLLBACK");
+            } finally { db.release(); }
+          });
+        }
+        for (const [i,id] of factories.entries()) {
+          await withBusinessSession(id,id,false,async ({pool})=>{
+            assert.deepEqual((await packing.readPendingPackingItems(pool)).map(r=>[r.name,r.code_new,r.code_old]),[[id,null,"OLD-1"]]);
+            assert.equal(await packing.readPendingPackingBalance(pool,movements[i].item_id,date),String(i+2));
+            assert.equal(await packing.readPendingPackingBalance(pool,movements[1-i].item_id,date),"0");
+            const history = await pool.query("SELECT action, movement_id FROM foliar_fertilizer.production_pending_packing_history ORDER BY action");
+            assert.deepEqual(history.rows.map(r=>[r.action,r.movement_id]),[["CREATE",movements[i].id],["UPDATE",movements[i].id]]);
+          });
+        }
+      });
       const saved=await Promise.all(factories.map(id=>withBusinessSession(id,id,true,async ({user})=>{
         const reserved=await reserveNumber(user,"finished_goods_movements",{date,prefix:"FGM",expected:documentNumber});
         assert.equal(reserved.documentNo,documentNumber);

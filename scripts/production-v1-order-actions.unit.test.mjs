@@ -34,6 +34,7 @@ const deps = {
   'server-only': {},
   './auth/access-repository.ts': { getFactoryDatabasePool: () => { throw Error('unexpected live DB access'); } },
   './auth/auth-service.ts': { requireFactoryModule: (user, key) => { if (!user.modules.includes(key)) throw Error('ACCESS_DENIED'); } },
+  './production-pending-packing.ts': loadPure('src/server/production-pending-packing.ts', { 'server-only': {} }),
   './factory-masters.ts': { loadMasters: async () => ({ rows: [] }) },
   '../features/product-production-orders-v1/order-materials.ts': loadPure('src/features/product-production-orders-v1/order-materials.ts'),
   '../features/bom/bom-domain.ts': loadPure('src/features/bom/bom-domain.ts'),
@@ -61,6 +62,29 @@ function database({ linked = false, missing = false, failWrite = false, stock = 
       calls.push({ q, args });
       if (q === 'BEGIN' || q === 'BEGIN READ ONLY') { savedBefore = structuredClone(record); stockBefore = structuredClone(stock); return { rows: [] }; }
       if (q === 'ROLLBACK') { record = savedBefore; stock.splice(0, stock.length, ...stockBefore); return { rows: [] }; }
+      if (q.startsWith("SELECT id, code_new") && q.includes("production_pending_packing_items")) return {rows: []};
+      if (q.startsWith("INSERT INTO foliar_fertilizer.production_pending_packing_items")) {
+        assert.equal(args[0],null);
+        assert.equal(args[1],"NEW-FG");
+        return {rows:[{id:"packing-item",code_new:null,code_old:args[1]}]};
+      }
+      if (q.startsWith("INSERT INTO foliar_fertilizer.production_pending_packing_movements")) {
+        assert.equal(args[0],"packing-item");
+        assert.equal(args[2],"RECEIVED");
+        return {rows:[{id:"packing-move",item_id:args[0]}]};
+      }
+      if (q.startsWith("INSERT INTO foliar_fertilizer.production_pending_packing_history")) {
+        assert.equal(args[0],"packing-move");
+        assert.equal(args[4],authUser.id);
+        return {rows:[]};
+      }
+      if (q.includes("FROM running_balances")) return {rows:[]};
+      if (q.includes('FROM foliar_fertilizer.production_pending_packing_movements')) {
+        if (args.length === 2) assert.equal(args[1], orderId);
+        if (q.startsWith('SELECT EXISTS')) return { rows: [{linked: false}] };
+        assert.match(q, /FOR UPDATE/);
+        return {rows: []};
+      }
       if (q === 'COMMIT' || q.includes('pg_advisory_xact_lock')) return { rows: [] };
       if (q.includes("source_group_code = 'stock_rm_ff_month'")) {
         assert.match(q, /d\.status = 'CONFIRMED'.*FOR UPDATE OF l/); assert.equal(args[0], '2026-11-01');
@@ -331,6 +355,11 @@ test('original create still checks and consumes a PRD reservation in one transac
   const db = database();
   const result = await saveProduction(authUser, 'order', { action: 'save', row: { ...fixture(), formulaId: 'formula-new', reservationId: '22222222-2222-4222-8222-222222222222' } }, db.connect);
   assert.equal(result.documentNumber, 'PRD-2611003'); assert.notEqual(result.id, orderId);
+  const received = db.calls.filter(({q})=>q.startsWith("INSERT INTO foliar_fertilizer.production_pending_packing_movements"));
+  assert.equal(received.length, 1);
+  assert.equal(received[0].args[5],result.id);
+  assert.equal(received[0].args[6],result.documentNumber);
+  assert.equal(received[0].args[3],String(result.sheet.lines[0].plannedQuantity));
   assert.ok(db.calls.some(({ q }) => q.includes('WHERE r.id=$1') && q.includes('FOR UPDATE')));
   assert.ok(db.calls.some(({ q }) => q.startsWith('UPDATE foliar_fertilizer.production_order_doc_no_reservations')));
   assert.equal(db.calls.at(-1).q, 'COMMIT');

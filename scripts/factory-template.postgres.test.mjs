@@ -98,7 +98,7 @@ test("factory templates on disposable PostgreSQL", async (t) => {
       const { rows } = await query(`SELECT tablename, tableowner,
       has_table_privilege('${app}', format('%I.%I', schemaname, tablename), 'SELECT') AS readable
       FROM pg_tables WHERE schemaname='${schema}'`);
-      assert.equal(rows.length, 63);
+      assert.equal(rows.length, 66);
       for (const row of rows) {
         assert.equal(row.tableowner, owner);
         assert.equal(
@@ -115,6 +115,9 @@ test("factory templates on disposable PostgreSQL", async (t) => {
         r_material_issue_history: ["SELECT", "INSERT"],
         finished_goods_movement_reports: ["SELECT", "INSERT", "UPDATE"],
         finished_goods_movement_report_lines: ["SELECT", "INSERT", "DELETE"],
+        production_pending_packing_items: ["SELECT", "INSERT", "UPDATE"],
+        production_pending_packing_movements: ["SELECT", "INSERT", "UPDATE"],
+        production_pending_packing_history: ["SELECT", "INSERT"],
         _platform_migrations: [],
         qc_receiving_document_numbers: [],
       })) {
@@ -196,12 +199,13 @@ test("factory templates on disposable PostgreSQL", async (t) => {
         await assert.rejects(query(sql), { code: "42501" });
       await query("RESET ROLE");
     }
-    await t.test("original Foliar 0034–0036 preserve old QC lines and backfill existing reports only in scratch", async () => {
+    await t.test("original Foliar 0034–0041 preserve old QC lines and backfill existing reports only in scratch", async () => {
       // Minimal pre-0034 dependencies in this cluster only. Never run legacy bootstrap.
       await query(`CREATE ROLE foliar_fertilizer_owner NOLOGIN;
         CREATE ROLE foliar_fertilizer_app NOLOGIN;
         CREATE SCHEMA foliar_fertilizer AUTHORIZATION foliar_fertilizer_owner;
         SET ROLE foliar_fertilizer_owner;
+        GRANT USAGE ON SCHEMA foliar_fertilizer TO foliar_fertilizer_app;
         SET search_path = pg_catalog, foliar_fertilizer;
         CREATE TABLE foliar_fertilizer.r_qc_receiving_sheet_lines(material_code text);
         INSERT INTO foliar_fertilizer.r_qc_receiving_sheet_lines VALUES ('RM1');
@@ -231,6 +235,32 @@ test("factory templates on disposable PostgreSQL", async (t) => {
         [{document_no:"FGM2612001"},{document_no:"FGM2612002"}]);
       assert.deepEqual((await query("SELECT last_seq FROM foliar_fertilizer.document_number_counters WHERE period_key='202612' AND document_type='finished_goods_movements'")).rows,
         [{last_seq:2}]);
+      await query(`CREATE TABLE foliar_fertilizer.r_material_issue_items(damaged_quantity numeric, additional_quantity numeric);
+        INSERT INTO foliar_fertilizer.r_material_issue_items VALUES (1,0),(0,1);
+        CREATE TABLE foliar_fertilizer.production_v1_documents(id uuid);
+        CREATE TABLE foliar_fertilizer.qc_documents(id uuid DEFAULT gen_random_uuid(),kind text,payload jsonb,deleted_at timestamptz);
+        CREATE TABLE foliar_fertilizer.organic_documents(LIKE foliar_fertilizer.qc_documents INCLUDING DEFAULTS,document_date date);
+        INSERT INTO foliar_fertilizer.app_modules(module_key) VALUES ('material_receiving_inspection'),
+          ('organic_extraction_material_ledger'),('effervescent_material_ledger'),('lab_sample_receiving');
+        INSERT INTO foliar_fertilizer.qc_documents(kind,payload) VALUES
+          ('material_receiving_inspection','{"receive_date":"2026-11-01","doc_no":"PO-1"}'),
+          ('lab_sample_receiving','{"created_at":"2026-11-30T20:00:00Z"}');
+        INSERT INTO foliar_fertilizer.organic_documents(kind,payload,document_date)
+          VALUES ('organic_extraction_material_ledger','{}','2026-11-01')`);
+      await apply("0037_material_issue_item_flags");
+      await apply("0038_finished_goods_movement_group_code");
+      await apply("0039_warehouse_ledger_document_numbers");
+      await apply("0040_lab_sample_receiving_document_numbers");
+      await apply("0041_production_pending_packing");
+      assert.deepEqual((await query("SELECT is_damaged,is_additional FROM foliar_fertilizer.r_material_issue_items ORDER BY damaged_quantity")).rows,
+        [{is_damaged:false,is_additional:true},{is_damaged:true,is_additional:false}]);
+      assert.equal((await query("SELECT group_code FROM foliar_fertilizer.finished_goods_movement_report_lines")).rowCount,0);
+      assert.deepEqual((await query("SELECT payload FROM foliar_fertilizer.qc_documents ORDER BY kind")).rows.map(r=>r.payload.doc_no),
+        ["LAB-2612001","PO-1"]);
+      assert.equal((await query("SELECT payload->>'document_no' AS no FROM foliar_fertilizer.qc_documents WHERE kind='material_receiving_inspection'")).rows[0].no,"MRI-2611001");
+      assert.equal((await query("SELECT payload->>'doc_no' AS no FROM foliar_fertilizer.organic_documents")).rows[0].no,"EXM-2611001");
+      await query("SET ROLE foliar_fertilizer_app");
+      await query("SELECT id FROM foliar_fertilizer.production_pending_packing_history");
       await query("RESET ROLE; RESET search_path");
     });
   } finally {

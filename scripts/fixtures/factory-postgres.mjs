@@ -133,7 +133,7 @@ export function templateSnapshot() {
   // Test snapshot only. This is never an approval for the worker.
   assert.equal(
     hash(JSON.stringify(files.map((f) => [f.file, f.checksum]))),
-    "41f1e41f998fde5ffdfe8c9e6380ed57ddeba643fc55fe57a2eb0c2b01821552",
+    "75e65e8a7765af04c46df04a310a0db72c63d9a09fabe9b50ff00e49d1bf7677",
   );
   return files;
 }

@@ -73,7 +73,7 @@ test("job socket and separate logins, 600s task fits 720s lease, template gate c
   );
   assert.equal(manifest.executable, false);
   assert.equal(manifest.status, "REVIEW_REQUIRED");
-  assert.equal(manifest.migrations.length, 41);
+  assert.equal(manifest.migrations.length, 46);
   const config = {
     ...env,
     CLOUD_RUN_JOB: "test",

@@ -1,5 +1,34 @@
 # Part 4 — ผลตรวจและเงื่อนไขก่อนเปิดใช้งาน
 
+## รวม PR #43 และ #42 วันที่ 28 ธันวาคม 2026
+
+ใช้ `main@69afe21` ที่รวม #44 แล้วเป็นฐาน รวม #43 จาก `ff55705` ก่อน #42 จาก `485efd3` เก็บประวัติทั้งสองสาขา ข้อมูลด้านล่างที่กล่าวถึง 41 ไฟล์เป็นผลรอบก่อน
+
+- แก้จุดชน 6 ไฟล์ใน `.env.example`, `scripts/dashboard-analytics.unit.test.mjs`, `src/features/dashboard/{dashboard,work-queue-cards}.tsx`, `src/server/dashboard.ts` และ `src/features/finished-goods-movements/movement-report-workspace.tsx` รักษา ReadSource จาก session, ลิงก์ตามโรงงาน, การอ่านใน transaction เดียว และชื่อจากทะเบียน
+- เพิ่มเส้นทาง material-issues/stock และ production-pending-packing ใน `app/api/factories/[factoryId]/modules/[...path]/route.ts` ใช้ businessFetch, session, การตรวจสิทธิ์ของ handler และ pool รายโรงงานเดิม การบันทึกใบสั่งผลิตใน `src/server/production-v1.ts` เชื่อมยอดและประวัติใน transaction เดียวกับเอกสาร
+- คง 0035_finished_goods_movement_reports เดิม ย้ายคู่ up/down ของ pending packing ที่เข้ามาเป็น 0041 รวม lock ใน API และ service รองรับสินค้าใบสั่งผลิตที่มีเพียง code_old โดยต้องมีอย่างน้อยหนึ่งรหัสและห้ามซ้ำในกลุ่มนี้
+- สร้าง Template ด้วย `node scripts/prepare-factory-template.mjs` ในโฟลเดอร์ชั่วคราว ตรวจ SHA-256 และ LF ทั้ง 46 ไฟล์ก่อนคัดลอกเฉพาะ 5 ไฟล์ใหม่และ manifest เดิม 41 ไฟล์ตรงทุกไบต์ ใช้เฉพาะ DDL, grants และค่าเริ่มต้นเลขเอกสารสำหรับโรงงานใหม่ ตัด backfill และ lock ของฐานเดิมออก ปรับ snapshot และ catalog ของ 65 ตารางธุรกิจบน PostgreSQL 18.6 โดยไม่เปลี่ยนรายการอนุมัติ Digest ชุดทดสอบ `75e65e8a7765af04c46df04a310a0db72c63d9a09fabe9b50ff00e49d1bf7677` คง REVIEW_REQUIRED และ executable=false
+- ก่อนเผยแพร่ Foliar ต้องยืนยัน history, ตารางและสิทธิ์จริง โดยเฉพาะว่ามีการนำ SQL ของ #42 ไปใช้ในชื่อเก่าหรือยัง หากพบให้หยุดตรวจความต่าง ห้าม Apply ซ้ำ ตรวจข้อมูลที่มีทั้ง damaged_quantity และ additional_quantity เป็นบวกก่อน 0037 และผลการเติมเลขย้อนหลัง 0039–0040 เรียงชุดที่ขาด 0037 → 0038 → 0039 → 0040 → 0041 ก่อน Deploy โค้ดที่อ้างโครงสร้างใหม่ การปิด flags ไม่ได้ปิดการเขียนยอดจากใบสั่งผลิต Foliar
+- ผลตรวจเฉพาะส่วนบนเครื่อง Gateway 18/18, Template 2/2 รวมซ้อม SQL Foliar 0034–0041 บน fixture, สอง schema, สิทธิ์สต็อก Dashboard, รายการซ้ำและยอดติดลบ ฐานจริงไม่ได้เปลี่ยน ระบบทะเบียนและ secret เป็น fixture การตรวจไฟล์ Template 3/3, login/dashboard/URL 3/3, job gate 1/1, order/number 38/38 ผ่าน ESLint และ Git whitespace ผ่าน ตรวจ syntax และ semantic ด้วย TypeScript API เฉพาะ 18 ไฟล์ที่เกี่ยวข้อง ไม่ได้ Build
+- ชุด #43 ผ่าน 128/141 พบ 13 ข้อผิดพลาดใน 4 ไฟล์ i-Lab, NC, QC product weight และ sample submission log เปรียบเทียบไฟล์เดียวกันบนสำเนาจาก `git archive 69afe21` พบ 13 เคสชื่อเดียวกัน (35/48 ผ่าน) รวมการตรวจรูปแบบ UI และตัวแปร numberReservation ในตัวทดสอบ NC จึงไม่ยืนยันว่าชุดนี้ผ่านครบ ไม่แก้ UI หรือปิด assertions เพื่อให้ผ่าน
+
+### คำสั่งตรวจเฉพาะส่วน
+
+```powershell
+node --experimental-strip-types --test --test-isolation=none --test-reporter=tap scripts/dashboard-analytics.unit.test.mjs scripts/document-number.unit.test.mjs scripts/finished-goods-movements.unit.test.mjs scripts/lab-sample-receiving.form.test.mjs scripts/lab-sample-receiving.unit.test.mjs scripts/material-issue-print.unit.test.mjs scripts/material-issue-stock.unit.test.mjs scripts/material-issue-validation.unit.test.mjs scripts/nc-reports.unit.test.mjs scripts/qc-product-weight-check.form.test.mjs scripts/remaining-production-document-numbers.unit.test.mjs scripts/sample-submission-log.unit.test.mjs scripts/thai-address.unit.test.mjs scripts/warehouse-ledger-document-numbers.unit.test.mjs
+node --experimental-strip-types --test --test-isolation=none --test-reporter=tap scripts/production-v1-order-actions.unit.test.mjs scripts/production-reports-document-number.unit.test.mjs scripts/nan-number-compatibility.unit.test.mjs
+node --experimental-strip-types --test --test-isolation=none --test-name-pattern="^business URLs bind|^login without a code|^login binds the tenant" scripts/factory-login-boundary.unit.test.mjs
+node --conditions=react-server --experimental-strip-types --test --test-isolation=none scripts/factory-template.unit.test.mjs
+node --conditions=react-server --experimental-strip-types --test --test-isolation=none --test-name-pattern="^job socket and separate logins" scripts/cloud-jobs.unit.test.mjs
+$env:PG18_BIN='C:\Program Files\PostgreSQL\18\bin'; node --conditions=react-server --experimental-strip-types --experimental-test-module-mocks --test --test-concurrency=1 scripts/factory-template.postgres.test.mjs scripts/factory-gateway.postgres.test.mjs
+$env:PG18_BIN='C:\Program Files\PostgreSQL\18\bin'; node --conditions=react-server --experimental-strip-types --experimental-test-module-mocks --test --test-concurrency=1 scripts/factory-gateway.postgres.test.mjs
+node node_modules/eslint/bin/eslint.js scripts/dashboard-analytics.unit.test.mjs src/features/dashboard/dashboard.tsx src/features/dashboard/work-queue-cards.tsx src/features/finished-goods-movements/movement-report-workspace.tsx src/server/dashboard.ts src/server/dashboard-stock.ts src/features/material-issues/use-material-issue-stock.ts app/api/material-issues/stock/route.ts 'app/api/factories/[factoryId]/modules/[...path]/route.ts'
+node node_modules/eslint/bin/eslint.js 'app/api/factories/[factoryId]/modules/[...path]/route.ts' 'app/api/production-pending-packing/route.ts' 'scripts/cloud-jobs.unit.test.mjs' 'scripts/factory-gateway.postgres.test.mjs' 'scripts/factory-login-boundary.unit.test.mjs' 'scripts/factory-template.postgres.test.mjs' 'scripts/factory-template.unit.test.mjs' 'scripts/fixtures/factory-postgres.mjs' 'scripts/prepare-factory-template.mjs' 'scripts/production-reports-document-number.unit.test.mjs' 'scripts/production-v1-order-actions.unit.test.mjs' 'src/features/production_pending_packing/production_pending_packing_domain.ts' 'src/features/production_pending_packing/production_pending_packing_report.ts' 'src/features/production_pending_packing/production_pending_packing_summary.tsx' 'src/features/production_pending_packing/production_pending_packing_table.tsx' 'src/features/production_pending_packing/production_pending_packing_workspace.tsx' 'src/server/platform-admin/provisioning/database-contract.ts' 'src/server/platform-admin/provisioning/migration-runner.ts' 'src/server/production-pending-packing.ts' 'src/server/production-v1.ts'
+git diff --check main
+```
+
+เทียบกับสำเนา main ด้วย `node --experimental-strip-types --test --test-isolation=none --test-reporter=tap scripts/lab-sample-receiving.form.test.mjs scripts/nc-reports.unit.test.mjs scripts/qc-product-weight-check.form.test.mjs scripts/sample-submission-log.unit.test.mjs` จากโฟลเดอร์สำเนาเท่านั้น การทดสอบครั้งแรกที่ถูก sandbox บล็อกและการใช้ react-server กับเทสต์ browser ไม่นำมานับซ้ำ
+
 28 ธันวาคม 2026 • [Roadmap](ROADMAP.md) • [สถานะ](STATUS.md) • [งานส่งต่อ](../handoffs/CURRENT.md)
 
 ## ผลรวม Factory main วันที่ 28 ธ.ค. 2026

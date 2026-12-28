@@ -20,9 +20,9 @@ const files = (await readdir(sourceDir))
   .filter((file) => /^\d+_.+\.up\.sql$/.test(file))
   .sort();
 
-if (files.length !== 41) {
+if (files.length !== 46) {
   throw new Error(
-    "Expected 41 source migrations. Review required.",
+    "Expected 46 source migrations. Review required.",
   );
 }
 
@@ -83,6 +83,31 @@ COMMIT;
     if (!(start > 0 && end > start && constraints > end))
       throw new Error("Review 0036 numbering SQL");
     template = "BEGIN;\n" + template.slice(start, end) + template.slice(constraints);
+  }
+
+  // Only the new schema is in scope. Omit legacy database guards, global
+  // allocation locks, and data backfills for tables created in this transaction.
+  if (file === "0037_material_issue_item_flags.up.sql" || file === "0038_finished_goods_movement_group_code.up.sql") {
+    const first = template.indexOf("ALTER TABLE __FACTORY_SCHEMA__.");
+    if (first < 0) throw new Error("Missing schema change: " + file);
+    template = "BEGIN;\n" + template.slice(first);
+    if (file.startsWith("0037_")) {
+      const start = template.indexOf("UPDATE __FACTORY_SCHEMA__.r_material_issue_items");
+      const end = template.indexOf("ALTER TABLE", start);
+      if (start < 0 || end <= start) throw new Error("Review 0037 flags");
+      template = template.slice(0, start) + template.slice(end);
+    }
+  }
+  if (file === "0039_warehouse_ledger_document_numbers.up.sql" || file === "0040_lab_sample_receiving_document_numbers.up.sql") {
+    const seed = template.match(/INSERT INTO __FACTORY_SCHEMA__\.document_number_settings[^;]+;/);
+    if (!seed) throw new Error("Missing document numbering: " + file);
+    template = "BEGIN;\n" + seed[0] + "\nCOMMIT;\n";
+  }
+  if (file === "0041_production_pending_packing.up.sql") {
+    const start = template.indexOf("CREATE TABLE __FACTORY_SCHEMA__.production_pending_packing_items");
+    const end = template.lastIndexOf("TO __FACTORY_APP__;");
+    if (start < 0 || end <= start) throw new Error("Review 0041 pending packing");
+    template = "BEGIN;\n" + template.slice(start, end + "TO __FACTORY_APP__;".length) + "\nCOMMIT;\n";
   }
 
   const hash = createHash("sha256")
