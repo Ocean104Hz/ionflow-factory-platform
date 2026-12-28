@@ -5,6 +5,7 @@ import {
   ageQueue, awaitingReceipt, buildTrend, round, toNumber, topSales, validRange,
   type DashboardData, type DashboardQueue, type DashboardSection, type DateRange, type SalesLine, type TrendEntry,
 } from "../features/dashboard/dashboard-domain.ts";
+import { packingSizeUnit, tonnesPerSizeUnit } from "../features/packing-summary/packing-summary-domain.ts";
 import type { ProductionOrder } from "../lib/mock-data/index.ts";
 import { getFactoryDatabasePool } from "./auth/access-repository.ts";
 import { requireFactoryModule, type AuthenticatedFactoryUser } from "./auth/auth-service.ts";
@@ -114,7 +115,7 @@ async function readProduced(db: Database, range: DateRange) {
 
 async function readPacking(db: Database, range: DateRange, today: string) {
   const [packed, reports] = [
-    await db.query<{ items: { sizeKg: string; quantity: string }[] }>(`
+    await db.query<{ items: { sizeKg: string; sizeUnit?: string; quantity: string }[] }>(`
       SELECT payload->'items' AS items FROM foliar_fertilizer.packing_summaries
       WHERE NOT payload ? 'deletedAt' AND payload->>'date' BETWEEN $1 AND $2`, [range.from, range.to]),
     await db.query<{ since: string }>(`
@@ -123,8 +124,9 @@ async function readPacking(db: Database, range: DateRange, today: string) {
         AND NOT EXISTS (SELECT 1 FROM foliar_fertilizer.packing_summary_reports s WHERE s.report_id=r.id)`),
   ];
   return {
+    // Sizes in litres or other non-weight units cannot be added to tonnes.
     packedTon: round(packed.rows.flatMap((row) => row.items)
-      .reduce((sum, item) => sum + toNumber(item.sizeKg) * toNumber(item.quantity), 0) / 1000),
+      .reduce((sum, item) => sum + toNumber(item.sizeKg) * toNumber(item.quantity) * (tonnesPerSizeUnit(packingSizeUnit(item)) ?? 0), 0)),
     queues: [ageQueue("packing", reports.rows.map((row) => row.since), today)],
   };
 }

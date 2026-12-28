@@ -205,6 +205,7 @@ async function verifyPackingStockReferences(
       id: item.id,
       productName: item.productName,
       sizeKg: item.sizeKg,
+      ...(item.sizeUnit === undefined ? {} : { sizeUnit: item.sizeUnit }),
       quantity: item.quantity,
       unit: item.unit,
       remark: item.remark,
@@ -251,6 +252,7 @@ function parseSummary(input: unknown): PackingSummary {
   }
   const items = rows(raw.items, (row): PackingItem => {
     const base = fields(row, ["id", "productName", "sizeKg", "quantity", "unit", "remark"]);
+    const sizeUnit = row.sizeUnit === undefined ? undefined : fields(row, ["sizeUnit"]).sizeUnit.trim();
     const stockItemId = optionalStockItemId(row.stockItemId);
     const stockPeriod = optionalStockPeriod(row.stockPeriod);
     const productCode = optionalProductCode(row.productCode);
@@ -265,6 +267,7 @@ function parseSummary(input: unknown): PackingSummary {
 
     return {
       ...base,
+      ...(sizeUnit === undefined ? {} : { sizeUnit }),
       ...(stockItemId && stockPeriod ? { stockItemId, stockPeriod } : {}),
       ...(stockItemId && productCode ? { productCode } : {}),
       ...(unitRef ? { unitRef } : {}),
@@ -276,6 +279,9 @@ function parseSummary(input: unknown): PackingSummary {
         (row.sizeKg && !validDecimal(row.sizeKg))) {
       bad(`รายการที่ ${index + 1} ต้องมีชื่อสินค้า จำนวนมากกว่า 0 และหน่วยนับ ขนาดต้องเป็นตัวเลขที่ไม่ติดลบ`);
     }
+  });
+  items.forEach((row, index) => {
+    if (row.sizeKg && row.sizeUnit === "") bad(`รายการที่ ${index + 1} กรอกขนาดแล้ว กรุณาเลือกหน่วยนับ(ขนาด)`);
   });
   if (!Array.isArray(raw.reportIds) || raw.reportIds.length > 200 || !raw.reportIds.every(uuid) ||
       new Set(raw.reportIds).size !== raw.reportIds.length) bad("ข้อมูลรายงานอ้างอิงไม่ถูกต้อง");

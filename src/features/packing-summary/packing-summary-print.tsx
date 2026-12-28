@@ -10,7 +10,7 @@ import {
 
 import { formatThaiDate } from "@/src/lib/date/thai-date";
 
-import type { PackingItem, PackingSummary } from "./packing-summary-domain";
+import { packingSizeUnit, type PackingItem, type PackingSummary } from "./packing-summary-domain";
 
 type Props = {
   record: PackingSummary;
@@ -30,8 +30,8 @@ const BORDER = "1px solid #000";
 
 const COLUMNS = [
   { header: "ลำดับ", width: "6%" },
-  { header: "รายการสินค้า", width: "36%" },
-  { header: "ขนาด", width: "10%" },
+  { header: "รายการสินค้า", width: "32%" },
+  { header: "ขนาด", width: "14%" },
   { header: "จำนวน", width: "15%" },
   { header: "หน่วยนับ", width: "13%" },
   { header: "หมายเหตุ", width: "20%" },
@@ -288,7 +288,7 @@ export function PackingSummaryPrint({ record, onReady, ref }: Props) {
                 <tr key={item.id}>
                   <td style={centerCellStyle}>{itemNo}</td>
                   <td style={textCellStyle}>{item.productName || NBSP}</td>
-                  <td style={centerCellStyle}>{item.sizeKg || NBSP}</td>
+                  <td style={centerCellStyle}>{item.sizeKg ? `${item.sizeKg} ${packingSizeUnit(item)}`.trim() : NBSP}</td>
                   <td style={centerCellStyle}>
                     {formatQuantity(item.quantity)}
                   </td>

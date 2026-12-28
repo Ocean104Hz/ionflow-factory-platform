@@ -194,7 +194,7 @@ export function PackingSummaryStockProductModal({
           <DialogDescription>
             ค้นหาจากรายการสินค้าทั้งหมดทุกงวด
             ติ๊กเลือกได้หลายรายการ เพื่อเติมชื่อและหน่วยนับลงใบแจ้งสั่งแพ็ค
-            (กรอกขนาด kg เองและไม่ตัดยอดสต็อก)
+            (กรอกขนาดและหน่วยของขนาดเอง และไม่ตัดยอดสต็อก)
           </DialogDescription>
         </DialogHeader>
 

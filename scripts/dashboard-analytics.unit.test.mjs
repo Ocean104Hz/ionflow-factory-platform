@@ -14,6 +14,7 @@ const { ageQueue, awaitingReceipt, buildTrend, periodRange, toNumber, topSales, 
 const { readDashboard } = await import(dataUrl(compile("src/server/dashboard.ts")
   .replaceAll('"../lib/date/thai-date.ts"', JSON.stringify(dataUrl(compile("src/lib/date/thai-date.ts"))))
   .replaceAll('"../features/dashboard/dashboard-domain.ts"', JSON.stringify(domainUrl))
+  .replaceAll('"../features/packing-summary/packing-summary-domain.ts"', JSON.stringify(dataUrl(compile("src/features/packing-summary/packing-summary-domain.ts"))))
   .replaceAll('"./auth/access-repository.ts"', JSON.stringify(dataUrl("export function getFactoryDatabasePool(){ throw new Error('unexpected database pool'); }")))
   .replaceAll('"./auth/auth-service.ts"', JSON.stringify(dataUrl(compile("src/server/auth/auth-service.ts"))))));
 
@@ -104,7 +105,7 @@ test("sales, orders, tonnage and queues come from the stored documents", async (
     ["kind='INVOICE'", [{ date: anchor, total: "1500.5000", items: [{ productCodeSnapshot: "P1", productNameSnapshot: "ปุ๋ย", quantity: "10.0000", quantityUom: "ถุง", netAmount: "1500.5000" }] }]],
     ["kind='order'", [{ date: "2026-10-10", amount: "75", produced: "75" }, { date: "2026-09-01", amount: "10", produced: "4" }]],
     ["kind='report'", [{ date: "2026-10-10", quantity: "75", unit: "ลิตร" }, { date: "2026-10-10", quantity: "5", unit: "ตัน" }]],
-    ["packing_summaries", [{ items: [{ sizeKg: "25", quantity: "1,000" }, { sizeKg: "", quantity: "5" }] }]],
+    ["packing_summaries", [{ items: [{ sizeKg: "25", quantity: "1,000" }, { sizeKg: "", quantity: "5" }, { sizeKg: "20", sizeUnit: "ลิตร", quantity: "9" }] }]],
     ["packaging_reports", [{ since: "2026-10-10" }]],
   ]);
   const data = await readDashboard(user("invoices", "production_orders", "finished_goods_orders", "product_production_orders_v1", "packing_summary"), week, db, now);
@@ -119,7 +120,7 @@ test("one failed section is reported without hiding the others or showing a part
   t.mock.method(console, "error", () => {});
   const db = database([
     ["finished_goods_orders", new Error("down")],
-    ["packing_summaries", [{ items: [{ sizeKg: "50", quantity: "20" }] }]],
+    ["packing_summaries", [{ items: [{ sizeKg: "50", sizeUnit: "กก.", quantity: "20" }] }]],
   ]);
   const data = await readDashboard(user("finished_goods_orders", "product_production_orders_v1", "packing_summary"), week, db, now);
   assert.deepEqual(data.failed, ["orders"]);

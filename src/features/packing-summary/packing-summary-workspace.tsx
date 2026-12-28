@@ -41,11 +41,12 @@ import {
 } from "../packaging-reports/packaging-client";
 import ThaiBuddhistDatePicker from "@/src/components/ui/thai-buddhist-date-picker";
 import { formatThaiDate, todayInBangkok } from "@/src/lib/date/thai-date";
-import type {
-  PackingItem,
-  PackingStockProductOption,
-  PackingSummary,
-  PackingSummaryData,
+import {
+  packingSizeUnit,
+  type PackingItem,
+  type PackingStockProductOption,
+  type PackingSummary,
+  type PackingSummaryData,
 } from "./packing-summary-domain";
 import { MasterSelect } from "@/src/features/master-data/master-select";
 import { exportPackingSummaryExcel } from "./packing-summary-excel";
@@ -58,6 +59,7 @@ function emptyItem(id = crypto.randomUUID()): PackingItem {
     id,
     productName: "",
     sizeKg: "",
+    sizeUnit: "",
     quantity: "",
     unit: "",
     remark: "",
@@ -73,6 +75,7 @@ function isBlankItem(item: PackingItem): boolean {
     [
       item.productName,
       item.sizeKg,
+      item.sizeUnit ?? "",
       item.quantity,
       item.unit,
       item.remark,
@@ -171,7 +174,11 @@ export function PackingSummaryWorkspace() {
       ? items.find((item) => item.id === pickerTargetId)
       : undefined;
 
-  function open(record: PackingSummary | null) {
+  function open(saved: PackingSummary | null) {
+    const record = saved && {
+      ...saved,
+      items: saved.items.map((item) => ({ ...item, sizeUnit: packingSizeUnit(item) })),
+    };
     setNumberReservation(null);
     setPickerTargetId(null);
     setEditing(record);
@@ -501,13 +508,14 @@ export function PackingSummaryWorkspace() {
                     aria-label="ตารางรายการสินค้า"
                     className="overflow-x-auto"
                   >
-                    <table className="w-full min-w-262.5 text-sm">
+                    <table className="w-full min-w-295 text-sm">
                       <thead className="bg-muted/40">
                         <tr className="border-b">
                           {[
                             "ลำดับ",
                             "รายการสินค้า",
-                            "ขนาด (kg)",
+                            "ขนาด",
+                            "หน่วยนับ(ขนาด)",
                             "จำนวน",
                             "หน่วยนับ",
                             "หมายเหตุ",
@@ -567,8 +575,23 @@ export function PackingSummaryWorkspace() {
                                     sizeKg: e.target.value,
                                   })
                                 }
-                                placeholder="kg"
+                                placeholder="ขนาด"
                               />
+                            </td>
+
+                            <td className="min-w-36 p-2">
+                              <div className="**:data-[slot=label]:sr-only **:data-[slot=select-trigger]:w-full">
+                                <MasterSelect
+                                  kind="units"
+                                  label={`หน่วยนับ(ขนาด) ${index + 1}`}
+                                  value={item.sizeUnit ?? ""}
+                                  showCode={false}
+                                  optional={false}
+                                  onChange={(sizeUnit) =>
+                                    updateItem(item.id, { sizeUnit })
+                                  }
+                                />
+                              </div>
                             </td>
 
                             <td className="min-w-32 p-2">
@@ -878,8 +901,13 @@ export function PackingSummaryWorkspace() {
                   },
                   {
                     key: "size",
-                    label: "ขนาด (kg)",
+                    label: "ขนาด",
                     render: (item) => item.sizeKg || "—",
+                  },
+                  {
+                    key: "sizeUnit",
+                    label: "หน่วยนับ(ขนาด)",
+                    render: (item) => packingSizeUnit(item) || "—",
                   },
                   {
                     key: "qty",
