@@ -70,6 +70,41 @@ export const PRODUCTION_PENDING_PACKING_MOVEMENT_FIELDS = [
 export type ProductionPendingPackingMovementField =
   (typeof PRODUCTION_PENDING_PACKING_MOVEMENT_FIELDS)[number];
 
+
+export const PRODUCTION_PENDING_PACKING_OPENING_DATE =
+  "2026-01-01";
+
+export const PRODUCTION_PENDING_PACKING_MANUAL_FIELDS = [
+  "used_for_production",
+  "used_for_packaging",
+  "other_issues",
+  "transfer_kan_1",
+  "transfer_kan_3",
+  "transfer_ico",
+  "transfer_bio",
+] as const satisfies readonly ProductionPendingPackingMovementField[];
+
+export type ProductionPendingPackingManualField =
+  (typeof PRODUCTION_PENDING_PACKING_MANUAL_FIELDS)[number];
+
+export type ProductionPendingPackingManualMovementType =
+  | "OPENING_BALANCE"
+  | Uppercase<ProductionPendingPackingManualField>;
+
+export const PRODUCTION_PENDING_PACKING_MANUAL_TYPE_MAP: Record<
+  ProductionPendingPackingManualField,
+  ProductionPendingPackingManualMovementType
+> = {
+  used_for_production: "USED_FOR_PRODUCTION",
+  used_for_packaging: "USED_FOR_PACKAGING",
+  other_issues: "OTHER_ISSUES",
+  transfer_kan_1: "TRANSFER_KAN_1",
+  transfer_kan_3: "TRANSFER_KAN_3",
+  transfer_ico: "TRANSFER_ICO",
+  transfer_bio: "TRANSFER_BIO",
+};
+
+
 export const PRODUCTION_PENDING_PACKING_SUMMARY_FIELDS = [
   "opening_balance",
   ...PRODUCTION_PENDING_PACKING_MOVEMENT_FIELDS,
@@ -141,12 +176,45 @@ export interface ProductionPendingPackingSheet {
   rows: ProductionPendingPackingRow[];
 }
 
+
 export interface ProductionPendingPackingCreateInput {
   code_new: string;
   code_old: string;
   name: string;
   daily: ProductionPendingPackingDailyEntry[];
 }
+
+export interface ProductionPendingPackingManualCreateInput
+  extends ProductionPendingPackingCreateInput {
+  unit: string;
+  opening_balance: string;
+}
+
+export interface ProductionPendingPackingMasterItem {
+  id: string;
+  code_new: string;
+  code_old: string | null;
+  name: string;
+  unit: string;
+  is_active: boolean;
+}
+
+export interface ProductionPendingPackingManualMovementInput {
+  document_id: string;
+  code_new: string;
+  code_old: string | null;
+  name: string;
+  unit: string;
+  movement_date: string;
+  movement_type: ProductionPendingPackingManualMovementType;
+  quantity: string;
+  remark: string;
+}
+
+export interface ProductionPendingPackingBatchCreateInput {
+  movements: ProductionPendingPackingManualMovementInput[];
+}
+
 
 export interface ProductionPendingPackingFilters {
   period: ProductionPendingPackingPeriod;
@@ -206,6 +274,15 @@ export function blankProductionPendingPackingCreateInput():
     code_old: "",
     name: "",
     daily: [],
+  };
+}
+
+export function blankProductionPendingPackingManualCreateInput():
+  ProductionPendingPackingManualCreateInput {
+  return {
+    ...blankProductionPendingPackingCreateInput(),
+    unit: "",
+    opening_balance: "",
   };
 }
 
