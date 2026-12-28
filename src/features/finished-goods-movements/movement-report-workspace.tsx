@@ -1,5 +1,6 @@
 "use client";
 
+import { DocumentEditBanner } from "@/src/components/factory/document-edit-banner";
 import { useEffect, useState } from "react";
 import { DocumentViewActions, FactoryDataTable, HistoryFilterBar, PageHeader, Pagination } from "@/src/components/factory/patterns";
 import { DocumentHistoryActions } from "@/src/components/factory/row-action-menu";
@@ -60,6 +61,15 @@ export function MovementReportWorkspace() {
 
   return (
     <div className="factory-itech-theme min-w-0 space-y-5">
+      {form?.editing && (
+        <DocumentEditBanner
+          documentNumber={form.editing.documentNumber}
+          unsaved={dirty}
+          onCancel={() => {
+            setForm(null);
+          }}
+        />
+      )}
       <PageHeader title={title} description={`${formCode} · โรงงานกาญจนบุรี 2`} actions={
         <DocumentViewActions showingForm={form !== null} disabled={reports === null} onCreate={() => openForm(null)} unsaved={dirty}
           unsavedMessage="ข้อมูลที่กรอกหรือแก้ไขไว้ยังไม่ได้บันทึกและจะหายไป" onHistory={() => setForm(null)} />} />

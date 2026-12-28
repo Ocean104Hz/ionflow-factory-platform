@@ -7,7 +7,7 @@ import { Checkbox } from "@/src/components/ui/checkbox";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/src/components/ui/dialog";
 import { Input } from "@/src/components/ui/input";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/src/components/ui/table";
-import type { ProductOption } from "./movement-report-domain";
+import { formatQuantity, type ProductOption } from "./movement-report-domain";
 
 const maxVisible = 200;
 const keyOf = (item: ProductOption) => JSON.stringify([item.code, item.name]);
@@ -34,7 +34,7 @@ export function MovementProductPicker({ products, loadError, onRetry, onClose, o
       <DialogContent className="factory-itech-theme flex max-h-[90dvh] flex-col sm:max-w-5xl">
         <DialogHeader>
           <DialogTitle>เลือกสินค้าจากสต็อก</DialogTitle>
-          <DialogDescription>ดึงรหัส ชื่อ และหน่วยจากหน้าสต็อกสินค้า ติ๊กเลือกได้หลายรายการ</DialogDescription>
+          <DialogDescription>ดึงรหัส ชื่อ หน่วย และยอดคงเหลือล่าสุดจากหน้าสต็อกสินค้า ยอดคงเหลือจะใส่ในช่องยอดยกมา</DialogDescription>
         </DialogHeader>
         <div className="relative">
           <Search aria-hidden className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
@@ -48,7 +48,7 @@ export function MovementProductPicker({ products, loadError, onRetry, onClose, o
         )}
         <div className="min-h-0 flex-1 overflow-auto rounded-md border">
           <Table>
-            <TableHeader variant="history"><TableRow>{["เลือก", "รหัส", "รายการ", "กลุ่ม", "หน่วย"].map((label) => <TableHead key={label} scope="col">{label}</TableHead>)}</TableRow></TableHeader>
+            <TableHeader variant="history"><TableRow>{["เลือก", "รหัส", "รายการ", "กลุ่ม", "หน่วย", "คงเหลือ"].map((label) => <TableHead key={label} scope="col">{label}</TableHead>)}</TableRow></TableHeader>
             <TableBody>
               {filtered.slice(0, maxVisible).map((item) => {
                 const key = keyOf(item);
@@ -59,10 +59,11 @@ export function MovementProductPicker({ products, loadError, onRetry, onClose, o
                     <TableCell className="whitespace-normal">{item.name}</TableCell>
                     <TableCell>{item.group || "-"}</TableCell>
                     <TableCell>{item.unit || "-"}</TableCell>
+                    <TableCell className="text-right tabular-nums">{formatQuantity(item.balance) || "-"}</TableCell>
                   </TableRow>
                 );
               })}
-              {products !== null && !filtered.length && <TableRow><TableCell colSpan={5} className="h-24 text-center text-muted-foreground">ไม่พบสินค้า</TableCell></TableRow>}
+              {products !== null && !filtered.length && <TableRow><TableCell colSpan={6} className="h-24 text-center text-muted-foreground">ไม่พบสินค้า</TableCell></TableRow>}
             </TableBody>
           </Table>
         </div>

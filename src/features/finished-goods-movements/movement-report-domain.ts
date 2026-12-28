@@ -3,7 +3,8 @@ export type ProductType = keyof typeof productTypes;
 
 /** Quantities are plain decimal text. "" is an empty cell on the paper, which is not the same as "0". */
 export type MovementLine = {
-  group: string; code: string; name: string; unit: string;
+  /** Name and code of the brand as they were when the report was saved. */
+  group: string; groupCode: string; code: string; name: string; unit: string;
   opening: string; produced: string; issued: string; remaining: string; remark: string;
 };
 export type MovementReport = {
@@ -11,7 +12,8 @@ export type MovementReport = {
   revision: number; lines: MovementLine[];
 };
 export type MovementReportInput = Omit<MovementReport, "id" | "revision" | "lines"> & { lines: Omit<MovementLine, "remaining">[] };
-export type ProductOption = { group: string; code: string; name: string; unit: string };
+/** balance is the คงเหลือ of the newest stock snapshot; "" when it is empty or not a number. */
+export type ProductOption = { group: string; code: string; name: string; unit: string; balance: string };
 
 export const maxLines = 300;
 const quantityPattern = /^\d{1,10}(?:\.\d{1,3})?$/;
@@ -39,14 +41,14 @@ export function lineError(line: Omit<MovementLine, "remaining">, position: numbe
   return "";
 }
 
-export type LineGroup<T> = { name: string; lines: T[] };
+export type LineGroup<T> = { name: string; code: string; lines: T[] };
 /** Consecutive lines with the same heading belong together, as on the paper. */
-export function groupLines<T extends { group: string }>(lines: readonly T[]): LineGroup<T>[] {
+export function groupLines<T extends { group: string; groupCode: string }>(lines: readonly T[]): LineGroup<T>[] {
   const groups: LineGroup<T>[] = [];
   for (const line of lines) {
     const last = groups.at(-1);
-    if (last && last.name === line.group) last.lines.push(line);
-    else groups.push({ name: line.group, lines: [line] });
+    if (last && last.name === line.group && last.code === line.groupCode) last.lines.push(line);
+    else groups.push({ name: line.group, code: line.groupCode, lines: [line] });
   }
   return groups;
 }
