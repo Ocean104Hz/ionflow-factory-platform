@@ -7,14 +7,14 @@ import type { FactoryDatabaseNames } from "./factory-naming.ts";
 // PostgreSQL 18. Reproduce from scripts/factory-template.postgres.test.mjs
 // on an empty disposable schema. Never learn the expected shape from a retry.
 const expected = {
-  relations: "789315ee67ee3dc5d89914dcbf96da416e7872634eefdb6ba395d0166c04734e",
-  columns: "1b701cf01ff618c64075d648c9a99cf923ab4b1588b02de6b64f936df1b54eb7",
+  relations: "b80dc54fc0f1910c881a1c6fe8095dd14d296a666911bca668933a97204a1a86",
+  columns: "f53cb9c464bc88603999ab0ed229a354022fdadd8e06ca9947dd226af7661d8f",
   constraints:
-    "fc8c1d2b2f3bf5251857bc6dcd620dec05b95607205de175f38730aaf9d08b1c",
-  indexes: "a614b7d726ad055a94cd6c31a0ca5960ebcdbe973e43961d9d6e77a1be087555",
-  behavior: "5654cd57d8fe1de3e68e18ae3f621f28cf16a172a0578c3bd9a9078a063508b7",
+    "7fbd88ef100b180bda1bf33263ddff4d060f4d578f34094d77d5ee0ae28ac951",
+  indexes: "99d40805ffc80b48c8509afb8dc79da55ed2238ee3d957a67f531562ecc3e0ee",
+  behavior: "a5d845be4eb3021b3b47df053168f3de235f5cefbc62d244b763fd3ea7564bbf",
   privileges:
-    "badeea92e5d208868c18138b59751911f57f2d6a4b24925bc3dd4097d9f6a176",
+    "2cf7b0221264ba5b01f340178bb589ac80c35f239e535c46be7ed1eb0f6ecb57",
 };
 
 // Deparse with pg_catalog alone on the search path. Do not fingerprint OIDs,
@@ -106,7 +106,7 @@ export async function verifyCatalog(
   // Independent PG18 pin after createFresh grants business DML on five tables.
   const contract = stage === "template" ? expected : {
     ...expected,
-    privileges: "53be50472c4134891d27aaae2e514776195338169fbf66229776754a438051cf",
+    privileges: "e48fb2cd5adc8f7c2918896fb162e0285bf5e682c4f444d32a2bb0f252c4927d",
   };
   for (const [section, digest] of Object.entries(contract)) {
     if (actual[section] !== digest) {
@@ -123,6 +123,6 @@ export async function verifyCatalog(
   `,
     [names.schemaName],
   );
-  if (row.count !== 60) throw new Error("FACTORY_TABLE_COUNT_INVALID");
+  if (row.count !== 62) throw new Error("FACTORY_TABLE_COUNT_INVALID");
   return row.count;
 }

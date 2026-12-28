@@ -27,6 +27,14 @@ const endpoints = new Map<string, () => Promise<Routes>>([
     () => import("@/app/api/fertilizer-powder-mixing/route"),
   ],
   [
+    "finished-goods-movements",
+    () => import("@/app/api/finished-goods-movements/route"),
+  ],
+  [
+    "qc-raw-material-paper/materials",
+    () => import("@/app/api/qc-raw-material-paper/materials/route"),
+  ],
+  [
     "finished-goods-orders/materials",
     () => import("@/app/api/finished-goods-orders/materials/route"),
   ],

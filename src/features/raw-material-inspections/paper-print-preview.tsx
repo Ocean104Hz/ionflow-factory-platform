@@ -3,14 +3,14 @@ import { useCallback, useEffect, useRef, useState, type Ref } from "react";
 import { useReactToPrint } from "react-to-print";
 import { Printer } from "lucide-react";
 import { Button } from "@/src/components/ui/button";
-import { useBranding } from "@/src/components/factory/branding-provider";
+import { useDocumentHeading } from "@/src/components/factory/branding-provider";
 import { PaperPrintSheet, paperPrintPageStyle } from "./paper-print-sheet";
 import type { PaperRecord } from "./paper-domain";
 
 type PrintFinished = (message?: string) => void;
 
 function usePaperPrint(record: PaperRecord, onFinish: PrintFinished) {
-  const { branding } = useBranding();
+  const { factoryName, company } = useDocumentHeading();
   const contentRef = useRef<HTMLDivElement>(null);
   const print = useReactToPrint({
     contentRef,
@@ -21,25 +21,26 @@ function usePaperPrint(record: PaperRecord, onFinish: PrintFinished) {
     onPrintError: () => onFinish("ไม่สามารถเปิดหน้าต่างพิมพ์ได้"),
   });
   const startPrint = useCallback(() => {
-    if (!contentRef.current) {
+    if (!contentRef.current || !factoryName) {
       onFinish("เอกสารยังไม่พร้อมพิมพ์");
       return;
     }
     try { print(); }
     catch { onFinish("ไม่สามารถเปิดหน้าต่างพิมพ์ได้"); }
-  }, [print, onFinish]);
-  return { contentRef, factoryName: branding.factoryName, startPrint };
+  }, [print, onFinish, factoryName]);
+  return { contentRef, factoryName, company, startPrint };
 }
 
 // The hidden wrapper is not copied by react-to-print; only the sheet is.
-function HiddenPaperPrintSheet({ record, factoryName, contentRef }: {
+function HiddenPaperPrintSheet({ record, factoryName, company, contentRef }: {
   record: PaperRecord;
   factoryName: string;
+  company: string;
   contentRef: Ref<HTMLDivElement>;
 }) {
   return (
     <div hidden>
-      <PaperPrintSheet record={record} factoryName={factoryName} contentRef={contentRef}/>
+      <PaperPrintSheet record={record} factoryName={factoryName} company={company} contentRef={contentRef}/>
     </div>
   );
 }
@@ -50,7 +51,7 @@ export function PaperPrintRequest({ record, onFinish }: {
   record: PaperRecord;
   onFinish: PrintFinished;
 }) {
-  const { contentRef, factoryName, startPrint } = usePaperPrint(record, onFinish);
+  const { contentRef, factoryName, company, startPrint } = usePaperPrint(record, onFinish);
   const started = useRef(false);
   useEffect(() => {
     const frame = window.requestAnimationFrame(() => {
@@ -60,7 +61,7 @@ export function PaperPrintRequest({ record, onFinish }: {
     });
     return () => window.cancelAnimationFrame(frame);
   }, [startPrint]);
-  return <HiddenPaperPrintSheet record={record} factoryName={factoryName} contentRef={contentRef}/>;
+  return <HiddenPaperPrintSheet record={record} factoryName={factoryName} company={company} contentRef={contentRef}/>;
 }
 
 // Keep the existing detail-view button, but open the browser print dialog directly.
@@ -71,7 +72,7 @@ export function PaperPrintPreview({ record }: { record: PaperRecord }) {
     setPrinting(false);
     setError(message ?? "");
   }, []);
-  const { contentRef, factoryName, startPrint } = usePaperPrint(record, finish);
+  const { contentRef, factoryName, company, startPrint } = usePaperPrint(record, finish);
   return (
     <>
       <Button type="button" variant="outline" disabled={printing} onClick={() => {
@@ -79,7 +80,7 @@ export function PaperPrintPreview({ record }: { record: PaperRecord }) {
         setPrinting(true);
         startPrint();
       }}><Printer/>พิมพ์ใบตรวจสอบ</Button>
-      <HiddenPaperPrintSheet record={record} factoryName={factoryName} contentRef={contentRef}/>
+      <HiddenPaperPrintSheet record={record} factoryName={factoryName} company={company} contentRef={contentRef}/>
       {error && <p role="alert" className="text-danger">{error}</p>}
     </>
   );

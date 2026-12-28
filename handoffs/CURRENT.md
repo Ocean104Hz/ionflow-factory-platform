@@ -1,8 +1,21 @@
 # ส่งต่องานสร้างโรงงาน
 
+## Part 4 — Production Read-only Preflight วันที่ 28 ธันวาคม 2026
+
+**BLOCKED สำหรับ Apply • Sandbox ON HOLD** อ่าน [หลักฐาน คำสั่งและ checksum](../docs/release-verification.md), [สถานะ](../docs/STATUS.md) และ [Roadmap](../docs/ROADMAP.md) รอบนี้กลับจาก main ที่สะอาดไป `refactor/factory-clone-readiness@da11c0e` ตามที่อนุมัติ Hub ยังอยู่ `main@c4a48a1` มีงานค้างเดิม ไม่แก้ไฟล์ Hub
+
+- Production PostgreSQL 18.7 ยืนยันเฉพาะ SELECT ในธุรกรรมอ่านอย่างเดียวแล้ว ROLLBACK ตรวจเงื่อนไขของ 0003 จาก catalog ผ่าน แต่ไม่มี session ของ platform_bootstrap_admin สำหรับ preflight เต็ม และยังไม่พิสูจน์ GRANT ในกรณี effective ADMIN โดยไม่มีแถวตรง ห้ามเปลี่ยน membership หรือ PUBLIC เพื่อทดสอบ
+- ตรวจ registry สอดคล้องถึง 0002 ไม่มีตาราง history กลาง Hub 72/75 ไม่พบแถวขัด CHECK ทั้ง 5 และ trigger ตรง guard ยังไม่ได้ใช้ migration จริง ตรวจ recovery ได้เฉพาะข้อมูล backup และ PITR ตรวจ template 38/38 และ Gateway ผ่าน 15/15 บน 18.6 หลังพบการเปลี่ยน line endings ของ 0007–0008 ยังไม่อนุมัติ template
+- สิ่งที่ต้องแก้ก่อน release คือความต่างระหว่าง main กับสาขานี้ในหน้ารายงานสินค้าสำเร็จรูป สินค้ารอบรรจุ เมนูตรวจรับและ API ที่เกี่ยวข้อง รวมทั้งชุด Hub ที่ยังไม่ติดตาม migration สามไฟล์ด้วย Git ต้องรักษางานเดิมขณะรวมรุ่น รอบนี้ไม่ได้ merge หรือแก้โค้ด
+- ก่อนขอ Apply รวมชุด ให้ยืนยันหลักฐานประวัติ 0001–0002 และ recovery จากผู้รับผิดชอบ ใช้ session bootstrap ที่ได้รับอนุญาตสำหรับ preflight ห้ามนำ credentials มาใส่เว็บ ไม่ใช้บัญชีเว็บสวม role ไม่ทวนขั้นที่ผ่านแล้วหากข้อมูลไม่เปลี่ยน คง flags ปิด
+
+แก้เฉพาะเอกสาร Factory ห้าไฟล์ที่กล่าวถึงข้างต้นรวม handoff และ CHANGELOG เสนอ `docs(factory): record read-only release checks and Foliar branch divergence`
+
+## ประวัติ HEAD ก่อน da11c0e
+
 28 ธันวาคม 2026 • Factory `refactor/factory-clone-readiness` และ Sales Hub `main` ระหว่างทำงาน Factory HEAD เปลี่ยนจาก `730ac39` เป็น `c8af968` โดยไม่ได้เกิดจากคำสั่งของ Codex มีบางส่วนของ public-access.ts และ Gateway ใน commit แล้ว ส่วน 0003 และงานต่อยังอยู่ใน working tree ผลทดสอบด้านล่างอ้างอิง working tree รวม ห้ามใช้ HEAD อย่างเดียวแทน ห้ามย้อนทับงานเดิม
 
-## Part 4 — ฐานร่วมเดิม • Sandbox ON HOLD • Production BLOCKED
+## ประวัติ Part 4 — ฐานร่วมเดิม • Sandbox ON HOLD • Production BLOCKED
 
 ยึด [Roadmap](../docs/ROADMAP.md), [สถานะ](../docs/STATUS.md) และ [เกณฑ์สิทธิ์ปัจจุบัน](../docs/provisioning-identities.md) แทนข้อเสนอเก่าเรื่องถอน PUBLIC และสร้าง Sandbox ห้ามใช้ขั้นตอนเปลี่ยน ACL เดิม ไม่ต้องสร้าง project, instance หรือกู้ข้อมูลไปโครงการอื่น
 

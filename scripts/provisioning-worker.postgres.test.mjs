@@ -297,7 +297,7 @@ test("worker with real executor and isolated registry", async (t) => {
       },
     );
     await t.test(
-      "parallel workers execute 38 migrations once, with one completion",
+      "parallel workers execute all migrations once, with one completion",
       async () => {
         const results = await Promise.all([run(services), run(services)]);
         assert.deepEqual(results.map((x) => x.status).sort(), [
@@ -306,7 +306,7 @@ test("worker with real executor and isolated registry", async (t) => {
         ]);
         const { jobId } = results.find((x) => x.status === "COMPLETED");
         assert.equal((await state(jobId)).factory_status, "ACTIVE");
-        assert.equal(migrations, 38);
+        assert.equal(migrations, files.length);
         assert.equal(dbWrites, 2);
         assert.deepEqual(
           calls.map((op) => op.step),
@@ -396,7 +396,7 @@ test("worker with real executor and isolated registry", async (t) => {
         assert.equal(storage[0].idempotencyKey, storage[1].idempotencyKey);
         assert.equal(storage[1].attempt, 2);
         assert.equal(storage[0].id, jobId);
-        assert.equal(migrations - count, 38);
+        assert.equal(migrations - count, files.length);
       },
     );
     await t.test(
@@ -415,7 +415,7 @@ test("worker with real executor and isolated registry", async (t) => {
         );
         await expire(jobId);
         assert.equal((await run(services)).status, "COMPLETED");
-        assert.equal(migrations - count, 38);
+        assert.equal(migrations - count, files.length);
       },
     );
     await t.test(
@@ -438,7 +438,7 @@ test("worker with real executor and isolated registry", async (t) => {
         assert.equal(job.secret_reference, null);
         assert.equal(job.factory_status, "FAILED");
         assert.equal(await claim(), null);
-        assert.equal(migrations - count, 38);
+        assert.equal(migrations - count, files.length);
       },
     );
     await t.test(
@@ -515,7 +515,7 @@ test("worker with real executor and isolated registry", async (t) => {
               .rowCount,
             1,
           );
-          assert.equal(migrations - count, 38);
+          assert.equal(migrations - count, files.length);
         }
       },
     );

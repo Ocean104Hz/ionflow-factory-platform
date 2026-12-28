@@ -2,7 +2,9 @@
 
 ข้อมูล ณ 28 ธันวาคม 2026 ตามผลที่บันทึกไว้ ยังไม่พร้อมเปิดสร้างโรงงานอัตโนมัติ
 
-**Part 4 • Production BLOCKED • Sandbox ON HOLD** ใช้ ionflow-central-postgres ฐาน production และ platform_admin เดิม [เกณฑ์ 0003](provisioning-identities.md) ตรวจสิทธิ์วัตถุและการมอบบทบาทโดยไม่เปลี่ยน PUBLIC ไม่ต้องสร้างทรัพยากร Cloud เพื่อผ่านเงื่อนไข USAGE
+**Part 4 • Production BLOCKED • Sandbox ON HOLD** [ผลอ่านจริงเวลา 14:12–14:20 น.](release-verification.md) ยืนยัน ionflow-central-postgres ฐาน production 18.7 และ effective ADMIN โดยไม่มีแถวตรง Worker ไม่มีสิทธิ์ข้อมูลหรือ EXECUTE ใน public ยังไม่ได้ใช้ session bootstrap หรือพิสูจน์ GRANT จริง ตรวจ Hub ไม่พบแถวขัดกับ CHECK ทั้ง 5 ไม่มีการเปลี่ยนฐานจริง
+
+Factory `da11c0e` ยังขาดหน้าและ API ของ Foliar ที่มีใน `main@30e425b` ฐานจริงมีหลักฐานโครงสร้าง 0034–0036 แล้ว Hub `c4a48a1` ยังไม่รวม 3 migration ที่อยู่ใน working tree ชุด 38 templates ตรง checksum แต่ยังไม่อนุมัติเปิดใช้งาน
 
 **ประวัติรอบก่อนแก้ 0003** ผู้ใช้ยืนยันว่ายังไม่มี Sandbox ที่อนุมัติ [ตรวจ Cloud SQL ต้นทางและสิทธิ์ผู้ตรวจ](0003-rehearsal.md) เวลา 11:25–11:28 น. ไทย ยืนยัน 18.7, backup สำเร็จ 7/7, อ่านช่วง PITR และ IAM ต้นทาง 6/6 ได้ ยังตรวจ IAM ปลายทางไม่ได้ Restore, ผู้มอบ Worker และผลต่อ 12 บัญชีบน Sandbox ยัง NOT RUN ไม่มีการเปิด session ฐานข้อมูลหรือเปลี่ยน Cloud รอบนี้
 
@@ -15,7 +17,7 @@
 | 1 Outbox | [Worker ตามรอบ การกู้คืนและ API ผู้ดูแล](outbox-recovery.md) พร้อมในเครื่อง | PASS Factory 8/8 และ Hub 17/17 รวมบริการจำลองและฐานชั่วคราว | ไม่มี migration ใหม่ ใช้ template 0006 และสัญญา Hub เดิม | ยังไม่ตั้งรอบบน Cloud หรือยืนยัน OIDC และ Foliar จริง |
 | 2 Runtime | [41 โมดูลบนทะเบียนใหม่และสิทธิ์ผู้ดูแล](multi-tenant-runtime.md) | PASS Factory 121 และ Hub 55 เฉพาะในเครื่อง | 0007 และ Hub 20261226190000 ผ่านฐานชั่วคราว | รอทดสอบทุก workflow, การแยกหลายแท็บ, Foliar และ Cloud จริง |
 | 3 Cloud | [ออก credential, หมุนรุ่น, สร้างคู่บัญชี, Job และ Scheduler](cloud-automation.md) | PASS PostgreSQL 20, Job 5 และ Hub 17 ใช้ Cloud จำลอง | 0008 ผ่านฐานชั่วคราว ยังไม่ใช้จริง | BLOCKED รอ IAM, บริการจริงและการตรวจ release |
-| 4 Readiness | ปรับ 0003, preflight/postflight และ runtime โดยไม่เปลี่ยน ACL ระบบเดิม | [ผลทดสอบ PostgreSQL 18.6](../handoffs/CURRENT.md) ใช้ข้อมูลและบริการภายนอกจำลอง | ฐานชั่วคราวผ่าน 0003–0008 ส่วน Production มีหลักฐานเดิมถึง 0002 และ Hub 72/75 | BLOCKED ผลผู้มอบจริง ประวัติเป้าหมาย catalog 18.7, recovery และ release gates |
+| 4 Readiness | 0003 และเกณฑ์สิทธิ์อยู่ใน da11c0e | Gateway 15/15 บน 18.6 หลัง checkout ตรวจ checksum 38/38 | ฐานชั่วคราวผ่าน 0003–0008 ส่วน Production สอดคล้องถึง 0002 ไม่มีตารางประวัติ registry และ Hub 72/75 | BLOCKED ผู้มอบจริง หลักฐาน release/recovery, catalog 18.7 และความต่างจาก main |
 | 5 Deployment | ผู้ใช้รับผิดชอบการ deploy | NOT RUN ทั้ง 20 ขั้น | รอ Part 4 | ยังไม่ deploy หรือเปลี่ยน traffic |
 
 [ส่งต่อ Part 5 แบบมีเงื่อนไข](../handoffs/CURRENT.md) ยังต้องปิดข้อค้าง Part 4 ก่อน deploy หรือเริ่ม E2E คงทั้งสอง flag เป็น false ผลจาก Parts ก่อนหน้าแยกจากผล Part 4

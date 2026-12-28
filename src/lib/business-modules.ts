@@ -6,6 +6,8 @@ export const businessModules = new Map([
   ["delivery-orders", "delivery_orders"],
   ["effervescent_material_ledger", "effervescent_material_ledger"],
   ["fertilizer-powder-mixing", "fertilizer_powder_mixing"],
+  ["finished-goods-movements", "finished_goods_movements"],
+  ["production_pending_packing", "production_pending_packing"],
   ["finished-goods-orders", "finished_goods_orders"],
   ["invoices", "invoices"],
   ["lab_sample_receiving", "lab_sample_receiving"],
@@ -70,6 +72,7 @@ const masterConsumers = new Set(
         "invoices",
         "products",
         "audit_log",
+        "production_pending_packing",
       ].includes(key),
   ),
 );

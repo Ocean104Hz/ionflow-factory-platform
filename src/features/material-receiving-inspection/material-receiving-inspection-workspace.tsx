@@ -41,6 +41,11 @@ export function MaterialReceivingInspectionWorkspace() {
     if (disabled) return;
     if (JSON.stringify(draft) !== baseline) setPending(next); else open(next);
   }
+  // The draft is dropped here: a kept one would block opening any other document.
+  function backToHistory() {
+    const next = blankInspection();
+    setDraft(next); setBaseline(JSON.stringify(next)); setErrors({}); setScreen("history");
+  }
   async function save() {
     if (disabled) return;
     const issues = validateInspection(draft, records);
@@ -63,8 +68,8 @@ export function MaterialReceivingInspectionWorkspace() {
   }
   return <div className="factory-itech-theme min-w-0 space-y-4">
     <PageHeader title={INSPECTION_TITLE} description={`จัดการเอกสารการตรวจรับวัสดุ · ${INSPECTION_FORM_CODE}`}
-      actions={<DocumentViewActions showingForm={screen !== "history"} createLabel="สร้างใบบันทึก" disabled={disabled}
-        onCreate={() => requestOpen(blankInspection(todayInBangkok()))} onHistory={() => setScreen("history")} />} />
+      actions={<DocumentViewActions showingForm={screen !== "history"} disabled={disabled}
+        onCreate={() => requestOpen(blankInspection(todayInBangkok()))} unsaved={screen === "form" && JSON.stringify(draft) !== baseline} unsavedMessage="ข้อมูลที่กรอกหรือแก้ไขไว้ยังไม่ได้บันทึกและจะหายไป" onHistory={backToHistory} />} />
     {loading && <p role="status">กำลังโหลดเอกสาร…</p>}
     {loadError && <p role="alert" className="text-danger">{loadError} กรุณารีเฟรชหน้า</p>}
     {message && <p role="status" className="rounded-lg border bg-muted/40 p-3 text-sm">{message}</p>}

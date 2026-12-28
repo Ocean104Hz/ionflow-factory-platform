@@ -3,6 +3,7 @@ import { businessFetch } from "@/src/lib/factory-path";
 
 import { RowActionItem, RowActionMenu } from "@/src/components/factory/row-action-menu";
 import { useState, useEffect, useId, useRef } from "react";
+import { LeaveFormDialog } from "@/src/components/factory/confirm-dialog";
 import { useMasterData } from "@/src/features/master-data/master-provider";
 import { MasterSelect } from "@/src/features/master-data/master-select";
 import {
@@ -136,6 +137,7 @@ export function RawMaterialInspections() {
   const [editingRecord, setEditingRecord] = useState<InspectionRecord | null>(null);
   const [pendingAction, setPendingAction] = useState<PendingFormAction | null>(null);
   const draftDirtyRef = useRef(false);
+  const [draftDirty, setDraftDirty] = useState(false);
   const [records, setRecords] = useState<InspectionRecord[]>([]);
   const [loadState, setLoadState] = useState<"loading" | "ready" | "error">("loading");
   const [loadError, setLoadError] = useState("");
@@ -497,9 +499,9 @@ export function RawMaterialInspections() {
         actions={
           <DocumentViewActions
             showingForm={tab === "form"}
-            createLabel="สร้างใบตรวจสอบ"
             disabled={loadState !== "ready" || savingDocument || deleting}
             onCreate={requestNewDocument}
+            unsaved={draftDirty}
             onHistory={() => setTab("history")}
           />
         }
@@ -536,6 +538,7 @@ export function RawMaterialInspections() {
             records={records}
             inline
             draftDirtyRef={draftDirtyRef}
+            onDirtyChange={setDraftDirty}
             saveDisabled={loadState !== "ready" || savingDocument || deleting}
             onClose={() => setTab("history")}
             onEdit={() => undefined}
@@ -745,6 +748,7 @@ function InspectionForm({
   inline = false,
   saveDisabled = false,
   draftDirtyRef,
+  onDirtyChange,
   onClose,
   onEdit,
   onSave,
@@ -755,6 +759,7 @@ function InspectionForm({
   inline?: boolean;
   saveDisabled?: boolean;
   draftDirtyRef?: { current: boolean };
+  onDirtyChange?: (dirty: boolean) => void;
   onClose: () => void;
   onEdit: () => void;
   onSave: (row: Inspection) => Promise<void>;
@@ -762,11 +767,12 @@ function InspectionForm({
   const masters = useMasterData();
   const formId = useId();
   const [form, setForm] = useState(initial);
+  const [leaving, setLeaving] = useState(false);
+  const dirty = JSON.stringify(form) !== JSON.stringify(initial);
   useEffect(() => {
-    if (draftDirtyRef) {
-      draftDirtyRef.current = JSON.stringify(form) !== JSON.stringify(initial);
-    }
-  }, [draftDirtyRef, form, initial]);
+    if (draftDirtyRef) draftDirtyRef.current = dirty;
+    onDirtyChange?.(dirty);
+  }, [draftDirtyRef, onDirtyChange, dirty]);
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
   const savingRef = useRef(false);
@@ -1019,9 +1025,10 @@ function InspectionForm({
         : "sticky -bottom-5 z-10 -mx-5 flex flex-wrap justify-end gap-2 border-t bg-background px-5 py-4 sm:-mx-7 sm:px-7"
       }>
         <InspectionPrintPreview row={form} unsaved={!readOnly} />
-        <Button type="button" variant="outline" disabled={saving} onClick={onClose}>
+        <Button type="button" variant="outline" disabled={saving} onClick={() => (inline && dirty ? setLeaving(true) : onClose())}>
           {inline ? "กลับไปประวัติ" : "ปิด"}
         </Button>
+        <LeaveFormDialog open={leaving} onOpenChange={setLeaving} onConfirm={onClose} />
         {readOnly ? (
           <Button type="button" onClick={onEdit}>
             <Pencil />

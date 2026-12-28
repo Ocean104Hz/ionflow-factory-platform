@@ -1,5 +1,10 @@
 # ประวัติการเปลี่ยนแปลง
 
+## 2026-12-28 — Part 4 ตรวจ Release Gate หลังเปลี่ยน HEAD
+
+- บันทึก [ผลอ่าน Cloud SQL 18.7](docs/release-verification.md) แยก effective ADMIN จากผล GRANT ที่ยังพิสูจน์ไม่ได้ ตรวจเงื่อนไขฐาน Hub และข้อมูลเดิมเทียบ CHECK ใหม่ห้าข้อ
+- ตรวจ 38 templates และทดสอบ Gateway ผ่าน 15/15 หลัง checkout พบสาขา Part 4 ยังขาดหน้าและ API ที่มีใน main และฐาน Foliar มีโครงสร้าง 0034–0036 แล้ว ไม่เปลี่ยนสิทธิ์หรือใช้ migration จริง
+
 ## 2026-12-28 — Part 4 ใช้ฐานร่วมเดิมโดยคง PUBLIC USAGE
 
 - ปรับเฉพาะ migration 0003 ที่ยังไม่ใช้ตามหลักฐานเดิม แยกการค้นชื่อออกจากสิทธิ์ข้อมูล ตรวจอำนาจมอบ Worker และตรวจผล GRANT ก่อน commit เพิ่ม [เงื่อนไขร่วม](docs/provisioning-identities.md) ใน SQL, Gateway, Job และ Runtime

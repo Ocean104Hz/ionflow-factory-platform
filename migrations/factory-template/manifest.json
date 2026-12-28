@@ -192,6 +192,21 @@
       "file": "0033_warehouse_receipt_images.up.sql",
       "sha256": "46d71f5a8fed57a8486ee5f7f72490c533ea3e774d2a8c9b4a32e0b445fd6b91",
       "status": "REVIEW_REQUIRED"
+    },
+    {
+      "file": "0034_qc_receiving_sheet_material_name.up.sql",
+      "sha256": "d22c2653b1727e8913256a24049d537a12fbaa33dc6272107a3cb7da9e3b5ac4",
+      "status": "REVIEW_REQUIRED"
+    },
+    {
+      "file": "0035_finished_goods_movement_reports.up.sql",
+      "sha256": "e82bae04df39f65f7d2fd36fe39029387c24818d4436fe1aed2f442a792b3c5c",
+      "status": "REVIEW_REQUIRED"
+    },
+    {
+      "file": "0036_finished_goods_movement_document_numbers.up.sql",
+      "sha256": "a934759808c5928ce8b510abf5ca91d4e95e0d3e7cf3f13c32c9323d1ecfef61",
+      "status": "REVIEW_REQUIRED"
     }
   ]
 }

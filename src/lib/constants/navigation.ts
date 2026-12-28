@@ -132,12 +132,12 @@ export const navigation: FactoryNavigationItem[] = [
     href: "/raw-material-receiving",
     icon: Package,
   },
-  // {
-  //   group: "WAREHOUSE",
-  //   title: "ใบบันทึกการตรวจรับวัสดุ",
-  //   href: "/material-receiving-inspection",
-  //   icon: ClipboardList,
-  // },
+  {
+    group: "WAREHOUSE",
+    title: "ใบบันทึกการตรวจรับวัสดุ",
+    href: "/material-receiving-inspection",
+    icon: ClipboardList,
+  },
   // {
   //   group: "WAREHOUSE",
   //   title: "ใบเบิกจ่ายวัตถุดิบ",
@@ -162,6 +162,12 @@ export const navigation: FactoryNavigationItem[] = [
   //   href: "/inventory",
   //   icon: Boxes,
   // },
+  {
+    group: "WAREHOUSE",
+    title: "ใบรายงานรับ-จ่ายสินค้าสำเร็จรูป",
+    href: "/finished-goods-movements",
+    icon: ClipboardList,
+  },
   {
     group: "WAREHOUSE",
     title: "ทะเบียนรหัสวัตถุดิบ RM",
@@ -216,6 +222,12 @@ export const navigation: FactoryNavigationItem[] = [
     href: "/finished-goods-orders",
     icon: Factory,
   },
+  {
+    group: "PRODUCTION",
+    title: "สินค้ารอบรรจุ",
+    href: "/production_pending_packing",
+    icon: Package,
+  },
   { group: "PRODUCTION", title: "สูตรผสมวัตถุดิบ", href: "/bom", icon: Beaker },
   // {
   //   group: "PRODUCTION",
@@ -260,6 +272,7 @@ export const navigation: FactoryNavigationItem[] = [
     href: "/packing-summary",
     icon: Archive,
   },
+
   {
     group: "LOGISTICS",
     title: "ใบส่งสินค้า",

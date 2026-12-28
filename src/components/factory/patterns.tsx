@@ -26,7 +26,7 @@ import {
   Plus,
 } from "lucide-react";
 import { Button } from "../ui/button";
-import { ConfirmDialog } from "./confirm-dialog";
+import { ConfirmDialog, LeaveFormDialog } from "./confirm-dialog";
 import { Badge } from "../ui/badge";
 import {
   Breadcrumb,
@@ -144,30 +144,44 @@ export function BackButton({ href }: { href: string }) {
 }
 export function DocumentViewActions({
   showingForm,
-  createLabel,
+  createLabel = "สร้างเอกสาร",
   disabled,
   confirmCreate = false,
+  unsaved = false,
+  unsavedMessage,
   onCreate,
   onHistory,
 }: {
   showingForm: boolean;
-  createLabel: string;
+  createLabel?: string;
   disabled?: boolean;
   confirmCreate?: boolean;
+  /** Asks before going back while the form holds changes that are not saved. */
+  unsaved?: boolean;
+  unsavedMessage?: string;
   onCreate: () => void;
   onHistory: () => void;
 }) {
+  const [leaving, setLeaving] = useState(false);
   if (showingForm) {
     return (
-      <Button
-        type="button"
-        variant="outline"
-        disabled={disabled}
-        onClick={onHistory}
-      >
-        <ArrowLeft aria-hidden="true" />
-        กลับประวัติ
-      </Button>
+      <>
+        <Button
+          type="button"
+          variant="outline"
+          disabled={disabled}
+          onClick={() => (unsaved ? setLeaving(true) : onHistory())}
+        >
+          <ArrowLeft aria-hidden="true" />
+          กลับประวัติ
+        </Button>
+        <LeaveFormDialog
+          open={leaving}
+          onOpenChange={setLeaving}
+          description={unsavedMessage}
+          onConfirm={onHistory}
+        />
+      </>
     );
   }
   const createButton = (

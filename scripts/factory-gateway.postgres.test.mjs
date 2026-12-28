@@ -363,13 +363,28 @@ test("transactional provisioning on isolated PostgreSQL 18", async (t) => {
         assert.deepEqual(result, {
           factoryId: id,
           ...names(id),
-          migrationCount: 38,
+          migrationCount: files.length,
         });
         const before = writes;
         assert.deepEqual(await gateway.provision(id), result);
-        assert.equal((await verifyFactoryDatabase(id)).tableCount, 60);
+        assert.equal((await verifyFactoryDatabase(id)).tableCount, 62);
         assert.equal(writes, before);
-        assert.equal(migrations, 75);
+        assert.equal(migrations, 37 + files.length);
+        const {schemaName} = names(id);
+        const {businessModules} = await import("../src/lib/business-modules.ts");
+        const {rows} = await query(`SELECT m.href,m.module_key,r.code
+          FROM "${schemaName}".app_modules m
+          JOIN "${schemaName}".app_role_modules rm USING (module_key)
+          JOIN "${schemaName}".app_roles r ON r.id=rm.role_id
+          WHERE m.is_active AND r.is_active AND m.module_key IN
+            ('finished_goods_movements','production_pending_packing','material_receiving_inspection')
+          ORDER BY m.module_key`);
+        assert.deepEqual(rows.map(({href,module_key,code})=>[href,module_key,code]),[
+          ["/finished-goods-movements","finished_goods_movements","factory_admin"],
+          ["/material-receiving-inspection","material_receiving_inspection","factory_admin"],
+          ["/production_pending_packing","production_pending_packing","factory_admin"],
+        ]);
+        for (const row of rows) assert.equal(businessModules.get(row.href.slice(1)),row.module_key);
       },
     );
     await t.test(
@@ -413,9 +428,9 @@ test("transactional provisioning on isolated PostgreSQL 18", async (t) => {
         const id = randomUUID();
         const before = migrations;
         fault = "after";
-        assert.equal((await gateway.provision(id)).migrationCount, 38);
+        assert.equal((await gateway.provision(id)).migrationCount, files.length);
         assert.deepEqual(releases.slice(-2), [true, false]);
-        assert.equal(migrations, before + 38);
+        assert.equal(migrations, before + files.length);
         fault = undefined;
       },
     );
@@ -428,7 +443,7 @@ test("transactional provisioning on isolated PostgreSQL 18", async (t) => {
         await assert.rejects(gateway.provision(id), /FACTORY_COMMIT_UNCERTAIN/);
         fault = undefined;
         await gateway.provision(id);
-        assert.equal(migrations, before + 38);
+        assert.equal(migrations, before + files.length);
       },
     );
     await t.test(
@@ -441,7 +456,7 @@ test("transactional provisioning on isolated PostgreSQL 18", async (t) => {
           gateway.provision(id),
         ]);
         assert.deepEqual(first, second);
-        assert.equal(migrations, before + 38);
+        assert.equal(migrations, before + files.length);
       },
     );
     await t.test(
@@ -521,6 +536,63 @@ test("transactional provisioning on isolated PostgreSQL 18", async (t) => {
         assert.equal(migrations, before);
       },
     );
+    await t.test("two provisioned factories use independent FGM numbers, documents and QC names", async (t) => {
+      // Registry, session and secret lookups are fixtures. Runtime SQL, role verification,
+      // transactions and two independent SCRAM connections use the real scratch cluster.
+      const runtime = "../src/server/factory-runtime/";
+      const factories = [randomUUID(), randomUUID()];
+      const secrets = new Map();
+      const user = {id:"1", roles:["factory_admin"], modules:["finished_goods_movements","qc_raw_material"]};
+      for (const id of factories) {
+        const {schemaName:s,appRole} = await gateway.provision(id);
+        const password = randomUUID();
+        secrets.set(id,password);
+        await admin.query("SELECT set_config('fixture.runtime_password',$1,false)",[password]);
+        await query(`SET ROLE platform_schema_provisioner;
+          DO $$ BEGIN
+            EXECUTE format('CREATE ROLE %I LOGIN NOINHERIT PASSWORD %L',
+              '${s}_login',current_setting('fixture.runtime_password'));
+          END $$;
+          GRANT ${appRole} TO ${s}_login WITH SET TRUE, INHERIT FALSE, ADMIN FALSE;
+          RESET ROLE;
+          INSERT INTO ${s}.app_users(firebase_uid,email,display_name)
+            VALUES ('member','member@example.invalid','Test');
+          INSERT INTO ${s}.m_stock_raw_material_codes(code,name,category_code,category_name)
+            VALUES ('RM1','${id}','C','category')`);
+      }
+      t.mock.module(runtime+"admin.ts",{exports:{activeFactory:async id=>({factoryId:id,code:id,jobId:id})}});
+      t.mock.module(runtime+"routing.ts",{exports:{withFactorySession:async (session,id,work)=>{
+        assert.equal(session,id);
+        return work({factory:{id,code:id},schema:names(id).schemaName,user,jobId:id});
+      }}});
+      t.mock.module(runtime+"secret.ts",{exports:{readRuntimePassword:async id=>secrets.get(id)}});
+      t.mock.module(runtime+"connection.ts",{exports:{runtimePool:connect.pool}});
+      const {withBusinessSession} = await import(runtime+"business.ts");
+      const {reserveNumber} = await import("../src/server/document-number/service.ts");
+      const {listPaperRawMaterials} = await import("../src/server/raw-material-inspections/paper-repository.ts");
+      const {saveMovementReport,listMovementReports,listMovementProducts,deleteMovementReport} =
+        await import("../src/server/finished-goods-movements.ts");
+      const date="2026-12-28", documentNumber="FGM2612001";
+      const saved=await Promise.all(factories.map(id=>withBusinessSession(id,id,true,async ({user})=>{
+        const reserved=await reserveNumber(user,"finished_goods_movements",{date,prefix:"FGM",expected:documentNumber});
+        assert.equal(reserved.documentNo,documentNumber);
+        return saveMovementReport(user,{numberReservationId:reserved.id,report:{
+          date,documentNumber,productType:"FACTORY",preparedBy:"",checkedBy:"",
+          lines:[{group:"",code:"P1",name:id,unit:"kg",opening:"1",produced:"3",issued:"2",remark:""}],
+        }});
+      })));
+      for (const [i,id] of factories.entries()) {
+        await withBusinessSession(id,id,true,async ({user})=>{
+          const foreign = saved[1-i];
+          await assert.rejects(deleteMovementReport(user,{id:foreign.id,revision:1}),{status:404});
+          assert.deepEqual(await listMovementProducts(user),[]);
+          assert.deepEqual(await listMovementReports(user),[saved[i]]);
+          assert.equal(saved[i].lines[0].name,id);
+          assert.equal(saved[i].lines[0].remaining,"2");
+          assert.deepEqual((await listPaperRawMaterials()).map(m=>m.name),[id]);
+        });
+      }
+    });
   } finally {
     await Promise.all(pending);
     await worker.end();

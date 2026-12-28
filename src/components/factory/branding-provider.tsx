@@ -3,7 +3,7 @@ import { usePathname } from "next/navigation";
 import { factoryPrefix, businessFetch } from "@/src/lib/factory-path";
 
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
-import { defaultBranding, themeVariables, type FactoryBranding } from "@/src/lib/branding";
+import { legacyPaperHeading, defaultBranding, themeVariables, type FactoryBranding } from "@/src/lib/branding";
 import { readFactoryCsrfToken } from "./use-settings-postgres";
 
 type Snapshot = { branding: FactoryBranding; version: string | null };
@@ -53,6 +53,17 @@ function BoundBranding({children}:{children:ReactNode}) {
     setSnapshot({ branding: result.branding, version: result.version });
   }
   return <BrandingContext.Provider value={{ branding, loading, error, updateBranding }}>{children}</BrandingContext.Provider>;
+}
+
+export function useDocumentHeading() {
+  const prefix = factoryPrefix(usePathname());
+  const { branding, loading, error } = useBranding();
+  if (prefix) return { company: "", factoryName: loading || error ? "" : branding.factoryName };
+  return {
+    company: legacyPaperHeading.company,
+    factoryName: branding.factoryName === defaultBranding.factoryName
+      ? legacyPaperHeading.factoryName : branding.factoryName,
+  };
 }
 
 export function useBranding() {

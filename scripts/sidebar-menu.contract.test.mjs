@@ -26,8 +26,10 @@ const expected = {
   ]],
   WAREHOUSE: ["คลัง", [
     ["รับวัตถุดิบและวัสดุ", "/raw-material-receiving"],
+    ["ใบบันทึกการตรวจรับวัสดุ", "/material-receiving-inspection"],
     ["บันทึกการรับ-จ่าย WIP", "/wip-receiving-issuing"],
     ["ใบเบิกจ่ายวัสดุ", "/material-issues"],
+    ["ใบรายงานรับ-จ่ายสินค้าสำเร็จรูป", "/finished-goods-movements"],
     ["ทะเบียนรหัสวัตถุดิบ RM", "/stock_raw_material_codes"],
     ["วัสดุคงเหลือลูกค้า", "/stock_customer_materials"],
     ["สต็อกสินค้า", "/stock_products"],
@@ -39,6 +41,7 @@ const expected = {
   PRODUCTION: ["การผลิต", [
     ["ใบสั่งผลิตสินค้า", "/product-production-orders-v1"],
     ["ใบสั่งผลิตสินค้าสำเร็จรูป", "/finished-goods-orders"],
+    ["สินค้ารอบรรจุ", "/production_pending_packing"],
     ["สูตรผสมวัตถุดิบ", "/bom"],
   ]],
   ORGANIC: ["ชุดอินทรีย์", [
@@ -108,13 +111,13 @@ test("production report remains protected and accessible directly, outside the m
   assert.match(page, /<ProductionReportsWorkspace\s*\/>/);
 });
 
-test("Foliar has 29 visible destinations and four hidden maintenance links", () => {
+test("Foliar has 32 visible destinations and four hidden maintenance links", () => {
   const { items } = catalog();
   const linked = items.filter((item) => item.href);
-  assert.equal(linked.length, 33);
-  assert.equal(new Set(linked.map((item) => item.href)).size, 33);
+  assert.equal(linked.length, 36);
+  assert.equal(new Set(linked.map((item) => item.href)).size, 36);
   assert.equal(linked.filter((item) => item.group === "MAINTENANCE").length, 4);
-  assert.equal(linked.filter((item) => item.group !== "MAINTENANCE").length, 29);
+  assert.equal(linked.filter((item) => item.group !== "MAINTENANCE").length, 32);
   assert.deepEqual(items.filter((item) => !item.href).map((item) => item.title), ["ใบจ่ายสินค้า"]);
   for (const item of linked) {
     assert.equal(item.alias, false, item.title);
@@ -135,7 +138,7 @@ test("receiving uses one warehouse entry for every intake mode", () => {
 test("hidden legacy pages stay available directly without adding sidebar links", () => {
   for (const href of [
     "/inventory", "/products", "/production-receipts-v1", "/organic_raw_material_receiving",
-    "/organic_extraction_temperature", "/material-receiving-inspection", "/material-requisitions",
+    "/organic_extraction_temperature", "/material-requisitions",
     "/fertilizer-powder-mixing", "/production-quality", "/packaging-report",
     "/qc-organic-fertilizer", "/sample-submissions",
   ]) {

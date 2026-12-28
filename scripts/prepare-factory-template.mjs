@@ -20,9 +20,9 @@ const files = (await readdir(sourceDir))
   .filter((file) => /^\d+_.+\.up\.sql$/.test(file))
   .sort();
 
-if (files.length !== 38) {
+if (files.length !== 41) {
   throw new Error(
-    "Expected 38 source migrations. Review required.",
+    "Expected 41 source migrations. Review required.",
   );
 }
 
@@ -67,6 +67,22 @@ GRANT SELECT, INSERT ON __FACTORY_SCHEMA__.r_material_issue_history TO __FACTORY
 
 COMMIT;
 `);
+  }
+
+  if (file === "0034_qc_receiving_sheet_material_name.up.sql") {
+    // A new factory must not already have this column.
+    template = "BEGIN;\n" + template.trim().replace("ADD COLUMN IF NOT EXISTS", "ADD COLUMN") + "\nCOMMIT;\n";
+  }
+
+  if (file === "0036_finished_goods_movement_document_numbers.up.sql") {
+    // 0035 just created this table in the same transaction. Do not run the
+    // legacy backfill, create temp tables or take Foliar's allocation locks.
+    const start = template.indexOf("INSERT INTO __FACTORY_SCHEMA__.document_number_settings");
+    const end = template.indexOf("-- Reports saved before numbering");
+    const constraints = template.indexOf("ALTER TABLE __FACTORY_SCHEMA__.finished_goods_movement_reports\n  ALTER COLUMN");
+    if (!(start > 0 && end > start && constraints > end))
+      throw new Error("Review 0036 numbering SQL");
+    template = "BEGIN;\n" + template.slice(start, end) + template.slice(constraints);
   }
 
   const hash = createHash("sha256")

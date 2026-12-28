@@ -150,12 +150,13 @@ async function createFresh(client: PoolClient, plan: Plan) {
   if (hidden.rowCount !== 5) throw new Error("FACTORY_MODULE_SEED_INVALID");
   await client.query(`INSERT INTO "${schemaName}".app_modules(module_key,title,group_key,href,sort_order) VALUES
     ('stock_raw_material_codes','ทะเบียนรหัสวัตถุดิบ RM','WAREHOUSE','/stock_raw_material_codes',201),
-    ('stock_customer_materials','วัสดุคงเหลือลูกค้า','WAREHOUSE','/stock_customer_materials',202)`);
+    ('stock_customer_materials','วัสดุคงเหลือลูกค้า','WAREHOUSE','/stock_customer_materials',202),
+    ('production_pending_packing','สินค้ารอบรรจุ','PRODUCTION','/production_pending_packing',203)`);
   const assigned = await client.query(`INSERT INTO "${schemaName}".app_role_modules(role_id,module_key)
     SELECT r.id,m.module_key FROM "${schemaName}".app_roles r CROSS JOIN "${schemaName}".app_modules m
     WHERE r.is_active AND r.is_system AND r.code='factory_admin'
-      AND m.module_key IN ('stock_raw_material_codes','stock_customer_materials')`);
-  if (assigned.rowCount !== 2) throw new Error("FACTORY_MODULE_GRANTS_INVALID");
+      AND m.module_key IN ('stock_raw_material_codes','stock_customer_materials','production_pending_packing')`);
+  if (assigned.rowCount !== 3) throw new Error("FACTORY_MODULE_GRANTS_INVALID");
   await client.query(`GRANT DELETE ON TABLE
     "${schemaName}".settings_masters, "${schemaName}".m_stock_items,
     "${schemaName}".m_stock_documents, "${schemaName}".r_stock_document_lines TO "${appRole}"`);

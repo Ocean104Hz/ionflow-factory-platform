@@ -2,6 +2,59 @@
 
 28 ธันวาคม 2026 • [Roadmap](ROADMAP.md) • [สถานะ](STATUS.md) • [งานส่งต่อ](../handoffs/CURRENT.md)
 
+## ผลตรวจ Production Read-only หลังเปลี่ยน HEAD • 28 ธ.ค. 2026 เวลา 14:12–14:20 น. ไทย
+
+**BLOCKED สำหรับ Apply และ release** ตรวจ Factory `refactor/factory-clone-readiness@da11c0e` หลังสลับจาก `main@30e425b` ตามที่อนุมัติเมื่อ working tree สะอาด ตรวจ Hub `main@c4a48a1` พร้อมไฟล์ใน working tree ที่ยังไม่ commit ไม่มีการใช้สิทธิ์เขียนหรือทดลอง GRANT บน Production
+
+ยืนยัน process ของ Cloud SQL Auth Proxy มีเป้าหมายเดียว `ionflow-data-prod:asia-southeast3:ionflow-central-postgres` บน `127.0.0.1:5433` ตรวจจากแต่ละ session ว่าฐาน `production`, PostgreSQL 18.7 (180007), primary, current_user ตรง session_user และ transaction_read_only=on ใช้ pg ผ่าน `node -` กับการตั้งค่าที่มีอยู่ บังคับ default_transaction_read_only และ `BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY`, search_path เฉพาะ pg_catalog และ pg_temp จบด้วย ROLLBACK ทุกครั้ง ผลมาจากหลาย snapshot
+
+### Factory — ผ่านเฉพาะเงื่อนไขที่ตรวจจาก catalog
+
+- ใช้ platform_admin_app รัน SELECT/CTE ของ [0003-impact.sql](../scripts/release/0003-impact.sql) และอ่านเงื่อนไข registry, Worker, public ของ [0003](../migrations/platform/0003_factory_provisioning_gateway.up.sql) โดยแทนตัวผู้มอบในเงื่อนไขด้วยชื่อ platform_bootstrap_admin ไม่ได้สวม role หรือรันไฟล์ migration ไม่ได้รัน [preflight](../scripts/release/platform-preflight.sql) ทั้งไฟล์เพราะไม่มีการเชื่อมต่อ bootstrap ที่กำหนดไว้
+- Bootstrap มี LOGIN/CONNECT, CREATEROLE, SET ไป platform_admin_owner, สิทธิ์ให้ต่อ CONNECT และ CREATE ของฐาน ไม่ใช่ superuser มี effective ADMIN ต่อ Worker แต่ MEMBER, SET, inherited เป็น false จำนวนแถวตรงและแถวเข้าออก Worker เป็น 0 ทั้งคู่ เว็บไม่มี membership หรือ ADMIN ของ Worker และไม่สามารถ SET bootstrap ผลนี้สอดคล้องกับเงื่อนไขก่อน GRANT รุ่นแก้ไข แต่ยังพิสูจน์การมอบ SET ให้ login ไม่ได้
+- Worker เป็น NOLOGIN ไม่มี CREATEROLE, database CREATE, ทาง SET ไป bootstrap หรือ membership/ADMIN ไป owner ทั้งห้าที่ตรวจ พบ 12 บัญชีเดิมยังอาศัย PUBLIC USAGE ไม่มี CREATE ผ่าน PUBLIC ไม่พบผู้ใช้เพิ่มตามเกณฑ์รายงาน ยังไม่มี Provisioner และ login ทั้งสอง จึงยังตรวจสิทธิ์หลังสร้างของทั้งสามบน Production ไม่ได้
+
+| Schema | Worker USAGE / CREATE | Relation หรือ sequence ที่มีสิทธิ์ รวมสิทธิ์รายคอลัมน์ | EXECUTE ระดับวัตถุ | SECURITY DEFINER ที่มี EXECUTE |
+|---|---|---:|---:|---:|
+| public | มี / ไม่มี | 0 | 0 | 0 |
+| platform_admin | มี / ไม่มี | 4 ตรงเงื่อนไข 0002 | 0 | 0 |
+| foliar_fertilizer | ไม่มี / ไม่มี | 0 | 0 | 0 |
+| ionflow_sales_hub | ไม่มี / ไม่มี | 0 | 37 | 0 |
+| ifoam | ไม่มี / ไม่มี | 0 | 27 | 0 |
+| iflow_asset_fleet | ไม่มี / ไม่มี | 0 | 1 | 0 |
+| shared | ไม่มี / ไม่มี | 0 | 0 | 0 |
+
+ทั้ง 65 routine ที่มี EXECUTE ผ่าน PUBLIC ไม่มี USAGE ของ schema สำหรับ Worker ไม่มี grant option และไม่มี SECURITY DEFINER ในชุดนั้น ไม่ได้เรียก function หรือทดลองเข้าถึงข้อมูลธุรกิจด้วย Worker ไม่พบ schema นอก public และ platform_admin ที่ Worker มี USAGE หรือ CREATE ตามเกณฑ์ที่ไม่รวม schema ระบบ
+
+- Catalog สอดคล้องถึง 0002 ทั้ง 5 ตารางและเงื่อนไข owner/ACL ถูกต้อง ไม่พบตารางประวัติใน platform_admin, ฟังก์ชัน, คอลัมน์ attempt หรือวัตถุของ 0003–0008 ที่ตรวจ ไม่พบ PENDING/RUNNING หรือ UUID reference ผิดตามเกณฑ์ 0008, pending index ถูกต้อง เว็บไม่มี UPDATE status ขณะตรวจไม่พบ lock จาก session อื่นในตารางเป้าหมายที่ตรวจ เป็นผลเฉพาะขณะอ่าน ไม่ยืนยันประวัติจากผู้ดำเนินการหรือรับประกัน lock ตอน apply
+- 0004 ต้องใช้ login จาก 0003 และล็อกคิว 0005 เพิ่ม factory_runtime_secret_reference และ lock_factory_access ให้ 0006 ตามด้วย 0007 และ 0008 ซึ่งแทนและ validate constraint ของ 0005 ไม่พบ constraint นั้นที่สถานะ 0002 เป็นไปตามลำดับ
+
+### Hub — ผ่านการตรวจความเข้ากันได้ของฐานเดิม
+
+ใช้ ionflow_sales_hub_owner ผ่าน DIRECT_URL เดิม ตรวจ `_prisma_migrations` สำเร็จ 72/75 ผลตรง SHA-256 แบบ byte 46 และต่างเฉพาะ LF/CRLF 26 ลำดับและเนื้อหาตรง fingerprint ของ [ชุดทดสอบเดิม](../scripts/hub-migrations.postgres.test.mjs) ไม่มี failed, rolled back, ซ้ำหรือไม่รู้จัก ล่าสุด `20261215120000_sales_stock_check_guard` ยังขาดทั้ง 3 รายการ `20261226170000_platform_factory_events` → `20261226180000_platform_order_status_events` → `20261226190000_platform_documents` ไฟล์ในเครื่องตรง checksum เดิมทั้งสาม แต่ยังเป็น untracked ใน Hub จึงยังไม่อยู่ใน release จาก HEAD
+
+เจ้าของตรงทั้ง 5 ตารางเป้าหมายและฟังก์ชันป้องกันการเปลี่ยนคำสั่งผลิต เดิมเปิด trigger อยู่และเนื้อหาตรง guard ใน 190000 แอปอ่าน history ไม่ได้ เงื่อนไขเก่า 4 รายการ validated และตรง fingerprint ตรวจเฉพาะ boolean `SELECT EXISTS (... WHERE (เงื่อนไข) IS FALSE)` จาก CHECK ที่ตรวจ checksum แล้ว ไม่พบแถวขัดกับ platform_receipt_scope, platform_event_scope, platform_order_event_scope, invoice_projections_source_system_check และ delivery_orders_source_identity_check ผลนี้ไม่ใช่การส่ง event หรือทดสอบ API จริง
+
+### ความต่างที่พบระหว่างรุ่นและการกู้คืน
+
+- ฐาน Foliar มีหลักฐานโครงสร้างของ `0034–0036` ที่มีใน main เพิ่มจาก Part 4 ได้แก่ material_name ของรายการ QC, ตารางรายงานรับจ่ายสองตาราง, document_no และการตั้งเลข FGM ใช้ foliar_fertilizer_app ตรวจทะเบียนเฉพาะสาม URL ที่ต่างกัน ทั้งสาม active และ factory_admin มีสิทธิ์ สาขา Part 4 ขาดหน้า `/finished-goods-movements` และ `/production_pending_packing` รวมทั้ง API `/api/finished-goods-movements` และ `/api/qc-raw-material-paper/materials` ส่วน `/material-receiving-inspection` มีหน้าแต่ถูกซ่อนจาก navigation สาขานี้ การปล่อยแอปจาก da11c0e โดยตรงเสี่ยงทำให้การใช้งานเดิมหายไป ต้องรวมและตรวจความเข้ากันได้ก่อนปล่อยแอป ไม่รัน SQL Foliar ซ้ำ ไม่เปลี่ยนเกณฑ์เมนูหรือเพิ่ม template อัตโนมัติ
+- [Template](../migrations/factory-template/manifest.json) ตรง 38/38 ทั้ง Git blob และไฟล์ checkout ลำดับตรง digest `05c18042938f67600cc649eaf64093f4ebef20a0b4ece2ac848542115e256fdd` ทดสอบ catalog ผ่าน Gateway กับ PostgreSQL 18.6 เท่านั้น ยังไม่พิสูจน์ catalog ของโรงงานใหม่บน 18.7 ไม่มี schema UUID โรงงานจริงให้เทียบ ไม่สร้างโรงงานทดสอบบน Production คง REVIEW_REQUIRED, executable=false และ approvedReleaseDigests ว่าง
+- 0003–0006 ตรงชุดที่บันทึกก่อนหน้า 0007–0008 เปลี่ยนจาก LF ที่ลงท้ายไฟล์ด้วย CRLF เป็น CRLF ทุกบรรทัด พิสูจน์โดยแปลงในหน่วยความจำแล้วได้ SHA-256 เดิมทั้งสอง ไม่มีการเขียนทับไฟล์ SQL ค่า SHA-256 ของ checkout ที่ทดสอบรอบนี้สำหรับ 0007 คือ `48bf0dd7164317df62c6bd2615a8d4ae8d50fd7f540b9481024ed34cef623bd0` และ 0008 คือ `6921f399f505c549fc65ef9f2c9f5a66e6a185dd51cf0b28ccdc4b9761adffa4` ตารางท้ายเอกสารเก็บค่ารอบก่อนหน้า ต้องเทียบ bytes ของ artifact จริงอีกครั้ง
+- Backup อัตโนมัติล่าสุด `1798390800000` สำเร็จ 2026-12-27T18:55:51.527Z ช่วง PITR ที่รายงาน ณ 14:19:22 น. ไทย เริ่ม 2026-12-21T17:19:15.778Z ถึง 2026-12-28T07:17:18.959282579Z ใช้ร่วมกันทั้งฐาน ไม่ยืนยันว่ากู้สำเร็จหรือครอบคลุมการเขียนหลังเวลานี้ ยังต้องยืนยันจุดกู้ก่อนเปลี่ยนและหลักฐาน recovery ตามเกณฑ์เดิม ไม่ได้ restore หรือแก้ IAM
+
+คำสั่งหลักที่รันรอบนี้จาก Factory root เฉพาะ Gateway มีหลักฐานใหม่เรื่อง bytes หลัง checkout ผ่าน 15/15 รวม parent โดยใช้ฐานชั่วคราว 18.6 และ fixture แทน 0001–0002 ใช้ 0003–0008 ตรวจ postflight และ Template 38 ไฟล์ ไม่รัน Build, Full Suite หรือทดสอบ Hub ซ้ำ
+
+```powershell
+git status -sb
+git -C ../ionflow-sales-hub status -sb
+git diff --stat c8af968 da11c0e
+git ls-files --eol migrations/platform
+git diff --stat HEAD...main -- migrations app/api src/server src/lib/constants/navigation.ts
+gcloud sql instances get-latest-recovery-time ionflow-central-postgres --project=ionflow-data-prod --quiet --format="json(earliestRecoveryTime,latestRecoveryTime)"
+gcloud sql backups list --instance=ionflow-central-postgres --project=ionflow-data-prod --quiet --limit=1 --format="json(id,status,type,endTime)"
+$env:PG18_BIN='C:\Program Files\PostgreSQL\18\bin'; node --conditions=react-server --experimental-strip-types --experimental-test-module-mocks --test --test-concurrency=1 scripts/factory-gateway.postgres.test.mjs
+```
+
 ## ขอบเขตปัจจุบันของ 0003
 
 ตรวจประวัติจากหลักฐานเดิมด้านล่างและไฟล์ใน working tree พบผลถึง 0002 ไม่มีตารางประวัติ registry และไม่พบผลของ 0003–0008 จึงปรับเฉพาะ 0003 ที่ยังไม่ใช้ตามหลักฐานนี้และตรวจบนฐานชั่วคราว ห้ามนำไปเขียนทับ 0003 ที่เคยใช้แล้วบนเป้าหมายใด ต้องทวนประวัติเป้าหมายจริงก่อน release คง PUBLIC และ 12 บัญชีตาม [เกณฑ์ใหม่](provisioning-identities.md) Sandbox ON HOLD
@@ -91,7 +144,7 @@ FROM ionflow_sales_hub._prisma_migrations ORDER BY started_at, id;
 ROLLBACK;
 ```
 
-## SHA-256 ของไฟล์ใน working tree ที่ทดสอบ
+## SHA-256 ของไฟล์ใน working tree รอบก่อนสลับสาขา (ดูค่า 0007–0008 ล่าสุดด้านบน)
 
 เทียบ bytes จริงก่อน apply รวม line endings หยุดตรวจถ้าต่างกัน ไม่เปลี่ยน checksum ในฐานเพื่อให้ตรงกัน
 

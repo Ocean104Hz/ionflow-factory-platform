@@ -62,6 +62,7 @@ function firebaseApp(): App {
   }
 }
 
+
 export async function verifyFirebaseIdToken(
   idToken: unknown,
 ): Promise<DecodedIdToken> {
@@ -84,14 +85,31 @@ export async function verifyFirebaseIdToken(
       authAgeSeconds < 0 ||
       authAgeSeconds > 5 * 60
     ) {
+      console.warn(
+        "FACTORY_AUTH_INVALID_TOKEN_AGE",
+        authAgeSeconds,
+      );
+
       throw new FactoryAuthError(
         "INVALID_CREDENTIALS",
         401,
       );
     }
 
+    console.info("FACTORY_AUTH_ID_TOKEN_VERIFIED", {
+      emailVerified: decoded.email_verified === true,
+      hasEmail: Boolean(decoded.email),
+    });
+
     return decoded;
   } catch (error: unknown) {
+    console.warn(
+      "FACTORY_AUTH_ID_TOKEN_VERIFY_FAILED",
+      error instanceof FactoryAuthError
+        ? error.code
+        : readFirebaseErrorCode(error),
+    );
+
     if (error instanceof FactoryAuthError) {
       throw error;
     }
@@ -102,6 +120,7 @@ export async function verifyFirebaseIdToken(
     );
   }
 }
+
 
 export async function createFirebaseSessionCookie(
   idToken: string,

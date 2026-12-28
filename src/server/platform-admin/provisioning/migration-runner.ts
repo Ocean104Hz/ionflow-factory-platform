@@ -71,7 +71,7 @@ export async function prepareFactoryMigrations(
 
   if (
     !Array.isArray(manifest.migrations) ||
-    manifest.migrations.length !== 38
+    manifest.migrations.length !== 41
   ) {
     throw new Error("INVALID_MIGRATION_MANIFEST");
   }

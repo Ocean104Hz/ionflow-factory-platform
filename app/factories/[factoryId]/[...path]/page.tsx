@@ -33,6 +33,8 @@ import "@/src/features/raw-material-inspections/paper-theme.css";
 import { BOMList } from "@/src/features/bom/bom-list";
 import { EffervescentMaterialLedgerWorkspace } from "@/src/features/effervescent_material_ledger/effervescent_material_ledger_workspace";
 import { MixingList } from "@/src/features/fertilizer-powder-mixing/mixing-list";
+import { MovementReportWorkspace } from "@/src/features/finished-goods-movements/movement-report-workspace";
+import { ProductionPendingPackingWorkspace } from "@/src/features/production_pending_packing/production_pending_packing_workspace";
 import { FinishedGoodsOrderWorkspace } from "@/src/features/finished-goods-orders/finished-goods-order-workspace";
 import { LabSampleReceivingWorkspace } from "@/src/features/lab_sample_receiving/lab_sample_receiving_workspace";
 import { MaterialIssueWorkspace } from "@/src/features/material-issues/material-issue-workspace";
@@ -84,6 +86,8 @@ async function ModulePage({ params, searchParams }: Props) {
       params={params}
       moduleKey={moduleKey}
       render={async ({ factoryId, user, session, canChangeOrders }) => {
+        if (name === "production_pending_packing")
+          return <ProductionPendingPackingWorkspace key={factoryId} />;
         if (name === "production-orders")
           return (
             <FactoryHubOrders
@@ -119,6 +123,8 @@ async function ModulePage({ params, searchParams }: Props) {
               return <EffervescentMaterialLedgerWorkspace />;
             case "fertilizer-powder-mixing":
               return <MixingList />;
+            case "finished-goods-movements":
+              return <MovementReportWorkspace />;
             case "finished-goods-orders":
               return <FinishedGoodsOrderWorkspace />;
             case "lab_sample_receiving":
@@ -210,16 +216,18 @@ async function ModulePage({ params, searchParams }: Props) {
           }
         }
         return (
-          <SettingsPostgresProvider key={path.join("/")}>
+          <SettingsPostgresProvider key={`${factoryId}/${path.join("/")}`}>
             <MasterDataProvider>
               <MixingProvider>
                 <PRProvider
                   user={{
                     id: user.id,
                     displayName: user.displayName,
-                    modules: ["pr", "purchase-orders"].includes(name)
-                      ? user.modules
-                      : [],
+                    modules: name === "material-receiving-inspection"
+                      ? user.modules.filter((key) => key === "pr" || key === "purchase_orders")
+                      : ["pr", "purchase-orders"].includes(name)
+                        ? user.modules
+                        : [],
                   }}
                 >
                   <BOMProvider

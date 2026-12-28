@@ -35,6 +35,7 @@ test("Foliar navigation matches the original seed, later SQL and confirmed stock
     "0013_finished_goods_order_access",
     "0015_material_receiving_inspection",
     "0030_stock_products_bio_access",
+    "0035_finished_goods_movement_reports",
   ]) {
     const source = read("migrations/" + file + ".up.sql");
     const row = source.match(/INSERT INTO foliar_fertilizer\.app_modules[^;]*?SELECT\s+'(\w+)','[^']+','[^']+','(\/[a-z0-9_/-]+)'/);
@@ -42,14 +43,15 @@ test("Foliar navigation matches the original seed, later SQL and confirmed stock
     assert.ok(!modules.has(row[2]), file);
     modules.set(row[2], row[1]);
   }
-  assert.equal(modules.size, 44);
-  // Verified in production on 2026-12-28. These two grants are not in the legacy seed.
+  assert.equal(modules.size, 45);
+  // Verified in production on 2026-12-28. These three grants are not in the legacy seed.
   // Check the exact exceptions so a new unregistered route cannot silently pass.
   const hrefs = navigation.filter((item) => item.href).map((item) => item.href);
-  assert.equal(hrefs.length, 33);
-  assert.equal(new Set(hrefs).size, 33);
+  assert.equal(hrefs.length, 36);
+  assert.equal(new Set(hrefs).size, 36);
   assert.deepEqual(hrefs.filter((href) => !modules.has(href)).sort(),
-    ["/stock_customer_materials", "/stock_raw_material_codes"]);
+    ["/production_pending_packing", "/stock_customer_materials", "/stock_raw_material_codes"]);
+  modules.set("/production_pending_packing", "production_pending_packing");
   modules.set("/stock_customer_materials", "stock_customer_materials");
   modules.set("/stock_raw_material_codes", "stock_raw_material_codes");
   for (const href of hrefs) assert.equal(navigationModuleKey(href), modules.get(href), href);

@@ -13,6 +13,12 @@ export const defaultBranding: FactoryBranding = {
   loginImageDataUrl: null,
   primaryColor: "#176c65",
 };
+// Printed stationery for the legacy route only. Tenant names come from the registry.
+export const legacyPaperHeading = {
+  company: "บริษัท ไอออนิค จำกัด",
+  factoryName: "โรงงานกาญจนบุรี 2",
+};
+
 export const brandingStorageKey = "ionflow.factory-branding.v1";
 export const logoFileLimit = 512 * 1024;
 export const themePresets = [

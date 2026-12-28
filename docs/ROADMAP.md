@@ -61,7 +61,7 @@
 
 ## Part 4 — Production Readiness & Database Migration
 
-**สถานะ** คงสถาปัตยกรรมฐานร่วมและ [ตรวจสิทธิ์ที่มีผลจริง](provisioning-identities.md) Sandbox ON HOLD ไม่ใช่ dependency ของ Part 4 การใช้ Production ยัง BLOCKED จนกว่าจะยืนยันสิทธิ์ผู้มอบและผลจริงบนรุ่นที่อนุญาต ตรวจประวัติและผ่านเงื่อนไข release
+**สถานะ** [ตรวจ catalog ฐานจริงหลังเปลี่ยน HEAD](release-verification.md) แล้ว คงสถาปัตยกรรมฐานร่วม Sandbox ON HOLD ยัง BLOCKED สำหรับ Apply และการปล่อยแอป
 
 **ขอบเขตและสิ่งที่ต้องมี** ตรวจ preflight และ postflight รายเป้าหมาย ยืนยัน instance, ฐาน, schema, role, grants, history, ผลกระทบ lock, backup, PITR, recovery และ rollback หรือ forward fix ก่อน apply และ verify เฉพาะเป้าหมายที่อนุญาต ห้าม reset ลบข้อมูล หรือแก้ประวัติเพื่อให้ผ่าน หยุดเมื่อพบ drift
 
@@ -83,7 +83,9 @@
 - [x] [ตรวจ Cloud SQL ต้นทางแบบอ่านอย่างเดียว](0003-rehearsal.md) ยืนยันรุ่น 18.7, backup ล่าสุด, ช่วง PITR และสิทธิ์บัญชีผู้ตรวจบนต้นทาง
 - [x] [พิสูจน์ข้อจำกัด PUBLIC และ ADMIN](0003-change-list.md) บนฐานชั่วคราว แก้จุดตรวจ preflight, postflight และ runtime ทดสอบการอัปเกรด Hub โดยไม่มี USAGE บน public
 - [x] ทดสอบให้ 0003 และ Workflow เดิมทำงานบน PostgreSQL ชั่วคราวโดยคง PUBLIC USAGE และสิทธิ์ของ 12 บัญชีจำลอง ตรวจการปฏิเสธสิทธิ์เกินที่ Job, Gateway และ Runtime
-- [ ] ยืนยัน effective ADMIN และผล GRANT สำหรับผู้มอบจริง ตรวจ target, history, ACL, catalog รุ่นเป้าหมาย และ recovery ก่อนขอใช้ migration ใน Production ไม่ถอน PUBLIC หรือแก้บัญชีเดิม
+- [x] ตรวจเป้าหมาย 18.7, effective ADMIN, ACL ของ Worker, registry, Hub 72/75 และ CHECK ใหม่ทั้ง 5 แบบอ่านอย่างเดียว ตรวจ bytes หลังสลับสาขาและทดสอบ Gateway กับชุดที่ checkout
+- [ ] ยืนยันประวัติ registry จากผู้ดำเนินการและ preflight ใน session bootstrap ที่ได้รับอนุญาต ตรวจหลักฐาน recovery ก่อนขอ Apply ผล GRANT จริงพิสูจน์ไม่ได้ด้วยการอ่านเท่านั้น ห้ามใช้สิทธิ์เขียนเพื่อทดลอง
+- [ ] ก่อนปล่อยแอปต้องรักษาหน้าและ API ของ Foliar ที่เพิ่มใน main ตรวจความสอดคล้องกับ 0034–0036 และให้ชุด release ของ Hub รวม migration ค้างทั้งสาม ก่อนอนุมัติ template ต้องยืนยัน catalog รุ่นเป้าหมายตามเกณฑ์เดิม
 - [ ] ตรวจ template บนรุ่นเป้าหมาย ยืนยันการอนุมัติ แผนสำรองและกู้คืน และ migration ที่จำเป็นผ่าน apply และ verify จริง
 - [ ] ไม่มี release blocker และ Firebase, Secret Manager, GCS, OIDC ผ่านใน environment ที่อนุญาต
 - [ ] ตรวจ Foliar และ Hub เดิมผ่าน พร้อมส่งมอบ configuration และขั้นตอน deployment ให้ผู้ใช้

@@ -2,14 +2,24 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import ts from "typescript";
-const read=p=>readFileSync(new URL(`../${p}`,import.meta.url),"utf8");
+const read=p=>readFileSync(new URL(`../${p}`,import.meta.url),"utf8").replaceAll("\r\n","\n");
 const base="src/features/raw-material-inspections/";
 const transpile=source=>ts.transpileModule(source,{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.ESNext}}).outputText;
 const dataUrl=js=>`data:text/javascript;base64,${Buffer.from(js).toString("base64")}`;
 const domainUrl=dataUrl(transpile(read(`${base}paper-domain.ts`)));
-const {blankPaperRows,paperChecks,paperResults,updatePaperRow,buildPaperInput,validatePaperInput,validatePaperIdentity,rowsFromPaper,paperStatus,paperUnitNames,validatePaperUnitSelection}=await import(domainUrl);
-const example=()=>({materialCode:"RM9101",supplierCode:"SR9101",quantity:"135.25",unit:"kg",weight:"pass",contamination:"acceptable",physical:"pass",color:"fail",note:"Example"});
+const {blankPaperRows,paperChecks,paperResults,updatePaperRow,buildPaperInput,validatePaperInput,validatePaperIdentity,rowsFromPaper,paperStatus,paperUnitNames,validatePaperUnitSelection,validatePaperMaterialSelection}=await import(domainUrl);
+const example=()=>({materialCode:"RM9101",materialName:"",supplierCode:"SR9101",quantity:"135.25",unit:"kg",weight:"pass",contamination:"acceptable",physical:"pass",color:"fail",note:"Example"});
 const document=(lines=[{...example(),lineNo:1}])=>({date:"2026-10-27",number:"QA-0001",lines});
+test("QC uses only the local material register and preserves saved names",()=>{
+ const input=document([{...example(),lineNo:1,materialName:"spoof"}]);
+ const local=name=>[{code:"RM9101",name}];
+ const saved={...document([{...example(),lineNo:1,materialName:"prior"}]),id:"id",version:"1"};
+ assert.equal(validatePaperMaterialSelection(input,null,local("A")).lines[0].materialName,"A");
+ assert.equal(validatePaperMaterialSelection(input,null,local("B")).lines[0].materialName,"B");
+ assert.throws(()=>validatePaperMaterialSelection(input,null,[]));
+ assert.equal(validatePaperMaterialSelection(input,saved,[]).lines[0].materialName,"prior");
+ assert.equal(validatePaperInput(document([{...example(),lineNo:1,materialName:undefined}])).lines[0].materialName,"");
+});
 test("QC master unit selection preserves historical names and rejects unavailable new names",()=>{
  const units=paperUnitNames([{name:"กิโลกรัม",active:true},{name:"กิโลกรัม",active:true},{name:"ถัง",active:false},{name:"x".repeat(51),active:true},{name:"x".repeat(50),active:true}]);
  assert.deepEqual(units,["กิโลกรัม","x".repeat(50)]);
@@ -25,7 +35,7 @@ test("QC master unit selection preserves historical names and rejects unavailabl
 });
 test("QC master unit control is connected to paper rows and save validation",()=>{
  const ui=read(`${base}raw-material-paper-workspace.tsx`);
- for(const token of ["useUnitMaster()","paperUnitNames(activeUnits)",'change(index, "unit", name)',"{unitCell(row, index)}","validatePaperUnitSelection(input, editing",'unitLoad.status !== "ready"']) assert.ok(ui.includes(token),token);
+ for(const token of ["useUnitMaster()","paperUnitNames(activeUnits)",'change(index, "unit", name)',"{unitCell(row, index)}","validatePaperUnitSelection(\n        input,\n        editing,",'unitLoad.status !== "ready"']) assert.ok(ui.includes(token),token);
  assert.doesNotMatch(ui,/textCell\(row, index, "unit"/);
 });
 test("ten independent rows, three distinct symbols, four paper checks",()=>{
@@ -45,9 +55,9 @@ test("validates optimistic version identifiers",()=>{const id="aaaaaaaa-bbbb-4cc
 test("approved form is default URL, real save, old history and controlled inputs are retained",()=>{
  const page=read("app/(factory)/qc_raw_material/page.tsx"),ui=read(`${base}raw-material-paper-workspace.tsx`),route=read("app/api/qc-raw-material-paper/route.ts"),repo=read("src/server/raw-material-inspections/paper-repository.ts"),sql=read("migrations/0011_qc_receiving_sheet.up.sql");
  assert.ok(page.includes("<RawMaterialPaperWorkspace>"));assert.ok(page.includes("<RawMaterialInspections />"));assert.doesNotMatch(page,/paper-preview|useSearchParams|Suspense/);
- for(const token of ['useState<"form"|"history">("form")','ส่วนหัวเอกสาร','วันที่ *','เอกสารเลขที่','รายการตรวจสอบ','รหัสวัตถุดิบ','รหัส Supplier','จำนวน','หน่วย','colSpan={4}','หมายเหตุ','รายชื่อผู้ลงนาม','ผู้ตรวจสอบคุณภาพ','รับทราบโดย','รอลงนาม','รอลำดับก่อนหน้า','buildPaperInput(date,number,rows)','/api/qc-raw-material-paper','เอกสารรูปแบบเดิม','PaperPrintPreview'])assert.ok(ui.includes(token),token);
+ for(const token of ['useState<"form" | "history">("form")','ส่วนหัวเอกสาร','วันที่ *','เอกสารเลขที่','รายการตรวจสอบ','รหัสวัตถุดิบ','รหัส Supplier','จำนวน','หน่วย','colSpan={4}','หมายเหตุ','รายชื่อผู้ลงนาม','ผู้ตรวจสอบคุณภาพ','รับทราบโดย','รอลงนาม','รอลำดับก่อนหน้า','buildPaperInput(date, number, rows)','/api/qc-raw-material-paper','เอกสารรูปแบบเดิม','PaperPrintPreview'])assert.ok(ui.includes(token),token);
  assert.doesNotMatch(ui,/paper-preview=1|localStorage|sessionStorage/);
- for(const token of ['requireFactoryModule(user,"qc_raw_material")','requireFactoryRole(user,"factory_admin")','assertCsrf(request)','assertTrustedAuthRequest(request)','validatePaperInput','validatePaperIdentity','GET()','POST(','PUT(','DELETE('])assert.ok(route.includes(token),token);
+ for(const token of ['requireFactoryModule(user, "qc_raw_material")','requireFactoryRole(user, "factory_admin")','assertCsrf(request)','assertTrustedAuthRequest(request)','validatePaperInput','validatePaperIdentity','GET()','POST(','PUT(','DELETE('])assert.ok(route.includes(token),token);
  for(const token of ['getDevelopmentDatabase().write','FOR UPDATE','version=version+1','await saveLines','await audit','archived_at=CURRENT_TIMESTAMP'])assert.ok(repo.includes(token),token);
  for(const token of ['line_no BETWEEN 1 AND 10',"'pass','acceptable','fail'",'PRIMARY KEY (sheet_id,line_no)','qc_receiving_reserve_legacy_number','qc_receiving_reserve_paper_number','SECURITY DEFINER','REVOKE ALL ON FUNCTION','FROM foliar_fertilizer.m_qc_raw_material'])assert.ok(sql.includes(token),token);
  assert.doesNotMatch(sql,/DROP TABLE|TRUNCATE TABLE|DELETE FROM foliar_fertilizer\.m_qc_raw_material/);
@@ -59,15 +69,19 @@ test("print includes every approved field, symbol and escaped notes without scri
  const source=read(`${base}paper-print-sheet.tsx`);
  const compiled=ts.transpileModule(source,{fileName:"paper-print-sheet.tsx",compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.ESNext,jsx:ts.JsxEmit.ReactJSX}}).outputText;
  const print=await import(dataUrl(compiled.replace(/from ["']react\/jsx-runtime["']/,`from "${import.meta.resolve("react/jsx-runtime")}"`).replace(/from ["']\.\/paper-domain["']/,`from "${domainUrl}"`).replace(/from ["']@\/src\/lib\/date\/thai-date["']/,`from "${dateUrl}"`)));
- const record={...validatePaperInput(document([{...example(),lineNo:3,note:"<script>alert(1)</script>"}])),id:"id",version:"1"};
- const html=renderToStaticMarkup(createElement(print.PaperPrintSheet,{record,factoryName:"Factory & Co"}));
+ const record={...validatePaperInput(document([{...example(),lineNo:3,materialName:"Z&A",note:"<script>alert(1)</script>"}])),id:"id",version:"1"};
+ const html=renderToStaticMarkup(createElement(print.PaperPrintSheet,{record,company:"บริษัท ไอออนิค จำกัด",factoryName:"Factory & Co"}));
  for(const token of ["QA-0001","RM9101","SR9101","135.25","kg","น้ำหนัก","สิ่งปนเปื้อน","กายภาพ","สี","ผู้รับ","ผู้ตรวจสอบ","FR-P2-03/Rev.02","ใบตรวจรับวัตถุดิบ/รับเข้าวัตถุดิบ","บริษัท ไอออนิค จำกัด","&lt;script&gt;","Factory &amp; Co"])assert.ok(html.includes(token),token);
  assert.doesNotMatch(html,/<script>/);
  assert.equal((html.match(/<tbody>[\s\S]*<\/tbody>/)?.[0].match(/<tr>/g)??[]).length,10);
  assert.match(html, /class="qc-print-sheet"/);
- assert.match(html, /<tr><td>3<\/td><td>RM9101<\/td>/);
+ assert.match(html, /<tr><td>3<\/td><td><div class="material-code">RM9101<\/div><div class="material-name">Z&amp;A<\/div><\/td>/);
  assert.match(html, /<td>\/<\/td><td>O<\/td><td>\/<\/td><td>X<\/td>/);
- assert.ok(renderToStaticMarkup(createElement(print.PaperPrintSheet,{record,factoryName:"Ionflow Factory"})).includes("โรงงานกาญจนบุรี 2"));
+ const {legacyPaperHeading}=await import("../src/lib/branding.ts");
+ assert.ok(renderToStaticMarkup(createElement(print.PaperPrintSheet,{record,...legacyPaperHeading})).includes("โรงงานกาญจนบุรี 2"));
+ const scoped=renderToStaticMarkup(createElement(print.PaperPrintSheet,{record,company:"",factoryName:"Ionflow Factory"}));
+ assert.match(scoped,/Ionflow Factory/);
+ assert.doesNotMatch(scoped,/โรงงานกาญจนบุรี 2|บริษัท ไอออนิค จำกัด/);
  assert.ok(print.paperPrintPageStyle.includes("@page{size:228.6mm 139.7mm;margin:9mm 24.3mm}"));
  assert.match(print.paperPrintStyles,/width:180mm/);
  assert.match(print.paperPrintStyles,/transform:scaleX\(\.5\)/);
@@ -78,6 +92,6 @@ test("print includes every approved field, symbol and escaped notes without scri
  assert.match(print.paperPrintStyles,/border-top-style:dotted/);
  const preview=read(`${base}paper-print-preview.tsx`),workspace=read(`${base}raw-material-paper-workspace.tsx`);
  assert.match(preview,/useReactToPrint\(/);assert.match(preview,/contentRef,\s*pageStyle: paperPrintPageStyle/);assert.match(preview,/ignoreGlobalStyles: true/);
- assert.match(preview,/<PaperPrintSheet /);assert.match(workspace,/<PaperPrintRequest key=\{printRecord.id\} record=\{printRecord\}/);
+ assert.match(preview,/<PaperPrintSheet /);assert.match(workspace,/<PaperPrintRequest\s+key=\{printRecord.id\}\s+record=\{printRecord\}/);
  assert.doesNotMatch(preview,/srcDoc|contentWindow\.print/);assert.doesNotMatch(workspace,/buildPaperPrintHtml/);
 });

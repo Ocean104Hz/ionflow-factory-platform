@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 import {
   scratchDatabase,
@@ -88,7 +89,7 @@ test("factory templates on disposable PostgreSQL", async (t) => {
             `SELECT count(*)::int AS n FROM ${schema}._platform_migrations`,
           )
         ).rows[0].n,
-        38,
+        files.length,
       );
       await assert.rejects(
         isMigrationApplied(client, id, files[0].file, "changed"),
@@ -97,7 +98,7 @@ test("factory templates on disposable PostgreSQL", async (t) => {
       const { rows } = await query(`SELECT tablename, tableowner,
       has_table_privilege('${app}', format('%I.%I', schemaname, tablename), 'SELECT') AS readable
       FROM pg_tables WHERE schemaname='${schema}'`);
-      assert.equal(rows.length, 61);
+      assert.equal(rows.length, 63);
       for (const row of rows) {
         assert.equal(row.tableowner, owner);
         assert.equal(
@@ -112,6 +113,8 @@ test("factory templates on disposable PostgreSQL", async (t) => {
         m_material_issues: ["SELECT", "INSERT", "UPDATE"],
         r_material_issue_items: ["SELECT", "INSERT", "DELETE"],
         r_material_issue_history: ["SELECT", "INSERT"],
+        finished_goods_movement_reports: ["SELECT", "INSERT", "UPDATE"],
+        finished_goods_movement_report_lines: ["SELECT", "INSERT", "DELETE"],
         _platform_migrations: [],
         qc_receiving_document_numbers: [],
       })) {
@@ -126,6 +129,8 @@ test("factory templates on disposable PostgreSQL", async (t) => {
           table,
         );
       }
+      await query(`INSERT INTO ${schema}.app_users(firebase_uid,email,display_name)
+        VALUES ('user1','one@example.invalid','Test')`);
       return { schema, app };
     }
     const a = await createFactory(randomUUID(), true);
@@ -148,7 +153,34 @@ test("factory templates on disposable PostgreSQL", async (t) => {
         VALUES (gen_random_uuid(), ' test-1 ', current_date, 'test', 'lot', 'test', 'test')`),
         { code: "23505" },
       );
+      const {schema} = local;
+      assert.deepEqual((await query(`SELECT prefix,year_format,sequence_digits,use_warehouse_code
+        FROM ${schema}.document_number_settings WHERE document_type='finished_goods_movements'`)).rows,
+        [{prefix:"FGM", year_format:"YY", sequence_digits:3, use_warehouse_code:false}]);
+      await query(`INSERT INTO ${schema}.r_qc_receiving_sheet_lines
+        (sheet_id,line_no,material_code,material_name,supplier_code,quantity,unit,weight,contamination,physical,color)
+        SELECT id,1,'RM','${schema}','S',1,'kg','pass','pass','pass','pass'
+        FROM ${schema}.m_qc_receiving_sheet WHERE document_number='TEST-1'`);
+      assert.deepEqual((await query(`SELECT material_name FROM ${schema}.r_qc_receiving_sheet_lines`)).rows,
+        [{material_name:schema}]);
+      const insertReport = `INSERT INTO ${schema}.finished_goods_movement_reports
+        (id,report_date,product_type,created_by,updated_by,document_no)
+        SELECT gen_random_uuid(),current_date,'FACTORY',id,id,'FGM2612001' FROM ${schema}.app_users`;
+      await query(insertReport);
+      await assert.rejects(query(insertReport.replace("FACTORY","ODM")), {code:"23505"});
+      await assert.rejects(query(insertReport.replace("FGM2612001","FGM2612002")), {code:"23505"});
+      await query(`INSERT INTO ${schema}.finished_goods_movement_report_lines
+        (report_id,line_no,product_name,unit,opening_quantity,produced_quantity,issued_quantity)
+        SELECT id,1,'${schema}','kg',2.1,4,1.5 FROM ${schema}.finished_goods_movement_reports`);
+      assert.deepEqual((await query(`SELECT product_name,remaining_quantity FROM ${schema}.finished_goods_movement_report_lines`)).rows,
+        [{product_name:schema,remaining_quantity:"4.600"}]);
       for (const sql of [
+        `SELECT * FROM ${other.schema}.finished_goods_movement_reports`,
+        `UPDATE ${other.schema}.finished_goods_movement_reports SET revision=2`,
+        `DELETE FROM ${other.schema}.finished_goods_movement_report_lines`,
+        `SELECT material_name FROM ${other.schema}.r_qc_receiving_sheet_lines`,
+        `SELECT code,name FROM ${other.schema}.m_stock_raw_material_codes`,
+        `DELETE FROM ${schema}.finished_goods_movement_reports`,
         "SELECT * FROM public.fixture_legacy",
         "CREATE TABLE public.unexpected (id int)",
         `SELECT * FROM ${other.schema}.app_users`,
@@ -164,6 +196,43 @@ test("factory templates on disposable PostgreSQL", async (t) => {
         await assert.rejects(query(sql), { code: "42501" });
       await query("RESET ROLE");
     }
+    await t.test("original Foliar 0034–0036 preserve old QC lines and backfill existing reports only in scratch", async () => {
+      // Minimal pre-0034 dependencies in this cluster only. Never run legacy bootstrap.
+      await query(`CREATE ROLE foliar_fertilizer_owner NOLOGIN;
+        CREATE ROLE foliar_fertilizer_app NOLOGIN;
+        CREATE SCHEMA foliar_fertilizer AUTHORIZATION foliar_fertilizer_owner;
+        SET ROLE foliar_fertilizer_owner;
+        SET search_path = pg_catalog, foliar_fertilizer;
+        CREATE TABLE foliar_fertilizer.r_qc_receiving_sheet_lines(material_code text);
+        INSERT INTO foliar_fertilizer.r_qc_receiving_sheet_lines VALUES ('RM1');
+        CREATE TABLE foliar_fertilizer.app_users(id bigint PRIMARY KEY);
+        INSERT INTO foliar_fertilizer.app_users VALUES (1);
+        CREATE TABLE foliar_fertilizer.app_roles(id bigint PRIMARY KEY,code text,is_active boolean);
+        INSERT INTO foliar_fertilizer.app_roles VALUES (1,'factory_admin',true);
+        CREATE TABLE foliar_fertilizer.app_modules(module_key text PRIMARY KEY,title text,
+          group_key text,href text UNIQUE,sort_order int,is_active boolean DEFAULT true);
+        CREATE TABLE foliar_fertilizer.app_role_modules(role_id bigint,module_key text);
+        CREATE TABLE foliar_fertilizer.document_number_settings(document_type text PRIMARY KEY
+          REFERENCES foliar_fertilizer.app_modules(module_key),prefix text,year_format text,
+          sequence_digits int,use_warehouse_code boolean);
+        CREATE TABLE foliar_fertilizer.document_number_counters(document_type text,period_key text,
+          scope_key text,last_seq int,PRIMARY KEY(document_type,period_key,scope_key))`);
+      const apply = file => query(readFileSync(new URL("../migrations/"+file+".up.sql",import.meta.url),"utf8"));
+      await apply("0034_qc_receiving_sheet_material_name");
+      await apply("0035_finished_goods_movement_reports");
+      await query(`INSERT INTO foliar_fertilizer.finished_goods_movement_reports
+        (id,report_date,product_type,created_by,updated_by,deleted_at) VALUES
+        (gen_random_uuid(),'2026-12-28','FACTORY',1,1,NULL),
+        (gen_random_uuid(),'2026-12-27','FACTORY',1,1,now())`);
+      await apply("0036_finished_goods_movement_document_numbers");
+      assert.deepEqual((await query("SELECT * FROM foliar_fertilizer.r_qc_receiving_sheet_lines")).rows,
+        [{material_code:"RM1",material_name:""}]);
+      assert.deepEqual((await query("SELECT document_no FROM foliar_fertilizer.finished_goods_movement_reports ORDER BY report_date")).rows,
+        [{document_no:"FGM2612001"},{document_no:"FGM2612002"}]);
+      assert.deepEqual((await query("SELECT last_seq FROM foliar_fertilizer.document_number_counters WHERE period_key='202612' AND document_type='finished_goods_movements'")).rows,
+        [{last_seq:2}]);
+      await query("RESET ROLE; RESET search_path");
+    });
   } finally {
     await client.end();
   }
