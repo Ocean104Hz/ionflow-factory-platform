@@ -1,5 +1,7 @@
 # สถานะ IonFlow Factory Platform
 
+**main 703ced5 • BIO-01 Login BLOCKED** [ผลล่าสุด](release-verification.md) พบ factory-provisioner แล้ว แต่ยังอ่าน policy ขององค์กรไม่ได้ หยุดก่อนสร้าง Secret [แนวทางใช้โครงการเดิม](cloud-automation.md) การสร้าง Template จาก 0041 และ Gateway สองโรงงานล้มเหลว ผล 45/45 ด้านล่างเป็นประวัติของโค้ดรุ่นก่อน
+
 **29 ธ.ค. 2026 • BIO-01 Login BLOCKED** [Template 46/46 และ focused tests 45/45 ผ่านในเครื่อง](release-verification.md) ยังไม่อนุมัติ Template จริง ยืนยัน IAM ระดับองค์กรไม่ได้จึงหยุดก่อนสร้าง Secret ทั้งสาม และยังไม่มีโครงการเก็บ Runtime Secret ที่อนุมัติ งานเดิมยังไม่เริ่ม
 
 **29 ธ.ค. 2026 • Platform 0003–0008 APPLIED / VERIFIED บน Production** [หลักฐานกู้คืนและผลหลัง COMMIT](release-verification.md) กู้ Local 18.7 ผ่าน ตรวจข้อมูลเดิม 7 แถวตรงทั้งหมดและสิทธิ์แยกตามขอบเขต FF-001 ACTIVE, BIO-01 PROVISIONING งานเดิม PENDING attempt 0 ยังไม่พร้อม Login หรือเปิด Worker ไม่เปลี่ยนผล Release Gate อื่น ข้อมูลที่ระบุว่ายังไม่ Apply 0003–0008 ด้านล่างเป็นประวัติก่อนรอบนี้

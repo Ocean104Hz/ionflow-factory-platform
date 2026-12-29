@@ -6,6 +6,39 @@
 
 ## BIO-01 • การเตรียมข้อมูลเชื่อมต่อหลัง 0008
 
+### ตั้งค่า Google Cloud โดยใช้โครงการเดิม
+
+ตรวจจาก main 703ced5 วันที่ 29 ธ.ค. 2026 องค์กร `674730188706` เป็น parent โดยตรงของทั้งสองโครงการ ใช้บัญชีบริการเดิมใน `ionflow-foliar-fertilizer` (290053598029) ดังนี้
+
+| บัญชี | สิทธิ์ที่ต้องตรวจ |
+| --- | --- |
+| `factory-platform-runtime@ionflow-foliar-fertilizer.iam.gserviceaccount.com` | เว็บอ่าน Session Key และ Runtime Secret ที่อนุญาต ห้ามอ่านรหัส Job |
+| `factory-provisioner@ionflow-foliar-fertilizer.iam.gserviceaccount.com` | Job อ่านรหัส Worker และ Provisioner ห้ามอ่าน Session Key มี Cloud SQL Client ใน ionflow-data-prod อยู่แล้วแบบไม่มีเงื่อนไข ให้ผู้ดูแลทบทวนการจำกัดเฉพาะ instance เดิมก่อนเปิด Job |
+| `factory-platform-build@ionflow-foliar-fertilizer.iam.gserviceaccount.com` | ห้ามอ่าน Secret ทั้งสามและ Runtime Secret ไม่ใช้แทน Job |
+
+1. ใน [IAM องค์กร](https://console.cloud.google.com/iam-admin/iam?organizationId=674730188706) ให้ผู้ดูแลองค์กรตรวจ allow, deny, กลุ่ม, เงื่อนไขและสิทธิ์สวมบัญชีของทั้งสามบัญชี ถ้าต้องการให้ผู้ตรวจอ่าน allow policy เอง ให้ผู้ดูแลกำหนดสิทธิ์อ่าน `resourcemanager.organizations.getIamPolicy` ที่ระดับองค์กรให้บัญชีผู้ตรวจเท่านั้น ไม่ต้องให้สิทธิ์นี้แก่เว็บ Build หรือ Worker สิทธิ์อ่านระดับ project ไม่ครอบคลุม parent ตาม [เอกสาร Resource Manager](https://docs.cloud.google.com/iam/docs/resource-hierarchy-access-control) หากใช้ [Policy Troubleshooter](https://docs.cloud.google.com/policy-intelligence/docs/troubleshoot-access) ให้ตรวจ `secretmanager.versions.access` ทีละคู่และหยุดเมื่อได้ UNKNOWN หรือข้อมูลไม่ครบ ไม่ต้องเปิด Troubleshooter เพื่ออ่าน policy โดยตรง
+2. เมื่อผ่านการตรวจองค์กรแล้วจึงสร้าง Secret ทั้งสามใน [Secret Manager ฝั่งแอป](https://console.cloud.google.com/security/secret-manager?project=ionflow-foliar-fertilizer) ตามตารางด้านล่าง จำกัด `roles/secretmanager.secretAccessor` ที่แต่ละ Secret แยกกันตามผู้ใช้จริง ห้ามให้ทั้ง project ยืนยันผลอ่านและผลปฏิเสธก่อนตั้งรหัส PostgreSQL ไม่ใช้ worker credentials ในเว็บหรือ .env.local ของเว็บ
+3. โครงการที่เสนอสำหรับ Runtime Secret คือ `ionflow-data-prod` (617077720920) แยกจากที่เก็บรหัสเว็บและ Job โดยใช้ Cloud SQL ตัวเดิม เมื่อได้รับอนุมัติให้เปิด [Secret Manager API](https://console.cloud.google.com/apis/library/secretmanager.googleapis.com?project=ionflow-data-prod) ในโครงการนี้ ตรวจข้อจำกัด data residency ของ automatic replication ก่อนใช้ ตั้ง `FACTORY_RUNTIME_SECRET_PROJECT_NUMBER=617077720920` ในเว็บและ Job เมื่อได้รับอนุมัติการใช้งานจริง ห้ามใช้หมายเลขของโครงการเว็บแทน
+4. ให้ผู้ดูแล [IAM ฝั่งข้อมูล](https://console.cloud.google.com/iam-admin/iam?project=ionflow-data-prod) ตรวจ custom role แยกสำหรับ `secretmanager.secrets.create` เฉพาะบัญชี Job บน project การสร้างตรวจที่ parent จึงจำกัดด้วย prefix ของ Secret ที่ยังไม่มีไม่ได้ หากมีงานอื่นใช้ Secret Manager ร่วมและรับขอบเขตนี้ไม่ได้ให้หยุด ส่วน `secretmanager.secrets.get`, `secretmanager.versions.list`, `secretmanager.versions.add` และ `secretmanager.versions.access` ให้ Job เฉพาะ Secret ของโรงงาน เว็บใช้เฉพาะ `secretmanager.versions.access` ไม่ให้สิทธิ์ลบหรือแก้ policy ดู [สิทธิ์ Secret Manager](https://docs.cloud.google.com/secret-manager/docs/access-control)
+5. เงื่อนไขสำหรับรายการที่ตรวจบน Secret หรือ SecretVersion ใช้ [resource.name ตามรูปแบบ Google Cloud](https://docs.cloud.google.com/iam/docs/conditions-resource-attributes) เลือกหมายเลขโครงการ ห้ามใช้รหัสโรงงาน สงวน prefix นี้ให้ Platform เท่านั้น ตัวอย่างสำหรับชุดโรงงานที่อนุมัติให้ใช้ prefix ร่วมกัน ต้องทดสอบทั้งผลอนุญาตและการปฏิเสธชื่ออื่นก่อนใช้งาน
+
+```text
+resource.service == "secretmanager.googleapis.com" &&
+resource.name.startsWith("projects/617077720920/secrets/ionflow-factory_")
+```
+
+6. ให้ [Worker](../src/server/platform-admin/provisioning/cloud-resources.ts) สร้าง `ionflow-factory_<UUID ไม่มีขีด>-db` เองด้วย labels ของ Job และ factory เดิม ห้ามสร้าง container ของ Bio หรือเพิ่ม version เอง ตรวจ bucket ที่ไม่มีสิทธิ์ข้ามระบบก่อนใช้ พบว่า bucket รูปเดิมมีสิทธิ์ object แบบไม่มีเงื่อนไขสำหรับหลายบัญชี จึงยังไม่อนุมัติใช้กับ Bio ตรวจ Storage, การเชื่อม Hub สองทิศทาง และ Gate ของ Template ตาม [ผลล่าสุด](release-verification.md) ก่อนเปิด Worker การตั้งค่า IAM ไม่เปลี่ยนสถานะ Job เอง
+
+คำสั่งตรวจสิทธิ์แบบอ่านอย่างเดียวสำหรับผู้ดูแล ให้สรุปเฉพาะผลที่เกี่ยวข้อง ไม่ส่ง policy ทั้งชุดในแชต
+
+```powershell
+gcloud organizations get-iam-policy 674730188706 --format="value(bindings[].role)"
+gcloud projects get-ancestors-iam-policy ionflow-foliar-fertilizer
+gcloud projects get-ancestors-iam-policy ionflow-data-prod
+```
+
+### การแยกค่าระหว่างเว็บกับ Job
+
 29 ธ.ค. 2026 • ผู้ใช้กำหนดให้หยุดก่อนสร้าง Secret จริงหากตรวจ IAM ที่สืบทอดจากองค์กรไม่ได้ จึงยังไม่มี Secret หรือ version ใหม่ ตารางนี้เสนอชื่อสำหรับตั้งค่าครั้งแรกหลังตรวจสิทธิ์ ห้ามใช้ชื่อในตารางเป็นหลักฐานว่ามีทรัพยากรอยู่แล้ว
 
 | ผู้ใช้ค่า | ค่าในระบบ | การผูกที่ต้องตรวจ |

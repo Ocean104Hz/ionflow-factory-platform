@@ -1,5 +1,9 @@
 # ประวัติการเปลี่ยนแปลง
 
+## 2026-12-29 — ตรวจ IAM และ Runtime Secret สำหรับ BIO-01
+
+บันทึก [การตั้งค่าบนโครงการเดิม](docs/cloud-automation.md) และ [ผลตรวจ main 703ced5](docs/release-verification.md) ยังยืนยัน IAM ที่สืบทอดไม่ได้ พบปัญหา 0041 และ Gateway หลังรวมโค้ด ไม่มีการสร้าง Secret หรือเปิด Worker
+
 ## 2026-12-29 — ตรวจความพร้อม BIO-01 หลัง Platform 0008
 
 ตรวจ Template 46 ไฟล์กับ generator และ PostgreSQL 18.7 จัดทำ [รายการเชื่อมต่อแยกเว็บและ Job](docs/cloud-automation.md) และ [ผลทดสอบ 45/45](docs/release-verification.md) คงการปิดระบบสร้างโรงงาน ยังไม่ได้สร้าง Secret เพราะยืนยันสิทธิ์ที่สืบทอดไม่ได้

@@ -1,6 +1,18 @@
 # Part 4 — ผลตรวจและเงื่อนไขก่อนเปิดใช้งาน
 
-## 29 ธ.ค. 2026 • BIO-01 หลัง 0008 • Template ผ่านการตรวจในเครื่อง ยังไม่อนุมัติเปิดใช้
+## 29 ธ.ค. 2026 • main 703ced5 • BIO-01 ยัง BLOCKED
+
+- ฐาน production เดิมผ่าน Proxy ที่ตรวจแล้ว ตรวจ registry แบบ READ ONLY จบด้วย ROLLBACK โรงงานยัง PROVISIONING งาน PENDING attempt 0 ไม่เคยเริ่ม ไม่มี lease หรือ config มี audit ตรง Job ID และ UID ไม่ได้รัน Platform 0003–0008 ซ้ำ
+- **IAM BLOCKED BY ACCESS** พบ service account factory-provisioner แล้ว ยังไม่พบ Cloud Run Job ในโครงการแอป ตรวจ `gcloud organizations get-iam-policy 674730188706` ถูกปฏิเสธ getIamPolicy และ `gcloud asset analyze-iam-policy --organization=674730188706` สำหรับบัญชีเว็บและ secretmanager.versions.access ถูกปฏิเสธ analyzeIamPolicy ไม่มีผลยืนยัน inherited access คงหยุดก่อนสร้าง Secret ตามคำสั่งผู้ใช้ ตรวจด้วย `gcloud projects get-iam-policy`, `gcloud services list --enabled`, `gcloud iam service-accounts list`, `gcloud run services describe`, `gcloud run jobs list` และ `gcloud storage buckets get-iam-policy` [การตั้งค่าที่ต้องตรวจในโครงการเดิม](cloud-automation.md)
+- **Template FAIL** ประวัติ 46/46 ด้านล่างเป็นผลก่อน main เปลี่ยน ต้นทาง [0041](../migrations/0041_production_pending_packing.up.sql) จาก 2eb6ce9 สร้าง production_pending_packing ตารางเดียว แต่ Template เดิมยังเป็น items, movements, history รัน `node <repo>/scripts/prepare-factory-template.mjs` ในสำเนาชั่วคราวแล้ว [บรรทัด 112](../scripts/prepare-factory-template.mjs#L112) หยุดด้วย `Review 0041 pending packing` ตรวจการอ่านตารางเดียวใน [Pending Packing](../src/server/production-pending-packing.ts#L232) และตารางเดิมใน [Finished Goods](../src/server/finished-goods-orders-pending-packing.ts#L25) ก่อนตกลงรูปแบบร่วม ห้ามเปลี่ยนไฟล์ที่ใช้แล้วหรือสร้างสองแหล่งยอดโดยไม่มีการกระทบยอด
+- **Gateway FAIL** PostgreSQL 18.7 ชั่วคราว กำหนด PG18_BIN ตาม binary ที่ตรวจแล้ว ตัวกรองชื่อย่อยครั้งแรกไม่เข้าถึงเคสจริง ไม่นับเป็น PASS รันคำสั่งด้านล่างเฉพาะไฟล์ Gateway แบบ strip พบ ERR_UNSUPPORTED_TYPESCRIPT_SYNTAX ที่ [constructor](../src/server/production-pending-packing.ts#L72) 15 ผ่าน 2 ล้มเหลว แบบ transform 15 ผ่าน 3 ล้มเหลวรวม parent สาเหตุจาก [test](../scripts/factory-gateway.postgres.test.mjs#L607) เรียก `packing.savePendingPackingMovement` ที่ไม่มีในโมดูลล่าสุด ไม่รวมยอดทั้งสองรอบ ไม่ลด assertion และยังไม่อนุมัติ Template
+
+```powershell
+node --conditions=react-server --experimental-strip-types --experimental-test-module-mocks --test scripts/factory-gateway.postgres.test.mjs
+node --conditions=react-server --experimental-transform-types --experimental-test-module-mocks --test scripts/factory-gateway.postgres.test.mjs
+```
+
+## ประวัติก่อน main 703ced5 • BIO-01 หลัง 0008 • Template ผ่านการตรวจในเครื่อง ยังไม่อนุมัติเปิดใช้
 
 - **PASS เฉพาะการตรวจ Template** สร้างจากสำเนา source SQL ด้วย generator เดิมในโฟลเดอร์ชั่วคราว ตรงทุกไบต์ 46/46 ลำดับ SHA-256 และ LF ตรง manifest เว้น 0042 ที่ซ่อมเฉพาะฐานเดิมตาม [ข้อยกเว้น](FACTORY-TEMPLATE.md) ค่า SHA-256 ตาม [runner](../src/server/platform-admin/provisioning/migration-runner.ts) ของ JSON อาร์เรย์คู่ชื่อไฟล์กับ checksum เรียงตาม manifest คือ `75e65e8a7765af04c46df04a310a0db72c63d9a09fabe9b50ff00e49d1bf7677` ตรงกับ fixture ใช้ตรวจรุ่นเท่านั้น ห้ามใช้อนุมัติอัตโนมัติ
 - ตรวจการอ้าง schema, ตัวระบุ Foliar และคำสั่งสิทธิ์ ตรวจ [trigger ของ 0011](../migrations/factory-template/0011_qc_receiving_sheet.up.sql) ที่ใช้ SECURITY DEFINER กำหนด search_path เป็น pg_catalog ตรวจ schema และชื่อตารางต้นทาง ถอน EXECUTE จาก PUBLIC และ app ส่วน 0030 เป็นชื่อเมนู stock_products_bio ของแต่ละ schema ไม่ได้ให้สิทธิ์กับโรงงานรหัส BIO-01 โดยตรง
