@@ -202,12 +202,14 @@ test('order can change, add and remove materials without touching the BOM', asyn
 test('formula packaging is taken from stock and reaches the order; RM codes are refused as packaging', async () => {
   const user = { ...authUser, modules: [...authUser.modules, 'bom'] };
   let stored = structuredClone({ ...bom, formulas: bom.formulas.map((item) => ({ ...item, history: [] })) });
+  const db = database({ stock: [{ id: '7', code: '1001', data: { summary: { closing_weight: '5' }, daily: [] } }] });
   const connect = async () => {
-    const client = await database().connect();
+    const client = await db.connect();
     return { ...client, query: async (sql, args) => {
       if (sql.includes('m_stock_raw_material_codes')) return { rows: [{ code: 'RM1', name: 'Raw 1', category_code: '', category_name: '' }] };
       if (sql.includes("'stock_customer_materials:'")) return { rows: [{ code: 'C1', name: 'ฉลากลูกค้า', unit: 'ดวง', category: '', customer: '' }] };
       if (sql.includes("'stock_remaining_materials_ff'")) return { rows: [{ code: 'P1', name: 'ขวด 1 ลิตร', unit: 'ใบ', category: '' }] };
+      if (sql.includes('production_pending_packing_items') && sql.includes('WHERE is_active')) return { rows: [{ id: 'u1', code: '1001', name: 'น้ำรอบรรจุ', unit: 'กก.' }] };
       if (sql.startsWith('SELECT payload FROM foliar_fertilizer.production_bom')) return { rows: [{ payload: structuredClone(stored) }] };
       if (sql.startsWith('INSERT INTO foliar_fertilizer.production_bom')) { stored = JSON.parse(args[0]); return { rows: [] }; }
       return client.query(sql, args);
@@ -215,14 +217,17 @@ test('formula packaging is taken from stock and reaches the order; RM codes are 
   };
   const hash = (code, name) => requireLocal('node:crypto').createHash('sha256').update(JSON.stringify([code, name])).digest('hex').slice(0, 16);
   const pack = (materialId) => ({ materialId, quantity: 2, unit: 'ใบ', remarks: '', materialName: 'HACK' });
-  const row = (packaging) => ({ id: '', masterId: 'fg', code: 'F', name: 'F', version: 'V9', status: 'ACTIVE', unit: 'ลิตร', effectiveDate: '', notes: '', batchSize: 10, ingredients: [{ materialId: 'rm', quantity: 1, unit: 'ลิตร', remarks: '' }], packaging });
-  const save = (packaging) => saveProduction(user, 'bom', { action: 'formula', row: row(packaging) }, connect);
+  const row = (packaging, ingredients = []) => ({ id: '', masterId: 'fg', code: 'F', name: 'F', version: 'V9', status: 'ACTIVE', unit: 'ลิตร', effectiveDate: '', notes: '', batchSize: 10, ingredients: [{ materialId: 'rm', quantity: 1, unit: 'ลิตร', remarks: '' }, ...ingredients], packaging });
+  const save = (packaging, ingredients) => saveProduction(user, 'bom', { action: 'formula', row: row(packaging, ingredients) }, connect);
   await assert.rejects(save([pack('rm-code:RM1')]), (e) => e.status === 400 && /บรรจุภัณฑ์/.test(e.message));
-  const { savedId } = await save([pack('rem-mat:' + hash('P1', 'ขวด 1 ลิตร')), pack('cust-mat:' + hash('C1', 'ฉลากลูกค้า'))]);
+  const { savedId } = await save([pack('rem-mat:' + hash('P1', 'ขวด 1 ลิตร')), pack('cust-mat:' + hash('C1', 'ฉลากลูกค้า')), pack('pend-pack:u1')], [{ ...pack('pend-pack:u1'), unit: 'กก.' }]);
   const saved = stored.formulas.find((item) => item.id === savedId);
-  assert.equal(saved.packaging.map((item) => `${item.materialCode} ${item.materialName}`).join(), 'P1 ขวด 1 ลิตร,C1 ฉลากลูกค้า');
+  assert.equal(saved.packaging.map((item) => `${item.materialCode} ${item.materialName}`).join(), 'P1 ขวด 1 ลิตร,C1 ฉลากลูกค้า,1001 น้ำรอบรรจุ');
   const order = await saveProduction(user, 'order', edit({ ...fixture(), formulaId: savedId, amount: '50' }), connect);
-  assert.equal(order.sheet.lines[0].packaging.map((item) => `${item.name} ${item.quantity}`).join(), 'ขวด 1 ลิตร 100,ฉลากลูกค้า 100');
+  assert.equal(order.sheet.lines[0].packaging.map((item) => `${item.name} ${item.quantity}`).join(), 'ขวด 1 ลิตร 100,ฉลากลูกค้า 100,น้ำรอบรรจุ 100');
+  // A pending-packing product with the same code as a raw material must not take that raw material's stock.
+  assert.equal(order.stockPostings.length, 0);
+  assert.equal(order.stockSkipped.some((item) => item.name === 'น้ำรอบรรจุ'), true);
 });
 
 test('saving an order issues only its raw materials; edit and delete give them back', async () => {
