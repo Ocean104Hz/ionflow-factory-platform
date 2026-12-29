@@ -160,9 +160,11 @@ function validateActorId(value: string): string {
 // ฟังก์ชันที่เขียนข้อมูลต้องถูกเรียกภายใน Transaction
 // ใช้ Lock กลางเพื่อป้องกันการคำนวณ Stock พร้อมกัน
 
-async function lockPendingPacking(
+export async function lockPendingPacking(
   client: PoolClient,
 ): Promise<void> {
+  // Acquire the original writer lock first during a mixed-revision rollout.
+  await client.query("SELECT pg_catalog.pg_advisory_xact_lock(20261203, 35)");
   await client.query(
     "SELECT pg_advisory_xact_lock($1, $2)",
     [20261203, 41],
@@ -187,28 +189,34 @@ async function ensurePendingPackingItem(
   const name = requiredText(input.name, "ชื่อสินค้า");
   const unit = requiredText(input.unit, "หน่วยสินค้า");
 
-  // ค้นหาจาก code_new ก่อน ถ้าไม่มีให้หาจาก code_old
+  // An order carries one product code. Historical orders may use either column.
   const existing = codeNew
     ? await client.query<PendingPackingItem>(
         `
           SELECT id, code_new, code_old, name, unit, is_active
           FROM foliar_fertilizer.production_pending_packing_items
-          WHERE code_new = $1
+          WHERE code_new = $1 OR code_old = $1
+             OR ($2::text IS NOT NULL AND code_new IS NULL AND code_old = $2)
           FOR UPDATE
         `,
-        [codeNew],
+        [codeNew, codeOld],
       )
     : await client.query<PendingPackingItem>(
         `
           SELECT id, code_new, code_old, name, unit, is_active
           FROM foliar_fertilizer.production_pending_packing_items
-          WHERE code_new IS NULL AND code_old = $1
+          WHERE code_old = $1 OR code_new = $1
           FOR UPDATE
         `,
         [codeOld],
       );
 
   const item = existing.rows[0];
+  if (existing.rows.length > 1 ||
+      (item && codeNew && (item.code_new !== codeNew ||
+        (codeOld && item.code_old && item.code_old !== codeOld)))) {
+    throw new PendingPackingError("กรุณาตรวจสอบการจับคู่รหัสสินค้าเดิมกับคลังก่อนบันทึก", 409);
+  }
   const displayCode = codeNew ?? codeOld!;
 
   if (item) {
@@ -437,9 +445,9 @@ export async function savePendingPackingMovement(
   );
 
   const existing =
-    await client.query<PendingPackingMovement>(
+    await client.query<PendingPackingMovement & { same_quantity: boolean }>(
       `
-        SELECT ${MOVEMENT_FIELDS}
+        SELECT ${MOVEMENT_FIELDS}, quantity = $5::numeric AS same_quantity
         FROM
           foliar_fertilizer.production_pending_packing_movements
         WHERE source_type = $1
@@ -453,10 +461,21 @@ export async function savePendingPackingMovement(
         sourceDocumentId,
         sourceLineId,
         input.movementType,
+        quantity,
       ],
     );
 
-  const before = existing.rows[0] ?? null;
+  const found = existing.rows[0];
+  if (found?.status === "CANCELLED") {
+    throw new PendingPackingError("รายการนี้ถูกยกเลิกแล้ว", 409);
+  }
+  const { same_quantity: sameQuantity, ...movement } = found ?? {};
+  const before = found ? (movement as PendingPackingMovement) : null;
+  if (before && sameQuantity && before.item_id === item.id &&
+      before.movement_date === movementDate && before.source_document_no === documentNo &&
+      before.remark === remark) {
+    return before;
+  }
 
   const saved =
     await client.query<PendingPackingMovement>(
@@ -502,6 +521,7 @@ export async function savePendingPackingMovement(
           status = 'CONFIRMED',
           remark = EXCLUDED.remark,
           updated_at = clock_timestamp()
+        WHERE production_pending_packing_movements.status='CONFIRMED'
         RETURNING ${MOVEMENT_FIELDS}
       `,
       [
@@ -518,6 +538,7 @@ export async function savePendingPackingMovement(
     );
 
   const after = saved.rows[0];
+  if (!after) throw new PendingPackingError("รายการนี้ถูกยกเลิกแล้ว", 409);
 
   await assertNonNegativeBalance(
     client,

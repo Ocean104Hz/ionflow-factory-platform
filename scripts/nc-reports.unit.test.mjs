@@ -1,3 +1,4 @@
+import { checkViews, checkMenu, checkFilters } from "./fixtures/document-controls.mjs";
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -314,17 +315,17 @@ test("NC print preserves every field and opens browser print directly", async ()
     r.problem_defect,
   );
 });
-test("workspace opens form first, switches via capsule tabs and confirms reset", () => {
+test("NC history opens the form and asks before discarding unsaved changes", () => {
   const workspace = read(root + "nc-report-workspace.tsx");
-  assert.match(workspace, /\[tab, setTab\] = useState\("form"\)/);
-  assert.match(workspace, /<Tabs value=\{tab\} onValueChange=\{changeTab\} activationMode="manual"/);
-  assert.match(workspace, /<TabsTrigger value="form" disabled=\{busy \|\| loading \|\| !!loadError\}/);
-  assert.match(workspace, /<TabsTrigger value="history" disabled=\{busy \|\| loading \|\| !!loadError\}/);
-  assert.match(workspace, /if \(value === "form" && tab !== "form"\) request\(blankNC\(\)\)/);
-  assert.match(workspace, /else if \(value === "history"\) setTab\("history"\)/);
-  assert.match(workspace, /if \(dirty\) setPending/);
+  checkViews(workspace);
+  assert.match(workspace,/if \(busy \|\| loading \|\| loadError\) return/);
+  assert.match(workspace,/if \(value === "form" && tab !== "form"\)\s*\{\s*request\(newNCToday\(\)\)/);
+  assert.match(workspace,/onCreate=\{\(\) => changeTab\("form"\)\}/);
+  assert.match(workspace,/unsaved=\{dirty\}/);
+  assert.match(workspace,/else if \(value === "history"\)\s*\{\s*setTab\("history"\)/);
+  assert.match(workspace,/if \(dirty\)\s*\{\s*setPending/);
   assert.match(workspace, /useQcDocuments<NCReport>\("nc_reports"\)/);
-  assert.match(workspace, /await persist\(report\)/);
+  assert.match(workspace,/await persist\(report, report.id \? undefined : numberReservation\?\.id\)/);
   assert.match(workspace, /await remove\(r.id\)/);
   assert.doesNotMatch(read("app/(factory)/layout.tsx"), /NCReport|NCProvider/);
   assert.doesNotMatch(
@@ -375,7 +376,8 @@ test("reference NC layout preserves date values, text entry, decision labels and
   assert.match(form, /<Button type="submit"[\s\S]*?>\s*บันทึก\s*<\/Button>/);
   assert.match(form, /ไม่ใช่การลงนามหรือผลอนุมัติ QA/);
   const workspace = read(root + "nc-report-workspace.tsx");
-  assert.doesNotMatch(workspace, /<PageHeader/);
+  assert.equal(workspace.match(/<PageHeader\b/g)?.length,1);
+  assert.match(workspace,/<PageHeader\s+title="[^"]*NC"[\s\S]*?<DocumentViewActions/);
   assert.match(workspace, /<NCReportForm[\s\S]*?disabled=\{busy \|\| loading \|\| !!loadError\}/);
   const shell = read("src/components/factory/app-shell.tsx");
   assert.doesNotMatch(shell, /standaloneTitle/);
@@ -395,20 +397,25 @@ test("iCon-style history keeps NC filters, all decisions, paging and confirmed a
   for (const key of ["search", "department", "from", "to"])
     assert.ok(history.includes(`updateFilter("${key}",`), key);
   assert.match(history, /setFilters\(\{ \.\.\.emptyNCFilters \}\)/);
-  assert.equal((history.match(/<TableHead className=/g) || []).length, 6);
+  checkMenu(history);
+  checkFilters(history);
+  assert.deepEqual([...history.matchAll(/\{\s*key: "(\w+)", label:/g)].map(m=>m[1]),
+    ["doc_no","doc_date","department","summary","decision","actions"]);
   assert.match(history, /ncDecisions\.filter\(\(\[k\]\) => r\.decisions\[k\]\)/);
   assert.match(history, /selected\.map\(\(\[k, label\]\)/);
   assert.match(history, /formatThaiDate\(r\.doc_date\)/);
-  assert.match(history, /\[r\.product_name, r\.problem_defect\]/);
+  assert.match(history, /\[\s*r\.product_name,\s*r\.problem_defect,?\s*\]/);
   assert.match(history, /\[r\.quantity, r\.unit\]/);
   for (const action of ["onView", "onPrint", "onEdit"])
-    assert.ok(history.includes(`onSelect={() => ${action}(r)}`), action);
+    assert.ok(history.includes(`${action}={() => ${action}(r)}`), action);
   assert.match(history, /setDeleteTarget\(r\)/);
   assert.match(history, /<ConfirmDialog[\s\S]*?variant="destructive"[\s\S]*?onConfirm=\{\(\) => \{ if \((?:!readOnly && )?deleteTarget\) onDelete\(deleteTarget\)/);
   assert.equal((history.match(/onDelete\(deleteTarget\)/g) || []).length, 1);
-  assert.match(history, /disabled=\{paged\.page <= 1\}/);
-  assert.match(history, /disabled=\{paged\.page >= pages\}/);
-  assert.match(history, /!paged\.rows\.length/);
+  assert.match(history,/<Pagination page=\{paged.page\} pageSize=\{size\} total=\{rows.length\} onChange=\{setPage\}/);
+  const patterns=read("src/components/factory/patterns.tsx");
+  assert.match(patterns,/disabled=\{page <= 1\}\s+onClick=\{\(\) => onChange\(page - 1\)\}/);
+  assert.match(patterns,/disabled=\{page >= pages\}\s+onClick=\{\(\) => onChange\(page \+ 1\)\}/);
+  assert.match(history,/rows=\{paged.rows\}[\s\S]*?emptyMessage=\{filterError/);
 });
 
 
@@ -442,7 +449,7 @@ test("NC signer order, payload compatibility and legacy preservation", () => {
   const server = read("src/server/qc-documents.ts");
   assert.match(server, /ncDefinition = define\("ใบ NC", blankNC\(\), validateNC, saveNC\)/);
   assert.match(server, /ncDefinition\.save\(withNCSignerFields\(raw, previous\), records, at\)/);
-  assert.match(server, /kind === "nc_reports" \? withNCSignerFields\(row\.payload\) : row\.payload/);
+  assert.match(server, /kind === "nc_reports"\s*\? withNCSignerFields\(row\.payload\)\s*:\s*kind === "qc_product_weight_check"\s*\? withQcWeightGroupTimes\(row.payload\)\s*:\s*row.payload/);
   for (const path of ["nc-report-form.tsx", "nc-report-detail.tsx"]) {
     const content = read(root + path);
     assert.match(content, /reviewerFields\.map/);
@@ -459,10 +466,16 @@ test("NC successful create and edit reset editor and switch to history; failed s
   const handler = component?.body?.statements.find(n => ts.isFunctionDeclaration(n) && n.name?.text === "save");
   assert.ok(handler);
   const js = compile(handler.getText(parsed));
-  async function run(draft, failure) {
+  const today="2026-12-29";
+  const newNCToday = new Function("blankNC","todayInBangkok",compile(workspace.match(/const newNCToday = [\s\S]*?\}\);/)[0])+"; return newNCToday;")(d.blankNC,()=>today);
+  async function run(draft, failure, overrides={}) {
     const state = { report: draft, baseline: JSON.stringify(draft), tab: "form", errors: {}, message: "", calls: 0 };
-    const execute = new Function("report", "records", "validateNC", "blankNC", "persist", "setReport", "setBaseline", "setErrors", "setTab", "setMessage", `${js}\nreturn save();`);
-    await execute(draft, [], () => ({}), d.blankNC, async () => {
+    const reservation={id:"reservation",documentDate:draft.doc_date,documentNo:draft.doc_no,expiresAt:"2099-01-01T00:00:00Z",...overrides};
+    state.reserved=reservation;
+    const execute = new Function("report","records","validateNC","newNCToday","numberReservation","setNumberReservation","persist","setReport","setBaseline","setErrors","setTab","setMessage",js+"\nreturn save();");
+    await execute(draft, [], () => ({}), newNCToday, reservation, v=>{state.reserved=v}, async (value,key) => {
+      assert.equal(value,draft);
+      assert.equal(key,draft.id?undefined:reservation.id);
       state.calls++;
       if (failure) throw new Error("DB unavailable");
       return { ...draft, id: draft.id || "saved" };
@@ -473,7 +486,8 @@ test("NC successful create and edit reset editor and switch to history; failed s
     const draft = { ...valid(), id };
     const saved = await run(draft, false);
     assert.equal(saved.calls, 1);
-    assert.deepEqual(saved.report, d.blankNC());
+    assert.deepEqual(saved.report,{...d.blankNC(),doc_date:today});
+    assert.equal(saved.reserved,null);
     assert.equal(saved.baseline, JSON.stringify(saved.report));
     assert.equal(saved.tab, "history");
     assert.equal(saved.message, "บันทึกเอกสารแล้ว");
@@ -483,6 +497,14 @@ test("NC successful create and edit reset editor and switch to history; failed s
     assert.equal(failed.baseline, JSON.stringify(draft));
     assert.equal(failed.tab, "form");
     assert.equal(failed.message, "DB unavailable");
+    assert.equal(failed.reserved.id,"reservation");
+    if(!id) for(const invalid of [{expiresAt:"2000-01-01"},{documentNo:"other"},{documentDate:"1900-01-01"}]){
+      const denied=await run(draft,false,invalid);
+      assert.equal(denied.calls,0);
+      assert.ok(denied.errors.doc_no);
+      assert.equal(denied.report,draft);
+      assert.equal(denied.tab,"form");
+    }
   }
 });
 

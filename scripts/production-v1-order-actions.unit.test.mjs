@@ -52,7 +52,7 @@ const exports = {};
 runInNewContext(compiled.outputText, { exports, require: (id) => { assert.ok(Object.hasOwn(deps, id), `Unexpected import ${id}`); return deps[id]; }, crypto: webcrypto, Date, JSON, Number, String, Object, Array, Set, Error }, { filename: 'production-v1.compiled.cjs' });
 const { saveProduction, readProduction } = exports;
 
-function database({ linked = false, missing = false, failWrite = false, stock = [] } = {}) {
+function database({ linked = false, remainingReceipt = false, missing = false, failWrite = false, stock = [] } = {}) {
   let record = missing ? null : fixture();
   let savedBefore, stockBefore;
   const calls = [];
@@ -81,7 +81,7 @@ function database({ linked = false, missing = false, failWrite = false, stock = 
       if (q.includes("FROM running_balances")) return {rows:[]};
       if (q.includes('FROM foliar_fertilizer.production_pending_packing_movements')) {
         if (args.length === 2) assert.equal(args[1], orderId);
-        if (q.startsWith('SELECT EXISTS')) return { rows: [{linked: false}] };
+        if (q.startsWith('SELECT EXISTS')) return { rows: [{linked: remainingReceipt}] };
         assert.match(q, /FOR UPDATE/);
         return {rows: []};
       }
@@ -320,6 +320,15 @@ test('optimistic revision blocks stale edits and stale deletes', async () => {
     await assert.rejects(saveProduction(authUser, 'order', command, db.connect), (e) => e.status === 409);
   }
   assert.equal(db.record().note, 'first'); assert.equal(db.record().deletedAt, undefined);
+});
+
+test('a receipt still confirmed after cancellation rolls back the delete', async () => {
+  const db = database({ remainingReceipt: true });
+  await assert.rejects(saveProduction(authUser, 'order', remove(), db.connect),
+    e => e.status === 409 && /สินค้ารอบรรจุ/.test(e.message));
+  assert.ok(db.calls.some(({q}) => q === 'ROLLBACK'));
+  assert.ok(!db.calls.some(({q}) => q === 'COMMIT'));
+  assert.equal(db.record().deletedAt, undefined);
 });
 
 test('soft delete preserves the PRD, order id and reservation; hides from all V1 list consumers', async () => {

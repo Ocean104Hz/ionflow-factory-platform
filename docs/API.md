@@ -6,11 +6,13 @@
 - ใช้ session ของขอบเขตที่เรียก ส่ง Origin และค่า CSRF ใน `x-csrf-token` ตาม [ตัวตรวจคำขอ](../src/server/auth/auth-http.ts) สำหรับเส้นทางภายในใช้ [การยืนยันบริการ](../src/server/sales-hub/auth.ts)
 - ตรวจ HTTP status และ `ok` ก่อนอ่าน JSON หลายเส้นทางส่งผลใน `data` แต่บางเส้นทางคืนฟิลด์ตรงหรือส่งไฟล์ ข้อผิดพลาดอาจอยู่ใน `message` หรือ `error` รหัสท้ายเอกสารใช้กับทะเบียนโรงงานเท่านั้น
 
+ดู [API Contract](API-CONTRACT.md) สำหรับการเลือก route และขอบเขตสิทธิ์ในโหมดโรงงานเดิมและราย UUID (รอตรวจทาน)
+
 ## การเข้าสู่ระบบ
 
 | โหมด | หน้าเข้าสู่ระบบ | API | หน้าปลายทาง |
 | --- | --- | --- | --- |
-| factory (ค่าเริ่มต้น) | `/login` | `/api/auth/login` | `/dashboard` |
+| factory (ค่าเริ่มต้น) | `/login` | `/api/auth/login` | ไม่มี factoryCode ใช้ `/dashboard` เมื่อเลือกโรงงานให้ใช้ UUID ที่ server ตรวจแล้ว ดู [routing](factory-runtime-routing.md) |
 | platform | `/admin/login` | `/api/platform-admin/auth/login` | `/admin/factories` |
 
 ## การเข้าถึงรายโรงงาน
@@ -22,6 +24,8 @@
 | [`/api/factories/[factoryId]/me`](../app/api/factories/[factoryId]/me/route.ts) | GET | สำเร็จได้ `{ ok: true, member }` เมื่อปฏิเสธได้ `{ ok: false }` กับ 401, 403 หรือ 503 |
 | [`/api/factories/[factoryId]/files/[objectId]`](../app/api/factories/[factoryId]/files/[objectId]/route.ts) | GET, PUT | PUT ส่งไบต์โดยตรง 1 ไบต์ถึง 8 MiB ด้วย `application/octet-stream` → 201 ไม่มี body รหัสซ้ำ 409 ขนาดเกิน 413 ชนิดผิด 415 ส่วน GET ได้ไฟล์ดาวน์โหลดหรือ 404 |
 | [`/api/internal/hub/v1/factories/[factoryId]/[action]`](../app/api/internal/hub/v1/factories/[factoryId]/[action]/route.ts) | POST | `probe` รับ JSON `jobId, attempt` → ข้อมูลโรงงานและขั้นตอนงาน หรือใช้ `products:upsert`, `factory-orders:upsert`, `outbox:deliver` ตาม [ตัวรับรายโรงงาน](../src/server/factory-runtime/hub-inbound.ts) |
+
+เส้นทางที่ใช้ session ผูกโรงงานมี [dispatcher](../app/api/factories/[factoryId]/modules/[...path]/route.ts) สำหรับ modules ตาม allowlist และ [outbox](../app/api/factories/[factoryId]/outbox/route.ts) สำหรับ GET ตรวจคิว และ POST ขอ retry ดู [Sales Hub](SALES-HUB.md)
 
 ## บัญชีและการตั้งค่า
 
@@ -36,7 +40,7 @@
 | [`/api/admin/access`](../app/api/admin/access/route.ts) | GET, POST | GET อ่านผู้ใช้และบทบาท · POST `action` เป็น `saveUser` (email, firebaseUid, displayName, active, roleIds), `saveRole` (id, code, name, moduleKeys) หรือ `sendPasswordSetup` (id) |
 | [`/api/settings/branding`](../app/api/settings/branding/route.ts) | GET, POST | อ่านและส่งกลับ `branding, version` → ค่าที่บันทึกพร้อมรุ่น |
 | [`/api/settings/masters`](../app/api/settings/masters/route.ts) | GET, POST, DELETE | GET อ่าน master และบุคลากร · POST `row, expectedVersion` · DELETE `id, expectedVersion` |
-| [`/api/dashboard`](../app/api/dashboard/route.ts) | GET | Query `from, to` → `data` สรุปตามช่วงวันที่ |
+| [`/api/dashboard`](../app/api/dashboard/route.ts) | GET | Query `from, to` เพิ่ม factoryId เฉพาะ scoped session ดู [Dashboard](DASHBOARD.md) |
 | [`/api/document-number`](../app/api/document-number/route.ts) | GET, POST | Query `type` ทั้งสองเมธอด · GET ดูเลขด้วย `date, prefix, yearFormat, sequenceDigits, useWarehouseCode, warehouseCode` · POST `action=reserve` พร้อม `date, expected` หรือตั้งรูปแบบด้วย `settings` |
 
 ## จัดซื้อและคลังเอกสาร
@@ -53,6 +57,7 @@
 | เส้นทาง | HTTP | พารามิเตอร์หลักและผลลัพธ์ |
 | --- | --- | --- |
 | [`/api/production-v1`](../app/api/production-v1/route.ts) | GET, POST | Query `area` ทั้ง GET และ POST ดูตารางคำสั่งด้านล่าง |
+| [`/api/production-pending-packing`](../app/api/production-pending-packing/route.ts) | GET, POST, PATCH, DELETE | อ่านตามวันที่และจัดการรายการ MANUAL ตาม [Pending Packing](PENDING-PACKING.md) |
 | [`/api/finished-goods-orders`](../app/api/finished-goods-orders/route.ts) | GET, POST | GET รายการ · POST `action=save` พร้อม `document, numberReservationId` หรือ `update` พร้อม `id, document` หรือ `delete` พร้อม `id` |
 | [`/api/finished-goods-orders/materials`](../app/api/finished-goods-orders/materials/route.ts) | GET | อ่านตัวเลือกวัตถุดิบ ไม่รับ query |
 | [`/api/fertilizer-powder-mixing`](../app/api/fertilizer-powder-mixing/route.ts) | GET, POST, PUT, DELETE | GET รายการ หรือ `id` หรือ `catalog=1` · เขียนตามรูปแบบเอกสารรายตัว |
@@ -87,7 +92,7 @@
 
 | เส้นทาง | HTTP | พารามิเตอร์หลักและผลลัพธ์ |
 | --- | --- | --- |
-| [`/api/sales-hub/orders`](../app/api/sales-hub/orders/route.ts) | GET, POST | GET อ่านคำสั่งผลิต · POST `id, expectedVersion, status, reason` → ข้อมูลคำสั่งผลิตหลังเปลี่ยนสถานะ |
+| [`/api/sales-hub/orders`](../app/api/sales-hub/orders/route.ts) | GET, POST | GET อ่านคำสั่งผลิต · POST `id, expectedVersion, status, reason` → ข้อมูลล่าสุดในโหมดเดิม ส่วน tenant ต้องส่ง factoryId และ POST ต้องมี Idempotency-Key ดู [คำสั่งรายโรงงาน](SALES-HUB.md) |
 | [`/api/sales-hub/documents`](../app/api/sales-hub/documents/route.ts) | POST | JSON `kind=PRICE` พร้อม `companyId, productId, price, unit` → `ok` หรือ `kind=DELIVERY_ORDER` / `INVOICE` พร้อม `orderId` → `data` |
 | [`/api/sales-hub/delivery/[id]`](../app/api/sales-hub/delivery/[id]/route.ts) | POST | ส่ง multipart `driverName, driverPhone, nationalId, carrier, plate, vehicleType, pickup` และหลักฐาน `DRIVER_ID_DOCUMENT, DRIVER_PHOTO, VEHICLE_PHOTO` หรือใช้ query `action=pickup` เพื่อยืนยันรับสินค้า |
 | [`/api/internal/hub/v1/[action]`](../app/api/internal/hub/v1/[action]/route.ts) | POST | แทน `[action]` ด้วย `products:upsert`, `factory-orders:upsert`, `production-orders:upsert` หรือ `outbox:deliver` ดู [สัญญา JSON](../src/server/sales-hub/contract.ts) |

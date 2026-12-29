@@ -24,6 +24,7 @@ import {
   PendingPackingError,
   PENDING_PACKING_OPENING_DATE,
   PENDING_PACKING_MOVEMENT_TYPES,
+  lockPendingPacking,
   readPendingPackingItems,
   savePendingPackingMovement,
   cancelPendingPackingSource,
@@ -532,10 +533,7 @@ async function withPendingPackingTransaction<T>(
       "BEGIN ISOLATION LEVEL READ COMMITTED",
     );
 
-    await client.query(
-      "SELECT pg_advisory_xact_lock($1, $2)",
-      [20261203, 41],
-    );
+    await lockPendingPacking(client);
 
     const result = await operation(client);
 

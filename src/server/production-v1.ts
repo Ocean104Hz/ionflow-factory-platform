@@ -1062,6 +1062,16 @@ async function cancelOrderPendingPacking(
 
       actorId: user.id,
     });
+    // In the same transaction, before marking the order deleted, fail closed
+    // if any confirmed receipt is left (including rows from older writers).
+    const remaining = await client.query<{ linked: boolean }>(
+      `SELECT EXISTS (SELECT FROM foliar_fertilizer.production_pending_packing_movements
+        WHERE source_type=$1 AND source_document_id=$2 AND status='CONFIRMED') AS linked`,
+      [PENDING_PACKING_ORDER_SOURCE, order.id],
+    );
+    if (remaining.rows[0]?.linked !== false) {
+      throw new ProductionError(409, "ยังมียอดสินค้ารอบรรจุค้างอยู่");
+    }
   } catch (error) {
     if (error instanceof PendingPackingError) {
       throw new ProductionError(error.status, error.message);
@@ -1089,7 +1099,7 @@ async function manageableOrder(
   const order = result.rows[0]?.payload;
   if (!order)
     throw new ProductionError(404, "ไม่พบใบสั่งผลิตหรือเอกสารถูกลบแล้ว");
-  if ((order.revision ?? order.createdAt) !== command.expectedRevision) stale();
+  if (order.id !== id || (order.revision ?? order.createdAt) !== command.expectedRevision) stale();
   const linked = await client.query<{ linked: boolean }>(
     `
     SELECT EXISTS (SELECT 1 FROM foliar_fertilizer.production_v1_documents

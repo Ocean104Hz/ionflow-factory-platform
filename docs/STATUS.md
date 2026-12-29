@@ -1,5 +1,17 @@
 # สถานะ IonFlow Factory Platform
 
+## 29 ธ.ค. 2026 • Part 4 • Release A BLOCKED
+
+**ร่างมาตรฐานทีม** [คู่มือร่วม](CODING-STANDARDS.md) ครอบคลุมเก้าโมดูล ตรวจ path และตัวอย่างกับ working tree เท่านั้น ยังไม่บังคับใช้เป็นมาตรฐานร่วม ไม่มีการเพิ่ม CI หรือทดสอบ application รอบนี้ ผลทดสอบและสถานะปล่อยด้านล่างมาจากรอบ Release A เดิม
+
+[ผลตรวจ แผนปล่อยและวิธีย้อนกลับ](release-verification.md) บน main@5387fea พร้อม working tree ผ่าน 108/108, ESLint และ Production Build แบบแยก ตรวจ 401 no-store ครบสาม API มีข้อความ QC ระหว่าง build ต้องยืนยันด้วย session จริง ทดสอบ 0042 บน PostgreSQL 18.7 ผ่าน แต่ Foliar จริงยังมี drift และสิทธิ์เกิน ยอด 100,000 ซองทั้งหมดผูกใบสั่งที่ลบ ยังรอคลัง, history, recovery และช่วงหยุดเขียน ไม่มีการปรับยอด Apply จริง หรือ Deploy
+
+**Release B BLOCKED** ผ่านการตรวจ Template และ catalog 46 ไฟล์ในเครื่อง คง REVIEW_REQUIRED, executable=false, flags ทั้งสอง false และ Sandbox ON HOLD ยังไม่อนุมัติเปิดโรงงานใหม่ แยกจากเส้นทาง Foliar เดิม
+
+## หลักฐานก่อนหน้า
+
+**28 ธันวาคม 2026 • main@5387fea • ไม่พร้อม Deploy** [Production Preflight](release-verification.md) พบโครงสร้างและข้อมูลตาม 0037–0040 แต่ขาดประวัติ checksum จริง ส่วน 0041 มีตารางเดิมที่ไม่รองรับ code_new เป็น null สิทธิ์เกินและยอดรับจากเอกสารที่ลบแล้ว ห้ามรันซ้ำ Template ผ่านระดับไฟล์ 46/46 ยังไม่อนุมัติ Hub 72/75 และ 13 เคสที่เลือกยังไม่ผ่าน ไม่ได้ Apply หรือ Deploy
+
 ข้อมูล ณ 28 ธันวาคม 2026 ตามผลที่บันทึกไว้ ยังไม่พร้อมเปิดสร้างโรงงานอัตโนมัติ
 
 **Part 4 • Production BLOCKED • Sandbox ON HOLD** [ผลอ่านจริงเวลา 14:12–14:20 น.](release-verification.md) ยืนยัน ionflow-central-postgres ฐาน production 18.7 และ effective ADMIN โดยไม่มีแถวตรง Worker ไม่มีสิทธิ์ข้อมูลหรือ EXECUTE ใน public ยังไม่ได้ใช้ session bootstrap หรือพิสูจน์ GRANT จริง ตรวจ Hub ไม่พบแถวขัดกับ CHECK ทั้ง 5 ไม่มีการเปลี่ยนฐานจริง
@@ -19,7 +31,7 @@
 | 1 Outbox | [Worker ตามรอบ การกู้คืนและ API ผู้ดูแล](outbox-recovery.md) พร้อมในเครื่อง | PASS Factory 8/8 และ Hub 17/17 รวมบริการจำลองและฐานชั่วคราว | ไม่มี migration ใหม่ ใช้ template 0006 และสัญญา Hub เดิม | ยังไม่ตั้งรอบบน Cloud หรือยืนยัน OIDC และ Foliar จริง |
 | 2 Runtime | [41 โมดูลก่อนรวม mainและสิทธิ์ผู้ดูแล](multi-tenant-runtime.md) | PASS Factory 121 และ Hub 55 เฉพาะในเครื่อง | 0007 และ Hub 20261226190000 ผ่านฐานชั่วคราว | รอทดสอบทุก workflow, การแยกหลายแท็บ, Foliar และ Cloud จริง |
 | 3 Cloud | [ออก credential, หมุนรุ่น, สร้างคู่บัญชี, Job และ Scheduler](cloud-automation.md) | PASS PostgreSQL 20, Job 5 และ Hub 17 ใช้ Cloud จำลอง | 0008 ผ่านฐานชั่วคราว ยังไม่ใช้จริง | BLOCKED รอ IAM, บริการจริงและการตรวจ release |
-| 4 Readiness | รวม #43 และ #42 ต่อจาก #44, Template 46/46 REVIEW_REQUIRED | Gateway 18/18, Template 2/2, ตรวจไฟล์ 3/3, login และ URL 3/3, job 1/1, order 38/38, #43 ผ่าน 128/141 มี 13 เคสเดิมที่ไม่ผ่าน | Foliar 0034–0041 เฉพาะฐานชั่วคราว 18.6 หลักฐานเดิมของ registry ถึง 0002 และ Hub 72/75 | BLOCKED ขาด bootstrap preflight, history, recovery, catalog 18.7 และตรวจชุดเผยแพร่ |
+| 4 Readiness | รวม #43 และ #42 ต่อจาก #44, Template 46/46 REVIEW_REQUIRED | Gateway 18/18, Template 2/2, ตรวจไฟล์ 3/3, login และ URL 3/3, job 1/1, order 38/38, #43 ผ่าน 128/141 มี 13 เคสเดิมที่ไม่ผ่าน | ซ้อม 0034–0041 บน 18.6 อ่านจริง 18.7 พบ 0041 ไม่ตรง registry สอดคล้องถึง 0002 และ Hub 72/75 | BLOCKED ขาด bootstrap preflight, history, recovery, catalog 18.7 และตรวจชุดเผยแพร่ |
 | 5 Deployment | ผู้ใช้รับผิดชอบการ deploy | NOT RUN ทั้ง 20 ขั้น | รอ Part 4 | ยังไม่ deploy หรือเปลี่ยน traffic |
 
 [ส่งต่อ Part 5 แบบมีเงื่อนไข](../handoffs/CURRENT.md) ยังต้องปิดข้อค้าง Part 4 ก่อน deploy หรือเริ่ม E2E คงทั้งสอง flag เป็น false ผลจาก Parts ก่อนหน้าแยกจากผล Part 4

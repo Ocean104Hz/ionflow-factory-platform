@@ -604,7 +604,8 @@ test("transactional provisioning on isolated PostgreSQL 18", async (t) => {
               const input = {item:{codeOld:"OLD-1",name:id,unit:"kg"},movementDate:date,
                 movementType:"RECEIVED",quantity:String(2+i),sourceType:"PRODUCTION_ORDER",
                 sourceDocumentId:"same-id",sourceLineId:"same-line",actorId:"1"};
-              const first = await packing.savePendingPackingMovement(db,input);
+              const first = await packing.savePendingPackingMovement(db,{...input,quantity:"1"});
+              assert.equal((await packing.savePendingPackingMovement(db,input)).id,first.id);
               movements.push(first);
               assert.equal((await packing.savePendingPackingMovement(db,input)).id,first.id);
               assert.deepEqual((await readIssueMaterials({query:async (sql,args)=>(await db.query(sql,args)).rows},date)).items,[]);

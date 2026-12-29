@@ -1,5 +1,7 @@
 # สถาปัตยกรรมระบบ
 
+ดู [เส้นทางหลายโรงงาน](MULTI-TENANT.md) และ [คู่มือร่วมของสองทีม](CODING-STANDARDS.md) สำหรับการแก้โมดูลธุรกิจ ฉบับรอตรวจทาน
+
 ## จากเว็บถึงฐานข้อมูลโรงงาน
 
 1. [หน้า Login](../src/features/login/login.tsx) เลือกโหมดจาก `mode` แล้วส่งคำขอไปยัง [API](API.md) ของโหมดนั้น
@@ -17,12 +19,12 @@
 | --- | --- |
 | factory-naming.ts | UUID-derived schema factory_&lt;uuid_without_hyphens&gt;, owner/app suffixes |
 | schema-provisioner.ts | Validated schema plan |
-| migration-runner.ts | Manifest approval, 38 templates, SHA-256, placeholder substitution, outer transaction extraction; returns file/sql/checksum |
+| migration-runner.ts | ตรวจ approval, SHA-256 และ digest ของ [ชุด Template](FACTORY-TEMPLATE.md) พร้อมตรวจ wrapper ก่อนเตรียม SQL |
 | migration-history.ts | _platform_migrations history and checksum comparison |
 | job-pools.ts, job-identity.ts | Job-only login targets, membership/privilege verification and SET LOCAL ROLE |
 | provisioner-connection.ts | Read-only readiness and provisioner pool shutdown |
 | database-gateway.ts | Per-factory transaction, DDL, migrations, verified replay and uncertain COMMIT handling |
-| database-contract.ts | Pinned PostgreSQL 18 catalog checks for the 38-template snapshot, including app ACLs |
+| database-contract.ts | ตรวจ PostgreSQL 18 catalog และ app ACL ตาม contract ที่ตรึงไว้ |
 | database-backend.ts, database-executor.ts | Typed orchestration and result checks; avoid further redundant wrappers |
 | provisioning-database.ts | Restricted worker pool and verified transactions |
 | provisioning-repository.ts | Calls 0004 guarded claim and transition functions with attempt and expected step |

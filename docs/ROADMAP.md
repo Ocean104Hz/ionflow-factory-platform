@@ -61,6 +61,10 @@
 
 ## Part 4 — Production Readiness & Database Migration
 
+**รอตรวจทานเอกสาร** [แนวทางพัฒนาคู่ขนานของสองทีม](CODING-STANDARDS.md) และ [รายการตรวจ PR](PR-CHECKLIST.md) ใช้ประกอบ Part เดิม ไม่เพิ่ม Part หรือเปลี่ยนเงื่อนไข Release A และ B
+
+**ลำดับปล่อยภายใน Part 4 ณ 29 ธ.ค. 2026** ให้ Foliar เดิมมาก่อน [Release A](release-verification.md) ผ่าน Build และการซ้อม 0042 บน 18.7 รอยืนยันยอดจากคลัง หลักฐาน migration และการกู้คืน เวลาหยุดเขียน การ Apply พร้อม postflight และ smoke test รุ่นที่จะใช้งานจริง ห้ามรัน 0037–0041 ซ้ำ ส่วน Release B รอ bootstrap และการเปิด provisioning/บริการใหม่โดยยังไม่บังคับ deployment ชุดนี้กับ A
+
 **สถานะ** รวม PR #43 และ #42 บนฐาน #44 ใช้ Template 46 ไฟล์ [ผลตรวจและคำสั่ง](release-verification.md) ยัง BLOCKED สำหรับ Production และ Sandbox ON HOLD
 
 **ขอบเขตและสิ่งที่ต้องมี** ตรวจ preflight และ postflight รายเป้าหมาย ยืนยัน instance, ฐาน, schema, role, grants, history, ผลกระทบ lock, backup, PITR, recovery และ rollback หรือ forward fix ก่อน apply และ verify เฉพาะเป้าหมายที่อนุญาต ห้าม reset ลบข้อมูล หรือแก้ประวัติเพื่อให้ผ่าน หยุดเมื่อพบ drift
@@ -87,7 +91,8 @@
 - [ ] ยืนยันประวัติ registry จากผู้ดำเนินการและ preflight ใน session bootstrap ที่ได้รับอนุญาต ตรวจหลักฐาน recovery ก่อนขอ Apply ผล GRANT จริงพิสูจน์ไม่ได้ด้วยการอ่านเท่านั้น ห้ามใช้สิทธิ์เขียนเพื่อทดลอง
 - [x] รวม Foliar ทั้งสี่ส่วนและงาน main เข้ากับ Factory Context ตรวจเมนู 32 รายการตามสิทธิ์ ทดสอบ SQL เดิม 0034–0036 และ Template 41 ไฟล์บน 18.6
 - [x] รวม Dashboard และสินค้ารอบรรจุ ตรวจการแยกสองโรงงานและซ้อม 0037–0041 ในฐานชั่วคราว 18.6
-- [ ] ตรวจ history และข้อมูลเดิมก่อนใช้ชุด Foliar 0037–0041 ตรวจ 13 เคสที่ไม่ผ่านบน main เดิมตาม [หลักฐาน](release-verification.md)
+- [x] ตรวจ Foliar 0037–0041 แบบอ่านอย่างเดียวบน 18.7 ที่ main@5387fea และจำแนก 13 เคสเดิม [ผลและลำดับการแก้](release-verification.md)
+- [ ] ยืนยันประวัติจริง แก้ความต่างของ 0041 โดยไม่รันซ้ำ กระทบยอดเอกสารที่ลบแล้ว ตรวจสิทธิ์ประวัติและปิดข้อสงสัย 13 เคสก่อนปล่อย
 - [ ] ยืนยันชุดเผยแพร่ Hub มี migration ค้างทั้งสาม ตรวจ Build ของผลรวมและทดสอบใช้งานจริงในขอบเขตที่อนุมัติ
 - [ ] ตรวจ template บนรุ่นเป้าหมาย ยืนยันการอนุมัติ แผนสำรองและกู้คืน และ migration ที่จำเป็นผ่าน apply และ verify จริง
 - [ ] ไม่มี release blocker และ Firebase, Secret Manager, GCS, OIDC ผ่านใน environment ที่อนุญาต

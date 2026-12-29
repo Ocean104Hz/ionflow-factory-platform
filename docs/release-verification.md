@@ -1,5 +1,144 @@
 # Part 4 — ผลตรวจและเงื่อนไขก่อนเปิดใช้งาน
 
+## 29 ธ.ค. 2026 — Part 4 • Release A BLOCKED • Release B BLOCKED
+
+ผลล่าสุดของ Factory main@5387fea พร้อมการแก้ไขใน working tree ใช้หลักฐานด้านล่างแทนข้อสรุปเก่าเฉพาะเรื่องที่ตรวจเพิ่ม ไม่แก้ Sales Hub ไม่ส่ง event จริง ไม่ Deploy ไม่เปลี่ยน traffic หรือระบบ Cloud
+
+### Release A — Foliar เดิม
+
+| รายการ | ผลและหลักฐาน |
+| --- | --- |
+| โครงสร้าง Production | **FAIL** อ่านซ้ำผ่าน proxy เดิม 5433 ด้วย pg ใน REPEATABLE READ READ ONLY แล้ว ROLLBACK ตรวจ primary ionflow-data-prod / asia-southeast3 / ionflow-central-postgres / production / foliar_fertilizer บัญชีและ session เป็น foliar_fertilizer_owner รุ่น 180007 ไม่มีการลองเขียน 0037–0040 สอดคล้องด้านโครงสร้างตามบันทึกเดิม แต่ไม่มี ledger ยืนยัน checksum ที่ใช้จริง 0041 มีสามตารางเดิมและ code_new ยัง NOT NULL ขาด 2 CHECK และ unique index แบบมีเงื่อนไข |
+| [0042](../migrations/0042_pending_packing_compatibility.up.sql) | **PASS บนฐานชั่วคราวเท่านั้น** PostgreSQL 18.7 ชื่อฐาน production บน loopback แยก สร้างข้อมูลจำลองด้วย [fixture](../scripts/foliar-packing.postgres.test.mjs) ลองจากรูปแบบก่อน 0041 ทดสอบค้าง lock ทั้ง advisory และตาราง ข้อมูลผิด ACL เกิน membership และ column ACL แปลกปลอม ต้องย้อน transaction ได้ จากนั้นแก้เฉพาะ fixture แล้วเดินหน้า ตรวจ catalog ตรง 0041 รักษาแถวเดิม รับ code_new=NULL เฉพาะมี code_old รูปแบบถูกต้องและไม่ซ้ำเมื่อไม่มีรหัสใหม่ ไม่รับสองช่องว่าง ไม่ยอม apply ซ้ำ |
+| สิทธิ์จริง | **FAIL** ทั้งสามตารางมี SELECT INSERT UPDATE DELETE โดยตรงและมีผลจริงตาม default grants ของ owner ไม่พบ membership, SET owner, superuser, CREATEROLE, BYPASSRLS หรือ column ACL ของสามตาราง แอปมี INHERIT ไม่แตะ PUBLIC, default privileges หรือบัญชีอื่น |
+| สิทธิ์หลัง 0042 บนฐานซ้อม | **PASS** เชื่อมเป็น foliar_fertilizer_app ในฐานซ้อมทั้งสามตาราง SELECT INSERT ได้ ห้าม DELETE ทั้งหมด history เพิ่มได้อย่างเดียว items ให้ UPDATE เฉพาะ updated_at เพื่อใช้ SELECT FOR UPDATE ส่วน movements เฉพาะ item_id, movement_date, quantity, source_document_no, status, remark, updated_at แก้ source key ไม่ได้ ตรวจทั้งตาราง คอลัมน์ และ grant option ระบบเดิมที่ใช้ default ACL เดิมอาจให้สิทธิ์กว้างแก่ตารางใหม่ ต้องตรวจแยกรายตารางเมื่อเพิ่มในอนาคต |
+| Stock จริง | **BLOCKED** ณ 09:45 น. ไทย มีสินค้า 1 รายการ movement 2 รายการ ประวัติ 3 แถว ยกเลิกแล้ว 1 รายการ อีก 1 เป็น RECEIVED ที่ CONFIRMED จาก PRODUCTION_ORDER ซึ่งมี deletedAt ถูกต้อง ไม่มี CANCEL ไม่มีเบิกยืนยัน ยอดรวม 100,000 ซอง มาจากรายการนี้ทั้งหมด SELECT จำลองหักแล้วเหลือ 0 และไม่พบวันติดลบ ข้อมูลนี้ยืนยันความเสี่ยง ไม่ใช่หลักฐานว่ายอดกายภาพเป็นศูนย์ เวลา 09:55 ตรวจรหัสใน sheet.lines[0] ตรง code_new ส่วน code_old เป็น NULL และ source_line_id ตรง id ต้นทาง |
+| ใบสั่งผลิตและ Stock | **PASS เฉพาะการทดสอบ** [order](../src/server/production-v1.ts) ตรวจ id และ revision ย้อนทั้ง transaction เมื่อยังมีรายการรับยืนยันหลังยกเลิก [service](../src/server/production-pending-packing.ts) และ [API](../app/api/production-pending-packing/route.ts) ล็อก 35 แล้ว 41 จับคู่รหัสจากใบสั่งผลิตได้ทั้งสองคอลัมน์ ปฏิเสธการจับคู่กำกวม ห้ามคืนชีพรายการยกเลิก retry ปริมาณเท่ากันไม่เพิ่มประวัติ บนฐานซ้อมสร้างได้ 10 แก้เป็น 15 เบิก 3 เหลือ 12 ลบแล้วจะติดลบจึง rollback คืนรายการเบิกแล้วลบได้ ยอดยืนยันหมด มี CREATE สอง UPDATE หนึ่ง CANCEL สอง ทดสอบคืนวัตถุดิบแยกด้วยตัวจำลอง |
+| เอกสาร | **PASS 13/13** ใช้พฤติกรรม history ก่อนตาม workspace ปัจจุบันและปุ่มกลาง ทดสอบ [ตัวควบคุมจริงผ่าน JSX และ hook จำลอง](../scripts/fixtures/document-controls.mjs) ทั้งออกโดยมี draft, filter วันที่, reset, paging และเมนู ตรวจ 6 คอลัมน์ NC และ Sample ตาม key จริง ตรวจ save, reservation ผิดวัน ผิดเลข หมดอายุ การเก็บ draft และไม่จองใหม่ตอนแก้ ใช้ LAB 1, NC 5, QC Weight 2 และ Sample 5 ไม่แก้ UX ไม่ใช่การตรวจภาพใน browser |
+| Auth / tenant / Dashboard / Hub | **PASS เฉพาะขอบเขตที่ทดสอบ** login เดิมไม่มี code, Firebase/RBAC จำลอง, CSRF, session ผิดโรงงาน, URL และ permission ตรวจ Dashboard และ stock แยกสอง schema จริงบนฐานชั่วคราว Legacy Outbox กับสัญญา Hub บนฐานซ้อมผ่าน ยังไม่ได้ตรวจด้วยผู้ใช้จริงหรือส่ง event จริง |
+| Build | **PASS** npm run build ด้วย Next 16.4.6 ในสำเนา TEMP ที่แยก profile และ dependencies จากเครื่อง ไม่มี .env ไม่มีค่าเชื่อม Production ปิดสอง flags, PGHOST loopback พอร์ต 1 เปิด read-only ไฟล์ src/app/public และ config หลักตรงกัน 709 ไฟล์ TypeScript ผ่าน สร้าง 110/110 มี QC_RAW_MATERIAL_CODES_REQUEST_FAILED ระหว่าง prerender จาก [catch กว้าง](../app/api/qc-raw-material-paper/materials/route.ts#L37) ซึ่งครอบ [connection()](../src/server/auth/server-auth.ts#L25) ด้วย ไม่ยืนยันสาเหตุจาก log เดียว route เป็น dynamic ทดสอบ standalone บน 127.0.0.1 แบบไม่มี session ที่ /api/qc-raw-material-paper/materials, /api/production-pending-packing และ /api/dashboard ทั้งสามตอบ 401, ok=false, no-store ตรวจซ้ำด้วยบัญชีที่มีสิทธิ์ใน revision ที่ไม่รับ traffic ก่อนปล่อย |
+
+**การกระทบยอดที่ต้องให้คลังยืนยัน** เทียบใบสั่งผลิตที่ลบกับหลักฐานรับจริงและยอดตรวจนับ ณ วันรับ ตรวจการเบิกต่อเนื่องอีกครั้ง ถ้าไม่เคยรับจริง ให้ทำรายการยกเลิกอ้าง source เดิมโดยตรวจ id สถานะและจำนวนซ้ำภายใต้ lock เดียว เพิ่ม CANCEL พร้อม before/after และผู้ดำเนินการ ตรวจยอดรายวันและจำนวนแถวก่อน commit หากรับจริง ให้ยืนยันเอกสารอ้างอิงที่ถูกต้องก่อนทำรายการแก้แบบมีหลักฐาน ป้องกันรับซ้ำ ห้ามลบประวัติหรือซ่อนยอดด้วยตัวกรอง ยังไม่อนุมัติให้ปรับยอด ไม่ทราบสาเหตุทางประวัติแน่ชัด
+
+### หลักฐานและลำดับก่อนปล่อย A
+
+1. **BLOCKED สำหรับ Apply** ต้องมีหลักฐาน history/ไฟล์ที่เคยใช้จริง หลักฐานกู้คืนตามเป้าหมายของ Foliar และช่วงหยุดการเขียนที่ยอมรับได้ รวมทั้งข้อสรุปจากคลัง ใช้ gcloud sql backups list ยืนยัน automated backup 1798477200000 SUCCESSFUL เมื่อ 2026-12-28T19:29:04.987Z และ gcloud sql instances get-latest-recovery-time ให้ช่วง 2026-12-22T19:48:27.310Z ถึง 2026-12-29T02:44:48.613358825Z เป็นหลักฐาน ณ เวลาตรวจ ไม่ยืนยันผล restore หรือจุดกู้ขณะเปลี่ยนจริง
+2. ตรวจ gcloud run services describe, revisions describe, builds describe และอ่านซอร์สจาก archive generation 1798441427858667 ตรง build 2b87544c-4819-47fa-91c3-1b9a6e4411c1 ของ ionflow-factory-platform-00027-xcx ที่รับ 100% ใน ionflow-foliar-fertilizer พบว่ายังไม่มี service/API หรือการอ้างสามตารางในโค้ดแอป จึงไม่พบ dependency ต่อสิทธิ์ที่ถอน รุ่นนี้ลบใบสั่งโดยไม่ยกเลิก movement ห้ามให้เขียนสลับรุ่น ข้อสรุปจากซอร์ส ยังไม่ได้ทดสอบเขียนด้วย binary เก่า
+3. เมื่อครบเงื่อนไขเท่านั้น หยุดและรอ writer เก่าจบ ตรวจเป้าหมาย/owner, history, backup/PITR ล่าสุด, จำนวนแถว, ยอดรายวัน, ACL และ locks ซ้ำ ใช้เฉพาะ 0042 ตรวจ SHA-256 ไบต์ LF `54c27fd436dc5fd6b681bdf85a39458be41c37bb3145cc88734c4df0d685c84a` ตรึงเฉพาะไฟล์ใหม่ใน .gitattributes ห้ามรัน 0037–0041 ซ้ำ คำสั่งที่เตรียมไว้ **ยังไม่ได้รันบน Production** ผ่าน proxy ที่ยืนยันแล้วและการยืนยันตัวตนเดิม
+   `psql -X -v ON_ERROR_STOP=1 -h 127.0.0.1 -p 5433 -U foliar_fertilizer_owner -d production -f migrations/0042_pending_packing_compatibility.up.sql`
+4. ใช้ transaction เดียว ACCESS EXCLUSIVE บน items และ SHARE ROW EXCLUSIVE บนอีกสองตาราง NOWAIT, lock_timeout 2s, statement_timeout 15s ต่อคำสั่ง ยังอาจบล็อกผู้อ่านและผู้เขียนขณะถือ lock หากขัดแย้งให้หยุดและ rollback ห้ามบังคับตัด session เมื่อสำเร็จตรวจ column, CHECK validated, index ready/valid, effective grants รายคอลัมน์ จำนวนแถว ยอดและประวัติเทียบก่อนเปลี่ยน บันทึก checksum และผลจริง หากไม่ทราบผล COMMIT ให้อ่านยืนยันก่อน ห้ามยิงซ้ำ
+5. ผู้ใช้เตรียม revision ใหม่โดยไม่ส่ง traffic ตั้งทั้งสอง flags เป็น false รักษา config Hub เดิม ตรวจ login, RBAC, session, QC, เลขเอกสาร, Dashboard, Stock และ Hub อ่านอย่างเดียว เมื่อตรวจผ่านค่อยสลับ traffic โดยไม่มี writer สองรุ่น ตรวจยอดและ audit ก่อนเปิดเขียน หากผิดปกติหยุดเขียนทันที ย้อน traffic ไป revision เดิมเฉพาะเมื่อคุมการเขียนและกระทบยอดได้ หากมีรายการรุ่นใหม่แล้วให้ forward-fix ก่อนเปิดเขียน คง 0042 ไว้ ห้ามใช้ down ของ 0041 หรือบังคับ NOT NULL คืน ห้าม restore ทับฐานร่วม
+
+### Release B — แยกจากการใช้งานเดิม
+
+**BLOCKED** ไม่ต้อง Apply platform 0003–0008 หรือ Hub สามไฟล์สำหรับ flow เดิม การตรวจ revision เดิมไม่พบการตั้ง FACTORY_PROVISIONING_ENABLED, FACTORY_SERVICES_ENABLED หรือ CENTRAL_HUB_EVENT_DELIVERY_ENABLED โดยตรง โค้ดที่ตรวจทำงานเมื่อค่าเท่ากับ true เท่านั้น ห้ามอนุมานว่า Hub ส่งจริง [outbox เดิม](../src/server/sales-hub/outbox.ts#L41) ใช้ gate และ pool แยกจาก UUID และ [worker](../src/server/platform-admin/provisioning/provisioning-worker.ts#L103) ต้องเปิดทั้งสองค่า การทดสอบ login เดิมและ legacy delivery ครอบคลุมกรณีปิดการสร้างโรงงาน ประวัติ Hub 72/75 และรายการค้าง 3 ชุดตามหลักฐาน 28 ธ.ค. ด้านล่าง คงทั้งสอง flags false และ Sandbox ON HOLD รอ bootstrap, recovery, Cloud Jobs, activation, OIDC และ E2E เฉพาะ B
+
+Template 46/46 ผ่าน SHA-256, LF, catalog และ isolation บน PostgreSQL 18.7 [ตัวสร้าง](../scripts/prepare-factory-template.mjs) เว้น 0042 เฉพาะชื่อไฟล์เพราะ 0041 ให้โครงสร้างที่ถูกต้องอยู่แล้ว สร้างเทียบในหน่วยความจำตรงทุก SQL ต่างเฉพาะ LF ท้าย JSON เดิม ไม่แก้ manifest, checksum หรือ ACL ของโรงงานใหม่ คง REVIEW_REQUIRED, executable=false และ trusted releases ว่าง
+
+### คำสั่งตรวจที่รันในเครื่อง
+
+ใช้ Node test runner เดิมและ PostgreSQL 18.7 จาก EDB ตรวจ checksum แล้ว กำหนด PG18_BIN ก่อนคำสั่งฐานชั่วคราว สองคำสั่งถัดจากชุดแรกเป็นการทดสอบซ้ำหลังปรับ ACL และตรวจรหัสสินค้า นับผลสุดท้ายไม่บวกเคสซ้ำ **108 ผ่าน 0 ล้มเหลว 0 ข้าม** รวม parent tests ตาม Node ได้แก่ template DB 2, gateway 18, 0042 5, Hub 2, checksum 3, order/เลขเอกสาร 39, pending packing 1, regression 13, auth 11, dashboard 14 ตรวจ ESLint เฉพาะไฟล์ผ่าน ไม่รันชุดรวม ไม่เรียก Cloud Build
+
+```powershell
+$env:PG18_BIN=Join-Path $env:TEMP 'foliar-pg187-d7d24390b4a7489081c99ebdf9e1a0b4\pgsql\bin'
+node --conditions=react-server --experimental-strip-types --experimental-test-module-mocks --test --test-concurrency=1 scripts/factory-template.postgres.test.mjs scripts/factory-gateway.postgres.test.mjs scripts/foliar-packing.postgres.test.mjs
+node --conditions=react-server --experimental-strip-types --experimental-test-module-mocks --test --test-concurrency=1 scripts/foliar-packing.postgres.test.mjs scripts/factory-gateway.postgres.test.mjs
+node --conditions=react-server --experimental-strip-types --experimental-test-module-mocks --test --test-concurrency=1 scripts/foliar-packing.postgres.test.mjs
+$env:SALES_HUB_CHECKOUT=(Resolve-Path '../ionflow-sales-hub').Path; node --conditions=react-server --experimental-strip-types --experimental-test-module-mocks --test --test-concurrency=1 scripts/legacy-outbox.postgres.test.mjs scripts/factory-hub-contract.postgres.test.mjs
+node --conditions=react-server --experimental-strip-types --test --test-isolation=none scripts/factory-template.unit.test.mjs
+node --experimental-strip-types --test --test-isolation=none --test-reporter=tap scripts/production-v1-order-actions.unit.test.mjs scripts/production-reports-document-number.unit.test.mjs scripts/nan-number-compatibility.unit.test.mjs
+node --experimental-strip-types --test --test-isolation=none --test-name-pattern='^pending packing' scripts/finished-goods-movements.unit.test.mjs
+node --experimental-strip-types --test --test-isolation=none --test-reporter=tap --test-name-pattern='^(i-Lab reuses|NC history opens|reference NC layout|iCon-style history keeps NC|NC signer order|NC successful create|shared Thai date and time|opt-in theme, history|sample log switches|iCon history card|sample log management|all sample log dates|new sample log dates)' scripts/lab-sample-receiving.form.test.mjs scripts/nc-reports.unit.test.mjs scripts/qc-product-weight-check.form.test.mjs scripts/sample-submission-log.unit.test.mjs
+node --experimental-strip-types --test --test-isolation=none --test-name-pattern="^login|^business|^Cloud Run standalone|^production|^CSRF|^Logout|^scoped order" scripts/factory-login-boundary.unit.test.mjs
+node --experimental-strip-types --test --test-isolation=none scripts/dashboard-analytics.unit.test.mjs
+node node_modules/eslint/bin/eslint.js app/api/production-pending-packing/route.ts src/server/production-pending-packing.ts src/server/production-v1.ts scripts/factory-gateway.postgres.test.mjs scripts/foliar-packing.postgres.test.mjs scripts/production-v1-order-actions.unit.test.mjs scripts/prepare-factory-template.mjs scripts/fixtures/document-controls.mjs scripts/lab-sample-receiving.form.test.mjs scripts/nc-reports.unit.test.mjs scripts/qc-product-weight-check.form.test.mjs scripts/sample-submission-log.unit.test.mjs
+git diff --check
+# ในสำเนาแยกและ environment ปลอดการเชื่อม Production เท่านั้น
+npm run build
+```
+
+ตรวจเพิ่มด้วย Node pg แบบ read-only และตัวตรวจเทียบ SQL ในหน่วยความจำตามวิธีเดิมด้านล่าง ใช้ Node เปิด standalone บนพอร์ตสุ่มเฉพาะ loopback ส่ง GET ไม่มี cookie แล้วปิด process ผล 3/3 แยกจาก Node test ข้างต้น
+
+## Production Preflight วันที่ 28 ธ.ค. 2026 เวลา 23:51–23:56 น. ไทย
+
+**FAIL สำหรับ Deploy • BLOCKED สำหรับ Apply** ใช้ Factory `main@5387fea` และ Sales Hub `main@c4a48a1` พร้อม working tree ที่ยังไม่ commit แยกผลจาก release ใน Git ทั้งสองฝั่ง ไม่ได้แก้ Hub หรือ Production ข้อมูลนี้แทนข้อเสนอเดิมให้ไล่รัน 0037–0041
+
+### หลักฐานจากฐานจริง
+
+- ตรวจ process และ listener ด้วย `Get-CimInstance Win32_Process` และ `Get-NetTCPConnection -State Listen -LocalPort 5433` พบ PID 42552 ชี้ไป `ionflow-data-prod:asia-southeast3:ionflow-central-postgres` ผ่าน loopback เท่านั้น พอร์ต 5434 เป็นระบบอื่น ไม่ใช้
+- ใช้ `node -e` กับ pg จากการเชื่อมต่อที่ตั้งค่าไว้แล้ว ตั้ง default_transaction_read_only=on, search_path=pg_catalog,pg_temp, statement_timeout 12s, lock_timeout 1.5s ใช้หลาย snapshot ด้วย `BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY` และ `ROLLBACK` ตรวจ current_user ตรง session_user ทุกครั้ง ฐาน production, primary, 180007, transaction_read_only=on ใช้ foliar_fertilizer_owner, platform_admin_app, ionflow_sales_hub_app และ ionflow_sales_hub_owner ไม่มี SET ROLE หรือการลองเขียน
+- ตรวจ pg_class, pg_attribute, pg_attrdef, pg_constraint, pg_index, pg_trigger, pg_default_acl, aclexplode และ has_table_privilege พร้อม SELECT จำนวนรวม ไม่มี index ไม่พร้อมหรือ invalid ใน Foliar และไม่พบ constraint ที่ยังไม่ validate ในกลุ่มตารางที่ตรวจ ไม่เห็นตารางประวัติ migration ของ Foliar หรือ registry ใน schema ที่ตรวจ จึงยืนยันได้เฉพาะสภาพวัตถุและข้อมูล ไม่ยืนยันว่าใคร Apply ไฟล์ใดหรือ checksum ที่เคยใช้
+- ไฟล์ต้นทางแต่ละเลข 0037–0041 มี up หนึ่งไฟล์ ไม่ชน 0035_finished_goods_movement_reports เปรียบเทียบ `git diff 485efd3:migrations/0035_production_pending_packing.up.sql HEAD:migrations/0041_production_pending_packing.up.sql` แล้ว โครงสร้างจริงคล้ายรุ่นเดิมของ #42 แต่ไม่ใช่หลักฐานประวัติการ Apply
+
+| Migration ใน migrations/ | ผลเทียบ Production | การตัดสินใจ |
+| --- | --- | --- |
+| 0037_material_issue_item_flags.up.sql บรรทัด 17–25 | PASS เฉพาะโครงสร้างและข้อมูล r_material_issue_items มี is_damaged และ is_additional เป็น boolean NOT NULL DEFAULT false และ material_issue_items_one_flag_check ตรง ตรวจ 9 แถว มีธง 1 แถว ไม่พบทั้งสองธงพร้อมกันหรือจำนวนบวกตกหล่น | ไม่รันซ้ำ ไม่ลบคอลัมน์จำนวนเดิม |
+| 0038_finished_goods_movement_group_code.up.sql บรรทัด 17–18 | PASS เฉพาะโครงสร้างและข้อมูล group_code เป็น text NOT NULL DEFAULT '' จำกัดความยาว 100 ครบ 5 แถว ไม่มีค่าว่างหรือผิดเกณฑ์ | ไม่รันซ้ำ |
+| 0039_warehouse_ledger_document_numbers.up.sql บรรทัด 24–51 | PASS เฉพาะสภาพปัจจุบัน MRI-, EXM-, EFM- ใน document_number_settings ตรง YY, 3 หลัก ไม่ใช้คลัง มีเอกสารที่ไม่ถูกลบชนิดละ 1 ใบ | ไม่เติมเลขซ้ำ ตรวจ MRI จาก document_no ไม่ใช้ doc_no ของ PR/PO |
+| 0040_lab_sample_receiving_document_numbers.up.sql บรรทัด 19–36 | PASS เฉพาะสภาพปัจจุบัน LAB- ตั้งค่าตรง มี 1 ใบ ทั้งสี่ชนิดของ 0039–0040 ไม่มีเลขหาย ซ้ำ ผิดรูปแบบหรือ counter ตามหลังเลขเอกสารที่ใช้งาน | ไม่เติมเลขซ้ำ ผลอ่านปัจจุบันไม่พิสูจน์ลำดับย้อนหลัง |
+| 0041_production_pending_packing.up.sql บรรทัด 28–40, 50–57, 197–199, 235–245 | FAIL มีตาราง items, movements, history และข้อมูล 1, 2, 3 แถวตามลำดับ มี PK, FK, pending_packing_source_unique, index ยอดเปิดและ index ค้นหา แต่ code_new ยัง NOT NULL ขาด CHECK รูปแบบ code_old, pending_packing_item_has_code และ unique index pending_packing_items_old_only_idx | ห้ามรัน up ทับหรือใช้ down ที่ DROP ทั้งสามตาราง ต้องแก้เฉพาะความต่าง |
+
+**ผลกระทบที่ต้องแก้ก่อนปล่อย Foliar**
+
+1. [production-v1.ts](../src/server/production-v1.ts#L1017) ส่ง codeNew เป็น null และ codeOld เป็นรหัสจากใบสั่งผลิต [production-pending-packing.ts](../src/server/production-pending-packing.ts#L205) ค้นหาเฉพาะแถวที่ code_new IS NULL แล้ว INSERT ที่บรรทัด 234–244 สภาพปัจจุบันไม่มีแถวดังกล่าวและไม่อนุญาตให้เพิ่ม เมื่อเข้าสู่เส้นทางนี้ transaction ของใบสั่งผลิตจะล้มเหลว แม้ปิด flags เป็นข้อสรุปจากสัญญา SQL ไม่ได้ทดลองเขียน สินค้าเดิม 1 แถวไม่มี code_old จึงต้องตรวจการจับคู่สินค้าก่อนสร้างรายการใหม่ ห้ามเดาว่ารหัสเก่าเท่ากับรหัสใหม่
+2. พบ 1 RECEIVED ที่ปริมาณบวกและ CONFIRMED จาก PRODUCTION_ORDER ตรงกับ id ใบสั่งผลิตที่มี deletedAt เป็นเวลาถูกต้อง ไม่พบ CANCEL ในประวัติรายการนั้น ไม่มีรายการเบิกที่ยืนยันสำหรับสินค้านี้ ยอดรายวันไม่ติดลบทั้งปัจจุบันและเมื่อจำลองตัดยอดนี้ด้วย SELECT แต่ยังเสี่ยงนับยอดเกิน ตรวจการลบที่ [production-v1.ts](../src/server/production-v1.ts#L1131) และการยกเลิกที่ [production-pending-packing.ts](../src/server/production-pending-packing.ts#L553) ไม่สรุปว่าเกิดจากรุ่นใด ให้คลังยืนยันเอกสารกับของจริงก่อนเสนอรายการปรับปรุงแบบตรวจซ้ำได้และเก็บ audit ห้ามลบประวัติ
+3. ทั้งสามตารางเป็นของ foliar_fertilizer_owner แอปมี SELECT, INSERT, UPDATE, DELETE โดยตรง พบ default privileges ของ owner ใน schema นี้ให้ชุดเดียวกัน ไม่พบ RLS หรือ trigger ที่ผู้ใช้สร้างและเปิดอยู่บนสามตาราง สิทธิ์เกิน 0041 ที่ให้ items และ movements เฉพาะ SELECT, INSERT, UPDATE และ history เฉพาะ SELECT, INSERT การ GRANT เพิ่มไม่ลบสิทธิ์เดิม ตรวจผู้ใช้สิทธิ์จริงและเสนอแก้เฉพาะตารางที่เกินแยกขออนุมัติ ไม่แตะ PUBLIC หรือ default ACL ร่วม
+4. ตรวจเวอร์ชันที่ใช้งานจริงก่อนสลับ revision โค้ดเดิมของ #42 ใช้ advisory lock (20261203,35) ส่วน [service](../src/server/production-pending-packing.ts#L168) และ [API](../app/api/production-pending-packing/route.ts#L537) ที่รวมแล้วใช้ (20261203,41) ห้ามปล่อยสองรุ่นเขียนพร้อมกันหากใช้ lock คนละตัว
+
+### Checksum และ Factory Template
+
+SHA-256 ตามลำดับชื่อไฟล์, checkout CRLF, Git HEAD LF เปรียบเทียบ Git blob กับเนื้อหา LF แล้ว ห้ามนำค่านี้ไปกรอกเป็น history จริง
+
+```text
+0037_material_issue_item_flags.up.sql 341bc9070efd1d3ce2fa75b1ce7551fbe1102f34b1d1430fcd6a45f419a80586 f8c7868a30bb26680df7e603f41f2d1a43a5463fe6115b4b1ea2d39101b4ad99
+0038_finished_goods_movement_group_code.up.sql e856cd1f9a30a509734d383d526fe3c737b9f9702b8292c580e0b3e74b888b94 25dd8fe14854b2af204315656c24f4f142305a9cb1116fe2260ca3d4266fed3d
+0039_warehouse_ledger_document_numbers.up.sql 9a333b302b8dfb5b02bb5818fac8f141a1138811cd15dbdfba9fd21e178dc953 4f7b45e3eff8ebb7991873e5bd2e6f229726a359b8df2dbea5579d519a7affe6
+0040_lab_sample_receiving_document_numbers.up.sql 0a49d723ecdc9dd3b595a73a381fc676f476e9902ea1a2a03dd1e75aab1b8b73 24ffdbc876133baaeb81aad55047611b8055ba8eaf533944ae2dab6abaee6ae8
+0041_production_pending_packing.up.sql c44c909f6b0a4cec92b773fe474f334aa041aa7c15429b2d8fbb88c7e5479891 06a852e1b6c577c359924a30c7f5f6da5a787b4a7095f43b2a45e85369059608
+```
+
+PASS เฉพาะไฟล์ ตรวจ `git ls-tree -r HEAD -- migrations/factory-template` เทียบ blob ทั้ง SQL 46 และ manifest ใช้ Node จำลอง [ตัวสร้าง](../scripts/prepare-factory-template.mjs) ในหน่วยความจำแทนการเขียนไฟล์ เทียบ SQL ทุกไบต์ ลำดับ LF และ SHA-256 ตรง 46/46 JSON ตรงกัน ต่างจากผลตัวสร้างเฉพาะ LF ปิดท้าย manifest Digest `75e65e8a7765af04c46df04a310a0db72c63d9a09fabe9b50ff00e49d1bf7677` รหัสเก่าที่ใช้เลขนำหน้าร่วมกัน 0002, 0006–0009 แยกด้วย [filename เป็น primary key](../src/server/platform-admin/provisioning/migration-history.ts#L26) โรงงานใหม่ใช้โครงสร้าง 0041 แบบใหม่ ไม่ได้แก้ Foliar ที่มีอยู่แล้ว
+
+BLOCKED สำหรับอนุมัติ Template ไม่พบ schema ขึ้นต้น factory_ ในเป้าหมาย ไม่มีการสร้างเพื่อทดสอบ ผลซ้อม 65 ตารางบน 18.6 เป็นผลเดิม ยังไม่มีหลักฐาน catalog รุ่น 18.7 ในฐานแยก คง REVIEW_REQUIRED, executable=false และ [approvedReleaseDigests ว่าง](../src/server/platform-admin/provisioning/migration-runner.ts#L32)
+
+### Gate ของ platform_admin และ Sales Hub
+
+- **BLOCKED** SHA-256 ของ Factory 0003–0008 ตรงบันทึกเดิมใน checkout รวมค่า 0007–0008 ที่ปรับ line endings แล้ว สภาพ registry 5 ตารางยังสอดคล้องถึง 0002 ไม่พบ login ทั้งสอง, provisioner, attempt, factory_runtime_secret_reference, factory_hub_approval, factory_suspensions หรือ factory_cloud_operations Worker ยัง NOLOGIN ไม่มี CREATEROLE หรือสมาชิกโดยตรง bootstrap มี effective ADMIN แต่ SET ไม่ได้ เว็บไม่มี ADMIN ของ Worker ตรวจ Worker ไม่มี CREATE หรือ EXECUTE ใน public และไม่มี USAGE ใน Foliar/Hub ไม่มี session ของ platform_bootstrap_admin จึงไม่รัน [preflight](../scripts/release/platform-preflight.sql#L9) และไม่ยืนยันการ GRANT ยังต้องมีหลักฐานจากผู้ดูแลของ history และ recovery ผล backup/PITR เก่าไม่ยืนยันการ restore หรือจุดกู้ ณ เวลาปล่อย ไม่ตรวจ IAM หรือ backup ซ้ำ
+- **PASS เฉพาะความเข้ากันได้ฐาน Hub** ตรวจ _prisma_migrations ด้วย owner เพราะ app อ่านไม่ได้ สำเร็จ 72/75 ล่าสุด 20261215120000_sales_stock_check_guard ตรง byte 46 ต่างเฉพาะ EOL 26 ตรง fingerprint ประวัติ ไม่พบ failed, rolled back, ไม่รู้จักหรือซ้ำ CHECK เดิม 4 ตรง fingerprint ที่ [ทดสอบไว้](../scripts/hub-migrations.postgres.test.mjs#L108) ตัว guard ของ factory order ตรงเงื่อนไข 190000 และ trigger เปิด ตรวจ SELECT EXISTS ของ CHECK ใหม่ 5 ข้อไม่พบแถวขัดกัน
+- **BLOCKED สำหรับ Hub รุ่นใหม่** SHA-256 สามไฟล์ตรงหลักฐานเดิม แต่ยัง untracked ทั้งสามรวมถึง handler ใหม่ ยังไม่อยู่ใน release จาก HEAD ตรวจ [ผู้ส่ง](../src/server/factory-runtime/hub-client.ts#L28), [outbox](../src/server/sales-hub/outbox.ts#L41), [invoice](../src/server/sales-hub/documents.ts#L116) เทียบ Hub src/server/platform-factories/handler.ts บรรทัด 70–102 และ src/server/invoices/validation.ts บรรทัด 553–554 เส้นทาง UUID, Idempotency-Key, platformInvoiceId และ platformFactoryOrderId ตรงใน working tree เท่านั้น Foliar ยังใช้ /api/internal/v1/factory-events กับ CENTRAL_HUB_EVENT_DELIVERY_ENABLED แยกจากสอง flags ใหม่ ไม่ส่ง event ทดสอบ ไม่ยืนยัน OIDC หรือ revision ที่ให้บริการจริง
+- **NOT RUN** ไม่ Build ใหม่ ไม่ทดสอบ Cloud จริงนอกการอ่านฐาน ไม่ยืนยันค่าของ revision จริง ตรวจ .env.example และ deploy/jobs/provisioning.job.json มีสอง flags เป็น false ไม่แก้ไขค่าเดิม
+
+### วิเคราะห์ 13 เคสที่ไม่ผ่าน
+
+รันซ้ำเฉพาะ 13 ชื่อที่เคยล้มเหลว ผล FAIL 13/13 ตรงกับรายงานเดิมของ 69afe21 ไม่แก้เทสต์หรือ source การล้มเหลวที่ assertion แรกไม่ได้พิสูจน์ว่าขั้นถัดไปผ่านหรือว่า Production เสียทั้ง 13 จุด
+
+```powershell
+node --experimental-strip-types --test --test-isolation=none --test-reporter=tap --test-name-pattern='^(i-Lab reuses opt-in iTech theme, shared|workspace opens form first, switches via|reference NC layout preserves date values,|iCon-style history keeps NC filters, all|NC signer order, payload compatibility and|NC successful create and edit reset|shared Thai date and time components|opt-in theme, form-first tabs and live|iCon sample log form uses capsule|iCon history card retains search, date|sample log management menu matches the|all sample log dates use the|new sample log dates use Bangkok)' scripts/lab-sample-receiving.form.test.mjs scripts/nc-reports.unit.test.mjs scripts/qc-product-weight-check.form.test.mjs scripts/sample-submission-log.unit.test.mjs
+```
+
+| ไฟล์ใน scripts และบรรทัดที่ล้มเหลว | หลักฐานและผลกระทบ | แนวทางแก้ก่อนยืนยันผล |
+| --- | --- | --- |
+| lab-sample-receiving.form.test.mjs 549 | คาด selector รวม แต่ app/globals.css 851 และ 968 แยก theme กับ action menu เสี่ยงด้านสีหรือหน้าตา ไม่มีหลักฐานว่าเขียนฐานผิด | ตรวจ computed style และการเปิดเมนูทั้งสอง theme |
+| nc-reports.unit.test.mjs 319, 378 | src/features/nc-reports/nc-report-workspace.tsx 64,149 เปิด history และใช้ PageHeader ต่างจากเกณฑ์ form-first และห้าม header | ยืนยัน UX กับทีม ตรวจเปิดแบบฟอร์ม กลับประวัติและการเตือนข้อมูลค้าง |
+| nc-reports.unit.test.mjs 398 | nc-report-history.tsx 230–284 มี 6 คอลัมน์ผ่าน FactoryDataTable การนับ TableHead ตรงในไฟล์ได้ 0 | ทดสอบจำนวนและเนื้อหาคอลัมน์ที่ render จริง รวมการตัดสินใจและการกรอง |
+| nc-reports.unit.test.mjs 445 | src/server/qc-documents.ts 295–299 ยังคง withNCSignerFields แต่เพิ่มสาขา QC weight ก่อนคืน payload จึงไม่ตรงรูป ternary เดิม | ตรวจ fixture เก่าและใหม่ผ่าน mapper จริงให้ผู้ลงนามครบ |
+| nc-reports.unit.test.mjs 454–474 | ตัวทดสอบตัด save ไปสร้างด้วย new Function โดยไม่มี numberReservation ที่ workspace ประกาศบรรทัด 58 รวมถึง newNCToday และ setNumberReservation ที่ใช้หลังบันทึก ไม่ใช่หลักฐานว่า runtime ขาดตัวแปร แต่ยังพิสูจน์การบันทึกไม่ได้ | ทดสอบด้วย reservation ถูกต้อง หมดอายุ แก้ไข และ DB ล้มเหลว ตรวจว่าร่างไม่หายและไม่ใช้เลขซ้ำ |
+| qc-product-weight-check.form.test.mjs 88,109 | src/features/qc_product_weight_check/qc_product_weight_check_history.tsx 149–163 ส่ง filters เข้า HistoryFilterBar แทน draftFilters ส่วน qc_product_weight_check_workspace.tsx 68,246 ใช้ history และ PageHeader แทน tabs | ตรวจวันไทย ช่วงวันที่ การกรองทันทีหรือหลังยืนยัน และการสลับหน้าจอ |
+| sample-submission-log.unit.test.mjs 492,563 | src/features/sample_submission_log/submission_log_workspace.tsx 68,130–145 เริ่ม history และรีเซ็ตหลัง persist สำเร็จ ส่วน submission_log_history.tsx 42,60 ใช้ HistoryFilterBar กับ FactoryDataTable แทน CardTitle | ตรวจเปิดสร้าง บันทึกไม่สำเร็จ รักษาร่าง ค้นหาและแบ่งหน้า |
+| sample-submission-log.unit.test.mjs 599,685 | submission_log_history.tsx 47–48,72,87 ส่ง callback ให้ DocumentHistoryActions ใน src/components/factory/row-action-menu.tsx 187–191 และวันที่ไป patterns.tsx 1059,1068 จึงหาป้ายเมนูและ picker ไม่พบในไฟล์เดิม | ทดสอบเมนูตามสิทธิ์ รวม export ที่ต้อง disabled เมื่อไม่มี handler, ยืนยันลบและตัวกรองสองวันที่แสดงจริง |
+| sample-submission-log.unit.test.mjs 728 | submission_log_workspace.tsx 62–68 ยังคำนวณ baseline แต่จัดบรรทัดและมี comma ก่อนปิดวงเล็บ บรรทัด 82–83 และ 104–113 แยกเปิดรายการเดิมจากสร้างใหม่ | ตรวจวันที่กรุงเทพฯ สำหรับเอกสารใหม่และคงวันเดิมเมื่อแก้ไข ไม่อิงช่องว่างใน source |
+
+12 เคสหยุดที่การตรวจ source และ 1 เคสหยุดใน harness กรณี NC ไม่มีหลักฐานจากผลนี้ว่าเกิดการรั่วข้อมูล แต่ยังไม่ผ่านการยืนยันพฤติกรรมจริง โดยเฉพาะการบันทึกและวันที่เอกสาร ไม่ควรแก้ test ให้เข้ากับหน้าจอโดยไม่มีข้อกำหนดที่ยืนยัน
+
+### ลำดับดำเนินการหลังได้รับอนุมัติเท่านั้น
+
+1. หยุดการปล่อยรุ่นนี้ เก็บหลักฐาน migration ที่เคยใช้จริง revision ที่รับ traffic, digest ของ artifact และจุดกู้คืนที่ตรวจสอบได้บนฐานร่วม ยืนยันประวัติ Foliar และ registry กับผู้ดูแล พร้อมตรวจว่าไม่มี commit หรือ DDL แทรกหลัง snapshot และซ้อมแก้ไขบนข้อมูลจำลอง 18.7 ที่ได้รับอนุมัติ ไม่สร้าง Sandbox อัตโนมัติ
+2. แยกการแก้ฐานเดิมจากการสร้างโรงงานใหม่ ไม่รัน Foliar 0037–0041 ซ้ำ เตรียม migration เปลี่ยนเฉพาะความต่างฉบับถัดไปสำหรับฐานที่ผ่านการตรวจสภาพเท่านั้น ต้องตรวจการจับคู่รหัสและแถวซ้ำก่อน คง PK/FK/unique เดิม เพิ่ม CHECK และ partial unique index ตาม 0041 ก่อนผ่อน NOT NULL ใน transaction เดียว หยุดหากพบสภาพไม่ตรง มี lock เกินเวลา หรือข้อมูลไม่ผ่าน ตรวจ migration generator ว่าไม่สร้างวัตถุซ้ำใน template ใหม่ ตรวจสิทธิ์แยกตามผู้ใช้จริง และให้คลังอนุมัติรายการปรับยอดแยกจาก DDL
+3. ก่อนทำจริงให้หยุดผู้เขียนที่เกี่ยวข้อง ตรวจผลหลังแต่ละ transaction เทียบจำนวนแถว FK, CHECK, index, grants, ยอดรายวัน, ประวัติและเลขเอกสาร ทดสอบรายงานและการสร้าง แก้ไข ยกเลิกใบสั่งผลิตด้วยรหัสเก่าบนฐานซ้อม ห้ามสร้างเอกสารทดสอบใน Production ใช้การตรวจอ่านจริงหลังเปลี่ยนเท่านั้น
+4. สำหรับการเปิดหลายโรงงาน ต้องยืนยัน artifact ของ Hub มีไฟล์ครบและประวัติยังตรง ก่อนใช้เฉพาะ pending 20261226170000 → 20261226180000 → 20261226190000 ตรวจ constraint, trigger และประวัติหลังแต่ละรายการ ฝั่ง registry เมื่อยืนยันถึง 0002 และ bootstrap preflight ผ่าน จึงเรียง 0003 → 0004 → 0005 → 0006 → 0007 → 0008 ตรวจ postflight และ login แยก ไม่รัน 0001–0002 ซ้ำ ห้ามใช้ประวัติต่อโรงงานแทน registry ทั้งสองชุดยังไม่ได้รับอนุมัติ และไม่ได้แก้ข้อขัดข้องของ Foliar 0041
+5. ยืนยัน 13 เคสและ Build ผลรวมเมื่ออนุมัติ ทดสอบบริการจริงในขอบเขตที่อนุญาต ผู้ใช้เตรียม revision แบบไม่มี traffic เก็บรุ่นเก่า ปล่อยตัวรับ Hub ก่อน Factory ตรวจ health, login, Foliar routes, Stock, QC, เอกสาร และการกันข้อมูลข้ามโรงงาน หยุด Job/trigger ใหม่และคง flags false รออนุมัติก่อนสลับ traffic ติดตาม error, lock, การบันทึกใบสั่งผลิต, ยอดคงเหลือและ outbox
+6. หากล้มเหลวก่อน commit ให้ rollback เฉพาะ transaction นั้น หลัง commit ให้หยุดผู้เขียนและการส่งใหม่ ไม่ย้อนข้อมูลอัตโนมัติ ตรวจว่ารุ่นเก่าอ่านแถว code_new เป็น null ได้ก่อนคืน traffic หากไม่ได้ให้คงการหยุดเขียนและใช้ forward fix ที่อนุมัติ รักษา Event ID และ idempotency key ไม่ใช้ down ของ 0041 ไม่แก้ history และไม่ restore ทับฐานร่วมเพื่อย้อนโรงงานเดียว
+
 ## รวม PR #43 และ #42 วันที่ 28 ธันวาคม 2026
 
 ใช้ `main@69afe21` ที่รวม #44 แล้วเป็นฐาน รวม #43 จาก `ff55705` ก่อน #42 จาก `485efd3` เก็บประวัติทั้งสองสาขา ข้อมูลด้านล่างที่กล่าวถึง 41 ไฟล์เป็นผลรอบก่อน

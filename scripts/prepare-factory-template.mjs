@@ -18,6 +18,9 @@ const targetDir = path.join(
 
 const files = (await readdir(sourceDir))
   .filter((file) => /^\d+_.+\.up\.sql$/.test(file))
+  // 0042 closes the gap on pre-0041 Foliar only. Fresh schemas get the
+  // same checks and index directly from 0041. The legacy ACL is Foliar-only.
+  .filter((file) => file !== "0042_pending_packing_compatibility.up.sql")
   .sort();
 
 if (files.length !== 46) {

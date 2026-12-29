@@ -1,5 +1,14 @@
 # AGENTS.md — IonFlow Factory Platform
 
+## มาตรฐานร่วมของทีมธุรกิจและ Platform • รอตรวจทาน
+
+กฎเดิมด้านความปลอดภัย ฐานข้อมูล และการอนุมัติด้านล่างยังใช้ตามเดิม ส่วนที่เพิ่มในชุดนี้เป็นร่างสำหรับทีม ดู [สารบัญและความหมายสถานะ](docs/CODING-STANDARDS.md) ก่อนแตะไฟล์ อ่าน AGENTS.md ตามลำดับจาก root ถึง directory ที่แก้ และอ่านคู่มือทุกโมดูลที่ข้อมูลไหลผ่าน รวมทั้งฝั่งอ่านและเขียน
+
+- **REQUIRED** ตรวจ diff ทั้ง staged, unstaged และ untracked กับฐานของ PR ก่อนแก้และหลังรวมงาน เก็บงานอีกฝ่ายไว้ ตรวจตาม [PR Checklist](docs/PR-CHECKLIST.md) โดยเฉพาะเมื่อแก้ไฟล์ร่วม ห้ามเปลี่ยนสถาปัตยกรรมโดยไม่ได้รับอนุมัติ
+- **REQUIRED** [Factory Context](docs/MULTI-TENANT.md) ต้องมาจาก server ทุกครั้ง ใช้ [สัญญา API](docs/API-CONTRACT.md) และ [ขอบเขตฐานข้อมูล](docs/DATABASE.md) เดิม ห้ามเพิ่มชื่อบริษัท ชื่อโรงงาน schema หรือรหัสโรงงานตายตัวในส่วนใช้ร่วม ห้าม fallback ไป Foliar เมื่อหาโรงงานไม่ได้
+- **REQUIRED** ปฏิบัติตาม [กฎ Migration](docs/MIGRATION-RULES.md) ห้ามเลขใหม่ชน ห้ามแก้ไฟล์เผยแพร่แล้ว ตรวจผลต่อ [Factory Template](docs/FACTORY-TEMPLATE.md) ทุกครั้งที่แก้ schema และเลือก [Focused Tests](docs/TESTING-RULES.md) จากผลกระทบ
+- **IMPLEMENTED** แยก [Release A และ B](docs/release-verification.md) ใน Part 4 ทีมพัฒนาควบคู่ได้โดยรักษา contract ร่วม การแก้โค้ดฝั่งหนึ่งไม่อนุมัติการเปิดใช้งานอีกฝั่ง สถานะยึด [STATUS](docs/STATUS.md) เท่านั้น
+
 ## ก่อนเริ่มงาน
 
 อ่าน [ภาพรวมและโครงสร้าง](README.md) ตรวจ branch, working tree, diff, คำสั่งใน repo และเวอร์ชันจาก package files ก่อนแก้ไข อ่าน [สถานะ](docs/STATUS.md) และ [งานส่งต่อ](handoffs/CURRENT.md) ก่อนเริ่มงานทุกครั้ง

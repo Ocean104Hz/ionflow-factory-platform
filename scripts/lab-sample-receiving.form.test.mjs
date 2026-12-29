@@ -1,3 +1,4 @@
+import { checkViews, checkMenu, checkFilters } from "./fixtures/document-controls.mjs";
 // NAN_LAB_ITECH_THEME_V1
 
 import assert from "node:assert/strict";
@@ -546,30 +547,29 @@ test(
 test("i-Lab reuses opt-in iTech theme, shared dates and existing actions", () => {
   const theme = read("app/globals.css");
   const menu = read("src/components/factory/row-action-menu.tsx");
-  assert.match(theme, /\.factory-itech-theme,\s*\.factory-itech-action-menu\s*\{/);
+  assert.match(theme, /\.factory-itech-theme\s*\{[^}]*--primary: var\(--factory-itech-navy\)/);
+  assert.match(theme, /\.factory-itech-action-menu\s*\{/);
   assert.match(theme, /--factory-itech-navy: #173b63/);
   assert.match(theme, /--factory-itech-lime: #9ec23a/);
   assert.match(theme, /\.factory-itech-theme \.factory-section/);
   assert.match(source.workspace, /className="factory-itech-theme /);
-  assert.match(source.workspace, /<Tabs value=\{tab\}/);
-  assert.match(source.workspace, /<TabsTrigger value="form"/);
-  assert.match(source.workspace, /<TabsTrigger value="history"/);
-  assert.match(source.workspace, /if \(value === "form"\) handleNew\(\)/);
+  checkViews(source.workspace);
+  assert.match(source.workspace, /onCreate=\{handleNew\}/);
+  assert.match(source.workspace, /unsaved=\{hasUnsavedChanges\}/);
   assert.match(source.workspace, /if \(hasUnsavedChanges\)/);
   assert.match(source.workspace, /await persist\(draft, draft\.id \? undefined : numberReservation\?\.id\)/);
   assert.match(source.workspace, /await remove\(deletedId\)/);
   assert.match(source.form, /factory-itech-form-table/);
-  assert.match(source.form, /<ThaiBuddhistDatePicker label=\{label\} value=\{value\} onChange=\{onChange\}/);
+  assert.match(source.form, /<ThaiBuddhistDatePicker labelClassName="leading-none" label=\{label\} value=\{value\} onChange=\{onChange\}/);
   const dateFields = formCalls.filter(call => /type:\s*"date"/.test(call.getText(formTree))).map(formFieldName);
   assert.deepEqual(dateFields, ["sent_date", "lot_date", "received_date"]);
-  assert.match(source.history, /value=\{draftFilters.from\}/);
-  assert.match(source.history, /value=\{draftFilters.to\}/);
-  assert.match(source.history, /labFilterError\(draftFilters\)/);
-  assert.match(source.history, /setFilters\(\{ \.\.\.draftFilters \}\)/);
+  checkFilters(source.history);
+  assert.match(source.history, /labFilterError\(filters\)/);
+  assert.match(source.history, /setFilters\(\(previous\)/);
   assert.match(source.history, /<FactoryDataTable variant="history"/);
-  assert.match(source.history, /<RowActionMenu appearance="itech">/);
+  checkMenu(source.history);
   for (const action of ["onView", "onPrint", "onEdit", "onDelete"]) assert.ok(source.history.includes(action + "(sheet)"));
-  assert.match(source.history, /<RowActionItem disabled title=/);
+  assert.doesNotMatch(source.history, /onExport=/);
   assert.match(menu, /appearance = "default"/);
   assert.match(menu, /isItech \? "outline" : "ghost"/);
   assert.match(source.detail, /"factory-itech-theme "/);

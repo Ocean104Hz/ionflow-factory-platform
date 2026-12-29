@@ -1,3 +1,4 @@
+import { checkViews, checkMenu, checkFilters } from "./fixtures/document-controls.mjs";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
@@ -486,12 +487,12 @@ test("all 32 authoritative analysis labels are preserved with corrected water-so
 });
 
 // NAN_SUBMISSION_LOG_ICON_FORM_V1
-test("iCon sample log form uses capsule tabs and preserves draft on save failure", async () => {
+test("sample log switches between history and form and preserves draft on save failure", async () => {
   const source = read("src/features/sample_submission_log/submission_log_workspace.tsx");
   const form = read("src/features/sample_submission_log/submission_log_form.tsx");
-  assert.match(source, /useState\("form"\)/);
-  assert.match(source, /<TabsList[^>]*rounded-full/);
-  assert.match(source, /<Tabs value=\{tab\} onValueChange=\{changeTab\}/);
+  checkViews(source);
+  assert.match(source,/onCreate=\{\(\) => changeTab\("form"\)\}/);
+  assert.match(source,/unsaved=\{JSON.stringify\(row\) !== baseline\}/);
   assert.match(form, /grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3/);
   assert.match(form, /checked=\{row.requested_items\[key\]\}/);
   assert.match(form, /rounded-none/);
@@ -507,24 +508,35 @@ test("iCon sample log form uses capsule tabs and preserves draft on save failure
   assert.ok(saveNode);
   const moduleSource = "export function makeSave(deps) { const { row, records, validateLog, setErrors, setMessage, summary, persist, newLogDraft, setRow, setBaseline, setTab, numberReservation, setNumberReservation } = deps; " + saveNode.getText(ast) + "; return save; }";
   const { makeSave } = await import(url(js(moduleSource)));
-  for (const scenario of ["success", "failure", "invalid"]) {
+  for (const id of ["existing",""]) for (const scenario of ["success","failure","invalid","missing","expired","date","number"]) {
+    if (id && !["success","failure","invalid"].includes(scenario)) continue;
     const events = [];
-    const row = { id: "existing", doc_no: "SA-1" };
+    const row = { id, doc_no: "SA-1", doc_date: "2026-12-15" };
+    const reservation = scenario === "missing" ? null : {
+      id:"reserved", documentNo:scenario==="number"?"SA-2":row.doc_no,
+      documentDate:scenario==="date"?"2026-12-16":row.doc_date,
+      expiresAt:scenario==="expired"?"2000-01-01":"2099-01-01",
+    };
     const next = { id: "", doc_no: "" };
     const save = makeSave({
-      row, records: [row], newLogDraft: () => next,
+      row, records: id ? [row] : [], numberReservation: reservation, newLogDraft: () => next,
       validateLog: () => scenario === "invalid" ? { doc_no: "required" } : {},
       setErrors: (value) => events.push(["errors", value]),
       setMessage: (value) => events.push(["message", value]),
       summary: { current: { focus: () => events.push(["focus"]) } },
-      persist: async (value) => { events.push(["persist", value]); if (scenario === "failure") throw new Error("save failed"); },
+      persist: async (value,key) => { events.push(["persist", value,key]); if (scenario === "failure") throw new Error("save failed"); },
       setRow: (value) => events.push(["row", value]),
       setBaseline: (value) => events.push(["baseline", value]),
       setTab: (value) => events.push(["tab", value]),
-      setNumberReservation: () => {},
+      setNumberReservation: value => events.push(["reservation",value]),
     });
     await save();
-    assert.equal(events.filter(([name]) => name === "persist").length, scenario === "invalid" ? 0 : 1);
+    const canPersist = scenario==="failure" || scenario==="success";
+    assert.deepEqual(events.filter(([name])=>name==="persist"),
+      canPersist ? [["persist",row,id?undefined:"reserved"]] : []);
+    assert.deepEqual(events.filter(([name])=>name==="reservation"),
+      scenario==="success"?[["reservation",null]]:[]);
+    if (!canPersist) assert.ok(events.some(([name,issues])=>name==="errors" && issues.doc_no));
     if (scenario === "success") {
       assert.ok(events.some(([name, value]) => name === "row" && value === next));
       assert.ok(events.some(([name, value]) => name === "baseline" && value === JSON.stringify(next)));
@@ -560,8 +572,9 @@ test("iCon history card retains search, date filters, paging, row actions and co
   const ast = ts.createSourceFile("history.tsx", source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
   assert.equal(ast.parseDiagnostics.length, 0);
   assert.match(source, /useState\(10\)/);
-  assert.match(source, /<CardTitle[\s\S]*?ข้อมูลที่บันทึก/);
-  assert.match(source, /bg-\[#173b63\]/);
+  checkFilters(source);
+  assert.match(source,/<HistoryFilterBar\s+title="ประวัติแบบบันทึกการนำส่งตัวอย่างวิเคราะห์"/);
+  assert.match(source,/<FactoryDataTable variant="history" rows=\{paged.rows\}/);
   assert.match(source, /filterLogs\(records, filters\)/);
   assert.match(source, /pageLogs\(filtered, page, size\)/);
   assert.match(source, /logFilterError\(filters\)/);
@@ -576,14 +589,9 @@ test("iCon history card retains search, date filters, paging, row actions and co
   assert.match(source, /onPrint\(r\)/);
   assert.match(source, /setDeleteTarget\(r\)/);
   assert.match(source, /<ConfirmDialog[\s\S]*?variant="destructive"[\s\S]*?onConfirm=\{\(\) => \{ if \((?:!readOnly && )?deleteTarget\) onDelete\(deleteTarget\)/);
-  assert.doesNotMatch(source, /FactoryDataTable|RowActionMenu/);
-  const heads = [];
-  function visit(node) {
-    if (ts.isJsxOpeningElement(node) && node.tagName.getText(ast) === "TableHead") heads.push(node);
-    ts.forEachChild(node, visit);
-  }
-  visit(ast);
-  assert.equal(heads.length, 6);
+  assert.deepEqual([...source.matchAll(/\{\s*key: "(\w+)", label:/g)].map(m=>m[1]),
+    ["doc_no","date","requester","sample","analysis","actions"]);
+  assert.match(source,/<Pagination page=\{paged.page\}/);
 });
 
 // NAN_SAMPLE_LOG_MANAGE_MENU_V3
@@ -591,22 +599,14 @@ test("sample log management menu matches the reference labels and keeps existing
   const source = read("src/features/sample_submission_log/submission_log_history.tsx");
   const ast = ts.createSourceFile("history.tsx", source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
   assert.equal(ast.parseDiagnostics.length, 0);
-  const menu = source.slice(source.indexOf("<DropdownMenuContent"), source.indexOf("</DropdownMenuContent>"));
-  const labels = ["ดูรายงาน", "พิมพ์เอกสาร", "แก้ไข", "นำออก Excel", "ลบเอกสาร"];
-  let previous = -1;
-  for (const label of labels) {
-    const at = menu.indexOf(label);
-    assert.ok(at > previous, label);
-    previous = at;
-  }
-  assert.match(menu, /onSelect=\{\(\) => onView\(r\)\}/);
-  assert.match(menu, /onSelect=\{\(\) => onPrint\(r\)\}/);
-  assert.match(menu, /onSelect=\{\(\) => onEdit\(r\)\}/);
-  assert.match(menu, /<DropdownMenuItem[^>]* disabled [^>]*><Download[^>]*\/>นำออก Excel/);
-  assert.match(menu, /setDeleteTarget\(r\)/);
+  checkMenu(source);
+  for (const key of ["onView","onPrint","onEdit"]) assert.ok(source.includes(key+"={() => "+key+"(r)}"));
+  assert.doesNotMatch(source,/onExport=/);
+  assert.match(source,/onDelete=\{\(\) => \{[^}]*setDeleteTarget\(r\)/);
   assert.match(source, /if \(deleteTarget\) onDelete\(deleteTarget\)/);
-  assert.match(source, /hover:text-\[#173b63\]!/);
-  assert.match(menu, /w-52/);
+  const menu=read("src/components/factory/row-action-menu.tsx").split("export function DocumentHistoryActions")[1];
+  assert.match(menu,/focus:bg-muted focus:text-foreground/);
+  assert.match(menu,/w-52/);
 });
 
 // NAN_SAMPLE_LOG_CHECKBOX_V4
@@ -682,7 +682,7 @@ test("all sample log dates use the shared Thai picker and formatter without chan
   const workspace = read("src/features/sample_submission_log/submission_log_workspace.tsx");
   assert.match(workspace, /<SubmissionLogSections\s+row=\{row\}\s+errors=\{errors\}\s+disabled=\{busy\}/);
   const history = read("src/features/sample_submission_log/submission_log_history.tsx");
-  assert.equal((history.match(/<ThaiBuddhistDatePicker\b/g) || []).length, 2);
+  checkFilters(history);
   assert.match(history, /formatThaiDate\(r\.sender_sign\.signed_date\)/);
   assert.match(read("src/features/sample_submission_log/submission_log_detail.tsx"), /<SubmissionLogSections row=\{row\} \/>/);
 });
@@ -725,7 +725,7 @@ test("new sample log dates use Bangkok today and saved dates are never refreshed
   const ast = ts.createSourceFile("workspace.tsx", workspace, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
   assert.equal(ast.parseDiagnostics.length, 0);
   assert.match(workspace, /useState\(newLogDraft\)/);
-  assert.match(workspace, /JSON.stringify\(row\)\)/);
+  assert.match(workspace, /const \[baseline, setBaseline\] = useState\(\s*\(\) => JSON.stringify\(row\),?\s*\)/);
   assert.match(workspace, /setRow\(structuredClone\(r\)\)/);
   assert.match(workspace, /setBaseline\(JSON.stringify\(r\)\)/);
   let tabNode;
@@ -754,6 +754,6 @@ test("new sample log dates use Bangkok today and saved dates are never refreshed
     if (scenario === "busy") assert.deepEqual(events, []);
   }
   const server = read("src/server/qc-documents.ts");
-  assert.match(server, /const sampleLogDefinition = define\([^\n]*blankLog\(\), validateLog, saveLog\)/);
-  assert.match(server, /sampleLogDefinition\.save\(withLogDocumentDate\(raw, previous \? object\(previous\) : undefined\), records, at\)/);
+  assert.match(server, /const sampleLogDefinition = define\(\s*"[^"]+",\s*blankLog\(\),\s*validateLog,\s*saveLog,?\s*\)/);
+  assert.match(server, /sampleLogDefinition\.save\(\s*withLogDocumentDate\(raw, previous \? object\(previous\) : undefined\),\s*records,\s*at,?\s*\)/);
 });

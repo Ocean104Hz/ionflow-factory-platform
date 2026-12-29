@@ -1,3 +1,4 @@
+import { checkViews, checkMenu, checkFilters } from "./fixtures/document-controls.mjs";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
@@ -85,10 +86,8 @@ test("shared Thai date and time components write the original fields", () => {
   assert.match(source.form, /<ThaiTime15Picker[\s\S]*?value=\{row\.time\}[\s\S]*?onChange=\{\s*\(value\)\s*=>\s*onChange\(updateQcWeightRoundTime\(document,\s*rowIndex,\s*value\)\)\s*\}/);
   assert.doesNotMatch(source.form, /type="time"/);
 
-  assert.match(source.history, /value=\{draftFilters\.from\}/);
-  assert.match(source.history, /value=\{draftFilters\.to\}/);
-  assert.match(source.history, /from: value/);
-  assert.match(source.history, /to: value/);
+  checkFilters(source.history);
+  assert.match(source.history,/dateError=\{filterError \|\| undefined\}/);
 
   const doc = domain.blankQcWeightDocument("row-1");
   doc.doc_no = "QC-W-TEST";
@@ -104,12 +103,12 @@ test("shared Thai date and time components write the original fields", () => {
   assert.deepEqual(domain.validateQcWeightDocument(doc), {});
 });
 
-test("opt-in theme, form-first tabs and live document actions are preserved", () => {
+test("opt-in theme, history navigation and live document actions are preserved", () => {
   assert.match(source.workspace, /factory-itech-theme/);
-  assert.match(source.workspace, /factory-itech-tabs/);
-  assert.match(source.workspace, /useState<TabKey>\("form"\)/);
-  assert.match(source.workspace, /<TabsContent value="form"/);
-  assert.match(source.workspace, /<TabsContent value="history"/);
+  checkViews(source.workspace);
+  assert.match(source.workspace,/onCreate=\{handleNew\}/);
+  assert.match(source.workspace,/unsaved=\{hasUnsavedChanges\}/);
+  assert.match(source.workspace,/onHistory=\{\(\) => setTab\("history"\)\}/);
 
   assert.match(source.workspace, /useQcDocuments<QcProductWeightCheckDocument>\("qc_product_weight_check"\)/);
   assert.match(source.workspace, /validateQcWeightDocument\(draft, records\)/);
@@ -117,7 +116,7 @@ test("opt-in theme, form-first tabs and live document actions are preserved", ()
   assert.match(source.workspace, /await remove\(deletedId\)/);
 
   assert.match(source.form, /factory-itech-form-table/);
-  assert.match(source.history, /<RowActionMenu appearance="itech">/);
+  checkMenu(source.history);
 
   for (const action of ["View", "Print", "Edit", "Delete"]) {
     assert.ok(source.history.includes("on" + action + "(document)"));
