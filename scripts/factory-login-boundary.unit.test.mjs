@@ -229,6 +229,7 @@ const { POST: mutate } = await import(compile("app/api/production-v1/route.ts", 
   "@/src/server/auth/auth-service.ts": auth,
   "@/src/server/auth/server-auth.ts": mutationAuth,
   "@/src/server/production-v1.ts": mutationService,
+  "@/src/server/failure-reason.ts": new URL("../src/server/failure-reason.ts", import.meta.url).href,
   "@/src/server/document-number/service.ts": mutationService,
 }));
 
