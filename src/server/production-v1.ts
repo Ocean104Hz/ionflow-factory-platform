@@ -18,8 +18,9 @@ import {
 
 import {
   PendingPackingError,
-  savePendingPackingMovement,
-  cancelPendingPackingSource,
+  savePendingPackingOrder,
+  deletePendingPackingOrder,
+  readPendingPackingByOrder,
 } from "./production-pending-packing.ts";
 
 import {
@@ -970,40 +971,23 @@ function decimal(value: string) {
 
 type ManagedProductionOrder = ProductionOrderV1 & { revision?: string };
 
-const PENDING_PACKING_ORDER_SOURCE = "PRODUCTION_ORDER";
-
 async function syncOrderPendingPacking(
   client: PoolClient,
-  user: AuthenticatedFactoryUser,
   order: ManagedProductionOrder,
   previous?: ManagedProductionOrder,
 ): Promise<void> {
   try {
-    // เอกสารเก่าที่ไม่เคยเชื่อมระบบจะไม่ถูกนำเข้าย้อนหลัง
+    // เอกสารเก่าที่ไม่เคยเชื่อมระบบ
+    // จะไม่ถูกนำเข้าย้อนหลัง
     if (previous) {
-      const existing = await client.query<{
-        linked: boolean;
-      }>(
-        `
-          SELECT EXISTS (
-            SELECT 1
-            FROM
-              foliar_fertilizer.production_pending_packing_movements
-            WHERE source_type = $1
-              AND source_document_id = $2
-              AND movement_type = 'RECEIVED'
-              AND status = 'CONFIRMED'
-          ) AS linked
-        `,
-        [PENDING_PACKING_ORDER_SOURCE, previous.id],
-      );
+      const existing = await readPendingPackingByOrder(client, previous.id);
 
-      if (!existing.rows[0]?.linked) {
+      if (!existing) {
         return;
       }
     }
 
-    // โครงสร้างใบสั่งผลิตปัจจุบันรองรับสินค้าหนึ่งรายการ
+    // ใบสั่งผลิตหนึ่งใบรองรับสินค้าหนึ่งรายการ
     if (order.sheet.lines.length !== 1) {
       invalid("โครงสร้างใบสั่งผลิตไม่รองรับการเชื่อมสินค้ารอบรรจุ");
     }
@@ -1014,31 +998,18 @@ async function syncOrderPendingPacking(
       invalid("จำนวนสินค้ารอบรรจุต้องมากกว่า 0");
     }
 
-    await savePendingPackingMovement(client, {
-      item: {
-        codeNew: null,
-        codeOld: line.productCode,
-        name: line.productName,
-        unit: line.plannedUnit,
-      },
+    await savePendingPackingOrder(client, {
+      productionOrderId: order.id,
+      documentNo: order.documentNumber,
+      productionDate: order.date,
 
-      movementDate: order.date,
+      codeNew: null,
+      codeOld: line.productCode,
 
-      movementType: "RECEIVED",
+      productName: line.productName,
+      unit: line.plannedUnit,
 
-      quantity: String(line.plannedQuantity),
-
-      sourceType: PENDING_PACKING_ORDER_SOURCE,
-
-      sourceDocumentId: order.id,
-
-      sourceDocumentNo: order.documentNumber,
-
-      sourceLineId: order.id,
-
-      remark: `รับเข้าจากใบสั่งผลิต ${order.documentNumber}`,
-
-      actorId: user.id,
+      receivedQuantity: String(line.plannedQuantity),
     });
   } catch (error) {
     if (error instanceof PendingPackingError) {
@@ -1049,29 +1020,12 @@ async function syncOrderPendingPacking(
   }
 }
 
-async function cancelOrderPendingPacking(
+async function deleteOrderPendingPacking(
   client: PoolClient,
-  user: AuthenticatedFactoryUser,
   order: ManagedProductionOrder,
 ): Promise<void> {
   try {
-    await cancelPendingPackingSource(client, {
-      sourceType: PENDING_PACKING_ORDER_SOURCE,
-
-      sourceDocumentId: order.id,
-
-      actorId: user.id,
-    });
-    // In the same transaction, before marking the order deleted, fail closed
-    // if any confirmed receipt is left (including rows from older writers).
-    const remaining = await client.query<{ linked: boolean }>(
-      `SELECT EXISTS (SELECT FROM foliar_fertilizer.production_pending_packing_movements
-        WHERE source_type=$1 AND source_document_id=$2 AND status='CONFIRMED') AS linked`,
-      [PENDING_PACKING_ORDER_SOURCE, order.id],
-    );
-    if (remaining.rows[0]?.linked !== false) {
-      throw new ProductionError(409, "ยังมียอดสินค้ารอบรรจุค้างอยู่");
-    }
+    await deletePendingPackingOrder(client, order.id);
   } catch (error) {
     if (error instanceof PendingPackingError) {
       throw new ProductionError(error.status, error.message);
@@ -1099,7 +1053,7 @@ async function manageableOrder(
   const order = result.rows[0]?.payload;
   if (!order)
     throw new ProductionError(404, "ไม่พบใบสั่งผลิตหรือเอกสารถูกลบแล้ว");
-  if (order.id !== id || (order.revision ?? order.createdAt) !== command.expectedRevision) stale();
+  if ((order.revision ?? order.createdAt) !== command.expectedRevision) stale();
   const linked = await client.query<{ linked: boolean }>(
     `
     SELECT EXISTS (SELECT 1 FROM foliar_fertilizer.production_v1_documents
@@ -1135,12 +1089,14 @@ async function deleteOrder(
 ) {
   const order = await manageableOrder(client, command);
 
+  // ตรวจสอบและลบสินค้ารอบรรจุ
+  // หากมีการจ่ายหรือโอนแล้วจะไม่อนุญาตให้ลบ
+  await deleteOrderPendingPacking(client, order);
+
+  // คืนยอดวัตถุดิบเข้า Stock
   const stock = await orderStock(client, order.date, [], order);
 
-  // ยกเลิกยอดรับเข้าสินค้ารอบรรจุ
-  await cancelOrderPendingPacking(client, user, order);
-
-  // รักษาเลขเอกสารและประวัติเดิม
+  // รักษาเลขเอกสารและประวัติใบสั่งผลิตเดิม
   await updateStoredOrder(client, user, {
     ...order,
     ...stock,
@@ -1343,7 +1299,7 @@ async function createOrder(
       revision: crypto.randomUUID(),
     };
 
-    await syncOrderPendingPacking(client, user, order, previous);
+    await syncOrderPendingPacking(client, order, previous);
 
     await updateStoredOrder(client, user, order);
 
@@ -1465,11 +1421,11 @@ async function createOrder(
     revision: crypto.randomUUID(),
   };
 
-  // เชื่อมยอดรับเข้าสินค้ารอบรรจุ
-  await syncOrderPendingPacking(client, user, order, previous);
-
   if (previous) {
+    await syncOrderPendingPacking(client, order, previous);
+
     await updateStoredOrder(client, user, order);
+
     return order;
   }
 
@@ -1490,6 +1446,10 @@ async function createOrder(
     null,
     order,
   );
+
+  // เชื่อมข้อมูลสินค้ารอบรรจุเมื่อสร้างใบสั่งผลิตใหม่
+  await syncOrderPendingPacking(client, order);
+
   const used = centralReservationId
     ? null
     : await client.query(

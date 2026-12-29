@@ -1,25 +1,19 @@
 
 "use client";
 
-import { CalendarDays, Trash2 } from "lucide-react";
-
-import {
-  RowActionItem,
-  RowActionMenu,
-} from "@/src/components/factory/row-action-menu";
-
 import {
   FactoryDataTable,
   type Column,
 } from "@/src/components/factory/patterns";
 
-import { Button } from "@/src/components/ui/button";
 import { Input } from "@/src/components/ui/input";
 
 import {
   PRODUCTION_PENDING_PACKING_FIELD_LABELS,
+  PRODUCTION_PENDING_PACKING_USAGE_FIELDS,
   type ProductionPendingPackingRow,
   type ProductionPendingPackingSummaryField,
+  type ProductionPendingPackingUsageField,
 } from "./production_pending_packing_domain";
 
 /* -------------------------------------------------------------------------- */
@@ -31,17 +25,17 @@ type QuantityColumn = {
   label: string;
 };
 
+type UsageColumn = {
+  field: ProductionPendingPackingUsageField;
+  label: string;
+};
+
 const FIELD_LABELS =
   PRODUCTION_PENDING_PACKING_FIELD_LABELS;
 
-const OPENING_COLUMN = {
-  field: "opening_balance",
-  label: FIELD_LABELS.opening_balance,
-} as const satisfies QuantityColumn;
-
 const RECEIVED_COLUMN = {
-  field: "received",
-  label: FIELD_LABELS.received,
+  field: "received_quantity",
+  label: FIELD_LABELS.received_quantity,
 } as const satisfies QuantityColumn;
 
 const ISSUE_COLUMNS = [
@@ -57,7 +51,7 @@ const ISSUE_COLUMNS = [
     field: "other_issues",
     label: FIELD_LABELS.other_issues,
   },
-] as const satisfies readonly QuantityColumn[];
+] as const satisfies readonly UsageColumn[];
 
 const TRANSFER_COLUMNS = [
   {
@@ -76,28 +70,49 @@ const TRANSFER_COLUMNS = [
     field: "transfer_bio",
     label: FIELD_LABELS.transfer_bio,
   },
-] as const satisfies readonly QuantityColumn[];
+] as const satisfies readonly UsageColumn[];
 
 const CLOSING_COLUMN = {
   field: "closing_balance",
   label: FIELD_LABELS.closing_balance,
 } as const satisfies QuantityColumn;
 
+const IDENTITY_COLUMN_KEYS = [
+  "no",
+  "document_no",
+  "production_date",
+  "code_new",
+  "code_old",
+  "product_name",
+];
+
 /* -------------------------------------------------------------------------- */
 /* Quantity helpers                                                           */
 /* -------------------------------------------------------------------------- */
 
 function isValidQuantity(value: string): boolean {
-  const amount = value.trim();
+  return /^\d+(?:\.\d+)?$/.test(value.trim());
+}
 
-  return amount === "" || /^\d+(?:\.\d+)?$/.test(amount);
+function isValidSignedQuantity(
+  value: string,
+): boolean {
+  return /^-?\d+(?:\.\d+)?$/.test(value.trim());
+}
+
+function isUsageField(
+  field: ProductionPendingPackingSummaryField,
+): field is ProductionPendingPackingUsageField {
+  return PRODUCTION_PENDING_PACKING_USAGE_FIELDS.some(
+    (usageField) => usageField === field,
+  );
 }
 
 function formatQuantity(value: string): string {
   const amount = value.trim();
 
   if (amount === "") {
-    return "—";
+    return "–";
   }
 
   const [whole, fraction] = amount.split(".");
@@ -112,10 +127,15 @@ function formatQuantity(value: string): string {
     : `${grouped}.${fraction}`;
 }
 
+/* -------------------------------------------------------------------------- */
+/* Exact decimal calculation                                                  */
+/* -------------------------------------------------------------------------- */
+
 function sumQuantities(
   amounts: readonly string[],
 ): string | null {
   const parts: {
+    negative: boolean;
     whole: string;
     fraction: string;
   }[] = [];
@@ -123,36 +143,49 @@ function sumQuantities(
   let scale = 0;
 
   for (const rawValue of amounts) {
-    if (!isValidQuantity(rawValue)) {
+    const value = rawValue.trim();
+
+    if (!isValidSignedQuantity(value)) {
       return null;
     }
 
-    const value = rawValue.trim();
+    const negative = value.startsWith("-");
 
-    if (value === "") {
-      continue;
-    }
+    const unsignedValue = negative
+      ? value.slice(1)
+      : value;
 
-    const [whole, fraction = ""] = value.split(".");
+    const [whole, fraction = ""] =
+      unsignedValue.split(".");
 
-    parts.push({ whole, fraction });
+    parts.push({
+      negative,
+      whole,
+      fraction,
+    });
 
     scale = Math.max(scale, fraction.length);
   }
 
-  if (parts.length === 0) {
-    return "—";
-  }
-
   let sum = BigInt(0);
 
-  for (const { whole, fraction } of parts) {
-    sum += BigInt(
+  for (const {
+    negative,
+    whole,
+    fraction,
+  } of parts) {
+    const amount = BigInt(
       whole + fraction.padEnd(scale, "0"),
     );
+
+    sum += negative ? -amount : amount;
   }
 
-  const digits = sum
+  const negative = sum < BigInt(0);
+
+  const absoluteSum = negative ? -sum : sum;
+
+  const digits = absoluteSum
     .toString()
     .padStart(scale + 1, "0");
 
@@ -166,18 +199,141 @@ function sumQuantities(
       ? ""
       : digits.slice(-scale).replace(/0+$/, "");
 
-  return formatQuantity(
-    fraction ? `${whole}.${fraction}` : whole,
+  const result = fraction
+    ? `${whole}.${fraction}`
+    : whole;
+
+  return negative ? `-${result}` : result;
+}
+
+/* -------------------------------------------------------------------------- */
+/* Balance calculation                                                        */
+/* -------------------------------------------------------------------------- */
+
+function calculateClosingBalance(
+  row: ProductionPendingPackingRow,
+): string | null {
+  if (!isValidQuantity(row.received_quantity)) {
+    return null;
+  }
+
+  const amounts: string[] = [
+    row.received_quantity,
+  ];
+
+  for (
+    const field of
+    PRODUCTION_PENDING_PACKING_USAGE_FIELDS
+  ) {
+    const value = row[field].trim();
+
+    if (!isValidQuantity(value)) {
+      return null;
+    }
+
+    amounts.push(`-${value}`);
+  }
+
+  return sumQuantities(amounts);
+}
+
+function readQuantity(
+  row: ProductionPendingPackingRow,
+  field: ProductionPendingPackingSummaryField,
+  editing: boolean,
+): string | null {
+  if (field === "closing_balance" && editing) {
+    return calculateClosingBalance(row);
+  }
+
+  return row[field];
+}
+
+/* -------------------------------------------------------------------------- */
+/* Group totals by unit                                                       */
+/* -------------------------------------------------------------------------- */
+
+type UnitTotal = {
+  unit: string;
+  rows: ProductionPendingPackingRow[];
+};
+
+function groupRowsByUnit(
+  rows: readonly ProductionPendingPackingRow[],
+): UnitTotal[] {
+  const groups = new Map<
+    string,
+    ProductionPendingPackingRow[]
+  >();
+
+  for (const row of rows) {
+    const unit = row.unit.trim();
+
+    const existing = groups.get(unit);
+
+    if (existing) {
+      existing.push(row);
+    } else {
+      groups.set(unit, [row]);
+    }
+  }
+
+  return Array.from(
+    groups,
+    ([unit, unitRows]) => ({
+      unit,
+      rows: unitRows,
+    }),
+  ).sort((first, second) =>
+    first.unit.localeCompare(second.unit, "th"),
   );
 }
 
 function sumColumn(
   rows: readonly ProductionPendingPackingRow[],
   field: ProductionPendingPackingSummaryField,
+  editing: boolean,
 ): string | null {
-  return sumQuantities(
-    rows.map((row) => row.summary[field]),
+  const amounts: string[] = [];
+
+  for (const row of rows) {
+    const value = readQuantity(
+      row,
+      field,
+      editing,
+    );
+
+    if (value === null) {
+      return null;
+    }
+
+    amounts.push(value);
+  }
+
+  return sumQuantities(amounts);
+}
+
+/* -------------------------------------------------------------------------- */
+/* Date helper                                                                */
+/* -------------------------------------------------------------------------- */
+
+function formatProductionDate(
+  value: string,
+): string {
+  const date = new Date(
+    `${value}T00:00:00Z`,
   );
+
+  if (!Number.isFinite(date.getTime())) {
+    return value;
+  }
+
+  return new Intl.DateTimeFormat("th-TH", {
+    day: "2-digit",
+    month: "2-digit",
+    year: "numeric",
+    timeZone: "UTC",
+  }).format(date);
 }
 
 /* -------------------------------------------------------------------------- */
@@ -186,10 +342,11 @@ function sumColumn(
 
 type QuantityInputProps = {
   row: ProductionPendingPackingRow;
-  column: QuantityColumn;
+  column: UsageColumn;
+
   onChange: (
-    codeNew: string,
-    field: ProductionPendingPackingSummaryField,
+    productionOrderId: string,
+    field: ProductionPendingPackingUsageField,
     value: string,
   ) => void;
 };
@@ -199,7 +356,7 @@ function QuantityInput({
   column,
   onChange,
 }: QuantityInputProps) {
-  const value = row.summary[column.field];
+  const value = row[column.field];
 
   const invalid = !isValidQuantity(value);
 
@@ -208,28 +365,31 @@ function QuantityInput({
       type="text"
       inputMode="decimal"
       autoComplete="off"
+      maxLength={100}
       value={value}
-      aria-label={`${row.item.code_new} ${row.item.name} ${column.label}`}
+      aria-label={`${row.document_no} ${row.product_name} ${column.label}`}
       aria-invalid={invalid}
       title={
         invalid
-          ? "กรอกจำนวนตั้งแต่ 0 ขึ้นไป หรือปล่อยว่าง"
+          ? "กรุณากรอกจำนวนตั้งแต่ 0 ขึ้นไป"
           : undefined
       }
       onChange={(event) =>
         onChange(
-          row.item.code_new,
+          row.production_order_id,
           column.field,
           event.currentTarget.value,
         )
       }
       className={
-        "h-8 w-full min-w-0 rounded-none border-0 bg-transparent text-right " +
-        "text-sm font-medium tabular-nums shadow-none hover:bg-muted/40 " +
-        "focus-visible:border-0 focus-visible:bg-accent/60 focus-visible:ring-0 " +
-        "dark:bg-transparent dark:hover:bg-muted/30 dark:focus-visible:bg-accent/40 " +
+        "h-8 w-full min-w-0 rounded-none border-0 bg-transparent " +
+        "text-right text-sm font-medium tabular-nums shadow-none " +
+        "hover:bg-muted/40 focus-visible:border-0 " +
+        "focus-visible:bg-accent/60 focus-visible:ring-0 " +
+        "dark:bg-transparent dark:hover:bg-muted/30 " +
+        "dark:focus-visible:bg-accent/40 " +
         (invalid
-          ? "bg-danger/5 text-danger dark:bg-danger/10"
+          ? "bg-destructive/5 text-destructive"
           : "text-foreground")
       }
     />
@@ -243,26 +403,30 @@ function QuantityInput({
 function ReportQuantity({
   value,
 }: {
-  value: string;
+  value: string | null;
 }) {
-  if (!isValidQuantity(value)) {
+  if (
+    value === null ||
+    !isValidSignedQuantity(value)
+  ) {
     return (
-      <span className="block text-right text-xs text-destructive">
+      <span className="block px-3 text-right text-xs text-destructive">
         ตรวจสอบข้อมูล
       </span>
     );
   }
 
-  if (value.trim() === "") {
-    return (
-      <span className="block px-3 text-right text-muted-foreground">
-        —
-      </span>
-    );
-  }
+  const negative = value.startsWith("-");
 
   return (
-    <span className="block px-3 py-1 text-right text-sm font-medium tabular-nums text-foreground">
+    <span
+      className={
+        "block px-3 py-1 text-right text-sm font-medium tabular-nums " +
+        (negative
+          ? "text-destructive"
+          : "text-foreground")
+      }
+    >
       {formatQuantity(value)}
     </span>
   );
@@ -278,21 +442,9 @@ export interface ProductionPendingPackingTableProps {
   totalRows: readonly ProductionPendingPackingRow[];
 
   onChange: (
-    codeNew: string,
-    field: ProductionPendingPackingSummaryField,
+    productionOrderId: string,
+    field: ProductionPendingPackingUsageField,
     value: string,
-  ) => void;
-
-  onViewDaily?: (
-    row: ProductionPendingPackingRow,
-  ) => void;
-
-  onViewMonthly?: (
-    row: ProductionPendingPackingRow,
-  ) => void;
-
-  onDelete?: (
-    row: ProductionPendingPackingRow,
   ) => void;
 
   disabled?: boolean;
@@ -308,12 +460,22 @@ type DisplayRow =
     }
   | {
       kind: "total";
+      unit: string;
+      rows: readonly ProductionPendingPackingRow[];
     };
 
-function displayRowKey(entry: DisplayRow): string {
-  return entry.kind === "item"
-    ? entry.row.item.code_new ? `item:${entry.row.item.code_new}` : `old:${entry.row.item.code_old}`
-    : entry.kind;
+function displayRowKey(
+  entry: DisplayRow,
+): string {
+  if (entry.kind === "item") {
+    return `item:${entry.row.production_order_id}`;
+  }
+
+  if (entry.kind === "total") {
+    return `total:${entry.unit}`;
+  }
+
+  return "empty";
 }
 
 /* -------------------------------------------------------------------------- */
@@ -324,19 +486,11 @@ export function ProductionPendingPackingTable({
   rows,
   totalRows,
   onChange,
-  onViewDaily,
-  onViewMonthly,
-  onDelete,
   disabled = false,
 }: ProductionPendingPackingTableProps) {
-  const onViewDetail =
-    onViewMonthly ?? onViewDaily;
+  const editing = !disabled;
 
-  const detailLabel = onViewMonthly
-    ? "รายเดือน"
-    : "รายวัน";
-
-  const showTotal = totalRows.length > 0;
+  const unitTotals = groupRowsByUnit(totalRows);
 
   const displayRows: DisplayRow[] = rows.map(
     (row) => ({
@@ -345,12 +499,21 @@ export function ProductionPendingPackingTable({
     }),
   );
 
-  if (rows.length === 0 && showTotal) {
-    displayRows.push({ kind: "empty" });
+  if (
+    rows.length === 0 &&
+    totalRows.length > 0
+  ) {
+    displayRows.push({
+      kind: "empty",
+    });
   }
 
-  if (showTotal) {
-    displayRows.push({ kind: "total" });
+  for (const total of unitTotals) {
+    displayRows.push({
+      kind: "total",
+      unit: total.unit,
+      rows: total.rows,
+    });
   }
 
   /* ------------------------------------------------------------------------ */
@@ -369,9 +532,10 @@ export function ProductionPendingPackingTable({
       label: column.label,
       groupLabel,
       numeric: true,
-      width: closing ? 128 : 120,
+      width: closing ? 144 : 120,
       minWidth: 96,
       fitInputValue: true,
+
       headerClassName: closing
         ? "border-l"
         : undefined,
@@ -385,19 +549,31 @@ export function ProductionPendingPackingTable({
 
       render: (entry) => {
         if (entry.kind === "item") {
-          if (disabled) {
+          const field = column.field;
+
+          if (
+            editing &&
+            isUsageField(field)
+          ) {
             return (
-              <ReportQuantity
-                value={entry.row.summary[column.field]}
+              <QuantityInput
+                row={entry.row}
+                column={{
+                  field,
+                  label: column.label,
+                }}
+                onChange={onChange}
               />
             );
           }
 
           return (
-            <QuantityInput
-              row={entry.row}
-              column={column}
-              onChange={onChange}
+            <ReportQuantity
+              value={readQuantity(
+                entry.row,
+                field,
+                editing,
+              )}
             />
           );
         }
@@ -406,20 +582,15 @@ export function ProductionPendingPackingTable({
           return null;
         }
 
-        const total = sumColumn(
-          totalRows,
-          column.field,
+        return (
+          <ReportQuantity
+            value={sumColumn(
+              entry.rows,
+              column.field,
+              editing,
+            )}
+          />
         );
-
-        if (total === null) {
-          return (
-            <span className="text-xs text-destructive">
-              ตรวจสอบข้อมูล
-            </span>
-          );
-        }
-
-        return total;
       },
     };
   }
@@ -442,12 +613,7 @@ export function ProductionPendingPackingTable({
           return {
             colSpan: visibleColumns.filter(
               ({ key }) =>
-                [
-                  "no",
-                  "code_new",
-                  "code_old",
-                  "name",
-                ].includes(key),
+                IDENTITY_COLUMN_KEYS.includes(key),
             ).length,
             rowHeader: true,
             className:
@@ -458,7 +624,8 @@ export function ProductionPendingPackingTable({
         if (entry.kind === "empty") {
           return {
             colSpan: visibleColumns.length,
-            className: "px-4 py-12 text-center",
+            className:
+              "px-4 py-12 text-center",
           };
         }
 
@@ -470,7 +637,7 @@ export function ProductionPendingPackingTable({
 
       render: (entry) => {
         if (entry.kind === "total") {
-          return "ST";
+          return `ST (${entry.unit})`;
         }
 
         if (entry.kind === "empty") {
@@ -487,8 +654,46 @@ export function ProductionPendingPackingTable({
           );
         }
 
-        return entry.row.item.no;
+        return entry.row.no;
       },
+    },
+
+    {
+      key: "document_no",
+      label: "เลขที่ใบสั่งผลิต",
+      width: 168,
+      minWidth: 136,
+      hideable: false,
+
+      cellProps: () => ({
+        className:
+          "whitespace-nowrap font-semibold text-foreground",
+      }),
+
+      render: (entry) =>
+        entry.kind === "item"
+          ? entry.row.document_no
+          : null,
+    },
+
+    {
+      key: "production_date",
+      label: "วันที่ผลิต",
+      width: 120,
+      minWidth: 112,
+      headerClassName: "text-center",
+
+      cellProps: () => ({
+        className:
+          "whitespace-nowrap text-center tabular-nums",
+      }),
+
+      render: (entry) =>
+        entry.kind === "item"
+          ? formatProductionDate(
+              entry.row.production_date,
+            )
+          : null,
     },
 
     {
@@ -501,12 +706,13 @@ export function ProductionPendingPackingTable({
       headerClassName: "text-center",
 
       cellProps: () => ({
-        className: "font-semibold text-foreground",
+        className:
+          "font-semibold text-foreground",
       }),
 
       render: (entry) =>
         entry.kind === "item"
-          ? entry.row.item.code_new
+          ? (entry.row.code_new ?? "")
           : null,
     },
 
@@ -519,17 +725,18 @@ export function ProductionPendingPackingTable({
       headerClassName: "text-center",
 
       cellProps: () => ({
-        className: "font-semibold text-foreground",
+        className:
+          "font-semibold text-foreground",
       }),
 
       render: (entry) =>
         entry.kind === "item"
-          ? (entry.row.item.code_old || "—")
+          ? (entry.row.code_old ?? "")
           : null,
     },
 
     {
-      key: "name",
+      key: "product_name",
       label: "รายการ",
       width: 208,
       minWidth: 120,
@@ -537,16 +744,39 @@ export function ProductionPendingPackingTable({
 
       cellProps: () => ({
         className:
-          "max-w-60 whitespace-normal font-medium leading-relaxed text-foreground",
+          "max-w-60 whitespace-normal font-medium " +
+          "leading-relaxed text-foreground",
       }),
 
       render: (entry) =>
         entry.kind === "item"
-          ? entry.row.item.name
+          ? entry.row.product_name
           : null,
     },
 
-    quantityColumn(OPENING_COLUMN),
+    {
+      key: "unit",
+      label: "หน่วย",
+      width: 88,
+      minWidth: 72,
+      hideable: false,
+      headerClassName: "text-center",
+
+      cellProps: () => ({
+        className:
+          "whitespace-nowrap text-center font-medium",
+      }),
+
+      render: (entry) => {
+        if (entry.kind === "total") {
+          return entry.unit;
+        }
+
+        return entry.kind === "item"
+          ? entry.row.unit
+          : null;
+      },
+    },
 
     quantityColumn(RECEIVED_COLUMN),
 
@@ -559,135 +789,11 @@ export function ProductionPendingPackingTable({
     ),
 
     quantityColumn(CLOSING_COLUMN),
-
-    {
-      key: "remark",
-      label: "หมายเหตุ",
-      width: 280,
-      minWidth: 180,
-      textOverflow: "wrap",
-
-      cellProps: () => ({
-        className: "whitespace-normal align-top",
-      }),
-
-      render: (entry) => {
-        if (entry.kind !== "item") {
-          return null;
-        }
-
-        if (entry.row.remark.trim() === "") {
-          return (
-            <span className="text-muted-foreground">
-              —
-            </span>
-          );
-        }
-
-        return (
-          <div className="max-h-40 space-y-1 overflow-y-auto py-1 text-left text-xs">
-            <p className="whitespace-pre-wrap wrap-break-word text-foreground">
-              {entry.row.remark}
-            </p>
-          </div>
-        );
-      },
-    },
   ];
-
-  /* ------------------------------------------------------------------------ */
-  /* Detail column                                                            */
-  /* ------------------------------------------------------------------------ */
-
-  if (onViewDetail) {
-    columns.push({
-      key: "detail",
-      label: detailLabel,
-      width: 144,
-      minWidth: 120,
-      headerClassName: "text-center",
-
-      cellProps: () => ({
-        className: "text-center",
-      }),
-
-      render: (entry) => {
-        if (entry.kind !== "item") {
-          return null;
-        }
-
-        return (
-          <Button
-            type="button"
-            size="sm"
-            variant="outline"
-            onClick={() => onViewDetail(entry.row)}
-            aria-label={`ดูข้อมูล${detailLabel}ของ ${entry.row.item.name}`}
-          >
-            <CalendarDays
-              className="size-4"
-              aria-hidden="true"
-            />
-
-            ดู{detailLabel}
-          </Button>
-        );
-      },
-    });
-  }
-
-  /* ------------------------------------------------------------------------ */
-  /* Action column                                                            */
-  /* ------------------------------------------------------------------------ */
-
-  if (onDelete) {
-    columns.push({
-      key: "actions",
-      label: "จัดการ",
-      width: 96,
-      minWidth: 80,
-      hideable: false,
-      headerClassName: "text-center",
-
-      cellProps: () => ({
-        className: "text-center",
-      }),
-
-      render: (entry) => {
-        if (entry.kind !== "item") {
-          return null;
-        }
-
-        return (
-          <RowActionMenu>
-            <RowActionItem
-              type="button"
-              disabled={disabled}
-              onClick={() => onDelete(entry.row)}
-              aria-label={`ลบรายการ ${entry.row.item.code_new} ${entry.row.item.name}`}
-              className="w-full justify-start text-destructive"
-            >
-              <Trash2
-                className="size-4"
-                aria-hidden="true"
-              />
-
-              ลบ
-            </RowActionItem>
-          </RowActionMenu>
-        );
-      },
-    });
-  }
 
   /* ------------------------------------------------------------------------ */
   /* Render                                                                   */
   /* ------------------------------------------------------------------------ */
-
-  const minWidth =
-    1980 +
-    (onViewDetail ? 144 : 0) +
-    (onDelete ? 96 : 0);
 
   return (
     <section
@@ -701,18 +807,25 @@ export function ProductionPendingPackingTable({
           </h2>
 
           <p className="text-sm text-muted-foreground">
-            ข้อมูลสินค้า{" "}
+            ข้อมูลใบสั่งผลิต{" "}
             {rows.length.toLocaleString("th-TH")}{" "}
             รายการ ·
             {disabled
               ? " แสดงข้อมูลอย่างเดียว"
-              : " แก้ไขตัวเลขในหน้าบ้านได้"}
+              : " แก้ไขยอดจ่ายสะสมได้"}
           </p>
         </div>
 
-        <p className="text-xs text-muted-foreground">
-          เลื่อนตารางในแนวนอนเพื่อดูคอลัมน์ทั้งหมด
-        </p>
+        <div className="space-y-1 text-xs text-muted-foreground">
+          <p>
+            เลื่อนตารางในแนวนอนเพื่อดูคอลัมน์ทั้งหมด
+          </p>
+
+          <p>
+            ST แสดงยอดรวมทั้งหมดในงวดที่เลือก
+            โดยแยกตามหน่วยสินค้า
+          </p>
+        </div>
       </div>
 
       <FactoryDataTable
@@ -724,7 +837,7 @@ export function ProductionPendingPackingTable({
             ? "border-t bg-white font-semibold text-black hover:bg-white"
             : ""
         }
-        minWidth={minWidth}
+        minWidth={2017}
         variant="history"
         emptyMessage="ไม่พบรายการสินค้า"
       />

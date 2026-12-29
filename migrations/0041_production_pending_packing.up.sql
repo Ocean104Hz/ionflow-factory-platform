@@ -6,7 +6,10 @@ SET LOCAL statement_timeout = '45s';
 
 SELECT pg_catalog.pg_advisory_xact_lock(20261203, 41);
 
--- ตรวจสอบฐานข้อมูลและสิทธิ์ก่อนสร้างตาราง
+-- =========================================================
+-- 1. ตรวจสอบฐานข้อมูลและสิทธิ์
+-- =========================================================
+
 DO $$
 BEGIN
   IF current_database() <> 'production'
@@ -41,224 +44,164 @@ BEGIN
 END $$;
 
 -- =========================================================
--- 1. ทะเบียนสินค้ารอบรรจุ
+-- 2. ตารางสินค้ารอบรรจุ
 -- =========================================================
 
-CREATE TABLE foliar_fertilizer.production_pending_packing_items (
-  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+CREATE TABLE IF NOT EXISTS
+  foliar_fertilizer.production_pending_packing (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
 
-  code_new text UNIQUE
-    CHECK (
-      code_new <> ''
-      AND code_new = upper(btrim(code_new))
-    ),
+    -- ใบสั่งผลิตต้นทาง
+    production_order_id text NOT NULL UNIQUE,
+    document_no text NOT NULL,
+    production_date date NOT NULL,
 
-  code_old text CHECK (code_old <> '' AND code_old = upper(btrim(code_old))),
-  CONSTRAINT pending_packing_item_has_code CHECK (code_new IS NOT NULL OR code_old IS NOT NULL),
+    -- ข้อมูลสินค้า
+    code_new text,
+    code_old text,
+    product_name text NOT NULL,
+    unit text NOT NULL,
 
-  name text NOT NULL
-    CHECK (btrim(name) <> ''),
+    -- รับเข้า
+    received_quantity numeric NOT NULL DEFAULT 0,
 
-  unit text NOT NULL
-    CHECK (btrim(unit) <> ''),
+    -- จ่ายออก
+    used_for_production numeric NOT NULL DEFAULT 0,
+    used_for_packaging numeric NOT NULL DEFAULT 0,
+    other_issues numeric NOT NULL DEFAULT 0,
 
-  is_active boolean NOT NULL DEFAULT true,
+    -- โอนสินค้า
+    transfer_kan_1 numeric NOT NULL DEFAULT 0,
+    transfer_kan_3 numeric NOT NULL DEFAULT 0,
+    transfer_ico numeric NOT NULL DEFAULT 0,
+    transfer_bio numeric NOT NULL DEFAULT 0,
 
-  created_at timestamptz NOT NULL
-    DEFAULT clock_timestamp(),
+    -- วันที่สร้างและแก้ไข
+    created_at timestamptz NOT NULL
+      DEFAULT clock_timestamp(),
 
-  updated_at timestamptz NOT NULL
-    DEFAULT clock_timestamp()
-);
+    updated_at timestamptz NOT NULL
+      DEFAULT clock_timestamp(),
 
--- =========================================================
--- 2. รายการเคลื่อนไหวสินค้ารอบรรจุ
--- =========================================================
+    -- ต้องมีรหัสสินค้าอย่างน้อยหนึ่งรหัส
+    CONSTRAINT pending_packing_has_code
+      CHECK (
+        code_new IS NOT NULL
+        OR code_old IS NOT NULL
+      ),
 
-CREATE TABLE foliar_fertilizer.production_pending_packing_movements (
-  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    -- ป้องกันจำนวนติดลบ
+    CONSTRAINT pending_packing_quantity_check
+      CHECK (
+        received_quantity >= 0
+        AND received_quantity < 'Infinity'::numeric
+        AND used_for_production >= 0
+        AND used_for_packaging >= 0
+        AND other_issues >= 0
+        AND transfer_kan_1 >= 0
+        AND transfer_kan_3 >= 0
+        AND transfer_ico >= 0
+        AND transfer_bio >= 0
+      ),
 
-  item_id uuid NOT NULL
-    REFERENCES foliar_fertilizer.production_pending_packing_items(id)
-    ON DELETE RESTRICT,
-
-  movement_date date NOT NULL,
-
-  movement_type text NOT NULL
-    CHECK (
-      movement_type IN (
-        'OPENING_BALANCE',
-        'RECEIVED',
-        'USED_FOR_PRODUCTION',
-        'USED_FOR_PACKAGING',
-        'OTHER_ISSUES',
-        'TRANSFER_KAN_1',
-        'TRANSFER_KAN_3',
-        'TRANSFER_ICO',
-        'TRANSFER_BIO'
+    -- ป้องกันยอดคงเหลือติดลบ
+    CONSTRAINT pending_packing_balance_check
+      CHECK (
+        received_quantity >= (
+          used_for_production
+          + used_for_packaging
+          + other_issues
+          + transfer_kan_1
+          + transfer_kan_3
+          + transfer_ico
+          + transfer_bio
+        )
       )
-    ),
-
-  quantity numeric NOT NULL
-    CHECK (
-      quantity >= 0
-      AND quantity < 'Infinity'::numeric
-      AND (
-        movement_type = 'OPENING_BALANCE'
-        OR quantity > 0
-      )
-    ),
-
-  source_type text NOT NULL
-    CHECK (btrim(source_type) <> ''),
-
-  source_document_id text NOT NULL
-    CHECK (btrim(source_document_id) <> ''),
-
-  source_document_no text,
-
-  source_line_id text NOT NULL
-    CHECK (btrim(source_line_id) <> ''),
-
-  status text NOT NULL DEFAULT 'CONFIRMED'
-    CHECK (
-      status IN (
-        'CONFIRMED',
-        'CANCELLED'
-      )
-    ),
-
-  remark text NOT NULL DEFAULT '',
-
-  created_at timestamptz NOT NULL
-    DEFAULT clock_timestamp(),
-
-  updated_at timestamptz NOT NULL
-    DEFAULT clock_timestamp(),
-
-  CONSTRAINT pending_packing_source_unique
-    UNIQUE (
-      source_type,
-      source_document_id,
-      source_line_id,
-      movement_type
-    )
-);
-
--- =========================================================
--- 3. ประวัติการเปลี่ยนแปลง
--- =========================================================
-
-CREATE TABLE foliar_fertilizer.production_pending_packing_history (
-  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-
-  movement_id uuid NOT NULL
-    REFERENCES foliar_fertilizer.production_pending_packing_movements(id)
-    ON DELETE RESTRICT,
-
-  action text NOT NULL
-    CHECK (
-      action IN (
-        'CREATE',
-        'UPDATE',
-        'CANCEL'
-      )
-    ),
-
-  before_data jsonb,
-
-  after_data jsonb NOT NULL
-    CHECK (jsonb_typeof(after_data) = 'object'),
-
-  changed_by bigint NOT NULL
-    REFERENCES foliar_fertilizer.app_users(id),
-
-  created_at timestamptz NOT NULL
-    DEFAULT clock_timestamp(),
-
-  CHECK (
-    (
-      action = 'CREATE'
-      AND before_data IS NULL
-    )
-    OR (
-      action IN ('UPDATE', 'CANCEL')
-      AND before_data IS NOT NULL
-      AND jsonb_typeof(before_data) = 'object'
-    )
-  )
-);
-
--- =========================================================
--- 4. Index สำหรับค้นหาและคำนวณยอด
--- =========================================================
-
--- Orders can arrive with only the legacy product code.
-CREATE UNIQUE INDEX pending_packing_items_old_only_idx
-  ON foliar_fertilizer.production_pending_packing_items(code_old)
-  WHERE code_new IS NULL;
-
-CREATE INDEX pending_packing_items_name_idx
-  ON foliar_fertilizer.production_pending_packing_items(name);
-
-CREATE INDEX pending_packing_movements_item_date_idx
-  ON foliar_fertilizer.production_pending_packing_movements(
-    item_id,
-    movement_date
-  )
-  WHERE status = 'CONFIRMED';
-
-CREATE INDEX pending_packing_movements_date_idx
-  ON foliar_fertilizer.production_pending_packing_movements(
-    movement_date,
-    movement_type
-  )
-  WHERE status = 'CONFIRMED';
-
-CREATE UNIQUE INDEX pending_packing_opening_unique_idx
-  ON foliar_fertilizer.production_pending_packing_movements(
-    item_id
-  )
-  WHERE movement_type = 'OPENING_BALANCE'
-    AND status = 'CONFIRMED';
-
-CREATE INDEX pending_packing_history_movement_idx
-  ON foliar_fertilizer.production_pending_packing_history(
-    movement_id,
-    created_at DESC
   );
 
 -- =========================================================
--- 5. กำหนดสิทธิ์ Application
+-- 3. Index สำหรับค้นหาข้อมูล
 -- =========================================================
 
-GRANT SELECT, INSERT, UPDATE
-ON foliar_fertilizer.production_pending_packing_items
-TO foliar_fertilizer_app;
+CREATE INDEX IF NOT EXISTS pending_packing_date_idx
+  ON foliar_fertilizer.production_pending_packing (
+    production_date
+  );
 
-GRANT SELECT, INSERT, UPDATE
-ON foliar_fertilizer.production_pending_packing_movements
-TO foliar_fertilizer_app;
+CREATE INDEX IF NOT EXISTS pending_packing_document_no_idx
+  ON foliar_fertilizer.production_pending_packing (
+    document_no
+  );
 
-GRANT SELECT, INSERT
-ON foliar_fertilizer.production_pending_packing_history
+-- =========================================================
+-- 4. กำหนดสิทธิ์ Application
+-- =========================================================
+
+GRANT SELECT, INSERT, UPDATE, DELETE
+ON foliar_fertilizer.production_pending_packing
 TO foliar_fertilizer_app;
 
 -- =========================================================
--- 6. ตรวจสอบหลังสร้างตาราง
+-- 5. ตรวจสอบหลังสร้างตาราง
 -- =========================================================
 
 DO $$
+DECLARE
+  actual_columns text[];
+  expected_columns text[] := ARRAY[
+    'id',
+    'production_order_id',
+    'document_no',
+    'production_date',
+    'code_new',
+    'code_old',
+    'product_name',
+    'unit',
+    'received_quantity',
+    'used_for_production',
+    'used_for_packaging',
+    'other_issues',
+    'transfer_kan_1',
+    'transfer_kan_3',
+    'transfer_ico',
+    'transfer_bio',
+    'created_at',
+    'updated_at'
+  ];
 BEGIN
+  SELECT array_agg(
+    column_name::text
+    ORDER BY ordinal_position
+  )
+  INTO actual_columns
+  FROM information_schema.columns
+  WHERE table_schema = 'foliar_fertilizer'
+    AND table_name = 'production_pending_packing';
+
   IF to_regclass(
-    'foliar_fertilizer.production_pending_packing_items'
+    'foliar_fertilizer.production_pending_packing'
   ) IS NULL
-  OR to_regclass(
-    'foliar_fertilizer.production_pending_packing_movements'
-  ) IS NULL
-  OR to_regclass(
-    'foliar_fertilizer.production_pending_packing_history'
-  ) IS NULL
+  OR actual_columns IS DISTINCT FROM expected_columns
+  OR NOT has_table_privilege(
+    'foliar_fertilizer_app',
+    'foliar_fertilizer.production_pending_packing',
+    'SELECT'
+  )
+  OR NOT has_table_privilege(
+    'foliar_fertilizer_app',
+    'foliar_fertilizer.production_pending_packing',
+    'INSERT'
+  )
+  OR NOT has_table_privilege(
+    'foliar_fertilizer_app',
+    'foliar_fertilizer.production_pending_packing',
+    'UPDATE'
+  )
+  OR NOT has_table_privilege(
+    'foliar_fertilizer_app',
+    'foliar_fertilizer.production_pending_packing',
+    'DELETE'
+  )
   THEN
     RAISE EXCEPTION
       'Pending packing migration postflight failed';
