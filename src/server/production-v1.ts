@@ -109,7 +109,34 @@ const stockSourceOrder: Record<StockIngredientSource, number> = {
   raw_material_code: 0,
   customer_material: 1,
   remaining_material_ff: 2,
+  pending_packing: 3,
 };
+
+/** Active products of /production_pending_packing. The item id stays the same when a code or name is corrected. */
+async function loadPendingPackingOptions(client: PoolClient) {
+  const { rows } = await client.query<{
+    id: string;
+    code: string;
+    name: string;
+    unit: string;
+  }>(`
+    SELECT
+      id::text AS id,
+      BTRIM(COALESCE(code_new, code_old)) AS code,
+      BTRIM(name) AS name,
+      BTRIM(unit) AS unit
+    FROM foliar_fertilizer.production_pending_packing_items
+    WHERE is_active
+  `);
+  return rows.map((row) => ({
+    ...row,
+    id: `pend-pack:${row.id}`,
+    source: "pending_packing" as const,
+    detail: [stockIngredientSources.pending_packing, row.unit]
+      .filter(Boolean)
+      .join(" · "),
+  }));
+}
 
 async function loadStockIngredientOptions(
   client: PoolClient,
@@ -252,6 +279,7 @@ async function loadStockIngredientOptions(
         .filter(Boolean)
         .join(" · "),
     })),
+    ...(await loadPendingPackingOptions(client)),
   ];
 
   return options.sort((left, right) => {
@@ -270,6 +298,7 @@ const stockMasterSourceOrder: Record<StockMasterSource, number> = {
   stock_products_bio: 1,
   stock_wip_ff: 2,
   stock_rm_ff: 3,
+  pending_packing: 4,
 };
 
 async function loadStockMasterOptions(
@@ -507,6 +536,7 @@ async function loadStockMasterOptions(
         .filter(Boolean)
         .join(" · "),
     })),
+    ...(await loadPendingPackingOptions(client)),
   ];
 
   return options.sort((left, right) => {

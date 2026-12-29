@@ -61,6 +61,10 @@
 
 ## Part 4 — Production Readiness & Database Migration
 
+**BIO-01 หลัง 0008** [ตรวจ Template และสิทธิ์แล้ว](release-verification.md) เหลือหลักฐานสิทธิ์ที่สืบทอด บัญชี Job แยก โครงการ Runtime Secret การตั้งค่าและยืนยัน login จริง รวมการตรวจบริการและ E2E ก่อนอนุมัติเปิดใช้งาน
+
+**Platform 0003–0008 APPLIED / VERIFIED** [ผลกู้ Local 18.7 และตรวจ Production](release-verification.md) ปิดเฉพาะขั้น Migration ของ Registry ไม่รันซ้ำ คงเกณฑ์อนุมัติ Template, Job identity, บริการแยกโรงงาน และการตรวจจริงก่อนเปิด Worker ตามเดิม
+
 **รอตรวจทานเอกสาร** [แนวทางพัฒนาคู่ขนานของสองทีม](CODING-STANDARDS.md) และ [รายการตรวจ PR](PR-CHECKLIST.md) ใช้ประกอบ Part เดิม ไม่เพิ่ม Part หรือเปลี่ยนเงื่อนไข Release A และ B
 
 **ลำดับปล่อยภายใน Part 4 ณ 29 ธ.ค. 2026** ให้ Foliar เดิมมาก่อน [Release A](release-verification.md) ผ่าน Build และการซ้อม 0042 บน 18.7 รอยืนยันยอดจากคลัง หลักฐาน migration และการกู้คืน เวลาหยุดเขียน การ Apply พร้อม postflight และ smoke test รุ่นที่จะใช้งานจริง ห้ามรัน 0037–0041 ซ้ำ ส่วน Release B รอ bootstrap และการเปิด provisioning/บริการใหม่โดยยังไม่บังคับ deployment ชุดนี้กับ A

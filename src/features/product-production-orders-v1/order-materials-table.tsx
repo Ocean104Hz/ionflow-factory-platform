@@ -98,7 +98,7 @@ export function OrderMaterialsTable({ rows, setRows, output, formulaOutput, outp
         <PurchasingPickerDialog
           title="เลือกวัตถุดิบ"
           description="ทะเบียนรหัสวัตถุดิบ RM วัสดุคงเหลือลูกค้า และวัสดุคงเหลือ"
-          rows={stock.filter((item) => !rows.some((row) => row.id === item.id)).map((item) => ({ id: item.id, code: item.code || "-", name: item.name || "-", detail: item.detail, option: item }))}
+          rows={stock.filter((item) => item.source !== "pending_packing" && !rows.some((row) => row.id === item.id)).map((item) => ({ id: item.id, code: item.code || "-", name: item.name || "-", detail: item.detail, option: item }))}
           onClose={() => setPicking(false)}
           onSelect={({ option }) => { setRows((current) => insertMaterial(current, stockMaterial(option))); setPicking(false); }}
         />

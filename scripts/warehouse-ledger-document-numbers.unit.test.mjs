@@ -119,3 +119,16 @@ test("forms, histories and papers show the number", () => {
   assert.match(read("material-receiving-inspection/material-receiving-inspection-workspace.tsx"), /columns=\{\[\s*\{ key: "document_no", label: "เลขที่เอกสาร"/);
   assert.match(read("material-receiving-inspection/material-receiving-inspection-form.tsx"), /<DocumentNumberField/);
 });
+
+test("material_receiving_inspection: the unit is saved, old documents save without one, and an old page cannot erase it", async () => {
+  const item = cases.find(({ kind }) => kind === "material_receiving_inspection");
+  const user = { id: "12", roles: [], modules: [item.kind], displayName: "u", email: "u@test" };
+  const stored = { ...inspection(), id, created_at: "2026-12-28T00:00:00.000Z", updated_at: "2026-12-28T00:00:00.000Z" };
+  const without = { ...stored };
+  delete without.quantity_unit;
+  const save = async (previous, document) => (await writeQcDocument(user, item.kind, { action: "save", document, version: 1 }, fake(item, { previous }).connect)).saved.quantity_unit;
+  assert.equal(await save(without, { ...stored, quantity_unit: "ขวด" }), "ขวด");
+  assert.equal(await save(without, without), "");
+  assert.equal(await save({ ...stored, quantity_unit: "ขวด" }, without), "ขวด");
+  assert.equal(await save({ ...stored, quantity_unit: "ขวด" }, { ...stored, quantity_unit: "" }), "");
+});

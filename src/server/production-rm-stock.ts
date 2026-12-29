@@ -71,8 +71,8 @@ export async function moveMaterialStock(
   const result: MaterialStockResult = { stockPostings: [], stockSkipped: [], stockShort: [] };
   const wanted = new Map<string, { name: string; quantity: string }>();
   for (const item of materials) {
-    // Packaging stores and typed rows such as water are not raw material stock.
-    if (isManualMaterial(item.materialId) || /^(?:cust|rem)-mat:/.test(item.materialId) || !item.code.trim()) {
+    // Packaging stores, pending-packing products and typed rows such as water are not raw material stock.
+    if (isManualMaterial(item.materialId) || /^(?:cust-mat|rem-mat|pend-pack):/.test(item.materialId) || !item.code.trim()) {
       result.stockSkipped.push({ name: item.name, reason: "ไม่ใช่รายการในสต๊อก RM" });
       continue;
     }

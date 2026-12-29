@@ -1,115 +1,136 @@
 import "server-only";
+import type { PoolClient } from "pg";
 import type { StockWriteQueries } from "../../app/api/stock/_lib/stock-write-database.ts";
-import { stockGroup, validPeriod, type StockRow } from "../features/stock_products_bio/stock_products_bio_domain.ts";
+import { STOCK_SHEET, stockGroup, validPeriod, type PreviewRow, type StockRow } from "../features/stock_products_bio/stock_products_bio_domain.ts";
 import { parseStoredRows } from "../features/stock_products_bio/stock_products_bio_client.ts";
+import { newDraftRow } from "../features/stock_products_bio/stock_products_bio_draft.ts";
 import { addToStockCell, isStockTotalRow, recalcStockRow } from "../features/stock_products_bio/stock_products_bio_totals.ts";
-import type { FinishedGoodsItem, FinishedGoodsStockPosting } from "../features/finished-goods-orders/finished-goods-order-domain.ts";
+import type { FinishedGoodsItem, FinishedGoodsOrder, FinishedGoodsStockPosting } from "../features/finished-goods-orders/finished-goods-order-domain.ts";
+import {
+  addedRemark, assertBalance, codeKey, FinishedGoodsStockError, pickRow, readStockLookup, replacedError, rowsFor, sameStockEffect, stockField,
+  type StockField, type StockOrder,
+} from "./finished-goods-orders-stock-shared.ts";
 import { readBioReport } from "./stock-products-bio/repository.ts";
 
-export class BioStockPostingError extends Error {}
+const PAGE = "สต็อกสินค้า BIO";
+type Entry = { id: string; period: string; row: StockRow; before: string; changed: boolean };
+type Report = { all: PreviewRow[]; stock: Entry[] };
 
-type Direction = 1 | -1;
-type Target = { period: string; day: number | null; field: "received_in" | "issued_customer"; items: readonly { code: string; quantity: string }[] };
-
-// Stock is continuous: periods only group the BIO screen. A product is posted to the most recent period that has its code.
-async function periodsByCode(db: StockWriteQueries, codes: readonly string[]): Promise<Map<string, string>> {
-  const periods = await db.query(
-    `SELECT DISTINCT to_char(d.document_date,'YYYY-MM') AS period FROM foliar_fertilizer.m_stock_documents d
-     WHERE d.document_type='SNAPSHOT' AND d.status='CONFIRMED' AND d.customer_id IS NULL AND d.source_group_code LIKE 'stock_products_bio:stock:%'
-     ORDER BY period DESC`,
-    [],
-  );
-  const found = new Map<string, string>();
-  for (const entry of periods) {
-    const period = entry.period;
-    if (typeof period !== "string" || !validPeriod(period)) continue;
-    const stored = await readBioReport(db, period);
-    const present = new Set(parseStoredRows({ ok: true, rows: stored }, period).flatMap(row => row.kind === "stock" ? [row.item.code.text.trim()] : []));
-    for (const code of codes) if (!found.has(code) && present.has(code)) found.set(code, period);
-    if (found.size === codes.length) break;
-  }
-  if (periods.length === 0) throw new BioStockPostingError("ยังไม่มีข้อมูลสต็อกสินค้า BIO");
-  return found;
+// Edited cells become plain values, as in the BIO editor. คงเหลือ is recalculated from the amounts.
+function move(entry: Entry, code: string, field: StockField, day: number, delta: string): void {
+  const { row } = entry;
+  const daily = day === 0 ? undefined : row.daily.find(value => value.day === day);
+  const dailyValue = daily ? addToStockCell(daily.values[field], delta) : null;
+  const summaryValue = addToStockCell(row.summary[field], delta);
+  if ((day !== 0 && dailyValue === null) || summaryValue === null) throw new FinishedGoodsStockError(`ยอดใน${PAGE} รหัส ${code} ไม่ใช่ตัวเลข กรุณาตรวจสอบหน้า${PAGE}`);
+  if (summaryValue.startsWith("-") || dailyValue?.startsWith("-")) throw new FinishedGoodsStockError(`ยอดใน${PAGE} รหัส ${code} น้อยกว่าจำนวนที่ต้องคืน กรุณาตรวจสอบหน้า${PAGE}`);
+  entry.row = recalcStockRow({
+    ...row,
+    summary: { ...row.summary, [field]: { text: summaryValue } },
+    daily: dailyValue === null ? row.daily : row.daily.map(value => value.day === day ? { ...value, values: { ...value.values, [field]: { text: dailyValue } } } : value),
+  });
+  if (addToStockCell(entry.row.summary.remaining_quantity, "0") === null) throw new FinishedGoodsStockError(`ยอดคงเหลือใน${PAGE} รหัส ${code} ไม่ใช่ตัวเลข กรุณาตรวจสอบหน้า${PAGE}`);
+  entry.changed = true;
 }
 
-// direction 1 adds the quantity to the field, -1 takes it back out (used when an order is edited or deleted).
-// Stock may never go negative.
-async function applyToBioStock(db: StockWriteQueries, target: Target, direction: Direction): Promise<FinishedGoodsStockPosting[]> {
-  const { period, day, field } = target;
-  // Same lock as BIO imports and draft saves.
-  await db.query("SELECT pg_advisory_xact_lock(hashtext($1::text), $2::integer)", ["stock_products_bio", Number(period.replace("-", ""))]);
-  const stored = await readBioReport(db, period);
-  const rows = parseStoredRows({ ok: true, rows: stored }, period);
-  const stock = rows.map((row, index) => ({ row, id: stored[index].id })).filter((entry): entry is { row: StockRow; id: string } => entry.row.kind === "stock" && !isStockTotalRow(entry.row));
-  if (stock.length === 0) throw new BioStockPostingError("ยังไม่มีข้อมูลสต็อกสินค้า BIO");
+/**
+ * Moves the order's "bio" rows on /stock_products_bio and undoes what its earlier save moved. `full` null means delete.
+ * Stock is continuous: a product is posted to the newest month that lists it, or added to the newest month when none does.
+ * Day 0 in a posting means no daily column was touched (order date outside that month).
+ * The caller owns the transaction, so the order and the stock change commit together.
+ */
+export async function syncFinishedGoodsBioStock(client: PoolClient, full: StockOrder | null, previous?: FinishedGoodsOrder): Promise<FinishedGoodsStockPosting[]> {
+  const order = full && rowsFor("bio", full);
+  const old = previous?.stockPostings ?? [];
+  if (order && previous && sameStockEffect(rowsFor("bio", previous), order)) return old;
+  const field = order && order.items.length > 0 ? stockField(order) : null;
+  if (!field && old.length === 0) return [];
 
-  const totals = new Map<string, string>();
-  for (const item of target.items) {
-    const sum = addToStockCell({ text: totals.get(item.code) ?? "0" }, item.quantity);
-    if (sum === null) throw new BioStockPostingError(`จำนวนของรหัส ${item.code} ไม่ถูกต้อง`);
-    totals.set(item.code, sum);
+  const db: StockWriteQueries = { query: async (sql, values) => (await client.query(sql, values ? [...values] : undefined)).rows };
+  const periods = (await db.query(
+    `SELECT DISTINCT to_char(d.document_date,'YYYY-MM') AS period FROM foliar_fertilizer.m_stock_documents d
+     WHERE d.document_type='SNAPSHOT' AND d.status='CONFIRMED' AND d.customer_id IS NULL AND d.source_group_code LIKE 'stock_products_bio:stock:%'
+     ORDER BY period`,
+  )).map(row => row.period).filter((period): period is string => typeof period === "string" && validPeriod(period));
+  // Same lock as BIO imports and draft saves, oldest month first.
+  for (const period of periods) await db.query("SELECT pg_advisory_xact_lock(hashtext($1::text), $2::integer)", ["stock_products_bio", Number(period.replace("-", ""))]);
+  periods.reverse();
+
+  const reports = new Map<string, Report>();
+  const report = async (period: string): Promise<Report> => {
+    const known = reports.get(period);
+    if (known) return known;
+    const stored = await readBioReport(db, period);
+    const all = parseStoredRows({ ok: true, rows: stored }, period);
+    const stock = all.flatMap((row, index) => row.kind === "stock" && !isStockTotalRow(row)
+      ? [{ id: stored[index].id, period, row, before: row.summary.remaining_quantity.text.trim(), changed: false }] : []);
+    const loaded = { all, stock };
+    reports.set(period, loaded);
+    return loaded;
+  };
+
+  for (const posting of old) {
+    const entry = periods.includes(posting.period) ? (await report(posting.period)).stock.find(value => value.id === posting.documentId) : undefined;
+    if (entry) move(entry, posting.code, posting.field, posting.day, `-${posting.quantity}`);
+    else if (order) throw replacedError(PAGE, posting.code);
   }
 
   const postings: FinishedGoodsStockPosting[] = [];
-  for (const [code, quantity] of totals) {
-    const matches = stock.filter(entry => entry.row.item.code.text.trim() === code);
-    if (matches.length === 0) throw new BioStockPostingError(`ไม่พบรหัส ${code} ในสต็อกสินค้า BIO`);
-    if (matches.length > 1) throw new BioStockPostingError(`รหัส ${code} ซ้ำกันในสต็อกสินค้า BIO`);
-    const { row, id } = matches[0];
-    const delta = direction === 1 ? quantity : `-${quantity}`;
-    const daily = day === null ? undefined : row.daily.find(entry => entry.day === day);
-    const dailyValue = daily ? addToStockCell(daily.values[field], delta) : null;
-    const summaryValue = addToStockCell(row.summary[field], delta);
-    if ((day !== null && (!daily || dailyValue === null)) || summaryValue === null) throw new BioStockPostingError(`ยอดในสต็อกสินค้า BIO ของรหัส ${code} ไม่ใช่ตัวเลข กรุณาตรวจสอบหน้าสต็อกสินค้า BIO`);
-    if (summaryValue.startsWith("-") || (dailyValue !== null && dailyValue.startsWith("-"))) throw new BioStockPostingError(`ยอดในสต็อกสินค้า BIO ของรหัส ${code} น้อยกว่าจำนวนที่ต้องคืน กรุณาตรวจสอบหน้าสต็อกสินค้า BIO`);
-    // Edited cells become plain values, as in the BIO editor. คงเหลือ is recalculated from the amounts.
-    const next: StockRow = recalcStockRow({
-      ...row,
-      summary: { ...row.summary, [field]: { text: summaryValue } },
-      daily: dailyValue === null ? row.daily : row.daily.map(entry => entry.day === day ? { ...entry, values: { ...entry.values, [field]: { text: dailyValue } } } : entry),
-    });
-    const remaining = next.summary.remaining_quantity.text;
-    if (remaining.startsWith("-") || addToStockCell(next.summary.remaining_quantity, "0") === null) throw new BioStockPostingError(`สต็อกสินค้า BIO รหัส ${code} คงเหลือ ${row.summary.remaining_quantity.text || "0"} ไม่พอสำหรับ ${quantity}`);
+  if (order && field) {
+    if (periods.length === 0) throw new FinishedGoodsStockError(`ยังไม่มีข้อมูล${PAGE}`);
+    const lookup = await readStockLookup(client, order);
+    for (const item of order.items) {
+      const codes = lookup.codes(item);
+      let entry: Entry | undefined;
+      for (const period of periods) {
+        const matches = (await report(period)).stock.filter(value => codes.includes(codeKey(value.row.item.code.text)));
+        if (matches.length > 0) { entry = pickRow(PAGE, item, matches, value => value.row.item.name.text); break; }
+      }
+      const added = !entry;
+      entry ??= await addRow(db, order, item, periods[0], await report(periods[0]));
+      lookup.checkUnit(PAGE, item, entry.row.item.unit.text);
+      const day = order.date.slice(0, 7) === entry.period ? Number(order.date.slice(8, 10)) : 0;
+      const remainingBefore = entry.row.summary.remaining_quantity.text;
+      move(entry, item.code, field, day, item.quantity);
+      postings.push({ code: item.code, period: entry.period, day, field, quantity: item.quantity, documentId: entry.id, remainingBefore, remainingAfter: entry.row.summary.remaining_quantity.text, ...(added ? { added: true as const } : {}) });
+    }
+  }
+
+  for (const entry of [...reports.values()].flatMap(value => value.stock).filter(value => value.changed)) {
+    const { row } = entry;
+    assertBalance(PAGE, row.item.code.text.trim(), entry.before, row.summary.remaining_quantity.text, { remark: row.remark.text, opening: row.summary.balance_quantity.text });
     const updated = await db.query(
       `UPDATE foliar_fertilizer.r_stock_document_lines l SET source_data=$2::json, updated_at=now()
        FROM foliar_fertilizer.m_stock_documents d
        WHERE l.document_id=d.id AND d.id=$1::bigint AND d.source_group_code=$3 AND d.document_type='SNAPSHOT'
          AND d.status='CONFIRMED' AND d.customer_id IS NULL AND l.line_no=1 AND l.item_id IS NULL AND l.owner_kind='UNKNOWN'
        RETURNING l.id::text AS id`,
-      [id, JSON.stringify(next), stockGroup(period)],
+      [entry.id, JSON.stringify(row), stockGroup(entry.period)],
     );
     if (updated.length !== 1) throw new Error("FG_BIO_STOCK_WRITE_MISMATCH");
-    postings.push({ code, period, day: day ?? 0, field, quantity, documentId: id, remainingBefore: row.summary.remaining_quantity.text, remainingAfter: remaining });
   }
   return postings;
 }
 
-// Posts a finished goods order to the stock_products_bio snapshot that holds each product.
-// "stock" adds the quantity as received_in; "order" removes it as issued_customer.
-// Day 0 in a posting means no daily column was touched (order date outside that period).
-// The caller owns the transaction, so the order and the stock change commit together.
-export async function postFinishedGoodsToBioStock(db: StockWriteQueries, input: { date: string; mode: "stock" | "order"; items: readonly FinishedGoodsItem[] }): Promise<FinishedGoodsStockPosting[]> {
-  const codes = [...new Set(input.items.map(item => item.code))];
-  const periods = await periodsByCode(db, codes);
-  const missing = codes.find(code => !periods.has(code));
-  if (missing !== undefined) throw new BioStockPostingError(`ไม่พบรหัส ${missing} ในสต็อกสินค้า BIO`);
-  const byPeriod = new Map<string, FinishedGoodsItem[]>();
-  for (const item of input.items) { const period = periods.get(item.code)!; byPeriod.set(period, [...(byPeriod.get(period) ?? []), item]); }
-  const postings: FinishedGoodsStockPosting[] = [];
-  for (const [period, items] of byPeriod) {
-    // The daily column is only meaningful when the order date falls in that period's month.
-    const day = input.date.slice(0, 7) === period ? Number(input.date.slice(8, 10)) : null;
-    postings.push(...await applyToBioStock(db, { period, day, field: input.mode === "stock" ? "received_in" : "issued_customer", items }, 1));
-  }
-  return postings;
-}
-
-// Undoes earlier postings (same period, field and day) when an order is edited or deleted.
-export async function reverseFinishedGoodsBioPostings(db: StockWriteQueries, postings: readonly FinishedGoodsStockPosting[]): Promise<void> {
-  const groups = new Map<string, FinishedGoodsStockPosting[]>();
-  for (const posting of postings) { const key = `${posting.period}|${posting.field}|${posting.day}`; groups.set(key, [...(groups.get(key) ?? []), posting]); }
-  for (const group of groups.values()) {
-    const first = group[0];
-    await applyToBioStock(db, { period: first.period, day: first.day === 0 ? null : first.day, field: first.field, items: group.map(p => ({ code: p.code, quantity: p.quantity })) }, -1);
-  }
+// Same shape as a product typed into the BIO page by hand.
+async function addRow(db: StockWriteQueries, order: StockOrder, item: FinishedGoodsItem, period: string, report: Report): Promise<Entry> {
+  const blank = newDraftRow(STOCK_SHEET, report.all);
+  if (blank.kind !== "stock") throw new Error("FG_BIO_STOCK_WRITE_MISMATCH");
+  const row: StockRow = {
+    ...blank,
+    item: { ...blank.item, code: { text: item.code }, name: { text: item.name }, unit: { text: order.unitNames[item.unit] ?? "" } },
+    remark: { text: addedRemark(order) },
+  };
+  const saved = await db.query(
+    `WITH added AS (INSERT INTO foliar_fertilizer.m_stock_documents(document_type,document_date,source_group_code,status) VALUES('SNAPSHOT',$1::date,$2,'CONFIRMED') RETURNING id)
+     INSERT INTO foliar_fertilizer.r_stock_document_lines(document_id,line_no,item_id,owner_kind,owner_customer_id,source_sheet_name,source_data,note)
+     SELECT id,1,NULL,'UNKNOWN',NULL,$3,$4::json,$5 FROM added RETURNING document_id::text AS id`,
+    [`${period}-01`, stockGroup(period), STOCK_SHEET, JSON.stringify(row), row.remark.text],
+  );
+  const id = saved[0]?.id;
+  if (saved.length !== 1 || typeof id !== "string") throw new Error("FG_BIO_STOCK_WRITE_MISMATCH");
+  const entry: Entry = { id, period, row, before: "", changed: false };
+  report.all.push(row);
+  report.stock.push(entry);
+  return entry;
 }

@@ -195,9 +195,12 @@ test("packaging can come from remaining and customer materials, but not the RM c
     ...f,
     packaging: [{ materialId, materialSource, materialCode: "PK", materialName: "ขวด", quantity: 1, unit: "ใบ", remarks: "" }],
   });
-  for (const args of [["rem-mat:1", "remaining_material_ff"], ["cust-mat:1", "customer_material"]])
+  for (const args of [["rem-mat:1", "remaining_material_ff"], ["cust-mat:1", "customer_material"], ["pend-pack:1", "pending_packing"]])
     assert.equal(d.saveFormula(s, pack(...args), false, "new", at).formulas.find((row) => row.id === "new").packaging[0].materialId, args[0]);
   assert.throws(() => d.saveFormula(s, pack("rm-code:1", "raw_material_code"), false, "new", at), /ไม่พบบรรจุภัณฑ์/);
+  const own = pack("pend-pack:1", "pending_packing");
+  own.packaging[0].materialCode = s.masters.find((row) => row.id === f.masterId).code.toLowerCase();
+  assert.throws(() => d.saveFormula(s, own, false, "new", at), /ต้นทางเป็นส่วนประกอบของตัวเองไม่ได้/);
 });
 
 test("parent/material references, stock-only types, dates and statuses are checked in domain", () => {

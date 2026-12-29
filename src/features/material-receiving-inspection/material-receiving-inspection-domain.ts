@@ -26,6 +26,7 @@ export type MaterialReceivingInspection = {
   doc_no: string; // The PR/PO reference printed on FR-P2-21; not a generated document number.
   receive_date: string;
   quantity: string;
+  quantity_unit: string; // Unit name from Settings; documents saved before this field have none.
   supplier: string;
   inspector: string;
   groups: Record<GroupKey, InspectionGroup>;
@@ -42,10 +43,13 @@ function blankGroup(): InspectionGroup {
 }
 export function blankInspection(receiveDate = ""): MaterialReceivingInspection {
   return {
-    id: "", document_no: "", doc_no: "", receive_date: receiveDate, quantity: "", supplier: "", inspector: "",
+    id: "", document_no: "", doc_no: "", receive_date: receiveDate, quantity: "", quantity_unit: "", supplier: "", inspector: "",
     groups: { carton: blankGroup(), bottle: blankGroup(), cap: blankGroup() },
     created_at: "", updated_at: "",
   };
+}
+export function inspectionQuantity(document: MaterialReceivingInspection): string {
+  return [document.quantity, document.quantity_unit].filter(Boolean).join(" ");
 }
 export function summarizeInspection(group: InspectionGroup) {
   const pass = group.rows.filter((row) => row.result === "pass").length;
@@ -72,6 +76,7 @@ export function validateInspection(draft: MaterialReceivingInspection, records: 
   if (!validDate(draft.receive_date)) errors.receive_date = "กรุณาระบุวันที่รับที่ถูกต้อง";
   if (!draft.doc_no.trim() || draft.doc_no.length > 100) errors.doc_no = "กรุณาระบุเลขที่ PR/PO ไม่เกิน 100 ตัวอักษร";
   if (!decimal(draft.quantity) || Number(draft.quantity) <= 0 || draft.quantity.length > 40) errors.quantity = "กรุณาระบุจำนวนมากกว่า 0";
+  if ((draft.quantity_unit ?? "").length > 100) errors.quantity_unit = "หน่วยนับต้องไม่เกิน 100 ตัวอักษร";
   if (!draft.supplier.trim() || draft.supplier.length > 200) errors.supplier = "กรุณาระบุผู้ส่งมอบ ไม่เกิน 200 ตัวอักษร";
   if (!draft.inspector.trim() || draft.inspector.length > 200) errors.inspector = "กรุณาระบุผู้ตรวจรับ ไม่เกิน 200 ตัวอักษร";
   let checked = 0;

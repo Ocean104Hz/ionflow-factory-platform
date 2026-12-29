@@ -8,9 +8,10 @@ import {
   canApplyNumberDate,
   type NumberReservation,
 } from "@/src/lib/document-number/contract";
-import type {
-  FinishedGoodsOrder,
-  FinishedGoodsOrderDraft,
+import {
+  finishedGoodsStockWarnings,
+  type FinishedGoodsOrder,
+  type FinishedGoodsOrderDraft,
 } from "./finished-goods-order-domain";
 import {
   deleteFinishedGoodsOrder,
@@ -83,8 +84,9 @@ type Item = {
   quantity: string;
   unit: string;
   note: string;
+  pendingItemId?: string;
 };
-type ItemField = Exclude<keyof Item, "id">;
+type ItemField = Exclude<keyof Item, "id" | "pendingItemId">;
 type Signer = { name: string; date: string };
 const title = "ใบสั่งผลิตสินค้าสำเร็จรูป";
 const fields: { key: ItemField; label: string }[] = [
@@ -159,6 +161,7 @@ export function FinishedGoodsOrderWorkspace() {
   const savingRef = useRef(false);
   const [saveError, setSaveError] = useState("");
   const [notice, setNotice] = useState("");
+  const [stockWarnings, setStockWarnings] = useState<string[]>([]);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [viewing, setViewing] = useState<FinishedGoodsOrder | null>(null);
   const [printOrder, setPrintOrder] = useState<FinishedGoodsOrder | null>(null);
@@ -265,6 +268,7 @@ export function FinishedGoodsOrderWorkspace() {
         code: material.code,
         name: material.name,
         unit: unitFor(material.unit),
+        pendingItemId: material.pendingItemId,
       };
     });
     while (queue.length > 0 && next.length < 100) {
@@ -274,6 +278,7 @@ export function FinishedGoodsOrderWorkspace() {
         code: material.code,
         name: material.name,
         unit: unitFor(material.unit),
+        pendingItemId: material.pendingItemId,
       });
     }
     setItems(next);
@@ -308,7 +313,7 @@ export function FinishedGoodsOrderWorkspace() {
       await deleteFinishedGoodsOrder(record.id, await readFactoryCsrfToken());
       setRecords((previous) => previous.filter((row) => row.id !== record.id));
       setNotice(
-        `ลบ ${record.documentNumber} เรียบร้อยแล้ว${record.stockPostings?.length ? " และคืนยอดสต็อกสินค้า BIO แล้ว" : ""}`,
+        `ลบ ${record.documentNumber} เรียบร้อยแล้ว${record.stockPostings?.length || record.productPostings?.length ? " และคืนยอดในหน้าสต็อกแล้ว" : ""}${record.items.some((item) => item.pendingItemId) ? " และคืนยอดสินค้ารอบรรจุแล้ว" : ""}`,
       );
     } catch (error) {
       setNotice(error instanceof Error ? error.message : "ลบเอกสารไม่สำเร็จ");
@@ -322,6 +327,10 @@ export function FinishedGoodsOrderWorkspace() {
     setPage(1);
   }
   const filtered = filterFinishedGoodsOrders(records, filters);
+  const pendingCount = items.filter((item) => item.pendingItemId).length;
+  const bioCount = items.filter(
+    (item) => item.code && !item.pendingItemId,
+  ).length;
   const activePage = Math.min(
     page,
     Math.max(1, Math.ceil(filtered.length / pageSize)),
@@ -415,6 +424,7 @@ export function FinishedGoodsOrderWorkspace() {
       setNotice(
         `${editing ? "แก้ไข" : "บันทึก"} ${saved.documentNumber} เรียบร้อยแล้ว`,
       );
+      setStockWarnings(finishedGoodsStockWarnings(saved));
     } catch (error) {
       setSaveError(
         error instanceof Error ? error.message : "บันทึกเอกสารไม่สำเร็จ",
@@ -426,6 +436,30 @@ export function FinishedGoodsOrderWorkspace() {
   }
   return (
     <div className="factory-itech-theme min-w-0 space-y-5">
+      <AlertDialog
+        open={stockWarnings.length > 0}
+        onOpenChange={(open) => {
+          if (!open) setStockWarnings([]);
+        }}
+      >
+        <AlertDialogContent className="factory-itech-theme">
+          <AlertDialogHeader>
+            <AlertDialogTitle>บันทึกแล้ว แต่ต้องไปเติมยอดสินค้า</AlertDialogTitle>
+            <AlertDialogDescription>
+              กรุณาใส่ยอดยกมาของสินค้าต่อไปนี้ในหน้าสต็อก
+              ถ้าไม่เติม ยอดคงเหลือจะไม่ถูกต้องหรือติดลบ
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <ul className="max-h-60 list-inside list-disc overflow-y-auto text-sm">
+            {stockWarnings.map((warning) => (
+              <li key={warning}>{warning}</li>
+            ))}
+          </ul>
+          <AlertDialogFooter>
+            <AlertDialogAction>รับทราบ</AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
       {tab === "form" && editing && (
         <DocumentEditBanner
           documentNumber={editing.documentNumber}
@@ -685,11 +719,22 @@ export function FinishedGoodsOrderWorkspace() {
                 onChange={(e) => setOtherReason(e.currentTarget.value)}
               />
             </div>
-            {(stock || order) && (
+            {(stock || order) && bioCount > 0 && (
               <p className="mt-2 text-xs text-muted-foreground">
+                แถวจากสต็อกสินค้า BIO {bioCount} รายการ:{" "}
                 {stock
-                  ? "เมื่อบันทึก จะเพิ่มจำนวนเข้าสต็อกสินค้า BIO (รับเข้า)"
-                  : "เมื่อบันทึก จะตัดจำนวนออกจากสต็อกสินค้า BIO (จ่ายลูกค้า)"}
+                  ? "เพิ่มเข้าสต็อกสินค้า BIO (รับเข้า)"
+                  : "ตัดออกจากสต็อกสินค้า BIO (จ่ายลูกค้า)"}
+              </p>
+            )}
+            {pendingCount > 0 && (
+              <p className="mt-2 text-xs text-muted-foreground">
+                แถวสินค้ารอบรรจุ {pendingCount} รายการ:{" "}
+                {stock
+                  ? "เพิ่มเข้าสินค้ารอบรรจุและสต็อกสินค้า (รับเข้า)"
+                  : order
+                    ? "ตัดออกจากสินค้ารอบรรจุและสต็อกสินค้า (จ่ายลูกค้า)"
+                    : "ตัดออกจากสินค้ารอบรรจุ"}
               </p>
             )}
           </SectionCard>
@@ -740,7 +785,7 @@ export function FinishedGoodsOrderWorkspace() {
                                 title={item[field.key]}
                                 placeholder="คลิกเพื่อค้นหาสต็อก"
                                 value={item[field.key]}
-                                className="cursor-pointer truncate bg-surface pr-9"
+                                className={`cursor-pointer truncate bg-surface ${field.key === "name" && item.pendingItemId ? "pr-24" : "pr-9"}`}
                                 onClick={() => setPickerOpen(true)}
                                 onKeyDown={(e) => {
                                   if (e.key === "Enter" || e.key === " ") {
@@ -753,6 +798,11 @@ export function FinishedGoodsOrderWorkspace() {
                                 aria-hidden
                                 className="pointer-events-none absolute right-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground"
                               />
+                              {field.key === "name" && item.pendingItemId && (
+                                <span className="absolute top-1/2 right-9 -translate-y-1/2 rounded bg-muted px-1.5 py-0.5 text-xs text-muted-foreground">
+                                  รอบรรจุ
+                                </span>
+                              )}
                             </div>
                           ) : field.key === "unit" ? (
                             <Select
@@ -932,11 +982,17 @@ export function FinishedGoodsOrderWorkspace() {
           <div className="space-y-2 text-center text-sm text-muted-foreground">
             <p>เอกสารนี้จะถูกลบอย่างถาวร</p>
 
-            {!!deletingOrder?.stockPostings?.length && (
+            {!!(
+              deletingOrder?.stockPostings?.length ||
+              deletingOrder?.productPostings?.length
+            ) && (
               <p>
-                ระบบจะคืนยอดที่เคยเพิ่มหรือตัดในสต็อกสินค้า BIO
-                กลับเป็นเหมือนก่อนบันทึก
+                ระบบจะคืนยอดที่เอกสารนี้เคยเพิ่มหรือตัดในสต็อกสินค้าและสต็อกสินค้า
+                BIO ยกเว้นสินค้าที่ถูกนำเข้า Excel ใหม่หรือถูกลบหลังบันทึกเอกสาร
               </p>
+            )}
+            {deletingOrder?.items.some((item) => item.pendingItemId) && (
+              <p>ระบบจะคืนยอดที่เคยเพิ่มหรือตัดในสินค้ารอบรรจุ</p>
             )}
           </div>
 
