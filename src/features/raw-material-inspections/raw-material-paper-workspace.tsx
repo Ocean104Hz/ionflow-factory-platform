@@ -452,9 +452,9 @@ export function RawMaterialPaperWorkspace({
   const [supplierPickerRow, setSupplierPickerRow] = useState<number | null>(
     null,
   );
-  const [tab, setTab] = useState<"form" | "history">("form");
+  const [tab, setTab] = useState<"form" | "history">("history");
   const [historyKind, setHistoryKind] = useState<"paper" | "legacy">("paper");
-  const [legacyMounted, setLegacyMounted] = useState(false);
+  const [legacyMounted] = useState(false);
   const [records, setRecords] = useState<PaperRecord[]>([]);
   const [loaded, setLoaded] = useState(false);
   const [loadError, setLoadError] = useState("");
@@ -1256,12 +1256,6 @@ export function RawMaterialPaperWorkspace({
       )}
       {tab === "history" && (
         <section className="nan-qc-history factory-itech-theme min-w-0 space-y-4">
-          <div className="flex gap-2">
-            <Button type="button" size="sm" variant={historyKind === "paper" ? "default" : "outline"}
-              onClick={() => setHistoryKind("paper")}>ฟอร์มใหม่</Button>
-            <Button type="button" size="sm" variant={historyKind === "legacy" ? "default" : "outline"}
-              onClick={() => { setLegacyMounted(true); setHistoryKind("legacy"); }}>เอกสารรูปแบบเดิม</Button>
-          </div>
           {historyKind === "paper" && (
             <div className="min-w-0 space-y-4">
               <HistoryFilterBar
