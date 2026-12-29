@@ -1,6 +1,7 @@
 "use client";
 
 import { DocumentNumberField } from "@/src/components/factory/document-number-field";
+import { MasterSelect } from "@/src/features/master-data/master-select";
 import type { NumberReservation } from "@/src/lib/document-number/contract";
 import { InspectionPurchasingReference } from "./inspection-purchasing-reference";
 import { SectionCard } from "@/src/components/factory/patterns";
@@ -18,7 +19,7 @@ export function MaterialReceivingInspectionForm({ draft, errors, onChange, readO
   onNumberApply?: (reservation: NumberReservation) => void;
   onNumberClear?: () => void;
 }) {
-  function updateHeader(field: "doc_no" | "quantity" | "supplier" | "inspector" | "receive_date", value: string) {
+  function updateHeader(field: "doc_no" | "quantity" | "quantity_unit" | "supplier" | "inspector" | "receive_date", value: string) {
     onChange({ ...draft, [field]: value });
   }
   function updateRow(group: GroupKey, index: number, changes: Partial<InspectionRow>) {
@@ -40,7 +41,13 @@ export function MaterialReceivingInspectionForm({ draft, errors, onChange, readO
           <DocumentNumberField id="inspection-document-no" type="material_receiving_inspection" value={draft.document_no ?? ""} date={draft.receive_date}
             saved={Boolean(draft.id)} error={errors.document_no} disabled={readOnly} onApply={onNumberApply} onClear={onNumberClear} />
           <ThaiBuddhistDatePicker label="วันที่รับ *" value={draft.receive_date} error={errors.receive_date} disabled={readOnly} onChange={(value) => updateHeader("receive_date", value)} />
-          {field("quantity", "จำนวน", 40)}
+          <div className="grid min-w-0 grid-cols-2 items-start gap-3">
+            {field("quantity", "จำนวน", 40)}
+            <div className="min-w-0 **:data-[slot=select-trigger]:w-full">
+              <MasterSelect kind="units" label="หน่วยนับ" value={draft.quantity_unit ?? ""} showCode={false}
+                onChange={(value) => updateHeader("quantity_unit", value)} />
+            </div>
+          </div>
           <InspectionPurchasingReference value={draft.doc_no} invalid={Boolean(errors.doc_no)} readOnly={readOnly} onChange={(value) => updateHeader("doc_no", value)} />
           {field("supplier", "ผู้ส่งมอบ", 200)}
         </div>

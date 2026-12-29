@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { blankInspection, INSPECTION_GROUPS, summarizeInspection, summarizeDocument, validateInspection, saveInspection } from "../src/features/material-receiving-inspection/material-receiving-inspection-domain.ts";
+import { blankInspection, INSPECTION_GROUPS, inspectionQuantity, summarizeInspection, summarizeDocument, validateInspection, saveInspection } from "../src/features/material-receiving-inspection/material-receiving-inspection-domain.ts";
 
 function example() {
   const draft = blankInspection("2026-12-02");
@@ -85,4 +85,42 @@ test("inspection form keeps its header, measurement and signer fields and connec
   assert.match(picker, /onClick=\{\(\) => setOpen\(true\)\}/);
   assert.match(picker, /readOnly \? <Input/);
   assert.match(picker, /<PurchasingLookupField/);
+});
+
+test("printed FR-P2-21 is one A4 landscape sheet using the factory's own heading and every saved field", async () => {
+  const { readFileSync } = await import("node:fs");
+  const read = path => readFileSync(new URL(path, import.meta.url), "utf8");
+  const paper = read("../src/features/material-receiving-inspection/material-receiving-inspection-paper.tsx");
+  const print = read("../src/features/material-receiving-inspection/material-receiving-inspection-print.tsx");
+  const workspace = read("../src/features/material-receiving-inspection/material-receiving-inspection-workspace.tsx");
+  assert.match(paper, /size: A4 landscape/);
+  assert.match(paper, /useDocumentHeading\(\)/);
+  assert.doesNotMatch(paper, /บริษัท|กาญจนบุรี/);
+  for (const field of ["receive_date", "doc_no", "supplier", "inspector"]) assert.ok(paper.includes(`record.${field}`), field);
+  assert.match(paper, /inspectionQuantity\(record\)/);
+  for (const field of ["row?.measurements[field]", 'row?.result === "pass"', 'row?.result === "fail"', "row?.note", "INSPECTION_ROW_COUNT", "INSPECTION_FORM_CODE"]) assert.ok(paper.includes(field), field);
+  assert.match(print, /useReactToPrint\(/);
+  assert.match(workspace, /onPrint=\{printing \? undefined : \(\) => setPrinting\(row\)\}/);
+  assert.match(workspace, /onClick=\{\(\) => setPrinting\(detail\)\}/);
+  // Column widths fill the sheet exactly: 24 columns plus two gaps.
+  const widths = [...paper.matchAll(/^  (?:carton|bottle|cap): \[([^\]]+)\]/gm)].map(match => match[1].split(",").map(Number));
+  const total = widths.reduce((sum, [number, measurement, ...rest], index) =>
+    sum + number + measurement * INSPECTION_GROUPS[index].fields.length + rest.reduce((a, b) => a + b, 0), 2);
+  assert.ok(Math.abs(total - 100) < 0.5, String(total));
+});
+
+test("quantity stays a number, its optional unit is saved, and documents without a unit still work", async () => {
+  const draft = { ...example(), quantity: "2808", quantity_unit: "ขวด" };
+  assert.deepEqual(validateInspection(draft, []), {});
+  assert.equal(saveInspection([], draft, "id-1", "now").saved.quantity_unit, "ขวด");
+  assert.equal(inspectionQuantity(draft), "2808 ขวด");
+  assert.ok(validateInspection({ ...draft, quantity: "2808 ขวด" }, []).quantity);
+  assert.ok(validateInspection({ ...draft, quantity_unit: "x".repeat(101) }, []).quantity_unit);
+  const old = { ...draft };
+  delete old.quantity_unit;
+  assert.deepEqual(validateInspection(old, []), {});
+  assert.equal(inspectionQuantity(old), "2808");
+  const { readFileSync } = await import("node:fs");
+  const form = readFileSync(new URL("../src/features/material-receiving-inspection/material-receiving-inspection-form.tsx", import.meta.url), "utf8");
+  assert.match(form, /<MasterSelect kind="units"[^\n]*quantity_unit/);
 });
