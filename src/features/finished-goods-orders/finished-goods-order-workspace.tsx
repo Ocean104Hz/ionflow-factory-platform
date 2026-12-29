@@ -76,6 +76,7 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/src/components/ui/alert-dialog";
+import { finishedGoodsOrderExport } from "./finished-goods-order-export";
 
 type Item = {
   id: number;
@@ -530,6 +531,7 @@ export function FinishedGoodsOrderWorkspace() {
           />
           <FactoryDataTable<FinishedGoodsOrder>
             variant="history"
+            selection={{ ...finishedGoodsOrderExport, allRows: filtered }}
             rows={filtered.slice(
               (activePage - 1) * pageSize,
               activePage * pageSize,

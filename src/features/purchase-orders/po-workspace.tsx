@@ -23,7 +23,6 @@ import {
 import { Button } from "@/src/components/ui/button";
 import { Input } from "@/src/components/ui/input";
 import { Label } from "@/src/components/ui/label";
-import { Checkbox } from "@/src/components/ui/checkbox";
 import {
   Dialog,
   DialogContent,
@@ -106,6 +105,8 @@ import {
   type PoErrors,
   type PurchaseOrder,
 } from "./po-domain";
+import { purchaseOrderExport } from "./po-export";
+import { exportHistoryRows } from "@/src/components/factory/history-selection";
 
 const actionLabels: Record<PoAction, string> = {
   submit: "ส่งอนุมัติ",
@@ -316,6 +317,11 @@ function PurchaseOrdersContent({ initialPr }: { initialPr: string }) {
     ),
     visible = filtered.slice((safePage - 1) * pageSize, safePage * pageSize);
   const selection = records.filter((r) => selected.includes(r.id));
+  function exportSelected() {
+    exportHistoryRows(purchaseOrderExport, selection).catch(() =>
+      setMessage("ไม่สามารถนำออก Excel ได้ กรุณาลองใหม่"),
+    );
+  }
   const permittedActions = (poStatus: PurchaseOrder["status"]) =>
     allowedActions(poStatus).filter(
       (action) =>
@@ -688,8 +694,9 @@ function PurchaseOrdersContent({ initialPr }: { initialPr: string }) {
             <Button
               type="button"
               className="rounded-xl"
-              disabled
-              title="ยังไม่รองรับการดาวน์โหลด Excel"
+              disabled={!selection.length}
+              title={selection.length ? undefined : "ติ๊กเลือกเอกสารที่ต้องการก่อน"}
+              onClick={exportSelected}
             >
               <Download aria-hidden="true" />
               นำออก Excel
@@ -725,56 +732,11 @@ function PurchaseOrdersContent({ initialPr }: { initialPr: string }) {
       <div className="min-w-0 [&_.factory-table]:rounded-[28px] [&_.factory-table]:shadow-sm **:data-[slot=table-container]:max-h-[min(65vh,660px)] **:data-[slot=table-container]:overflow-auto **:data-[slot=table-header]:sticky **:data-[slot=table-header]:top-0 **:data-[slot=table-header]:z-10 **:data-[slot=table-cell]:py-5">
         <FactoryDataTable
           variant="history"
+          selection={{ ...purchaseOrderExport, allRows: filtered, selectedIds: selected, onSelectedIdsChange: setSelected, bar: false }}
           rows={visible}
           rowKey={(r) => r.id}
           minWidth={1600}
           columns={[
-            {
-              key: "select",
-              label: "เลือกเอกสาร",
-              width: 56,
-              minWidth: 56,
-              maxWidth: 80,
-              header: (
-                <Checkbox
-                  id="po-select-page"
-                  className="rounded-[2px]!"
-                  aria-label="เลือกเอกสารในหน้านี้ทั้งหมด"
-                  disabled={!visible.length}
-                  checked={
-                    visible.length > 0 &&
-                    visible.every((r) => selected.includes(r.id))
-                      ? true
-                      : visible.some((r) => selected.includes(r.id))
-                        ? "indeterminate"
-                        : false
-                  }
-                  onCheckedChange={(checked) =>
-                    setSelected(
-                      checked === true
-                        ? [...new Set([...selected, ...visible.map((r) => r.id)])]
-                        : selected.filter(
-                            (id) => !visible.some((r) => r.id === id),
-                          ),
-                    )
-                  }
-                />
-              ),
-              render: (r) => (
-                <Checkbox
-                  className="rounded-[2px]!"
-                  aria-label={`เลือก ${r.po_no}`}
-                  checked={selected.includes(r.id)}
-                  onCheckedChange={(checked) =>
-                    setSelected(
-                      checked === true
-                        ? [...selected.filter((id) => id !== r.id), r.id]
-                        : selected.filter((id) => id !== r.id),
-                    )
-                  }
-                />
-              ),
-            },
             {
               key: "number",
               label: "เลขที่ PO",
@@ -798,14 +760,7 @@ function PurchaseOrdersContent({ initialPr }: { initialPr: string }) {
               key: "date",
               label: "วันที่เอกสาร",
               width: 180,
-              render: (r, index) => (
-                <div className="space-y-1">
-                  <p>{formatThaiDate(r.po_date) || "—"}</p>
-                  <p className="text-xs text-muted-foreground">
-                    ลำดับ {(safePage - 1) * pageSize + index + 1}
-                  </p>
-                </div>
-              ),
+              render: (r) => formatThaiDate(r.po_date) || "—",
             },
             {
               key: "supplier",

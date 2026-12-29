@@ -24,6 +24,7 @@ import ThaiBuddhistDatePicker from "@/src/components/ui/thai-buddhist-date-picke
 import { formatThaiDate, todayInBangkok } from "@/src/lib/date/thai-date";
 import { DocumentNumberGeneratorDialog } from "@/src/components/factory/document-number-generator";
 import type { NumberReservation } from "@/src/lib/document-number/contract";
+import { productionReportExport } from "./production-report-export";
 
 export function ProductionReportsWorkspace() {
   const { data, loading, error, refresh } = useProductionV1Data<{
@@ -319,6 +320,7 @@ export function ProductionReportsWorkspace() {
         {tab === "history" && (<div>
           <SectionCard title="ประวัติรายงานการผลิต" subtitle="รายงานที่มีใบรับยอดยืนยันแล้วจะถูกล็อกไม่ให้แก้ไข">
             <FactoryDataTable variant="history"
+              selection={{ ...productionReportExport(flow.formulaSheets), allRows: flow.reports }}
               rows={flow.reports}
               rowKey={(row) => row.id}
               minWidth={850}

@@ -41,6 +41,7 @@ import {
 } from "@/src/components/ui/card";
 import { dateTime, money, quantity } from "@/src/lib/formatters";
 import { total, type ProductionOrder, type Source } from "@/src/lib/mock-data";
+import { productionOrderExport } from "./production-order-export";
 
 function documentTone(status: ProductionOrder["document"]) {
   return status === "ยกเลิกแล้ว" ? "destructive" : "info";
@@ -65,7 +66,6 @@ function productionTone(status: ProductionOrder["production"]) {
 }
 
 export const salesHubColumns: Column<ProductionOrder>[] = [
-  { key: "index", label: "#", width: 56, minWidth: 48, render: (_, i) => i + 1 },
   {
     key: "number",
     label: "เลขที่คำสั่งการผลิต",
@@ -203,8 +203,7 @@ export const salesHubColumns: Column<ProductionOrder>[] = [
 ];
 
 export const datalinkColumns: Column<ProductionOrder>[] = [
-  salesHubColumns[0],
-  { ...salesHubColumns[1], label: "เลขที่ DO" },
+  { ...salesHubColumns[0], label: "เลขที่ DO" },
   {
     key: "so",
     label: "อ้างอิง SO",
@@ -213,8 +212,8 @@ export const datalinkColumns: Column<ProductionOrder>[] = [
       <span className="whitespace-nowrap">{r.salesOrder || "-"}</span>
     ),
   },
-  ...salesHubColumns.slice(3, 9),
-  ...salesHubColumns.slice(12),
+  ...salesHubColumns.slice(2, 8),
+  ...salesHubColumns.slice(11),
 ];
 
 export function ProductionOrderList() {
@@ -236,15 +235,7 @@ export function ProductionOrderList() {
     currentPage * filters.pageSize,
   );
   const isDatalink = source === "Datalink";
-  const columns = (isDatalink ? datalinkColumns : salesHubColumns).map((c) =>
-    c.key === "index"
-      ? {
-          ...c,
-          render: (_: ProductionOrder, i: number) =>
-            (currentPage - 1) * filters.pageSize + i + 1,
-        }
-      : c,
-  );
+  const columns = isDatalink ? datalinkColumns : salesHubColumns;
 
   return (
     <div className="factory-itech-theme min-w-0 space-y-5">
@@ -361,6 +352,7 @@ export function ProductionOrderList() {
           <div className="@container min-w-0 [&_.factory-table]:rounded-none [&_.factory-table]:border-0 [&_.factory-table]:shadow-none **:data-[slot=table-container]:max-h-[min(65vh,660px)] **:data-[slot=table-container]:overflow-auto **:data-[slot=table-header]:sticky **:data-[slot=table-header]:top-0 **:data-[slot=table-header]:z-10 **:data-[slot=table-cell]:py-3.5">
             <FactoryDataTable
               variant="history"
+              selection={{ ...productionOrderExport, allRows: rows, barClassName: "px-4 pt-3" }}
               columns={columns}
               rows={visibleRows}
               rowKey={(r) => r.id}

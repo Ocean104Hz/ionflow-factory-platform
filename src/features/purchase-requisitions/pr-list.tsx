@@ -43,7 +43,6 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/src/components/ui/select";
-import { Checkbox } from "@/src/components/ui/checkbox";
 import {
   Dialog,
   DialogContent,
@@ -83,6 +82,8 @@ import {
 import { PRPrintPreview } from "./pr-print-preview";
 import { purchasingDialogHeaderClass } from "../purchasing/purchasing-ui";
 import { Tabs, TabsList, TabsTrigger } from "@/src/components/ui/tabs";
+import { purchaseRequisitionExport } from "./pr-export";
+import { exportHistoryRows } from "@/src/components/factory/history-selection";
 
 type DisplayPRStatus =
   | "draft"
@@ -161,9 +162,6 @@ export function PRList() {
     currentPage * Number(pageSize),
   );
   const selectedRows = filtered.filter((pr) => selected.includes(pr.id));
-  const selectedOnPage = visible.filter((pr) =>
-    selected.includes(pr.id),
-  ).length;
   const invalidRange = Boolean(draft.from && draft.to && draft.from > draft.to);
   const dialogPR =
     document && document.mode !== "new"
@@ -171,10 +169,11 @@ export function PRList() {
       : undefined;
   const update = (key: keyof typeof draft, value: string) =>
     setDraft((current) => ({ ...current, [key]: value }));
-  const toggle = (id: string) =>
-    setSelected((ids) =>
-      ids.includes(id) ? ids.filter((item) => item !== id) : [...ids, id],
+  function exportSelected() {
+    exportHistoryRows(purchaseRequisitionExport, selectedRows).catch(() =>
+      setMessage("ไม่สามารถนำออก Excel ได้ กรุณาลองใหม่"),
     );
+  }
   async function runBatch(
     action: "submit" | "approve" | "reject" | "cancel",
     reason: string,
@@ -206,42 +205,6 @@ export function PRList() {
   }
   const columns: Column<PR>[] = [
     {
-      key: "select",
-      label: "เลือกเอกสาร",
-      width: 56,
-      minWidth: 56,
-      maxWidth: 80,
-      header: (
-        <Checkbox
-          className="rounded-[2px]!"
-          aria-label="เลือกเอกสารทั้งหมดในหน้านี้"
-          disabled={!visible.length}
-          checked={
-            selectedOnPage === 0
-              ? false
-              : selectedOnPage === visible.length
-                ? true
-                : "indeterminate"
-          }
-          onCheckedChange={(checked) =>
-            setSelected((ids) =>
-              checked === true
-                ? [...new Set([...ids, ...visible.map((pr) => pr.id)])]
-                : ids.filter((id) => !visible.some((pr) => pr.id === id)),
-            )
-          }
-        />
-      ),
-      render: (pr) => (
-        <Checkbox
-          className="rounded-[2px]!"
-          aria-label={`เลือก ${pr.number}`}
-          checked={selected.includes(pr.id)}
-          onCheckedChange={() => toggle(pr.id)}
-        />
-      ),
-    },
-    {
       key: "number",
       label: "เลขที่ PR",
       width: 180,
@@ -262,14 +225,7 @@ export function PRList() {
       key: "date",
       label: "วันที่เอกสาร",
       width: 180,
-      render: (pr, index) => (
-        <div className="space-y-1">
-          <div>{prDate(pr.date)}</div>
-          <p className="text-xs text-muted-foreground">
-            ลำดับ {(currentPage - 1) * Number(pageSize) + index + 1}
-          </p>
-        </div>
-      ),
+      render: (pr) => prDate(pr.date),
     },
     {
       key: "requester",
@@ -632,8 +588,9 @@ export function PRList() {
               <Button
                 type="button"
                 className="rounded-xl"
-                disabled
-                title="ยังไม่รองรับการดาวน์โหลด Excel"
+                disabled={!selectedRows.length}
+                title={selectedRows.length ? undefined : "ติ๊กเลือกเอกสารที่ต้องการก่อน"}
+                onClick={exportSelected}
               >
                 <Download aria-hidden="true" />
                 นำออก Excel
@@ -710,6 +667,7 @@ export function PRList() {
       <div className="min-w-0 [&_.factory-table]:rounded-[28px] [&_.factory-table]:shadow-sm **:data-[slot=table-container]:max-h-[min(65vh,660px)] **:data-[slot=table-container]:overflow-auto **:data-[slot=table-header]:sticky **:data-[slot=table-header]:top-0 **:data-[slot=table-header]:z-10 **:data-[slot=table-cell]:py-5">
         <FactoryDataTable
           variant="history"
+          selection={{ ...purchaseRequisitionExport, allRows: filtered, selectedIds: selected, onSelectedIdsChange: setSelected, bar: false }}
           columns={columns}
           rows={visible}
           rowKey={(pr) => pr.id}

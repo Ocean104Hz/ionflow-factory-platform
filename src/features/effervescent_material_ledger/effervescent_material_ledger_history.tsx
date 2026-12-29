@@ -22,6 +22,7 @@ import {
   type EffervescentMaterialLedgerHistoryFilters,
   type EffervescentMaterialLedgerSheet,
 } from "./effervescent_material_ledger_domain";
+import { effervescentMaterialLedgerExport } from "./effervescent_material_ledger_export";
 
 /**
  * แสดงประวัติจาก props ที่ Workspace ส่งมา
@@ -277,6 +278,7 @@ export function EffervescentMaterialLedgerHistory({
       </div>
 
       <FactoryDataTable variant="history"
+        selection={{ ...effervescentMaterialLedgerExport, allRows: filteredRecords }}
         rows={paginatedRows}
         rowKey={(sheet) => sheet.id}
         minWidth={1160}

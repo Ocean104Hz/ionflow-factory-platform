@@ -26,6 +26,7 @@ import {
 import { ProductionReceiptV1Table } from "./production-receipt-v1-table";
 import { filterReceiptHistory, paginateReceiptHistory, type ReceiptHistoryFilters } from "./production-receipt-v1-history";
 import { productionRequest, useProductionV1Data } from "../production-flow/production-v1-client";
+import { productionReceiptV1Export } from "./production-receipt-v1-export";
 
 type SavedReceipt = ReceiptDocumentV1 & { id: string; orderId: string; createdAt: string };
 
@@ -422,6 +423,7 @@ export function ProductionReceiptV1Workspace() {
             />
             <FactoryDataTable
               variant="history"
+              selection={{ ...productionReceiptV1Export, allRows: filteredHistory }}
               rows={history.rows}
               rowKey={(row) => row.id}
               state={loading ? "loading" : error ? "error" : "normal"}

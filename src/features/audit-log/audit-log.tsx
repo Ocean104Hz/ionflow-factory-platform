@@ -40,6 +40,7 @@ import {
   type AuditFilters,
 } from "@/src/lib/mock-data/audit-log";
 import type { Tone } from "@/src/lib/constants/status";
+import { auditLogExport } from "./audit-log-export";
 
 const actionTones: Record<AuditEntry["action"], Tone> = {
   CREATE: "success",
@@ -305,6 +306,7 @@ export function AuditLog({ entries, loadError }: { entries: AuditEntry[]; loadEr
       </div>
       <FactoryDataTable variant="history"
         columns={columns}
+        selection={{ ...auditLogExport, allRows: rows }}
         rows={rows.slice(
           (page - 1) * Number(pageSize),
           page * Number(pageSize),

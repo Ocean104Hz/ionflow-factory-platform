@@ -48,6 +48,7 @@ import {
   ncFilterError,
   validNCDate,
 } from "./nc-report-mock-helpers";
+import { ncReportExport } from "./nc-report-export";
 
 const decisionStyles: Record<NCDecision, string> = {
   accept_concession:
@@ -227,7 +228,8 @@ export function NCReportHistory({
         />
       </div>
       {filters.department !== "all" && <p className="text-xs text-muted-foreground">แผนกที่เลือก: {filters.department}</p>}
-      <FactoryDataTable variant="history" rows={paged.rows} rowKey={(r) => r.id} minWidth={850} emptyMessage={filterError
+      <FactoryDataTable variant="history"
+        selection={{ ...ncReportExport, allRows: rows }} rows={paged.rows} rowKey={(r) => r.id} minWidth={850} emptyMessage={filterError
                     ? "กรุณาตรวจสอบช่วงวันที่"
                     : records.length
                       ? "ไม่พบข้อมูลตามตัวกรอง"

@@ -28,6 +28,7 @@ import {
   type OrganicExtractionProductionRound,
   type OrganicExtractionTemperatureSheet,
 } from "./organic_extraction_temperature_domain";
+import { organicExtractionTemperatureExport } from "./organic_extraction_temperature_export";
 
 type Props = {
   records: OrganicExtractionTemperatureSheet[];
@@ -235,6 +236,7 @@ export function OrganicExtractionTemperatureHistory({
       </div>
 
       <FactoryDataTable variant="history"
+        selection={{ ...organicExtractionTemperatureExport, allRows: filteredRecords }}
         rows={paginated.items}
         rowKey={(sheet) => sheet.id}
         minWidth={1210}

@@ -12,6 +12,7 @@ import {
   emptyLogFilters, filterLogs, logFilterError, pageLogs,
   validLogDate, selectedAnalysis, type SubmissionLog,
 } from "./submission_log_domain";
+import { submissionLogExport } from "./submission_log_export";
 
 export function SubmissionLogHistory({ records, onEdit, onView, onPrint, onDelete }: {
   records: SubmissionLog[];
@@ -57,7 +58,8 @@ export function SubmissionLogHistory({ records, onEdit, onView, onPrint, onDelet
           onClear={() => { setFilters({ ...emptyLogFilters }); setPage(1); }}
         />
       </div>
-      <FactoryDataTable variant="history" rows={paged.rows} rowKey={(r) => r.id} minWidth={900} emptyMessage={error ? "กรุณาตรวจสอบช่วงวันที่" : records.length ? "ไม่พบข้อมูลตามตัวกรอง" : "ยังไม่มีข้อมูลในประวัติ"} columns={[
+      <FactoryDataTable variant="history" rows={paged.rows} rowKey={(r) => r.id} minWidth={900}
+        selection={{ ...submissionLogExport, allRows: filtered }} emptyMessage={error ? "กรุณาตรวจสอบช่วงวันที่" : records.length ? "ไม่พบข้อมูลตามตัวกรอง" : "ยังไม่มีข้อมูลในประวัติ"} columns={[
 { key: "doc_no", label: "เลขที่เอกสาร", width: 171, textOverflow: "wrap", render: (r) => (<><Button type="button" variant="link" onClick={() => onView(r)} className="block h-auto w-full overflow-hidden text-ellipsis whitespace-nowrap p-0 text-left font-medium text-foreground" title={r.doc_no}>{r.doc_no || "-"}</Button>
                     <p className="truncate text-xs text-muted-foreground" title={r.id}>ID: {r.id}</p></>) },
 { key: "date", label: "วันที่คำขอ", width: 108, textOverflow: "wrap", render: (r) => (<>{validLogDate(r.sender_sign.signed_date) ? formatThaiDate(r.sender_sign.signed_date) : "-"}</>) },

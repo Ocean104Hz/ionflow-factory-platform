@@ -17,6 +17,7 @@ import { warehouseRequest } from "@/src/features/inventory/warehouse-client";
 import { formatThaiDate } from "@/src/lib/date/thai-date";
 import type { SavedReceivingDocument } from "./receiving-mock-store";
 import { ReceivingPrint } from "./receiving-print";
+import { receivingExport } from "./receiving-export";
 
 export function ReceivingHistory({
   onOpen,
@@ -262,6 +263,7 @@ export function ReceivingHistory({
 
       <FactoryDataTable
         variant="history"
+        selection={{ ...receivingExport, allRows: filtered }}
         columns={columns}
         rows={filtered.slice(
           (currentPage - 1) * pageSize,

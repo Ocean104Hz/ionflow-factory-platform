@@ -40,6 +40,7 @@ import {
 } from "./material-requisition-domain";
 import { MaterialRequisitionForm } from "./material-requisition-form";
 import { MaterialRequisitionDetail } from "./material-requisition-detail";
+import { materialRequisitionExport } from "./material-requisition-export";
 
 /** A new form starts on the day it is opened. */
 const newRequisitionToday = (profile?: Requisition["profile"]) => ({
@@ -259,6 +260,7 @@ export function MaterialRequisitionWorkspace() {
               />
             </div>
             <FactoryDataTable variant="history"
+              selection={{ ...materialRequisitionExport, allRows: filtered }}
               rows={filtered.slice(
                 (currentPage - 1) * pageSize,
                 currentPage * pageSize,
