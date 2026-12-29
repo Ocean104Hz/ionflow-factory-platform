@@ -2,7 +2,20 @@
 
 27 ธันวาคม 2026 • [แผนงาน](ROADMAP.md) • [สถานะ](STATUS.md) • [ขั้นตอนก่อนเผยแพร่](DEPLOYMENT.md)
 
-**ขอบเขตที่ตรวจแล้ว** เฉพาะเครื่องพัฒนา PostgreSQL 18.6 ชั่วคราวและบริการจำลอง ไฟล์ Job และ Scheduler เป็นแม่แบบ ยังไม่ได้ตรวจโดย Cloud API หรือสร้างทรัพยากรจริง ผู้ใช้เป็นผู้ deploy ห้ามนำผลทดสอบในเครื่องไปอนุมัติ release หรือเปิด flag
+**ขอบเขตที่ตรวจแล้ว** ดู [ผลล่าสุดของ BIO-01](release-verification.md) แยกผล PostgreSQL 18.7 ชั่วคราวออกจากสิทธิ์ในฐานจริงและการตรวจ metadata ของ Cloud ไฟล์ Job และ Scheduler เป็นแม่แบบ ผู้ใช้เป็นผู้ deploy ห้ามนำผลทดสอบในเครื่องไปอนุมัติ release หรือเปิด flag
+
+## BIO-01 • การเตรียมข้อมูลเชื่อมต่อหลัง 0008
+
+29 ธ.ค. 2026 • ผู้ใช้กำหนดให้หยุดก่อนสร้าง Secret จริงหากตรวจ IAM ที่สืบทอดจากองค์กรไม่ได้ จึงยังไม่มี Secret หรือ version ใหม่ ตารางนี้เสนอชื่อสำหรับตั้งค่าครั้งแรกหลังตรวจสิทธิ์ ห้ามใช้ชื่อในตารางเป็นหลักฐานว่ามีทรัพยากรอยู่แล้ว
+
+| ผู้ใช้ค่า | ค่าในระบบ | การผูกที่ต้องตรวจ |
+| --- | --- | --- |
+| Provisioning Job เท่านั้น | `PROVISIONING_DB_PASSWORD` ของ `platform_provisioning_worker_login` | เสนอ `ionflow-provisioning-db-password` ใน ionflow-foliar-fertilizer กำหนด ID และ version แบบตัวเลขที่เปิดใช้จริงใน [Job](../deploy/jobs/provisioning.job.json) |
+| Provisioning Job เท่านั้น | `SCHEMA_PROVISIONER_DB_PASSWORD` ของ `platform_schema_provisioner_login` | เสนอ `ionflow-schema-provisioner-db-password` ในโครงการเดียวกัน แยกรหัสและ version จาก Worker |
+| เว็บเท่านั้น | `FACTORY_SESSION_KEY` | เสนอ `ionflow-factory-session-key` ในโครงการเดียวกัน สุ่มอิสระ 32 ไบต์ เข้ารหัสเป็น hex 64 ตัว ไม่มี newline ใช้ version เดียวกันใน revision ที่รับ session เดียวกัน ห้ามส่งเข้า Job หรือ client |
+| เว็บและ Job ตามสิทธิ์ | `FACTORY_RUNTIME_SECRET_PROJECT_NUMBER` | ยังไม่มีโครงการเฉพาะที่อนุมัติ ต้องแยกจาก secret สามรายการข้างต้น ใช้ [cloud-resources.ts](../src/server/platform-admin/provisioning/cloud-resources.ts) ผูก UUID และ Job เดิม สร้าง version ผ่าน operation เดิมและเก็บเฉพาะ reference ที่ตรึง version ห้ามสร้างชื่อจากรหัส BIO-01 หรือตั้ง versions/latest |
+
+ก่อนสร้างค่าจริง ให้ผู้ดูแลองค์กรตรวจสิทธิ์ที่มีผลจริงรวมกลุ่มและเงื่อนไขบน resource เป้าหมาย ยืนยันว่าเว็บและ build อ่านสองรหัส Job ไม่ได้ บัญชี Job ต้องเป็นคนละตัวกับเว็บและอ่าน session key ไม่ได้ ตรวจสิทธิ์เข้าถึงเฉพาะรายการของแต่ละฝ่าย แยก IAM ของ Job ออกจาก PostgreSQL role ห้ามเปิดสิทธิ์ทั้งโครงการเพื่อลัดขั้นตอน หากตรวจการตั้งรหัสครั้งแรกไม่ได้ให้ผู้ดูแลฐานยืนยันก่อน ไม่เขียนทับรหัสเดิม ตรวจ login ทั้งสองและ `SET LOCAL ROLE` ผ่าน [job-identity.ts](../src/server/platform-admin/provisioning/job-identity.ts) ในธุรกรรมอ่านอย่างเดียวแล้ว ROLLBACK โดยไม่เรียก claim
 
 ## การตั้งค่าครั้งแรกที่ต้องได้รับอนุมัติ
 
@@ -11,7 +24,7 @@
 3. ใช้ `FACTORY_PRIVATE_BUCKET` และ `FACTORY_STORAGE_PROJECT_NUMBER` เดิม เปิด uniform bucket-level access และ public access prevention แบบ enforced ตรวจการแลก token สำหรับสิทธิ์ object เดียว อ่าน [ข้อตกลง Storage](factory-services.md) ทุกโรงงานใช้ prefix `factories/<uuid>/` ใน bucket นี้
 4. ตั้ง `FACTORY_HUB_CALLER_PROJECT` สำหรับ hf และ `FACTORY_EVENT_CALLER_PROJECT` สำหรับ fh ให้ตรงทั้งสองระบบ แยก project ตามทิศทางและ environment ห้ามใช้บัญชีส่ง event ของระบบเก่า ตั้ง `FACTORY_PLATFORM_ORIGIN` และ `FACTORY_SALES_HUB_ORIGIN` เป็น origin HTTPS คนละค่า ไม่มี path หรือ slash ต่อท้าย ตรวจ Hub allowed hosts และ environment ของ connection
 5. ตรวจข้อจำกัด IAM ในตารางด้านล่างก่อนสร้างทรัพยากร ตรวจว่าบัญชีใหม่จะได้รับสิทธิ์ mint token ตามขอบเขตที่ต้องใช้จริงผ่าน policy ที่อนุมัติ หากทำแบบจำกัดขอบเขตไม่ได้ ให้หยุดที่ gate นี้ ห้ามเพิ่มสิทธิ์ทั้งโครงการรวมเพื่อแก้ปัญหา Worker ไม่เขียน IAM policy ไม่สร้าง key และไม่อนุมัติ Hub เอง
-6. ตรวจ [แผน migration](#migration) และยืนยัน 38 template, digest ของ release และ catalog บน PostgreSQL รุ่นเป้าหมายตาม Part 4 ก่อนรันจริง สถานะใน Git ยังคง REVIEW_REQUIRED, executable=false และรายการ release ที่ไว้ใจว่างเปล่า
+6. ตรวจ [แผน migration](#migration) และยืนยัน template ตาม [manifest](../migrations/factory-template/manifest.json) ชุดปัจจุบัน 46 ไฟล์ รวม digest ของ release และ catalog บน PostgreSQL รุ่นเป้าหมายตาม Part 4 ก่อนรันจริง สถานะใน Git ยังคง REVIEW_REQUIRED, executable=false และรายการ release ที่ไว้ใจว่างเปล่า
 
 ## แผนสิทธิ์ขั้นต่ำ
 

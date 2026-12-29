@@ -1,5 +1,7 @@
 -- Only for the verified 0002 baseline. Independent evidence of instance,
 -- history and restore capability is required before any migration.
+-- This standalone check never holds a lock past ROLLBACK. Apply 0003-0008
+-- only through platform-upgrade.mjs, which repeats it under transaction locks.
 BEGIN READ ONLY;
 SET LOCAL search_path = pg_catalog,pg_temp;
 SET LOCAL lock_timeout = '3s';
@@ -67,7 +69,36 @@ BEGIN
     OR to_regclass('platform_admin.factory_cloud_operations') IS NOT NULL
     OR has_column_privilege('platform_admin_app','platform_admin.factories','status','UPDATE')
   THEN RAISE EXCEPTION 'EXPECTED_0002_BASELINE'; END IF;
-  IF EXISTS (SELECT FROM platform_admin.factory_provisioning_jobs WHERE status IN ('PENDING','RUNNING'))
+  -- Match the authorization predicates of 0004 + 0005 before their views
+  -- exist. Reject the entire queue on ambiguous evidence, including NULLs.
+  IF EXISTS (
+    SELECT FROM platform_admin.factory_provisioning_jobs j
+    LEFT JOIN platform_admin.factories f ON f.id=j.factory_id
+    WHERE j.status='RUNNING' OR (j.status='PENDING' AND (
+      j.current_step IS NULL AND j.started_at IS NULL AND j.completed_at IS NULL
+      AND j.error_code IS NULL AND f.status='PROVISIONING'
+      AND f.created_at=j.created_at AND f.updated_at=f.created_at
+      AND btrim(f.admin_email)<>''
+      AND NOT EXISTS (SELECT FROM platform_admin.factory_provisioning_jobs other
+                      WHERE other.factory_id=f.id AND other.id<>j.id)
+      AND NOT EXISTS (SELECT FROM platform_admin.factory_database_configs c WHERE c.factory_id=f.id)
+      AND to_regnamespace('factory_'||replace(f.id::text,'-','')) IS NULL
+      AND NOT EXISTS (SELECT FROM pg_roles r
+                      WHERE r.rolname IN ('factory_'||replace(f.id::text,'-','')||'_owner',
+                                          'factory_'||replace(f.id::text,'-','')||'_app',
+                                          'factory_'||replace(f.id::text,'-','')||'_login'))
+      AND (SELECT count(*)=1 AND count(*) FILTER (WHERE
+             a.created_at=j.created_at AND u.is_active
+             AND a.details->>'jobId'=j.id::text AND a.details->>'status'='PROVISIONING'
+             AND a.details->>'code'=f.code AND a.details->>'name'=f.name
+             AND a.details->>'adminEmail'=f.admin_email
+             AND jsonb_typeof(a.details->'adminUid')='string'
+             AND a.details->>'adminUid' ~ '^[a-zA-Z0-9_-]{1,128}$')=1
+           FROM platform_admin.factory_audit_logs a
+           LEFT JOIN platform_admin.platform_admins u ON u.firebase_uid=a.actor_uid
+           WHERE a.factory_id=f.id AND a.action='FACTORY_CREATED')
+    ) IS NOT TRUE)
+  )
   THEN RAISE EXCEPTION 'REVIEW_QUEUE_AND_ADMIN_UID_BEFORE_UPGRADE'; END IF;
   IF NOT EXISTS (SELECT FROM pg_index WHERE indexrelid='platform_admin.factory_one_pending_job'::regclass
       AND indisunique AND indisvalid AND indrelid='platform_admin.factory_provisioning_jobs'::regclass)

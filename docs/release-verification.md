@@ -1,5 +1,100 @@
 # Part 4 — ผลตรวจและเงื่อนไขก่อนเปิดใช้งาน
 
+## 29 ธ.ค. 2026 • BIO-01 หลัง 0008 • Template ผ่านการตรวจในเครื่อง ยังไม่อนุมัติเปิดใช้
+
+- **PASS เฉพาะการตรวจ Template** สร้างจากสำเนา source SQL ด้วย generator เดิมในโฟลเดอร์ชั่วคราว ตรงทุกไบต์ 46/46 ลำดับ SHA-256 และ LF ตรง manifest เว้น 0042 ที่ซ่อมเฉพาะฐานเดิมตาม [ข้อยกเว้น](FACTORY-TEMPLATE.md) ค่า SHA-256 ตาม [runner](../src/server/platform-admin/provisioning/migration-runner.ts) ของ JSON อาร์เรย์คู่ชื่อไฟล์กับ checksum เรียงตาม manifest คือ `75e65e8a7765af04c46df04a310a0db72c63d9a09fabe9b50ff00e49d1bf7677` ตรงกับ fixture ใช้ตรวจรุ่นเท่านั้น ห้ามใช้อนุมัติอัตโนมัติ
+- ตรวจการอ้าง schema, ตัวระบุ Foliar และคำสั่งสิทธิ์ ตรวจ [trigger ของ 0011](../migrations/factory-template/0011_qc_receiving_sheet.up.sql) ที่ใช้ SECURITY DEFINER กำหนด search_path เป็น pg_catalog ตรวจ schema และชื่อตารางต้นทาง ถอน EXECUTE จาก PUBLIC และ app ส่วน 0030 เป็นชื่อเมนู stock_products_bio ของแต่ละ schema ไม่ได้ให้สิทธิ์กับโรงงานรหัส BIO-01 โดยตรง
+- **PASS 45/45 ไม่มี skip** Template unit 3, PostgreSQL 18.7 ชั่วคราว 37 รวม parent tests และ Login/Job 5 ตรวจ catalog หกหมวด สร้างสอง schema โรงงานละ 66 ตารางรวม history, rollback, ปฏิเสธ drift, concurrent worker, retry, SET ROLE, Session และการปฏิเสธข้ามโรงงาน ใช้ PostgreSQL จริงในเครื่อง ใช้ตัวจำลอง Firebase, Secret Manager, GCS และ Hub ภายนอก การตรวจเพิ่มใน Node process แยกด้วย UUID และ key ชั่วคราวผ่านกรณีไม่มี key, key ต่างกัน, ไม่มี project number, reference ผิด UUID และ latest ไม่รวมในยอด 45
+- **PASS เฉพาะ catalog จริง** ใช้ platform_admin_app READ ONLY แล้ว ROLLBACK บน production ตรวจสิทธิ์ตาม job-identity โดยระบุชื่อ role ใน privilege queries คู่ login ตรง SET TRUE, INHERIT FALSE, ADMIN FALSE เว็บไม่ได้เป็นสมาชิก ไม่พบสิทธิ์ข้าม schema ธุรกิจ ตรวจ BIO-01 ยัง PROVISIONING, PENDING attempt 0 ไม่มี lease มี audit ตรง Job และ UID ไม่มี schema, owner, app หรือ config เฉพาะโรงงาน ไม่ได้ทดสอบ SCRAM และ SET ROLE ด้วย login จริง
+- **BLOCKED ด้าน Credentials** ตรวจ metadata ของ ionflow-foliar-fertilizer (290053598029) พบเว็บใช้ factory-platform-runtime ไม่พบการให้สิทธิ์ Secret โดยตรงระดับ project กับบัญชีนี้ ไม่มีบัญชี Job เฉพาะที่ยืนยันแล้ว คำสั่ง `gcloud projects get-ancestors-iam-policy ionflow-foliar-fertilizer` ตอบ `User is not permitted to access IAM policy for one or more of the ancestors` และ `gcloud policy-intelligence troubleshoot-policy iam` ตอบ `SERVICE_DISABLED` จึงยืนยันสิทธิ์ที่สืบทอดไม่ได้ หยุดตามคำสั่งผู้ใช้ ไม่สร้าง Secret เปล่าหรือ version ไม่ตั้งรหัส ไม่สวมสิทธิ์บัญชีเว็บ ไม่เปิด API บัญชี bootstrap ไม่มีสิทธิ์ SELECT คอลัมน์รหัสใน pg_authid และ metadata ว่างไม่ได้พิสูจน์ว่าบัญชีไม่เคยตั้งรหัส
+- **BLOCKED ด้าน Runtime และการอนุมัติ** ยังไม่มีโครงการ runtime secret เฉพาะที่ได้รับอนุมัติ คง REVIEW_REQUIRED, executable=false, trusted list ว่าง และ flags ปิดตาม AGENTS.md รอตรวจบริการจริงและ E2E ตามเกณฑ์เดิม [รายการแยก Secret และผู้ใช้](cloud-automation.md) ยังไม่เรียก Job ไม่สร้างโรงงานซ้ำ ไม่ Deploy
+
+คำสั่งตรวจหลักในรอบนี้กำหนด PG18_BIN ไปยัง binary 18.7 ที่ตรวจแล้ว คำสั่ง generator ใช้ working directory ชั่วคราวที่มีเฉพาะสำเนาไฟล์ต้นทาง ห้ามรันเขียนใส่ working tree
+
+```powershell
+node <repo>/scripts/prepare-factory-template.mjs
+node --conditions=react-server --experimental-strip-types --test --test-isolation=none scripts/factory-template.unit.test.mjs
+node --conditions=react-server --experimental-strip-types --experimental-test-module-mocks --test --test-concurrency=1 scripts/factory-template.postgres.test.mjs scripts/factory-gateway.postgres.test.mjs scripts/provisioning-worker.postgres.test.mjs
+node --conditions=react-server --experimental-strip-types --experimental-test-module-mocks --test --test-isolation=none --test-name-pattern='^(login still requires|login without a code|login binds the tenant|job socket and separate logins|disabled or web environments)' scripts/factory-login-boundary.unit.test.mjs scripts/cloud-jobs.unit.test.mjs
+git diff --check
+```
+
+## 29 ธ.ค. 2026 • Production Platform 0003–0008 APPLIED / VERIFIED
+
+**ใช้ผลนี้แทนสถานะก่อน Apply ด้านล่าง เฉพาะ Platform Registry** ผู้ใช้ยืนยันในแชตว่าเป็นผู้รับผิดชอบฐานข้อมูลและการกู้คืน อนุมัติ Logical Restore พร้อมยอมรับข้อจำกัดและอนุญาตเฉพาะสิทธิ์ใน 0003–0008 ผู้ใช้กรอกรหัส bootstrap ในหน้าต่างเครื่องด้วยตนเอง การซ้อมและการตรวจดำเนินการด้วย Codex เวลาด้านล่างเป็น UTC โดยวันที่เดียวกัน
+
+| ขั้น | หลักฐาน |
+| --- | --- |
+| เป้าหมาย | Proxy 127.0.0.1 พอร์ต 5433 ตรงกับ ionflow-data-prod:asia-southeast3:ionflow-central-postgres / production / platform_admin, PostgreSQL 18.7 primary ฐานเดิม 0002 เทียบกับบันทึก eec63875 ไม่มี ledger ใน schema นี้ ไม่สร้างหรือแก้ history ไม่รัน 0001–0002 |
+| Backup | 08:18:11.414 ตามเวลาฐาน ใช้ platform_admin_app, REPEATABLE READ READ ONLY และ pg_export_snapshot() ร่วมกับ pg_dump 18.7 เฉพาะ platform_admin ตรวจ SHA-256 และถอดรหัสสำเร็จ ก่อน Apply ยืนยัน Cloud SQL backup 1798477200000 SUCCESSFUL, PITR 22 ธ.ค. 19:48:27 ถึง 29 ธ.ค. 08:20:41 ครอบคลุม snapshot เวลาตรวจยังไม่ถึง COMMIT |
+| กู้แยก | 08:21:19.097–08:21:23.928 ตามเครื่องเดียวกัน **4.831 วินาที** รวมสร้างคลัสเตอร์และเทียบข้อมูล เฉพาะ pg_restore 0.092 วินาที PostgreSQL 18.7 บน 127.0.0.1 พอร์ต 57386 ตรวจ data_directory แยก บังคับ SCRAM ก่อนเปิด listener ไม่ใช้ Cloud SQL เพิ่ม |
+| ผลเทียบ | 5 ตาราง 37 คอลัมน์ 45 constraints ตาม pg_constraint ของ 18.7 ตรวจ index, owner และ ACL 73 รายการตรง เทียบ digest ทุกแถวของ factories 2, jobs 1, configs 1, audit 2 และ admins 1 รวม 7 แถว ตรวจผู้ดูแลและเลขงานตรง audit |
+| สิทธิ์ Local | บันทึกคุณสมบัติ 4 Platform roles, membership, database privileges และสิทธิ์ใช้งานจริง ไม่เก็บ password verifier กู้ membership เดิมก่อนเทียบ พบข้อแตกต่างเดียวคือ Cloud SQL ให้ effective ADMIN ของ Worker โดยไม่มีแถวตรง จำลองเฉพาะ Local ด้วย ADMIN TRUE, SET FALSE, INHERIT FALSE ให้ bootstrap แล้วตรวจ effective privileges ตรงกัน ไม่เพิ่ม grant นี้ใน Production |
+| ซ้อม Migration | สิ้นสุด 08:21:24.076 รวม 4.979 วินาที Preflight, ตัวรัน 0003–0008, postflight คนละ connection, ตรวจว่าข้อมูลเดิมตรงและสิทธิ์ข้าม schema ถูกปฏิเสธ ใช้ตาราง Foliar จำลอง ไม่คัดลอกข้อมูลธุรกิจ รอบเตรียมพบ pg_ctl ค้างและรูปแบบ address มี /32 แก้ที่วิธีเรียกและการตรวจ host สองรอบต่อมาพบ 42501 เพราะยังอยู่ใน session bootstrap จึงทดสอบการปฏิเสธนี้โดยตรงและเปิด session ทดสอบแยก ไม่แก้ Migration หรือเพิ่มสิทธิ์เพื่อให้ผ่าน |
+| Apply จริง | 08:24:23.845–08:24:24.340 ตามเครื่องผู้ดำเนินการ (15:24 น. ไทย) รวม 0.495 วินาที ตรวจ digest ข้อมูลและสิทธิ์ตรง snapshot ใต้ lock ใช้ platform_bootstrap_admin ผ่าน [applyPlatformUpgrade](../scripts/release/platform-upgrade.mjs) ตามลำดับ 0003 → 0004 → 0005 → 0006 → 0007 → 0008 ตรวจ 0003 ก่อน 0004 ตรวจ 0008 และข้อมูลก่อน COMMIT เดียว ได้ matched=true, steps=6, commit=true, rolledBack=false |
+| ผลหลัง COMMIT | ตรวจ [postflight](../scripts/release/platform-postflight.sql) และข้อมูลใน session ใหม่ผ่าน 08:24:24.508 จากนั้น platform_admin_app ตรวจซ้ำ READ ONLY แล้ว ROLLBACK พบวัตถุทั้งหกขั้นและข้อมูลเดิม 7 แถวตรงทุกฟิลด์เดิม BIO-01 PROVISIONING, Job ID และ UID ตรง audit, PENDING attempt 0 ไม่มี lease FF-001 UUID เดิม ACTIVE |
+| Permissions | Role งานทั้งสองคง NOLOGIN คู่ login มี SET TRUE, INHERIT FALSE, ADMIN FALSE เว็บไม่ได้เป็นสมาชิก ไม่มีสิทธิ์ Worker เขียน Job ตรง ไม่พบสิทธิ์เข้า Foliar หรือ schema ธุรกิจอื่นจากทั้งสี่ role ไม่พบ invalid index หรือ constraint ที่ยังไม่ validate ไม่พบ session งาน ไม่ทดสอบ login ของบัญชีใหม่ ไม่มีการตั้งรหัสหรือเปิดบริการ |
+
+**คำสั่งหลักที่ใช้** ตัวแปร snapshot และเส้นทางชั่วคราวมาจากโปรเซสที่รันครั้งนี้ ข้อมูลออกจาก pg_dump และเข้า pg_restore ผ่านหน่วยความจำ ไม่ส่ง binary ผ่าน text pipeline ไม่มีการบันทึกรหัสผ่าน
+
+```text
+pg_dump -w -h 127.0.0.1 -p 5433 -U platform_admin_app -d production --schema=platform_admin --strict-names --format=custom --lock-wait-timeout=3s --snapshot=<pg_export_snapshot>
+pg_restore --list
+pg_restore -h 127.0.0.1 -p 57386 -U cloudsqladmin -d production -w --single-transaction --exit-on-error
+gcloud sql instances describe ionflow-central-postgres --project=ionflow-data-prod
+gcloud sql backups list --instance=ionflow-central-postgres --limit=2 --project=ionflow-data-prod
+gcloud sql instances get-latest-recovery-time ionflow-central-postgres --project=ionflow-data-prod
+node.exe <private-directory>\upgrade-once.cjs
+git diff --check
+```
+
+**การเก็บรักษา** เก็บ platform-0002.dpapi และ result.json ใน LocalAppData ของผู้รับผิดชอบนอก Git โฟลเดอร์ IonFlow-Recovery ที่สร้างเฉพาะครั้งนี้ ACL หนึ่งบัญชี ตรวจ SHA-256 ของไฟล์เข้ารหัส `30f1341a5dc35b06593def0f95188cef68744b7159773936b9de6123b9478419` หลังลบคลัสเตอร์ชั่วคราวทั้งหมดและตัวเรียกครั้งเดียว ห้ามใช้ตัวรันชุดนี้ซ้ำบนฐานที่ถึง 0008 แล้ว
+
+หากต้องอ่านสำเนา ใช้ Windows profile เดิมและ ProtectedData.Unprotect แบบ CurrentUser โดยไม่มี entropy เสริม แปลง UTF-8 JSON เฉพาะในหน่วยความจำ ฟิลด์ meta เก็บ roles, member, database, rights, ACL และ digest สำหรับเทียบข้อมูล แปลง dump จาก Base64 แล้วเทียบ SHA-256 กับ digest ก่อนส่งเข้า pg_restore ทาง stdin สร้าง role ตาม metadata เฉพาะในคลัสเตอร์กู้แยก ห้ามแสดง JSON หรือส่งเข้า Git การสูญเสีย Windows profile อาจทำให้เปิดไฟล์ไม่ได้
+
+**คง BLOCKED สำหรับการเข้า BIO-01** จัดเตรียมและอนุมัติ Template, Runtime Secret, ตัวตนและสิทธิ์ในโรงงาน, Storage และ Sales Hub ผ่าน workflow เดิมก่อนเปิดใช้งาน ยังไม่มีการเปิด flags, Worker, Deploy หรือแก้ IAM/Secrets การตรวจนี้ไม่ใช่การทดสอบ Foliar ครบทุกโมดูล
+
+## เกณฑ์ Logical Restore เฉพาะ Platform 0003–0008
+
+ใช้แทนข้อกำหนดกู้ไป Cloud SQL Instance แยกด้านล่างได้เฉพาะการเปลี่ยน registry จาก 0002 เป็น 0008 ที่ผู้รับผิดชอบฐานข้อมูลอนุมัติและยอมรับข้อจำกัดแล้วเท่านั้น เกณฑ์อื่นยังมีผล ห้ามใช้แทนการซ้อมกู้ทั้ง Instance หรือการอนุมัติเปิด Worker
+
+1. ยืนยันเป้าหมาย สิทธิ์ ประวัติ Backup และช่วง PITR บันทึกผู้รับผิดชอบ เวลาเริ่มจบ และผลจริง สำรองเฉพาะ platform_admin ด้วย snapshot เดียว เก็บข้อมูลบทบาท Membership และสิทธิ์ที่เกี่ยวข้องโดยไม่มีรหัสผ่าน เก็บนอก Git เข้ารหัสและจำกัดผู้เข้าถึง
+2. กู้จากสำเนานั้นใน PostgreSQL 18.7 คลัสเตอร์แยกที่รับเฉพาะ loopback ใช้พอร์ตและ data directory คนละชุด ตรวจโครงสร้าง owner, ACL ระดับ schema/table/column, role และ effective privileges เทียบต้นทาง บันทึกการจำลองสิทธิ์ของ Cloud SQL ที่ต่างจาก PostgreSQL ปกติ ตรวจจำนวนและ digest ของทุกแถว รวม Job, UID, audit, BIO-01 และทะเบียน Foliar ห้ามเผยข้อมูลส่วนบุคคลหรือค่า Secret ในรายงาน
+3. ตรวจ Preflight, 0003–0008 และ Postflight ในคลัสเตอร์ที่กู้ ตรวจการแยกสิทธิ์และความคงเดิมของข้อมูล หยุดหากกู้ไม่ครบหรือพบ drift ก่อนใช้จริงยืนยันเป้าหมายและจุดกู้ใหม่ ตรวจข้อมูลและสิทธิ์เทียบ snapshot ใต้ lock เดียวกับการ Apply ถ้าไม่ตรงให้หยุดและสำรองใหม่ ตรวจหลัง commit ใน session ใหม่
+4. ข้อจำกัดครอบคลุมเฉพาะ registry ณ snapshot ไม่ทดสอบการกู้ Cloud SQL/PITR จริง ข้อมูลธุรกิจ schema อื่น IAM รหัสผ่าน หรือข้อมูลหลัง snapshot หากล้มก่อน commit ให้ rollback หากไม่ทราบผลให้ตรวจสถานะจริงก่อน ห้าม retry อัตโนมัติ หลัง commit ให้หยุดงานและเทียบผลกับสำเนาที่กู้แยกเพื่อเตรียม forward fix ที่อนุมัติ ห้าม restore ทับ production หรือย้อนสิทธิ์โดยอัตโนมัติ ลบคลัสเตอร์ชั่วคราวเมื่อเสร็จ เก็บสำเนาเข้ารหัสกับผู้รับผิดชอบจนปิดช่วงกู้คืน
+
+## ประวัติก่อนอนุมัติ Logical Restore • 29 ธ.ค. 2026 • Bootstrap Preflight PASS
+
+**BIO-01 • Login BLOCKED** เวลา 14:55 น. ไทย อ่านทะเบียน production ในธุรกรรม READ ONLY แล้ว ROLLBACK พบ PROVISIONING, PENDING ยังไม่เริ่ม ไม่มี config, runtime reference, schema, owner หรือ app role ของ UUID นี้ [resolveFactoryLogin](../src/server/factory-runtime/routing.ts#L111) เลือกเฉพาะ ACTIVE จึงตอบ 401 ได้แม้ Firebase ผ่าน [activeFactory](../src/server/factory-runtime/admin.ts#L27) ยังต้องมีงาน COMPLETED, lease ว่างและ config ที่ถูกต้อง การลง 0003–0008 อย่างเดียวไม่เตรียมโรงงาน ผู้ดูแลแจ้งว่ายังไม่มีผลอ่านฐานที่กู้แยก และ `gcloud sql instances describe ionflow-recovery-20261106 --project=ionflow-data-prod` ตอบ HTTP 404 ไม่มี instance นี้แล้ว ห้ามสร้างใหม่โดยไม่มีอนุมัติ
+
+ตรวจ SHA-256 ไฟล์ template ตรง 46/46 แต่ยัง REVIEW_REQUIRED, executable=false และรายการอนุมัติใน runner ว่าง ไม่พบ FACTORY_SESSION_KEY และ FACTORY_RUNTIME_SECRET_PROJECT_NUMBER ใน shell และ .env.local ที่ตรวจ ยังไม่ยืนยัน environment ของ process เว็บที่เปิดอยู่ ต้องจัดเตรียมผ่านช่องทางที่ได้รับอนุญาตก่อนทดสอบ session จริง คงการปิดทั้งสอง flags ไม่เรียก Worker และไม่ใช้รหัสผ่านจากภาพ
+
+**BLOCKED เฉพาะขั้น Apply เพราะ Recovery** ผู้ใช้อนุญาตการเปลี่ยนสิทธิ์เฉพาะคำสั่งที่อยู่ใน 0003–0008 แล้ว ห้ามเปลี่ยนสิทธิ์อื่น ยังไม่ได้เรียก applyPlatformUpgrade และไม่ได้ตรวจ postflight บน Production ต้องยืนยันผลเปิดอ่านฐานที่กู้แยกและผู้รับผิดชอบกู้คืนก่อนเขียน หากผ่านให้ทวนเป้าหมายกับจุด PITR ณ เวลาดำเนินการ ใช้ตัวรันเดิมที่ตรวจ preflight ซ้ำใต้ lock ห้ามเปิด Worker
+
+- ยืนยัน Cloud SQL Proxy ที่ 127.0.0.1 พอร์ต 5433 ตรงกับ ionflow-data-prod:asia-southeast3:ionflow-central-postgres ฐาน production PostgreSQL 18.7 เป็น primary ผู้ใช้กรอกรหัสผ่านเองในหน้าต่าง psql 18 โดยใช้ `psql -X -W -h 127.0.0.1 -p 5433 -d production -U platform_bootstrap_admin -v ON_ERROR_STOP=1 -f scripts/release/platform-preflight.sql` จาก root ด้วยพาธเต็ม จบ exit 0 เป็น READ ONLY และ ROLLBACK
+- ประวัติผู้ดูแลใน `git show eec63875:STATUS.md` ระบุ 0001 และ 0002 APPLIED and verified รวมถึงคำสั่ง --apply และ --verify ของ 0002 เทียบ `git diff --exit-code eec63875 -- migrations/platform/0001_platform_registry.up.sql migrations/platform/0002_provisioning_permissions.up.sql` ไม่พบการแก้ไข ฐานจริงไม่มี ledger ใน platform_admin ใช้หลักฐานนี้ประกอบ catalog ไม่อ้างว่าได้ checksum ย้อนหลังจากฐาน
+- ก่อน Apply ตรวจด้วย pg ใน READ ONLY แล้ว ROLLBACK พบเจ้าของ คอลัมน์ constraint ของ 5 ตาราง ดัชนีคิว สิทธิ์ Worker และเงื่อนไข PLATFORM_PREREQUISITES ของ 0003 ตรงฐาน 0002 ไม่พบวัตถุของ 0003–0008 ตรวจ SHA-256 ตรงตัวรัน 6/6 ตรวจ config 1 รายการไม่พบรายการขัด 0005 หรือ 0008 คำสั่ง SELECT ประกอบที่เขียนในเครื่องพบ 42804 และ 42601 ก่อนแก้วงเล็บใน SELECT แล้วตรวจผ่าน ไม่เกิดใน Migration หรือ preflight
+- BIO-01 ยัง PROVISIONING งาน PENDING ไม่มีเวลาเริ่ม ไม่มี checkpoint มี audit การสร้างหนึ่งรายการ Job ID กับอีเมลตรงและมี UID ถูกแบบ FF-001 ยัง ACTIVE ด้วย UUID เดิม ไม่พบ session ของ Worker ในฐาน ชื่อ Job ตาม [ค่าที่เสนอ](DEPLOYMENT.md) ให้ผล Cannot find job และ Scheduler API ตอบ SERVICE_DISABLED จึงไม่ยืนยัน Scheduler ทุกช่องทาง ไม่ได้เปิด API หรือเรียกงาน
+- `gcloud sql backups list`, `gcloud sql instances describe` และ `gcloud sql instances get-latest-recovery-time` ยืนยัน backup 1798477200000 สำเร็จ ช่วง PITR ที่ตรวจ 2026-12-22T19:48:27Z ถึง 2026-12-29T07:40:36Z ตรวจ `gcloud logging read` พบ operation 28bc7656-371c-4bad-a065-d95600000064 กู้ PITR จาก 31 ต.ค. ไป ionflow-recovery-20261106 วันที่ 6 พ.ย. 04:01:03–04:13:10 UTC พบ first/last ไม่พบ error code แต่ `gcloud sql operations describe` ตอบ NOT_FOUND ข้อมูลนี้เก่ากว่า registry ไม่ยืนยันผลอ่านข้อมูลที่กู้ ส่วน restoreBackup วันเดียวกันมีปลายทางเป็น instance หลัก จึงไม่ใช้แทนผลกู้แยก
+
+### หลักฐานรอบก่อนเปิด psql แบบโต้ตอบ • BLOCKED BY ACCESS ในรอบนั้น
+
+**Production 0/6** บน ionflow-data-prod / asia-southeast3 / ionflow-central-postgres / production / platform_admin รุ่น 18.7 ตรวจ SELECT ด้วย platform_admin_app แบบ READ ONLY แล้ว ROLLBACK เวลา 14:22–14:26 น. ไทย ไม่เปลี่ยนสิทธิ์ ข้อมูลหรือสถานะงาน
+
+- **คิวผ่านเฉพาะ predicate** [preflight](../scripts/release/platform-preflight.sql) ยอมรับ PENDING ที่ยังไม่เคยเริ่ม ไม่มี checkpoint, error, config หรือ schema/role ค้าง ตรวจโรงงานกับ audit ตอนสร้างเพียงรายการเดียว ผู้สร้างยัง active และ admin UID กับอีเมลตามเงื่อนไข 0004–0005 คิวจริงมี BIO-01 หนึ่งงาน current_step เป็น NULL, job ID ตรง audit และไม่มีงานกำลังทำ ไม่ได้ตรวจ Firebase จริงซ้ำ ห้ามลบ สร้างซ้ำ กำหนด ACTIVE หรือเติม UID เอง
+- **ฐานและสิทธิ์** 5 ตารางของ owner และสิทธิ์เดิมสอดคล้องกับ 0002 ไม่พบวัตถุชี้การติดตั้ง 0003–0008 หรือ ledger ยืนยันการ Apply ของ registry SHA-256 ไฟล์ทั้งหกตรงบันทึกเดิมของ checkout ยังต้องมีหลักฐานประวัติจากผู้ดูแล Bootstrap มี CREATEROLE, SET owner, GRANT OPTION สำหรับ CREATE/CONNECT และ effective ADMIN ของ Worker โดยไม่มี SET/INHERIT เว็บไม่มีสิทธิ์เหล่านี้ FF-001 ยัง ACTIVE Worker ไม่มี USAGE/CREATE ใน Foliar และไม่มีสิทธิ์ตารางหรือ EXECUTE ที่ตรวจใน Foliar และ public
+- **Backup/PITR** gcloud sql backups list, instances describe และ instances get-latest-recovery-time ยืนยัน automated backup 1798477200000 SUCCESSFUL และ PITR ถึง 2026-12-29T07:20:31.875631873Z ณ เวลาตรวจ ยังไม่ยืนยัน restore จริง
+- **การเข้าถึง** `psql -X -w -h 127.0.0.1 -p 5433 -d production -U platform_bootstrap_admin -v ON_ERROR_STOP=1 -f scripts/release/platform-preflight.sql` ผ่าน proxy ที่ยืนยันแล้วหยุดก่อนเข้า SQL ด้วย `fe_sendauth: no password supplied` ห้ามใช้บัญชีเว็บแทน ยังไม่ได้ทดสอบ GRANT จริงหรือ postflight บน Cloud SQL
+
+**ฐานชั่วคราว 18.7 เท่านั้น** ซ้อมจาก fixture โครงสร้าง 0002 พร้อมข้อมูลสังเคราะห์ Apply และ verify ครบ 0003 → 0008 ตรวจ preflight กับสถานะผิดปกติ ปฏิเสธเมื่อมี writer ค้าง ล็อกขวางการรับงานทุกช่วง ย้อนทั้งชุดเมื่อเกิด error หลัง 0008 ตรวจ postflight ซ้ำด้วย connection ใหม่ ยืนยันเลขงาน ผู้ดูแล audit, ACL และ isolation ด้วย [test](../scripts/platform-upgrade.postgres.test.mjs) ชุดรวมผ่าน 31/31 ไม่มี skip เมื่อ PG18_BIN ชี้ binary 18.7
+
+```powershell
+node --conditions=react-server --experimental-strip-types --experimental-test-module-mocks --test --test-concurrency=1 scripts/0003-impact.postgres.test.mjs scripts/platform-upgrade.postgres.test.mjs
+git diff --check
+```
+
+**การดำเนินงานเมื่อปลดล็อก** ยืนยันตัวตน bootstrap โดยช่องทางที่ได้รับอนุญาต ยืนยัน history, recovery, target และช่วง lock ก่อนใช้ [applyPlatformUpgrade](../scripts/release/platform-upgrade.mjs) กับ pg.Client เฉพาะที่เชื่อมแล้ว ฟังก์ชันนี้ไม่เชื่อมเอง ไม่รับ pool และไม่รันเมื่อ import ตรวจ hash ของไฟล์ Git ที่เป็น LF ยอมรับ CRLF ทั้งไฟล์ ใช้ transaction เดียว ล็อกตารางทะเบียนกันเขียนและคิวแบบ ACCESS EXCLUSIVE NOWAIT ซึ่งอาจบล็อกหน้าอ่านคิวชั่วคราว ทำ preflight ซ้ำใต้ lock และตรวจ [0003](../scripts/release/0003-postflight.sql) ก่อน 0004 ตรวจ [postflight](../scripts/release/platform-postflight.sql) และเทียบข้อมูลก่อน commit ห้ามแยกรันทีละไฟล์โดยปล่อย lock ระหว่างงาน หลัง commit ใช้ session ใหม่ตรวจ postflight และเทียบ BIO-01 กับ audit เดิมอีกครั้ง หากไม่ทราบผล COMMIT ให้อ่านยืนยันก่อน ห้าม retry อัตโนมัติ คง Worker และ flags ปิด
+
 ## 29 ธ.ค. 2026 — Part 4 • Release A BLOCKED • Release B BLOCKED
 
 ผลล่าสุดของ Factory main@5387fea พร้อมการแก้ไขใน working tree ใช้หลักฐานด้านล่างแทนข้อสรุปเก่าเฉพาะเรื่องที่ตรวจเพิ่ม ไม่แก้ Sales Hub ไม่ส่ง event จริง ไม่ Deploy ไม่เปลี่ยน traffic หรือระบบ Cloud
