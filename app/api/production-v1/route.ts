@@ -20,7 +20,7 @@ function failure(error: unknown, request: NextRequest) {
   const numberError = error instanceof DocumentNumberError;
   if (!known && !numberError) {
     const area = request.nextUrl.searchParams.get("area") ?? "";
-    console.error("PRODUCTION_V1_REQUEST_FAILED", { method: request.method, area: Object.hasOwn(productionModules, area) ? area : "unknown", reason: failureReason(error) });
+    console.error(`PRODUCTION_V1_REQUEST_FAILED ${request.method} ${Object.hasOwn(productionModules, area) ? area : "unknown"} ${failureReason(error)}`);
   }
   return NextResponse.json({ ok: false, message: known || numberError ? error.message : "เปิดหรือบันทึกข้อมูลการผลิตไม่สำเร็จ" },
     { status: known || numberError ? error.status : 503, headers });
