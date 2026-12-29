@@ -13,6 +13,11 @@ import {
   postFinishedGoodsToBioStock,
   reverseFinishedGoodsBioPostings,
 } from "./finished-goods-orders-bio-stock.ts";
+import {
+  cancelFinishedGoodsPendingPacking,
+  postFinishedGoodsToPendingPacking,
+} from "./finished-goods-orders-pending-packing.ts";
+import { PendingPackingError } from "./production-pending-packing.ts";
 import type {
   FinishedGoodsItem,
   FinishedGoodsOrder,
@@ -90,6 +95,10 @@ export function parseFinishedGoodsOrder(
       row.id < 1
     )
       bad("รหัสแถวไม่ถูกต้อง");
+    const pendingItemId =
+      row.pendingItemId === undefined
+        ? undefined
+        : documentId(row.pendingItemId).toLowerCase();
     return {
       id: row.id,
       code: text(row.code, 200),
@@ -97,6 +106,7 @@ export function parseFinishedGoodsOrder(
       quantity: text(row.quantity, 30),
       unit: text(row.unit, 200),
       note: text(row.note, 1000),
+      ...(pendingItemId ? { pendingItemId } : {}),
     };
   });
   if (new Set(items.map((row) => row.id)).size !== items.length)
@@ -192,13 +202,15 @@ export async function createFinishedGoodsOrder(
       documentId: id,
     });
     const stockMode = draft.stock ? "stock" : draft.order ? "order" : null;
-    const stockPostings = stockMode
+    // Each row is cut where it was picked: pending-packing rows never touch BIO stock.
+    const bioItems = draft.items.filter((row) => !row.pendingItemId);
+    const stockPostings = stockMode && bioItems.length
       ? await postFinishedGoodsToBioStock(
           {
             query: async (sql, values) =>
               (await client.query(sql, values ? [...values] : undefined)).rows,
           },
-          { date: draft.date, mode: stockMode, items: draft.items },
+          { date: draft.date, mode: stockMode, items: bioItems },
         )
       : [];
     const saved: FinishedGoodsOrder = {
@@ -216,6 +228,7 @@ export async function createFinishedGoodsOrder(
       createdAt: new Date().toISOString(),
       stockPostings,
     };
+    await postFinishedGoodsToPendingPacking(client, user.id, saved);
     await client.query(
       "INSERT INTO foliar_fertilizer.finished_goods_orders(id,document_no,document_date,payload,actor_id) VALUES($1,$2,$3,$4,$5)",
       [id, saved.documentNumber, saved.date, JSON.stringify(saved), user.id],
@@ -230,6 +243,8 @@ export async function createFinishedGoodsOrder(
     }
     if (error instanceof BioStockPostingError)
       throw new FinishedGoodsOrderError(409, error.message);
+    if (error instanceof PendingPackingError)
+      throw new FinishedGoodsOrderError(error.status, error.message);
     throw error;
   } finally {
     client.release(broken);
@@ -296,6 +311,8 @@ async function mutateFinishedGoodsOrder<T>(
     }
     if (error instanceof BioStockPostingError)
       throw new FinishedGoodsOrderError(409, error.message);
+    if (error instanceof PendingPackingError)
+      throw new FinishedGoodsOrderError(error.status, error.message);
     throw error;
   } finally {
     client.release(broken);
@@ -341,11 +358,12 @@ export async function updateFinishedGoodsOrder(
       )
         bad("สถานที่หรือหน่วยไม่ถูกต้อง");
       const stockMode = draft.stock ? "stock" : draft.order ? "order" : null;
-      const stockPostings = stockMode
+      const bioItems = draft.items.filter((row) => !row.pendingItemId);
+      const stockPostings = stockMode && bioItems.length
         ? await postFinishedGoodsToBioStock(stockQueries(client), {
             date: draft.date,
             mode: stockMode,
-            items: draft.items,
+            items: bioItems,
           })
         : [];
       const saved: FinishedGoodsOrder = {
@@ -363,6 +381,12 @@ export async function updateFinishedGoodsOrder(
         createdAt: current.createdAt,
         stockPostings,
       };
+      await postFinishedGoodsToPendingPacking(
+        client,
+        user.id,
+        saved,
+        current.items,
+      );
       await client.query(
         "UPDATE foliar_fertilizer.finished_goods_orders SET payload=$2 WHERE id=$1",
         [id, JSON.stringify(saved)],
@@ -378,6 +402,7 @@ export async function deleteFinishedGoodsOrder(
 ): Promise<{ id: string }> {
   const id = documentId(object(input).id);
   return mutateFinishedGoodsOrder(user, id, connect, async (client) => {
+    await cancelFinishedGoodsPendingPacking(client, user.id, id);
     await client.query(
       "DELETE FROM foliar_fertilizer.finished_goods_orders WHERE id=$1",
       [id],

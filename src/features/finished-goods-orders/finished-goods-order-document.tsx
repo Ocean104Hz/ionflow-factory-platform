@@ -258,6 +258,17 @@ export function FinishedGoodsOrderViewDialog({
                 </div>
               )}
 
+            {order.items.some((item) => item.pendingItemId) && (
+              <div className="rounded-lg border p-3 text-sm">
+                <p className="mb-1 font-medium">ตัดยอดสินค้ารอบรรจุ (บรรจุสินค้า)</p>
+                <ul className="list-inside list-disc text-muted-foreground">
+                  {order.items.filter((item) => item.pendingItemId).map((item) => (
+                    <li key={item.id}>{item.code}: −{item.quantity} {order.unitNames[item.unit]}</li>
+                  ))}
+                </ul>
+              </div>
+            )}
+
             <DialogFooter className="shrink-0 gap-2">
               <Button
                 type="button"

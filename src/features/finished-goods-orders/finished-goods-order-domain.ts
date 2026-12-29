@@ -1,5 +1,6 @@
 // API contract only. The existing workspace is intentionally unchanged in phase 1.
-export type FinishedGoodsItem = { id: number; code: string; name: string; quantity: string; unit: string; note: string };
+// pendingItemId: the row was picked from production_pending_packing and is cut there, not in stock_products_bio.
+export type FinishedGoodsItem = { id: number; code: string; name: string; quantity: string; unit: string; note: string; pendingItemId?: string };
 export type FinishedGoodsSigner = { name: string; date: string };
 export type FinishedGoodsOrderDraft = {
   location: string; date: string; documentNumber: string;

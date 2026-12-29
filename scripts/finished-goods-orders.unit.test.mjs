@@ -15,9 +15,11 @@ const auth={requireFactoryModule(u,m){if(!u.modules.includes(m))throw Error('ACC
 const noLiveDb={getFactoryDatabasePool(){throw Error('unexpected live database access');}};
 const contract=compile('src/lib/document-number/contract.ts');
 const numbers=compile('src/server/document-number/service.ts',{'server-only':{},'node:crypto':{randomUUID},'../auth/access-repository.ts':noLiveDb,'../auth/auth-service.ts':auth,'../../lib/document-number/contract.ts':contract});
-const fg=compile('src/server/finished-goods-orders.ts',{'server-only':{},'node:crypto':{randomUUID},'./auth/access-repository.ts':noLiveDb,'./auth/auth-service.ts':auth,'./document-number/service.ts':numbers,'../lib/document-number/contract.ts':contract});
+// Stock posting has its own tests; these cases cover the document itself.
+const postings={'./finished-goods-orders-bio-stock.ts':{BioStockPostingError:class extends Error{},postFinishedGoodsToBioStock:async()=>[],reverseFinishedGoodsBioPostings:async()=>{}},'./finished-goods-orders-pending-packing.ts':{postFinishedGoodsToPendingPacking:async()=>{},cancelFinishedGoodsPendingPacking:async()=>{}},'./production-pending-packing.ts':{PendingPackingError:class extends Error{}}};
+const fg=compile('src/server/finished-goods-orders.ts',{...postings,'server-only':{},'node:crypto':{randomUUID},'./auth/access-repository.ts':noLiveDb,'./auth/auth-service.ts':auth,'./document-number/service.ts':numbers,'../lib/document-number/contract.ts':contract});
 const empty={id:2,code:'',name:'',quantity:'',unit:'',note:''};
-const draft=()=>({location:'site-1',date,documentNumber:number,stock:true,other:false,otherReason:'',items:[{id:1,code:'A',name:'Product A',quantity:'1.250',unit:'unit-1',note:''},empty],responsible:{name:'',date:''},approver:{name:'',date:''}});
+const draft=()=>({location:'site-1',date,documentNumber:number,stock:true,order:false,other:false,otherReason:'',items:[{id:1,code:'A',name:'Product A',quantity:'1.250',unit:'unit-1',note:''},empty],responsible:{name:'',date:''},approver:{name:'',date:''}});
 const command=(patch={},reservationId=rid)=>({action:'save',numberReservationId:reservationId,document:{...draft(),...patch}});
 function db({owner=user.id,expired=false,collision=false,failInsert=false,wrongType=false,missingMaster=false}={}){
  let used=false,saved=null,before;const calls=[];
