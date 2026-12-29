@@ -26,9 +26,9 @@ import {
 } from "@/src/components/ui/table";
 
 import {
-  createProductionPendingPackingDailyEntries,
+  productionPendingPackingDateRange,
   productionPendingPackingPeriodLabel,
-  type ProductionPendingPackingMovementField,
+  type ProductionPendingPackingSummaryField,
   type ProductionPendingPackingRow,
   type ProductionPendingPackingSheet,
 } from "./production_pending_packing_domain";
@@ -37,13 +37,18 @@ import {
 /* Movement columns                                                           */
 /* -------------------------------------------------------------------------- */
 
+type DailyDetailField = Exclude<
+  ProductionPendingPackingSummaryField,
+  "closing_balance"
+>;
+
 interface MovementColumn {
-  field: ProductionPendingPackingMovementField;
+  field: DailyDetailField;
   label: string;
 }
 
 const RECEIVED_COLUMN = {
-  field: "received",
+  field: "received_quantity",
   label: "รับเข้า (+)",
 } as const satisfies MovementColumn;
 
@@ -103,19 +108,10 @@ function formatDay(date: string): string {
   );
 }
 
-function isValidQuantity(value: string): boolean {
-  const amount = value.trim();
-
-  return (
-    amount === "" ||
-    /^\d+(?:\.\d+)?$/.test(amount)
-  );
-}
-
 type DailyChangeHandler = (
-  codeNew: string,
+  productionOrderId: string,
   date: string,
-  field: ProductionPendingPackingMovementField,
+  field: DailyDetailField,
   value: string,
 ) => void;
 
@@ -127,8 +123,6 @@ interface DailyQuantityInputProps {
   row: ProductionPendingPackingRow;
   date: string;
   column: MovementColumn;
-  onChange: DailyChangeHandler;
-  disabled: boolean;
   helpId: string;
 }
 
@@ -136,48 +130,22 @@ function DailyQuantityInput({
   row,
   date,
   column,
-  onChange,
-  disabled,
   helpId,
 }: DailyQuantityInputProps) {
-  const entry = row.daily.find(
-    (candidate) => candidate.date === date,
-  );
-
-  const value =
-    entry?.values[column.field] ?? "";
-
-  const invalid = !isValidQuantity(value);
+  const productCode =
+    row.code_new ?? row.code_old ?? row.document_no;
 
   return (
     <Input
       type="text"
       inputMode="decimal"
       autoComplete="off"
-      value={value}
-      disabled={disabled}
-      aria-label={`${formatDay(date)} ${row.item.code_new} ${column.label}`}
+      value=""
+      disabled
+      aria-label={`${formatDay(date)} ${productCode} ${column.label}`}
       aria-describedby={helpId}
-      aria-invalid={invalid}
-      title={
-        invalid
-          ? "กรอกจำนวนตั้งแต่ 0 ขึ้นไป หรือปล่อยว่าง"
-          : undefined
-      }
-      onChange={(event) =>
-        onChange(
-          row.item.code_new,
-          date,
-          column.field,
-          event.currentTarget.value,
-        )
-      }
-      className={
-        "h-8 min-w-24 bg-surface text-right text-sm tabular-nums " +
-        (invalid
-          ? "border-danger bg-danger/5 text-danger"
-          : "")
-      }
+      title="ยังไม่รองรับข้อมูลรับ-จ่ายรายวัน"
+      className="h-8 min-w-24 bg-surface text-right text-sm tabular-nums"
     />
   );
 }
@@ -201,36 +169,29 @@ export interface ProductionPendingPackingDailyDetailProps {
 export function ProductionPendingPackingDailyDetail({
   sheet,
   row,
-  onChange,
   onClose,
-  disabled = false,
 }: ProductionPendingPackingDailyDetailProps) {
   const helpId = useId();
 
   const period = sheet.period;
-
   const isMonthly = period.view === "MONTH";
 
+  const range = productionPendingPackingDateRange(period);
+
   const dates = isMonthly
-    ? createProductionPendingPackingDailyEntries(
-        period.year_be,
-        period.month,
-      ).map((entry) => entry.date)
+    ? Array.from(
+        {
+          length: Number(range.end_date.slice(-2)),
+        },
+        (_, index) =>
+          `${range.start_date.slice(0, 7)}-${String(
+            index + 1,
+          ).padStart(2, "0")}`,
+      )
     : [];
 
-  const validDates = new Set(dates);
-
-  const filledDays = new Set(
-    row.daily
-      .filter(
-        (entry) =>
-          validDates.has(entry.date) &&
-          Object.values(entry.values).some(
-            (value) => value.trim() !== "",
-          ),
-      )
-      .map((entry) => entry.date),
-  ).size;
+  const productCode =
+    row.code_new ?? row.code_old ?? row.document_no;
 
   /* ------------------------------------------------------------------------ */
   /* Render                                                                   */
@@ -238,7 +199,6 @@ export function ProductionPendingPackingDailyDetail({
 
   return (
     <Card className="min-w-0 gap-4 rounded-lg py-4 shadow-none">
-
       {/* Header */}
       <CardHeader className="px-4 sm:px-5">
         <div className="flex flex-wrap items-start justify-between gap-3">
@@ -250,27 +210,20 @@ export function ProductionPendingPackingDailyDetail({
               />
 
               <Badge variant="outline">
-                {disabled
-                  ? "ดูข้อมูลเท่านั้น"
-                  : "ข้อมูลรายวัน"}
+                ยังไม่เปิดใช้งาน
               </Badge>
             </div>
 
             <CardTitle className="text-lg leading-relaxed">
-              ข้อมูลรายวันของ {row.item.name}
+              ข้อมูลรายวันของ {row.product_name}
             </CardTitle>
 
             <p className="text-sm text-muted-foreground">
-              {row.item.code_new} ·{" "}
-              {row.item.code_old ?? "—"}
+              {productCode} · {row.document_no}
             </p>
 
             <p className="text-xs text-muted-foreground">
               {productionPendingPackingPeriodLabel(period)}
-
-              {isMonthly
-                ? ` · ${filledDays}/${dates.length} วัน`
-                : ""}
             </p>
           </div>
 
@@ -296,19 +249,17 @@ export function ProductionPendingPackingDailyDetail({
           <>
             {/* Information */}
             <div className="rounded-md border bg-muted/30 px-3 py-2 text-xs leading-relaxed text-muted-foreground">
-              {disabled
-                ? "ขณะนี้อยู่ในโหมดดูข้อมูล กรุณาเปิดโหมดแก้ไขจากหน้าหลัก"
-                : "การแก้ไขจะอยู่ในฉบับร่าง กรุณากดบันทึกข้อมูลจากหน้าสินค้ารอบรรจุ"}
+              ระบบยังไม่เปิดใช้งานการบันทึกข้อมูลรับ-จ่ายรายวัน
 
               <p className="mt-1">
-                การแก้ไขยอดรายวันไม่คำนวณยอดสรุปรายเดือนหรือรายปีอัตโนมัติ
+                ปัจจุบันระบบจัดเก็บยอดสะสมตามใบสั่งผลิต
+                กรุณาตรวจสอบและแก้ไขยอดจากตารางหลัก
               </p>
             </div>
 
             {/* Daily table */}
             <Table className="min-w-312.5">
               <TableHeader className="bg-muted/60">
-
                 {/* Header row 1 */}
                 <TableRow className="hover:bg-transparent">
                   <TableHead
@@ -346,37 +297,29 @@ export function ProductionPendingPackingDailyDetail({
 
                 {/* Header row 2 */}
                 <TableRow className="hover:bg-transparent">
-                  {ISSUE_COLUMNS.map(
-                    (column, index) => (
-                      <TableHead
-                        key={column.field}
-                        scope="col"
-                        className={`min-w-28 text-right ${
-                          index === 0
-                            ? "border-l"
-                            : ""
-                        }`}
-                      >
-                        {column.label}
-                      </TableHead>
-                    ),
-                  )}
+                  {ISSUE_COLUMNS.map((column, index) => (
+                    <TableHead
+                      key={column.field}
+                      scope="col"
+                      className={`min-w-28 text-right ${
+                        index === 0 ? "border-l" : ""
+                      }`}
+                    >
+                      {column.label}
+                    </TableHead>
+                  ))}
 
-                  {TRANSFER_COLUMNS.map(
-                    (column, index) => (
-                      <TableHead
-                        key={column.field}
-                        scope="col"
-                        className={`min-w-28 text-right ${
-                          index === 0
-                            ? "border-l"
-                            : ""
-                        }`}
-                      >
-                        {column.label}
-                      </TableHead>
-                    ),
-                  )}
+                  {TRANSFER_COLUMNS.map((column, index) => (
+                    <TableHead
+                      key={column.field}
+                      scope="col"
+                      className={`min-w-28 text-right ${
+                        index === 0 ? "border-l" : ""
+                      }`}
+                    >
+                      {column.label}
+                    </TableHead>
+                  ))}
                 </TableRow>
               </TableHeader>
 
@@ -384,7 +327,6 @@ export function ProductionPendingPackingDailyDetail({
               <TableBody>
                 {dates.map((date) => (
                   <TableRow key={date}>
-
                     {/* Sticky date column */}
                     <TableCell className="sticky left-0 z-10 bg-card px-3 font-medium tabular-nums">
                       <time dateTime={date}>
@@ -409,8 +351,6 @@ export function ProductionPendingPackingDailyDetail({
                           row={row}
                           date={date}
                           column={column}
-                          onChange={onChange}
-                          disabled={disabled}
                           helpId={helpId}
                         />
                       </TableCell>
@@ -425,9 +365,8 @@ export function ProductionPendingPackingDailyDetail({
               id={helpId}
               className="text-xs leading-relaxed text-muted-foreground"
             >
-              กรอกจำนวนตั้งแต่ 0 ขึ้นไป
-              หรือปล่อยว่างได้
-              (ไม่ต้องใส่จุลภาค)
+              ช่องว่างหมายถึงระบบยังไม่มีข้อมูลรับ-จ่ายรายวัน
+              ไม่ได้หมายถึงยอดรับ-จ่ายเป็นศูนย์
             </p>
           </>
         ) : (

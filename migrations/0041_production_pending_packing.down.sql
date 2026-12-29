@@ -6,7 +6,10 @@ SET LOCAL statement_timeout = '45s';
 
 SELECT pg_catalog.pg_advisory_xact_lock(20261203, 41);
 
--- ตรวจสอบฐานข้อมูลและสิทธิ์
+-- =========================================================
+-- 1. ตรวจสอบฐานข้อมูลและสิทธิ์
+-- =========================================================
+
 DO $$
 BEGIN
   IF current_database() <> 'production'
@@ -18,13 +21,7 @@ BEGIN
         AND pg_get_userbyid(nspowner) = current_user
     )
     OR to_regclass(
-      'foliar_fertilizer.production_pending_packing_items'
-    ) IS NULL
-    OR to_regclass(
-      'foliar_fertilizer.production_pending_packing_movements'
-    ) IS NULL
-    OR to_regclass(
-      'foliar_fertilizer.production_pending_packing_history'
+      'foliar_fertilizer.production_pending_packing'
     ) IS NULL
   THEN
     RAISE EXCEPTION
@@ -32,27 +29,23 @@ BEGIN
   END IF;
 END $$;
 
--- ป้องกันการเพิ่มหรือแก้ไขข้อมูลระหว่างตรวจสอบ
+-- =========================================================
+-- 2. ป้องกันการแก้ไขข้อมูลระหว่างตรวจสอบ
+-- =========================================================
+
 LOCK TABLE
-  foliar_fertilizer.production_pending_packing_items,
-  foliar_fertilizer.production_pending_packing_movements,
-  foliar_fertilizer.production_pending_packing_history
+  foliar_fertilizer.production_pending_packing
 IN ACCESS EXCLUSIVE MODE;
 
--- ป้องกันการลบตารางที่มีข้อมูลอยู่
+-- =========================================================
+-- 3. ป้องกันการลบตารางที่มีข้อมูล
+-- =========================================================
+
 DO $$
 BEGIN
   IF EXISTS (
     SELECT 1
-    FROM foliar_fertilizer.production_pending_packing_items
-  )
-  OR EXISTS (
-    SELECT 1
-    FROM foliar_fertilizer.production_pending_packing_movements
-  )
-  OR EXISTS (
-    SELECT 1
-    FROM foliar_fertilizer.production_pending_packing_history
+    FROM foliar_fertilizer.production_pending_packing
   )
   THEN
     RAISE EXCEPTION
@@ -60,24 +53,21 @@ BEGIN
   END IF;
 END $$;
 
--- ลบตารางตามลำดับความสัมพันธ์
-DROP TABLE foliar_fertilizer.production_pending_packing_history;
+-- =========================================================
+-- 4. ลบตารางสินค้ารอบรรจุ
+-- =========================================================
 
-DROP TABLE foliar_fertilizer.production_pending_packing_movements;
+DROP TABLE
+  foliar_fertilizer.production_pending_packing;
 
-DROP TABLE foliar_fertilizer.production_pending_packing_items;
+-- =========================================================
+-- 5. ตรวจสอบผลหลังย้อน Migration
+-- =========================================================
 
--- ตรวจสอบผลหลังย้อน Migration
 DO $$
 BEGIN
   IF to_regclass(
-    'foliar_fertilizer.production_pending_packing_items'
-  ) IS NOT NULL
-  OR to_regclass(
-    'foliar_fertilizer.production_pending_packing_movements'
-  ) IS NOT NULL
-  OR to_regclass(
-    'foliar_fertilizer.production_pending_packing_history'
+    'foliar_fertilizer.production_pending_packing'
   ) IS NOT NULL
   THEN
     RAISE EXCEPTION

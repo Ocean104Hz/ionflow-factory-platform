@@ -1,13 +1,13 @@
 
 "use client";
 
-import { businessFetch } from "@/src/lib/factory-path";
 import { useEffect, useMemo, useState } from "react";
 
 import {
   AlertTriangle,
-  FileSpreadsheet,
+  // FileSpreadsheet,
   Loader2,
+  Pencil,
   Plus,
   RefreshCw,
   RotateCcw,
@@ -26,17 +26,22 @@ import { Button } from "@/src/components/ui/button";
 
 import {
   DEFAULT_PRODUCTION_PENDING_PACKING_FILTERS,
+  PRODUCTION_PENDING_PACKING_USAGE_FIELDS,
+  createProductionPendingPackingSheet,
+  createProductionPendingPackingUsageInput,
+  filterProductionPendingPackingRows,
+  productionPendingPackingDateRange,
   productionPendingPackingPeriodKey,
   productionPendingPackingPeriodLabel,
+  validateProductionPendingPackingUsage,
   type ProductionPendingPackingFilters as FilterValues,
+  type ProductionPendingPackingGetResponse,
+  type ProductionPendingPackingUpdateResponse,
+  type ProductionPendingPackingErrorResponse,
+  type ProductionPendingPackingRow,
   type ProductionPendingPackingSheet,
+  type ProductionPendingPackingUsageField,
 } from "./production_pending_packing_domain";
-
-import {
-  buildPendingPackingReport,
-  getPendingPackingReportUrl,
-  type PendingPackingReportResponse,
-} from "./production_pending_packing_report";
 
 import {
   ProductionPendingPackingFilters,
@@ -51,6 +56,16 @@ import {
 } from "./production_pending_packing_table";
 
 /* -------------------------------------------------------------------------- */
+/* Configuration                                                              */
+/* -------------------------------------------------------------------------- */
+
+const API_URL = "/api/production-pending-packing";
+
+const CSRF_COOKIE = "ionflow_factory_csrf";
+
+const EMPTY_ROWS: ProductionPendingPackingRow[] = [];
+
+/* -------------------------------------------------------------------------- */
 /* Types                                                                      */
 /* -------------------------------------------------------------------------- */
 
@@ -59,7 +74,6 @@ type ReportState =
       status: "success";
       requestKey: string;
       sheet: ProductionPendingPackingSheet;
-      openingDate: string;
     }
   | {
       status: "error";
@@ -68,13 +82,80 @@ type ReportState =
     };
 
 type ReportResponse =
-  | PendingPackingReportResponse
-  | {
-      ok: false;
-      message?: string;
-    };
+  | ProductionPendingPackingGetResponse
+  | ProductionPendingPackingErrorResponse;
 
-const EMPTY_ROWS: ProductionPendingPackingSheet["rows"] = [];
+type UpdateResponse =
+  | ProductionPendingPackingUpdateResponse
+  | ProductionPendingPackingErrorResponse;
+
+/* -------------------------------------------------------------------------- */
+/* CSRF helper                                                                */
+/* -------------------------------------------------------------------------- */
+
+function readCsrfToken(): string {
+  const prefix = `${CSRF_COOKIE}=`;
+
+  const cookie = document.cookie
+    .split(";")
+    .map((value) => value.trim())
+    .find((value) => value.startsWith(prefix));
+
+  if (!cookie) {
+    throw new Error(
+      "ไม่พบข้อมูลยืนยันความปลอดภัย กรุณาเข้าสู่ระบบใหม่",
+    );
+  }
+
+  const token = decodeURIComponent(
+    cookie.slice(prefix.length),
+  );
+
+  if (!token) {
+    throw new Error(
+      "ข้อมูลยืนยันความปลอดภัยไม่ถูกต้อง",
+    );
+  }
+
+  return token;
+}
+
+/* -------------------------------------------------------------------------- */
+/* Balance preview                                                            */
+/* -------------------------------------------------------------------------- */
+
+function calculateClosingBalance(
+  row: ProductionPendingPackingRow,
+): string {
+  const received = Number(row.received_quantity);
+
+  const totalUsage =
+    PRODUCTION_PENDING_PACKING_USAGE_FIELDS.reduce(
+      (total, field) => total + Number(row[field]),
+      0,
+    );
+
+  const balance = received - totalUsage;
+
+  if (!Number.isFinite(balance)) {
+    return "";
+  }
+
+  return String(balance);
+}
+
+/* -------------------------------------------------------------------------- */
+/* Changed row helper                                                         */
+/* -------------------------------------------------------------------------- */
+
+function hasUsageChanged(
+  original: ProductionPendingPackingRow,
+  draft: ProductionPendingPackingRow,
+): boolean {
+  return PRODUCTION_PENDING_PACKING_USAGE_FIELDS.some(
+    (field) => original[field] !== draft[field],
+  );
+}
 
 /* -------------------------------------------------------------------------- */
 /* Workspace                                                                  */
@@ -91,6 +172,17 @@ export function ProductionPendingPackingWorkspace() {
   const [requestVersion, setRequestVersion] =
     useState(0);
 
+  const [draftRows, setDraftRows] =
+    useState<ProductionPendingPackingRow[] | null>(
+      null,
+    );
+
+  const [isSaving, setIsSaving] = useState(false);
+
+  const [saveError, setSaveError] = useState("");
+
+  const [saveMessage, setSaveMessage] = useState("");
+
   /* ------------------------------------------------------------------------ */
   /* Current period                                                           */
   /* ------------------------------------------------------------------------ */
@@ -103,11 +195,18 @@ export function ProductionPendingPackingWorkspace() {
   const requestKey =
     `${periodKey}:${requestVersion}`;
 
-  const reportUrl =
-    getPendingPackingReportUrl(period);
+  const dateRange =
+    productionPendingPackingDateRange(period);
+
+  const query = new URLSearchParams({
+    start_date: dateRange.start_date,
+    end_date: dateRange.end_date,
+  });
+
+  const reportUrl = `${API_URL}?${query.toString()}`;
 
   /* ------------------------------------------------------------------------ */
-  /* Load report                                                              */
+  /* Load records                                                             */
   /* ------------------------------------------------------------------------ */
 
   useEffect(() => {
@@ -115,7 +214,7 @@ export function ProductionPendingPackingWorkspace() {
 
     async function loadReport() {
       try {
-        const response = await businessFetch(reportUrl, {
+        const response = await fetch(reportUrl, {
           method: "GET",
           cache: "no-store",
           signal: controller.signal,
@@ -130,8 +229,7 @@ export function ProductionPendingPackingWorkspace() {
         if (!response.ok || result.ok !== true) {
           throw new Error(
             result.ok === false
-              ? result.message ||
-                "ไม่สามารถโหลดข้อมูลสินค้ารอบรรจุได้"
+              ? result.message
               : "ไม่สามารถโหลดข้อมูลสินค้ารอบรรจุได้",
           );
         }
@@ -139,19 +237,18 @@ export function ProductionPendingPackingWorkspace() {
         if (
           typeof result.opening_date !== "string" ||
           !result.period ||
-          !Array.isArray(result.items) ||
-          !Array.isArray(result.opening_balances) ||
-          !Array.isArray(result.movements)
+          !Array.isArray(result.records)
         ) {
           throw new Error(
-            "รูปแบบข้อมูลรายงานจาก API ไม่ถูกต้อง",
+            "รูปแบบข้อมูลจาก API ไม่ถูกต้อง",
           );
         }
 
-        const sheet = buildPendingPackingReport(
-          period,
-          result,
-        );
+        const sheet =
+          createProductionPendingPackingSheet(
+            period,
+            result.records,
+          );
 
         if (controller.signal.aborted) {
           return;
@@ -161,7 +258,6 @@ export function ProductionPendingPackingWorkspace() {
           status: "success",
           requestKey,
           sheet,
-          openingDate: result.opening_date,
         });
       } catch (error) {
         if (controller.signal.aborted) {
@@ -202,42 +298,67 @@ export function ProductionPendingPackingWorkspace() {
       ? currentReport.message
       : "";
 
-  const totalRows =
+  const originalRows =
     currentReport?.status === "success"
       ? currentReport.sheet.rows
       : EMPTY_ROWS;
+
+  const isEditing = draftRows !== null;
+
+  const totalRows = draftRows ?? originalRows;
 
   /* ------------------------------------------------------------------------ */
   /* Filtered rows                                                            */
   /* ------------------------------------------------------------------------ */
 
-  const visibleRows = useMemo(() => {
-    const search = filters.search
-      .trim()
-      .toLocaleLowerCase("th-TH");
+  const visibleRows = useMemo(
+    () =>
+      filterProductionPendingPackingRows(
+        totalRows,
+        filters.search,
+      ),
+    [totalRows, filters.search],
+  );
 
-    if (search === "") {
-      return totalRows;
+  /* ------------------------------------------------------------------------ */
+  /* Changed rows                                                             */
+  /* ------------------------------------------------------------------------ */
+
+  const changedRows = useMemo(() => {
+    if (!draftRows) {
+      return EMPTY_ROWS;
     }
 
-    return totalRows.filter(({ item }) =>
-      [
-        item.code_new,
-        item.code_old ?? "",
-        item.name,
-      ].some((value) =>
-        value
-          .toLocaleLowerCase("th-TH")
-          .includes(search),
-      ),
+    const originalMap = new Map(
+      originalRows.map((row) => [
+        row.production_order_id,
+        row,
+      ]),
     );
-  }, [totalRows, filters.search]);
+
+    return draftRows.filter((draft) => {
+      const original = originalMap.get(
+        draft.production_order_id,
+      );
+
+      return (
+        original !== undefined &&
+        hasUsageChanged(original, draft)
+      );
+    });
+  }, [draftRows, originalRows]);
+
+  const hasChanges = changedRows.length > 0;
 
   /* ------------------------------------------------------------------------ */
   /* Filters                                                                  */
   /* ------------------------------------------------------------------------ */
 
   function handleFiltersChange(next: FilterValues) {
+    if (isSaving) {
+      return;
+    }
+
     const nextPeriodKey =
       productionPendingPackingPeriodKey(next.period);
 
@@ -250,6 +371,13 @@ export function ProductionPendingPackingWorkspace() {
       return;
     }
 
+    // ป้องกันการเปลี่ยนงวดระหว่างแก้ไขข้อมูล
+    if (isEditing) {
+      return;
+    }
+
+    setSaveError("");
+    setSaveMessage("");
     setFilters(next);
 
     setRequestVersion(
@@ -268,9 +396,276 @@ export function ProductionPendingPackingWorkspace() {
   /* ------------------------------------------------------------------------ */
 
   function handleReload() {
+    if (isEditing || isSaving) {
+      return;
+    }
+
+    setSaveError("");
+    setSaveMessage("");
+
     setRequestVersion(
       (current) => current + 1,
     );
+  }
+
+  /* ------------------------------------------------------------------------ */
+  /* Edit                                                                     */
+  /* ------------------------------------------------------------------------ */
+
+  function handleStartEditing() {
+    if (
+      isLoading ||
+      isSaving ||
+      isEditing ||
+      loadError ||
+      originalRows.length === 0
+    ) {
+      return;
+    }
+
+    setSaveError("");
+    setSaveMessage("");
+
+    setDraftRows(
+      originalRows.map((row) => ({ ...row })),
+    );
+  }
+
+  /* ------------------------------------------------------------------------ */
+  /* Change usage                                                             */
+  /* ------------------------------------------------------------------------ */
+
+  function handleUsageChange(
+    productionOrderId: string,
+    field: ProductionPendingPackingUsageField,
+    value: string,
+  ) {
+    if (!isEditing || isSaving) {
+      return;
+    }
+
+    if (
+      !PRODUCTION_PENDING_PACKING_USAGE_FIELDS.includes(
+        field,
+      )
+    ) {
+      return;
+    }
+
+    if (
+      value.length > 100 ||
+      !/^\d*(?:\.\d*)?$/.test(value)
+    ) {
+      return;
+    }
+
+    setSaveError("");
+    setSaveMessage("");
+
+    setDraftRows((current) => {
+      if (!current) {
+        return current;
+      }
+
+      return current.map((row) => {
+        if (
+          row.production_order_id !==
+          productionOrderId
+        ) {
+          return row;
+        }
+
+        const updatedRow = {
+          ...row,
+          [field]: value,
+        };
+
+        return {
+          ...updatedRow,
+          closing_balance:
+            calculateClosingBalance(updatedRow),
+        };
+      });
+    });
+  }
+
+  /* ------------------------------------------------------------------------ */
+  /* Cancel                                                                   */
+  /* ------------------------------------------------------------------------ */
+
+  function handleCancelEditing() {
+    if (isSaving) {
+      return;
+    }
+
+    setDraftRows(null);
+    setSaveError("");
+    setSaveMessage("");
+  }
+
+  /* ------------------------------------------------------------------------ */
+  /* Save                                                                     */
+  /* ------------------------------------------------------------------------ */
+
+  async function handleSave() {
+    if (
+      !isEditing ||
+      isSaving ||
+      !hasChanges
+    ) {
+      return;
+    }
+
+    setSaveError("");
+    setSaveMessage("");
+
+    // ตรวจสอบทุกแถวก่อนเริ่มส่งข้อมูล
+    for (const row of changedRows) {
+      const input =
+        createProductionPendingPackingUsageInput(
+          row,
+        );
+
+      const errors =
+        validateProductionPendingPackingUsage(
+          input,
+        );
+
+      if (Object.keys(errors).length > 0) {
+        setSaveError(
+          `${row.document_no}: ${Object.values(errors).join(", ")}`,
+        );
+
+        return;
+      }
+    }
+
+    setIsSaving(true);
+
+    let savedCount = 0;
+
+    let currentDocumentNo = "";
+
+    try {
+      const csrfToken = readCsrfToken();
+
+      for (const row of changedRows) {
+        currentDocumentNo = row.document_no;
+
+        const input =
+          createProductionPendingPackingUsageInput(
+            row,
+          );
+
+        const response = await fetch(API_URL, {
+          method: "PATCH",
+          credentials: "same-origin",
+          cache: "no-store",
+          headers: {
+            Accept: "application/json",
+            "Content-Type": "application/json",
+            "x-csrf-token": csrfToken,
+          },
+          body: JSON.stringify(input),
+        });
+
+        const result =
+          (await response.json()) as UpdateResponse;
+
+        if (!response.ok || result.ok !== true) {
+          throw new Error(
+            result.ok === false
+              ? result.message
+              : "ไม่สามารถบันทึกข้อมูลได้",
+          );
+        }
+
+        if (
+          !result.record ||
+          result.record.production_order_id !==
+            row.production_order_id
+        ) {
+          throw new Error(
+            "ข้อมูลตอบกลับจาก API ไม่ถูกต้อง",
+          );
+        }
+
+        const savedRecord = result.record;
+
+        savedCount += 1;
+
+        // อัปเดตข้อมูลต้นฉบับเฉพาะแถวที่บันทึกสำเร็จ
+        setReportState((current) => {
+          if (
+            current?.status !== "success" ||
+            current.requestKey !== requestKey
+          ) {
+            return current;
+          }
+
+          return {
+            ...current,
+            sheet: {
+              ...current.sheet,
+              rows: current.sheet.rows.map(
+                (original) =>
+                  original.production_order_id ===
+                  savedRecord.production_order_id
+                    ? {
+                        ...savedRecord,
+                        no: original.no,
+                      }
+                    : original,
+              ),
+            },
+          };
+        });
+
+        // ใช้ยอดจริงที่ Server ส่งกลับ
+        setDraftRows((current) =>
+          current
+            ? current.map((draft) =>
+                draft.production_order_id ===
+                savedRecord.production_order_id
+                  ? {
+                      ...savedRecord,
+                      no: draft.no,
+                    }
+                  : draft,
+              )
+            : current,
+        );
+      }
+
+      setDraftRows(null);
+
+      setSaveMessage(
+        `บันทึกข้อมูลสำเร็จ ${savedCount.toLocaleString("th-TH")} รายการ`,
+      );
+
+      setRequestVersion(
+        (current) => current + 1,
+      );
+    } catch (error) {
+      const message =
+        error instanceof Error
+          ? error.message
+          : "เกิดข้อผิดพลาดในการบันทึกข้อมูล";
+
+      const documentMessage = currentDocumentNo
+        ? `${currentDocumentNo}: ${message}`
+        : message;
+
+      if (savedCount > 0) {
+        setSaveError(
+          `บันทึกสำเร็จแล้ว ${savedCount} รายการ แต่ยังบันทึกไม่ครบ (${documentMessage})`,
+        );
+      } else {
+        setSaveError(documentMessage);
+      }
+    } finally {
+      setIsSaving(false);
+    }
   }
 
   /* ------------------------------------------------------------------------ */
@@ -281,10 +676,10 @@ export function ProductionPendingPackingWorkspace() {
     <div className="min-w-0 space-y-5">
       <PageHeader
         title="สินค้ารอบรรจุ"
-        description="รายงานสินค้ารอบรรจุและยอดเคลื่อนไหวตามงวด"
+        description="รายงานยอดรับเข้าและยอดจ่ายสะสมตามใบสั่งผลิต"
         actions={
           <>
-            <Button
+            {/* <Button
               type="button"
               variant="outline"
               disabled
@@ -295,13 +690,13 @@ export function ProductionPendingPackingWorkspace() {
                 aria-hidden="true"
               />
               นำเข้า Excel
-            </Button>
+            </Button> */}
 
             <Button
               type="button"
               variant="outline"
               disabled
-              title="อยู่ระหว่างพัฒนาระบบเพิ่มรายการสินค้า"
+              title="รายการสินค้ารอบรรจุมาจากใบสั่งผลิต"
             >
               <Plus
                 className="size-4"
@@ -314,7 +709,10 @@ export function ProductionPendingPackingWorkspace() {
       />
 
       {/* Filters */}
-      <fieldset className="min-w-0 border-0 p-0">
+      <fieldset
+        className="min-w-0 border-0 p-0"
+        disabled={isEditing || isSaving}
+      >
         <ProductionPendingPackingFilters
           value={filters}
           onChange={handleFiltersChange}
@@ -326,7 +724,9 @@ export function ProductionPendingPackingWorkspace() {
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border bg-card px-4 py-3">
         <div className="min-w-0 space-y-1">
           <p className="text-sm font-semibold text-foreground">
-            {productionPendingPackingPeriodLabel(period)}
+            {productionPendingPackingPeriodLabel(
+              period,
+            )}
           </p>
 
           <p className="text-xs text-muted-foreground">
@@ -337,20 +737,22 @@ export function ProductionPendingPackingWorkspace() {
             ) : (
               <>
                 แสดง{" "}
-                {visibleRows.length.toLocaleString("th-TH")}{" "}
+                {visibleRows.length.toLocaleString(
+                  "th-TH",
+                )}{" "}
                 จาก{" "}
-                {totalRows.length.toLocaleString("th-TH")}{" "}
+                {totalRows.length.toLocaleString(
+                  "th-TH",
+                )}{" "}
                 รายการ
               </>
             )}
           </p>
 
           <p className="text-xs text-muted-foreground">
-            {isLoading
-              ? "กำลังโหลดรายงาน"
-              : loadError
-                ? "โหลดข้อมูลไม่สำเร็จ"
-                : "รายงานจากฐานข้อมูลตามงวดที่เลือก"}
+            {isEditing
+              ? `แก้ไขแล้ว ${changedRows.length} รายการ`
+              : "ยอดสะสมปัจจุบันตามวันที่ใบสั่งผลิต"}
           </p>
         </div>
 
@@ -358,9 +760,19 @@ export function ProductionPendingPackingWorkspace() {
           <Button
             type="button"
             variant="outline"
-            disabled
-            title="ยอดสรุปคำนวณอัตโนมัติ"
+            onClick={handleStartEditing}
+            disabled={
+              isLoading ||
+              isEditing ||
+              isSaving ||
+              Boolean(loadError) ||
+              originalRows.length === 0
+            }
           >
+            <Pencil
+              className="size-4"
+              aria-hidden="true"
+            />
             แก้ไขข้อมูล
           </Button>
 
@@ -368,7 +780,11 @@ export function ProductionPendingPackingWorkspace() {
             type="button"
             variant="outline"
             onClick={handleReload}
-            disabled={isLoading}
+            disabled={
+              isLoading ||
+              isEditing ||
+              isSaving
+            }
           >
             <RefreshCw
               className={
@@ -384,7 +800,8 @@ export function ProductionPendingPackingWorkspace() {
           <Button
             type="button"
             variant="outline"
-            disabled
+            onClick={handleCancelEditing}
+            disabled={!isEditing || isSaving}
           >
             <RotateCcw
               className="size-4"
@@ -395,19 +812,53 @@ export function ProductionPendingPackingWorkspace() {
 
           <Button
             type="button"
-            disabled
-            title="อยู่ระหว่างพัฒนาระบบบันทึกรายการเคลื่อนไหว"
+            onClick={() => void handleSave()}
+            disabled={
+              !isEditing ||
+              !hasChanges ||
+              isSaving
+            }
           >
-            <Save
-              className="size-4"
-              aria-hidden="true"
-            />
-            บันทึกข้อมูล
+            {isSaving ? (
+              <Loader2
+                className="size-4 animate-spin"
+                aria-hidden="true"
+              />
+            ) : (
+              <Save
+                className="size-4"
+                aria-hidden="true"
+              />
+            )}
+
+            {isSaving
+              ? "กำลังบันทึก..."
+              : "บันทึกข้อมูล"}
           </Button>
         </div>
       </div>
 
-      {/* Error */}
+      {/* Edit status */}
+      {isEditing && (
+        <Alert>
+          <Pencil
+            className="size-4"
+            aria-hidden="true"
+          />
+
+          <AlertTitle>
+            โหมดแก้ไขข้อมูล
+          </AlertTitle>
+
+          <AlertDescription>
+            สามารถแก้ไขยอดใช้ผลิต บรรจุสินค้า
+            จ่ายอื่น ๆ และยอดโอนทั้ง 4 แห่งได้
+            โดยยอดที่กรอกจะแทนที่ยอดสะสมเดิม
+          </AlertDescription>
+        </Alert>
+      )}
+
+      {/* Load error */}
       {loadError && (
         <Alert variant="destructive">
           <AlertTriangle
@@ -425,10 +876,38 @@ export function ProductionPendingPackingWorkspace() {
         </Alert>
       )}
 
+      {/* Save error */}
+      {saveError && (
+        <Alert variant="destructive">
+          <AlertTriangle
+            className="size-4"
+            aria-hidden="true"
+          />
+
+          <AlertTitle>
+            บันทึกข้อมูลไม่ครบถ้วน
+          </AlertTitle>
+
+          <AlertDescription>
+            {saveError}
+          </AlertDescription>
+        </Alert>
+      )}
+
+      {/* Save success */}
+      {saveMessage && (
+        <div
+          role="status"
+          className="rounded-lg border bg-card px-4 py-3 text-sm font-medium text-foreground"
+        >
+          {saveMessage}
+        </div>
+      )}
+
       {/* Report */}
       <div
         className="min-w-0 space-y-5"
-        aria-busy={isLoading}
+        aria-busy={isLoading || isSaving}
       >
         {isLoading ? (
           <div
@@ -450,17 +929,15 @@ export function ProductionPendingPackingWorkspace() {
           </div>
         ) : currentReport?.status === "success" ? (
           <>
-            {/* Summary */}
             <ProductionPendingPackingSummary
               rows={visibleRows}
             />
 
-            {/* Main table */}
             <ProductionPendingPackingTable
               rows={visibleRows}
               totalRows={totalRows}
-              onChange={() => undefined}
-              disabled
+              onChange={handleUsageChange}
+              disabled={!isEditing || isSaving}
             />
           </>
         ) : null}
