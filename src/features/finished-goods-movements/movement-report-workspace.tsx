@@ -12,6 +12,7 @@ import { deleteReport, loadReports } from "./movement-report-client";
 import { filterReports, groupLines, productTypes, type MovementReport } from "./movement-report-domain";
 import { MovementReportForm } from "./movement-report-form";
 import { formCode, MovementReportDialog, MovementReportPrint } from "./movement-report-paper";
+import { movementReportExport } from "./movement-report-export";
 
 const title = "ใบรายงานรับ-จ่ายสินค้าสำเร็จรูป";
 const noFilters = { search: "", from: "", to: "" };
@@ -84,7 +85,8 @@ export function MovementReportWorkspace() {
           <HistoryFilterBar title={`ประวัติ${title}`} filteredCount={filtered.length} totalCount={reports?.length ?? 0} {...filters} pageSize={pageSize}
             searchPlaceholder="ค้นหา (เลขที่/รหัส/สินค้า/กลุ่ม/ผู้จัดทำ)" onSearchChange={(search) => changeFilter({ search })} onFromChange={(from) => changeFilter({ from })}
             onToChange={(to) => changeFilter({ to })} onPageSizeChange={(value) => { setPageSize(value); setPage(1); }} onClear={() => changeFilter(noFilters)} />
-          <FactoryDataTable<MovementReport> variant="history" minWidth={840} rows={filtered.slice((activePage - 1) * pageSize, activePage * pageSize)} rowKey={(row) => row.id}
+          <FactoryDataTable<MovementReport> variant="history" minWidth={840}
+            selection={{ ...movementReportExport, allRows: filtered }} rows={filtered.slice((activePage - 1) * pageSize, activePage * pageSize)} rowKey={(row) => row.id}
             emptyMessage={loadError ? "โหลดประวัติไม่สำเร็จ" : reports === null ? "กำลังโหลดประวัติ..." : "ไม่พบใบรายงาน"}
             pagination={<Pagination variant="history" page={activePage} pageSize={pageSize} total={filtered.length} onChange={setPage} />}
             columns={[

@@ -6,12 +6,13 @@ import { createJiti } from "jiti";
 // The real route runs with doubles for sign-in and the database; no live DB or auth is used.
 const root = new URL("..", import.meta.url).pathname.replace(/^\/([A-Z]:)/i, "$1");
 class FactoryAuthError extends Error { constructor(code, status) { super(code); this.status = status; } }
-let user, calls;
+let user, calls, missing = false;
 const pending = [{ id: "p1", code: "FG-1", name: "สินค้ารอบรรจุ 1", unit: "ลิตร", remaining: "12.5" }];
 const cell = (text) => ({ text });
 const bioRow = { kind: "stock", origin: "import", item: { code: cell("B-1"), name: cell("Bio 1"), unit: cell("ซอง") }, summary: { remaining_quantity: cell("7") } };
 const db = { async query(sql, values = []) {
   calls.push({ sql, values });
+  if (sql.includes("to_regclass")) return [{ missing }];
   if (sql.includes("production_pending_packing_items")) return pending;
   if (sql.includes("stock_products_bio")) return [{ id: "9", period: "2026-11", source_data: bioRow }];
   return [];
@@ -40,11 +41,19 @@ test("materials list pending-packing products together with the existing stock, 
     { id: "bio-9", source: "bio", period: "2026-11", code: "B-1", name: "Bio 1", unit: "ซอง", remaining: "7" },
   ]);
   assert.match(calls[0].sql, /READ ONLY/);
-  const query = calls.find(({ sql }) => sql.includes("production_pending_packing_items"));
+  const query = calls.find(({ sql }) => sql.includes("FROM foliar_fertilizer.production_pending_packing_items"));
   assert.match(query.sql, /status = 'CONFIRMED'/);
   assert.match(query.sql, /WHERE i\.is_active/);
   assert.match(query.values[0], /^\d{4}-\d{2}-\d{2}$/);
   assert.ok(calls.every(({ sql }) => !/\b(INSERT|UPDATE|DELETE)\b/.test(sql)));
+});
+test("BIO products are still listed where the pending-packing table does not exist", async () => {
+  user = { modules: ["finished_goods_orders"] };
+  missing = true;
+  const response = await get();
+  missing = false;
+  assert.deepEqual((await response.json()).data.map(({ id }) => id), ["bio-9"]);
+  assert.ok(calls.every(({ sql }) => !sql.includes("FROM foliar_fertilizer.production_pending_packing")));
 });
 test("materials are refused without the finished goods module, before any database read", async () => {
   user = { modules: ["production_pending_packing"] };

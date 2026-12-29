@@ -24,6 +24,7 @@ import {
 import { packagingProfiles } from "./packaging-profiles";
 import { usePackaging } from "./packaging-provider";
 import { PackagingPrintPreview } from "./packaging-print-preview";
+import { packagingReportExport } from "./packaging-export";
 export function PackagingHistory({
   onEdit,
   onView,
@@ -125,6 +126,7 @@ export function PackagingHistory({
         </p>
       )}
       <FactoryDataTable variant="history"
+        selection={{ ...packagingReportExport, allRows: rows }}
         rows={paged.rows}
         rowKey={(r) => r.id}
         minWidth={1050}

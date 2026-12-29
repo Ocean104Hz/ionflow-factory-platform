@@ -12,6 +12,11 @@ import {
 } from "react";
 import { clampColumnWidth, fillColumnWidths } from "./history-table-widths";
 import {
+  selectionColumnLayout,
+  useHistorySelection,
+  type HistorySelection,
+} from "./history-selection";
+import {
   ArrowLeft,
   Inbox,
   AlertCircle,
@@ -393,11 +398,12 @@ export interface Column<T> {
   width?: number;
   minWidth?: number;
   maxWidth?: number;
+  fixedWidth?: boolean;
   textOverflow?: "ellipsis" | "wrap";
 }
 
 export function FactoryDataTable<T>({
-  columns,
+  columns: dataColumns,
   rows,
   rowKey,
   rowState,
@@ -408,6 +414,7 @@ export function FactoryDataTable<T>({
   minWidth = 1000,
   variant = "default",
   emptyMessage,
+  selection,
 }: {
   columns: Column<T>[];
   rows: T[];
@@ -420,7 +427,31 @@ export function FactoryDataTable<T>({
   minWidth?: number;
   variant?: "default" | "history";
   emptyMessage?: string;
+  /** Adds the checkbox and # columns, and Excel export of the ticked rows. */
+  selection?: HistorySelection<T>;
 }) {
+  const picker = useHistorySelection(selection, rows, rowKey);
+  const columns: Column<T>[] = selection
+    ? [
+        {
+          ...selectionColumnLayout,
+          key: "select",
+          label: "เลือก",
+          header: picker.headerCheckbox,
+          cellProps: () => ({ className: "px-2" }),
+          textOverflow: "wrap",
+          render: picker.rowCheckbox,
+        },
+        {
+          ...selectionColumnLayout,
+          key: "row-number",
+          label: "#",
+          cellProps: () => ({ className: "px-2 tabular-nums" }),
+          render: (row) => picker.rowNumber(row),
+        },
+        ...dataColumns,
+      ]
+    : dataColumns;
   const [hidden, setHidden] = useState<string[]>([]);
   const [widths, setWidths] = useState<Record<string, number>>({});
   const [viewportWidth, setViewportWidth] = useState(0);
@@ -467,7 +498,7 @@ export function FactoryDataTable<T>({
       column.groupLabel &&
       visibleColumns[index - 1]?.groupLabel !== column.groupLabel,
     );
-  const defaultWidth = Math.ceil(minWidth / Math.max(1, columns.length));
+  const defaultWidth = Math.ceil(minWidth / Math.max(1, dataColumns.length));
   const fittedWidths = isHistory
     ? fillColumnWidths(
         visibleColumns.map((column) => ({
@@ -692,6 +723,8 @@ export function FactoryDataTable<T>({
   };
 
   return (
+    <>
+    {picker.bar}
     <div
       className="factory-table min-w-0 overflow-hidden rounded-xl border bg-surface"
       data-variant={variant}
@@ -831,7 +864,7 @@ export function FactoryDataTable<T>({
             rows.map((row, index) => (
               <TableRow
                 key={rowKey(row)}
-                data-state={rowState?.(row)}
+                data-state={rowState?.(row) ?? (selection && picker.isSelected(row) ? "selected" : undefined)}
                 className={cn("hover:bg-surface-muted", rowClassName?.(row))}
               >
                 {renderBodyCells(row, index)}
@@ -854,6 +887,7 @@ export function FactoryDataTable<T>({
       </Table>
       {pagination}
     </div>
+    </>
   );
 }
 

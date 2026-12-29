@@ -6,6 +6,7 @@ import { FactoryDataTable, Pagination, StatusBadge, type Column } from "@/src/co
 import { useLocalTablePreview } from "@/src/components/factory/use-local-table-preview";
 import type { listHubDocuments, listHubPrices, DocumentKind } from "@/src/server/sales-hub/documents";
 import { CreateFoliarDocument, EditFoliarPrice, UpdateFoliarDelivery } from "./foliar-actions";
+import { excelNumber, type HistoryExport } from "@/src/components/factory/history-export";
 
 type DocumentRow = Omit<Awaited<ReturnType<typeof listHubDocuments>>[number], "created_at" | "payload"> & {
   grandTotal: string;
@@ -29,11 +30,12 @@ const exampleProducts: PriceRow[] = Array.from({ length: 11 }, (_, index) => ({
   unit_price: index % 3 ? ((index + 1) * 125.50).toFixed(2) : null,
 }));
 
-function FoliarTable<T>({ rows, columns, rowKey, emptyMessage }: {
+function FoliarTable<T>({ rows, columns, rowKey, emptyMessage, exports }: {
   rows: T[];
   columns: Column<T>[];
   rowKey: (row: T) => string;
   emptyMessage: string;
+  exports: HistoryExport<T>;
 }) {
   const [requestedPage, setPage] = useState(1);
   const pageSize = 10;
@@ -41,6 +43,7 @@ function FoliarTable<T>({ rows, columns, rowKey, emptyMessage }: {
   return (
     <FactoryDataTable
       variant="history"
+      selection={{ ...exports, allRows: rows }}
       columns={columns}
       rows={rows.slice((page - 1) * pageSize, page * pageSize)}
       rowKey={rowKey}
@@ -98,6 +101,18 @@ export function FoliarDocumentsTable({ rows, kind, title }: { rows: DocumentRow[
   return <>
     {localPreview && <p className="text-sm text-muted-foreground">ข้อมูลทดสอบบนเครื่อง · ดูรายการได้อย่างเดียว</p>}
     <FoliarTable columns={columns} rows={displayRows} rowKey={(row) => row.order_id}
+      exports={{
+        fileName: invoice ? "Invoice" : "Delivery-Order",
+        documentNo: (row) => row.number || row.order_number,
+        exportRows: (row) => [{
+          [`เลขที่${title}`]: row.number,
+          "คำสั่งผลิต": row.order_number,
+          "บริษัท": row.company,
+          "ลูกค้า": row.customer,
+          "ซิงค์ Sales Hub": row.sync_state ? syncLabels[row.sync_state] : "",
+          ...(invoice ? { "ยอดสุทธิ (บาท)": excelNumber(row.grandTotal) } : {}),
+        }],
+      }}
       emptyMessage={`ยังไม่มีคำสั่งผลิตที่พร้อมสร้าง${title}`} />
   </>;
 }
@@ -124,6 +139,17 @@ export function FoliarPricesTable({ rows, canEdit }: { rows: PriceRow[]; canEdit
   return <>
     {localPreview && <p className="text-sm text-muted-foreground">ข้อมูลทดสอบบนเครื่อง · ดูราคาได้อย่างเดียว</p>}
     <FoliarTable columns={columns} rows={localPreview ? exampleProducts : rows}
+      exports={{
+        fileName: "Product-Price",
+        documentNo: (row) => row.sku,
+        exportRows: (row) => [{
+          "บริษัท": row.company_code,
+          "รหัสสินค้า": row.sku,
+          "ชื่อสินค้า": row.name,
+          "หน่วย": row.unit_name,
+          "ราคาต่อหน่วย (บาท)": excelNumber(row.unit_price),
+        }],
+      }}
       rowKey={(row) => `${row.company_id}:${row.hub_product_id}`}
       emptyMessage="ยังไม่มีสินค้าที่ซิงค์จาก Sales Hub" />
   </>;

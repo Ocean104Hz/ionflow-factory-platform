@@ -199,6 +199,27 @@ test('order can change, add and remove materials without touching the BOM', asyn
     await assert.rejects(send(bad), (e) => e.status === 400);
 });
 
+test('BOM still opens with its other stock sources when the pending-packing table is missing', async () => {
+  const user = { ...authUser, modules: [...authUser.modules, 'bom'] };
+  const read = async (missing) => {
+    const db = database();
+    let asked = 0;
+    const data = await readProduction(user, 'bom', async () => {
+      const client = await db.connect();
+      return { ...client, query: async (sql, args) => {
+        if (sql.includes('to_regclass')) return { rows: [{ missing }] };
+        if (sql.includes('m_stock_raw_material_codes')) return { rows: [{ code: 'RM1', name: 'Raw 1', category_code: '', category_name: '' }] };
+        if (sql.includes('production_pending_packing_items')) { asked++; return { rows: [{ id: 'u1', code: '1001', name: 'น้ำรอบรรจุ', unit: 'กก.' }] }; }
+        if (sql.includes('r_stock_document_lines')) return { rows: [] };
+        return client.query(sql, args);
+      } };
+    });
+    return { asked, sources: Array.from(data.ingredientOptions, (item) => item.source), masters: data.masterOptions.length };
+  };
+  assert.deepEqual(await read(true), { asked: 0, sources: ['raw_material_code'], masters: 0 });
+  assert.deepEqual(await read(false), { asked: 2, sources: ['raw_material_code', 'pending_packing'], masters: 1 });
+});
+
 test('formula packaging is taken from stock and reaches the order; RM codes are refused as packaging', async () => {
   const user = { ...authUser, modules: [...authUser.modules, 'bom'] };
   let stored = structuredClone({ ...bom, formulas: bom.formulas.map((item) => ({ ...item, history: [] })) });
@@ -209,6 +230,7 @@ test('formula packaging is taken from stock and reaches the order; RM codes are 
       if (sql.includes('m_stock_raw_material_codes')) return { rows: [{ code: 'RM1', name: 'Raw 1', category_code: '', category_name: '' }] };
       if (sql.includes("'stock_customer_materials:'")) return { rows: [{ code: 'C1', name: 'ฉลากลูกค้า', unit: 'ดวง', category: '', customer: '' }] };
       if (sql.includes("'stock_remaining_materials_ff'")) return { rows: [{ code: 'P1', name: 'ขวด 1 ลิตร', unit: 'ใบ', category: '' }] };
+      if (sql.includes('to_regclass')) return { rows: [{ missing: false }] };
       if (sql.includes('production_pending_packing_items') && sql.includes('WHERE is_active')) return { rows: [{ id: 'u1', code: '1001', name: 'น้ำรอบรรจุ', unit: 'กก.' }] };
       if (sql.startsWith('SELECT payload FROM foliar_fertilizer.production_bom')) return { rows: [{ payload: structuredClone(stored) }] };
       if (sql.startsWith('INSERT INTO foliar_fertilizer.production_bom')) { stored = JSON.parse(args[0]); return { rows: [] }; }

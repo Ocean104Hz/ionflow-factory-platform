@@ -31,6 +31,7 @@ import {
   type LabSampleReceivingSheet,
   type LabSampleHistoryFilters,
 } from "./lab_sample_receiving_domain";
+import { labSampleReceivingExport } from "./lab_sample_receiving_export";
 
 /* ---------------- types ---------------- */
 
@@ -140,7 +141,8 @@ function updateFilter<K extends keyof LabSampleHistoryFilters>(
           onToChange={(value) => updateFilter("to", value)}
           onPageSizeChange={(value) => { setPageSize(value); setPage(1); }}
         />
-        <FactoryDataTable variant="history" rows={paginated.items} rowKey={(sheet) => sheet.id} minWidth={1080} emptyMessage={filterError
+        <FactoryDataTable variant="history"
+          selection={{ ...labSampleReceivingExport, allRows: filteredRecords }} rows={paginated.items} rowKey={(sheet) => sheet.id} minWidth={1080} emptyMessage={filterError
                     ? "กรุณาตรวจสอบช่วงวันที่"
                     : records.length
                       ? "ไม่พบข้อมูลตามตัวกรอง"

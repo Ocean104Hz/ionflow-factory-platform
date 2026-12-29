@@ -53,6 +53,7 @@ import { exportPackingSummaryExcel } from "./packing-summary-excel";
 import { PackingSummaryPrintPreview } from "./packing-summary-print-preview";
 import { PackingSummaryRowActions } from "./packing-summary-row-actions";
 import { PackingSummaryStockProductModal } from "./packing-summary-stock-product-modal";
+import { packingSummaryExport } from "./packing-summary-export";
 
 function emptyItem(id = crypto.randomUUID()): PackingItem {
   return {
@@ -766,6 +767,7 @@ export function PackingSummaryWorkspace() {
             {!loading && !error && (
               <FactoryDataTable
                 variant="history"
+                selection={{ ...packingSummaryExport, allRows: filtered }}
                 rows={filtered.slice(
                   (activePage - 1) * pageSize,
                   activePage * pageSize,

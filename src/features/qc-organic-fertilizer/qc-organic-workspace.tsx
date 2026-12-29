@@ -49,6 +49,7 @@ import {
   type Errors,
   type Profile,
 } from "./qc-organic-domain";
+import { qcOrganicExport } from "./qc-organic-export";
 
 /** A new form starts on the day it is opened. */
 const newReportToday = (profile?: OrganicReport["profile"]) => ({
@@ -366,6 +367,7 @@ export function OrganicWorkspace() {
             />
           </div>
           <FactoryDataTable variant="history"
+            selection={{ ...qcOrganicExport, allRows: filtered }}
             columns={columns}
             rows={filtered.slice(
               (current - 1) * Number(size),

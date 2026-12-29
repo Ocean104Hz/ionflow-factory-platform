@@ -41,9 +41,11 @@ export type StockLookup = { codes(item: FinishedGoodsItem): string[]; checkUnit(
 
 /** The codes an order row may be listed under (a pending-packing item has an old and a new one) and the names of its unit. */
 export async function readStockLookup(client: PoolClient, order: StockOrder): Promise<StockLookup> {
-  const { rows: pending } = await client.query<{ id: string; code_new: string | null; code_old: string | null }>(
+  const pendingIds = order.items.flatMap(item => item.pendingItemId ?? []);
+  // An order of BIO products only has nothing to look up, and must save even where the pending-packing table does not exist.
+  const { rows: pending } = pendingIds.length === 0 ? { rows: [] } : await client.query<{ id: string; code_new: string | null; code_old: string | null }>(
     "SELECT id::text AS id, code_new, code_old FROM foliar_fertilizer.production_pending_packing_items WHERE id=ANY($1::uuid[])",
-    [order.items.flatMap(item => item.pendingItemId ?? [])],
+    [pendingIds],
   );
   const { rows: units } = await client.query<{ id: string; aliases: unknown }>(
     "SELECT id, payload->'aliases' AS aliases FROM foliar_fertilizer.settings_masters WHERE kind='units' AND id=ANY($1::text[])",

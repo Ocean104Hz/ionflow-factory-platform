@@ -3,6 +3,7 @@ import { businessContext } from "../factory-runtime/business-context.ts";
 import { Pool, type PoolClient } from "pg";
 import { readDatabaseConfig, type DatabaseConfig } from "../database/config.ts";
 import { verifyDatabaseClient } from "../database/database.ts";
+import { failureReason } from "../failure-reason.ts";
 import {
   FactoryAuthError,
   type AuthenticatedFactoryUser,
@@ -145,7 +146,8 @@ async function withVerifiedTransaction<T>(
     }
 
     client = await getFactoryDatabasePool().connect();
-  } catch {
+  } catch (error) {
+    console.error(`FACTORY_ACCESS_DB_FAILED connect ${failureReason(error)}`);
     throw new FactoryAuthError("AUTH_UNAVAILABLE", 503);
   }
 
@@ -187,6 +189,7 @@ async function withVerifiedTransaction<T>(
       throw error;
     }
 
+    console.error(`FACTORY_ACCESS_DB_FAILED query ${failureReason(error)}`);
     throw new FactoryAuthError("AUTH_UNAVAILABLE", 503);
   } finally {
     client.release(destroy);

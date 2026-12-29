@@ -24,6 +24,7 @@ import {
 } from "./production-quality-domain";
 import { useProductionQuality } from "./production-quality-provider";
 import { QualityPrintPreview } from "./production-quality-print-preview";
+import { productionQualityExport } from "./production-quality-export";
 export function QualityHistory({
   onEdit,
   onView,
@@ -154,6 +155,7 @@ export function QualityHistory({
         </p>
       )}
       <FactoryDataTable variant="history"
+        selection={{ ...productionQualityExport, allRows: rows }}
         rows={paged.rows}
         rowKey={(r) => r.id}
         minWidth={1200}

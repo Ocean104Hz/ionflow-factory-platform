@@ -197,4 +197,24 @@ test("a finished goods order moves pending packing and product stock on a privat
     assert.deepEqual(results.map(({ status }) => status).sort(), ["fulfilled", "rejected"]);
     assert.deepEqual([(await balances()).OLD, (await amounts(productOld))[2], (await amounts(bioOld))[2]], ["0", "2", "9"]);
   });
+  await t.test("without the pending-packing tables, BIO orders save, edit and delete; pending rows are still refused whole", async () => {
+    const tables = ["items", "movements", "history"].map((name) => `production_pending_packing_${name}`);
+    const only = await bio("ONLY", "ONLY", "กก", "2026-11", { balance_quantity: "20", remaining_quantity: "20" });
+    for (const name of tables) await owner(`ALTER TABLE foliar_fertilizer.${name} RENAME TO ${name}_away`);
+    try {
+      assert.deepEqual(await balances(), {});
+      const saved = await create([row(1, "ONLY", "2", "kg")]);
+      assert.deepEqual(await amounts(only), ["", "2", "18"]);
+      await update(saved.id, [row(1, "ONLY", "3", "kg")]);
+      assert.deepEqual(await amounts(only), ["", "3", "17"]);
+      await remove(saved);
+      assert.equal((await amounts(only))[2], "20");
+      const count = async () => (await owner("SELECT count(*) FROM foliar_fertilizer.finished_goods_orders")).rows[0].count;
+      const before = await count();
+      await assert.rejects(create([row(1, "A", "1", "kg", a.id)]));
+      assert.equal(await count(), before);
+    } finally {
+      for (const name of tables) await owner(`ALTER TABLE foliar_fertilizer.${name}_away RENAME TO ${name}`);
+    }
+  });
 });

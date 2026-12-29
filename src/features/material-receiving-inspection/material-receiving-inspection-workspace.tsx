@@ -13,6 +13,7 @@ import { formatThaiDate, todayInBangkok } from "@/src/lib/date/thai-date";
 import { blankInspection, INSPECTION_KIND, INSPECTION_TITLE, INSPECTION_FORM_CODE, inspectionQuantity, summarizeDocument, validateInspection, type InspectionErrors, type MaterialReceivingInspection } from "./material-receiving-inspection-domain";
 import { MaterialReceivingInspectionForm } from "./material-receiving-inspection-form";
 import { MaterialReceivingInspectionPrint } from "./material-receiving-inspection-print";
+import { materialReceivingInspectionExport } from "./material-receiving-inspection-export";
 
 export function MaterialReceivingInspectionWorkspace() {
   const { records, persist, remove, loading, loadError, busy } = useQcDocuments<MaterialReceivingInspection>(INSPECTION_KIND);
@@ -132,6 +133,7 @@ export function MaterialReceivingInspectionWorkspace() {
         onToChange={(value) => { setTo(value); setPage(1); }} onPageSizeChange={(value) => { setPageSize(value); setPage(1); }}
         onClear={() => { setSearch(""); setFrom(""); setTo(""); setPage(1); }} />
       <FactoryDataTable variant="history" rows={filtered.slice((currentPage - 1) * pageSize, currentPage * pageSize)} rowKey={(row) => row.id}
+        selection={{ ...materialReceivingInspectionExport, allRows: filtered }}
         minWidth={1100} state={loading ? "loading" : loadError ? "error" : "normal"}
         columns={[
           { key: "document_no", label: "เลขที่เอกสาร", render: (row) => row.document_no || "-" },
