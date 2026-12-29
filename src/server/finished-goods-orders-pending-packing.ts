@@ -32,7 +32,7 @@ export async function readPendingPackingMaterials(db: StockWriteQueries, asOfDat
   }));
 }
 
-type Order = { id: string; documentNumber: string; date: string; items: readonly FinishedGoodsItem[]; unitNames: Record<string, string> };
+type Order = { id: string; documentNumber: string; date: string; stock: boolean; items: readonly FinishedGoodsItem[]; unitNames: Record<string, string> };
 type Pending = FinishedGoodsItem & { pendingItemId: string };
 
 const pendingRows = (items: readonly FinishedGoodsItem[]) => items.filter((item): item is Pending => Boolean(item.pendingItemId));
@@ -40,20 +40,23 @@ const sameText = (left: string, right: string) => {
   const norm = (value: string) => value.normalize("NFC").replace(/[\s.]+/g, "").toLowerCase();
   return norm(left) === norm(right);
 };
-const signature = (items: readonly FinishedGoodsItem[]) => JSON.stringify(pendingRows(items).map(item => [item.pendingItemId, Number(item.quantity), item.unit]));
+const signature = ({ stock, items }: Pick<Order, "stock" | "items">) => JSON.stringify([stock, pendingRows(items).map(item => [item.pendingItemId, Number(item.quantity), item.unit])]);
 
 /**
- * Cuts the order's pending-packing rows as USED_FOR_PACKAGING. The caller owns the transaction.
- * Editing cancels the earlier movements and writes new lines, because a cancelled line may never be revived.
+ * เพื่อสต็อก adds the order's pending-packing rows (RECEIVED); any other reason cuts them (USED_FOR_PACKAGING).
+ * The caller owns the transaction. Editing cancels the earlier movements and writes new lines, because a cancelled line may never be revived.
  * An edit that leaves these rows unchanged writes nothing.
  */
-export async function postFinishedGoodsToPendingPacking(client: PoolClient, actorId: string, order: Order, previousItems?: readonly FinishedGoodsItem[]): Promise<void> {
-  if (previousItems) {
-    if (signature(previousItems) === signature(order.items)) return;
-    if (pendingRows(previousItems).length > 0) await cancelFinishedGoodsPendingPacking(client, actorId, order.id);
-  }
+export async function postFinishedGoodsToPendingPacking(client: PoolClient, actorId: string, order: Order, previous?: Pick<Order, "stock" | "items">): Promise<void> {
+  if (previous && signature(previous) === signature(order)) return;
   const rows = pendingRows(order.items);
+  const undo = Boolean(previous && pendingRows(previous.items).length > 0);
+  // The service checks the balance after every step. Receipts are written before the old ones are cancelled, so raising
+  // or lowering a receipt that was already partly used is judged by the final balance only.
+  const undoLast = order.stock && rows.length > 0;
+  if (undo && !undoLast) await cancelFinishedGoodsPendingPacking(client, actorId, order.id);
   if (rows.length === 0) return;
+  const lineIds: string[] = [];
   const { rows: found } = await client.query<PendingPackingItem>(
     "SELECT id::text AS id, code_new, code_old, name, unit, is_active FROM foliar_fertilizer.production_pending_packing_items WHERE id=ANY($1::uuid[])",
     [[...new Set(rows.map(row => row.pendingItemId))]],
@@ -62,21 +65,24 @@ export async function postFinishedGoodsToPendingPacking(client: PoolClient, acto
     const item = found.find(entry => entry.id === row.pendingItemId.toLowerCase());
     if (!item || (item.code_new ?? item.code_old) !== row.code) throw new PendingPackingError(`ไม่พบรหัส ${row.code} ในสินค้ารอบรรจุ กรุณาเลือกรายการใหม่`, 409);
     if (!sameText(order.unitNames[row.unit] ?? "", item.unit)) throw new PendingPackingError(`สินค้า ${row.code} ในสินค้ารอบรรจุใช้หน่วย ${item.unit} กรุณาเลือกหน่วยให้ตรงกัน`, 409);
+    const sourceLineId = randomUUID();
+    lineIds.push(sourceLineId);
     try {
       await savePendingPackingMovement(client, {
         item: { codeNew: item.code_new, codeOld: item.code_old, name: item.name, unit: item.unit },
-        movementDate: order.date, movementType: "USED_FOR_PACKAGING", quantity: row.quantity,
-        sourceType: SOURCE_TYPE, sourceDocumentId: order.id, sourceDocumentNo: order.documentNumber, sourceLineId: randomUUID(),
-        remark: `บรรจุตามใบสั่งผลิตสินค้าสำเร็จรูป ${order.documentNumber}`, actorId,
+        movementDate: order.date, movementType: order.stock ? "RECEIVED" : "USED_FOR_PACKAGING", quantity: row.quantity,
+        sourceType: SOURCE_TYPE, sourceDocumentId: order.id, sourceDocumentNo: order.documentNumber, sourceLineId,
+        remark: `${order.stock ? "รับเข้า" : "บรรจุ"}ตามใบสั่งผลิตสินค้าสำเร็จรูป ${order.documentNumber}`, actorId,
       });
     } catch (error) {
       if (error instanceof PendingPackingError) throw new PendingPackingError(`สินค้ารอบรรจุ ${row.code}: ${error.message}`, error.status);
       throw error;
     }
   }
+  if (undo && undoLast) await cancelFinishedGoodsPendingPacking(client, actorId, order.id, lineIds);
 }
 
-/** Gives back everything the order cut. The movements stay as CANCELLED with their history. */
-export async function cancelFinishedGoodsPendingPacking(client: PoolClient, actorId: string, orderId: string): Promise<void> {
-  await cancelPendingPackingSource(client, { sourceType: SOURCE_TYPE, sourceDocumentId: orderId, actorId });
+/** Undoes everything the order added or cut. The movements stay as CANCELLED with their history. */
+export async function cancelFinishedGoodsPendingPacking(client: PoolClient, actorId: string, orderId: string, keepLineIds?: readonly string[]): Promise<void> {
+  await cancelPendingPackingSource(client, { sourceType: SOURCE_TYPE, sourceDocumentId: orderId, actorId, keepLineIds });
 }

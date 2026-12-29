@@ -12,7 +12,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 export type FinishedGoodsMaterial = {
   id: string;
   source: "bio" | "pending";
-  pendingItemId?: string; // production_pending_packing item; saving the order cuts its balance
+  pendingItemId?: string; // production_pending_packing item; saving the order moves its balance
   period: string; // YYYY-MM of the snapshot the row comes from; empty for pending packing
   code: string;
   name: string;

@@ -8,15 +8,13 @@ import {
 } from "./auth/auth-service.ts";
 import { consumeNumber } from "./document-number/service.ts";
 import { validDocumentDate } from "../lib/document-number/contract.ts";
-import {
-  BioStockPostingError,
-  postFinishedGoodsToBioStock,
-  reverseFinishedGoodsBioPostings,
-} from "./finished-goods-orders-bio-stock.ts";
+import { syncFinishedGoodsBioStock } from "./finished-goods-orders-bio-stock.ts";
 import {
   cancelFinishedGoodsPendingPacking,
   postFinishedGoodsToPendingPacking,
 } from "./finished-goods-orders-pending-packing.ts";
+import { syncFinishedGoodsProductStock } from "./finished-goods-orders-product-stock.ts";
+import { FinishedGoodsStockError } from "./finished-goods-orders-stock-shared.ts";
 import { PendingPackingError } from "./production-pending-packing.ts";
 import type {
   FinishedGoodsItem,
@@ -201,18 +199,6 @@ export async function createFinishedGoodsOrder(
       date: draft.date,
       documentId: id,
     });
-    const stockMode = draft.stock ? "stock" : draft.order ? "order" : null;
-    // Each row is cut where it was picked: pending-packing rows never touch BIO stock.
-    const bioItems = draft.items.filter((row) => !row.pendingItemId);
-    const stockPostings = stockMode && bioItems.length
-      ? await postFinishedGoodsToBioStock(
-          {
-            query: async (sql, values) =>
-              (await client.query(sql, values ? [...values] : undefined)).rows,
-          },
-          { date: draft.date, mode: stockMode, items: bioItems },
-        )
-      : [];
     const saved: FinishedGoodsOrder = {
       ...draft,
       id,
@@ -226,9 +212,11 @@ export async function createFinishedGoodsOrder(
         .filter(Boolean)
         .join(" / "),
       createdAt: new Date().toISOString(),
-      stockPostings,
     };
+    // BIO rows move BIO stock; pending-packing rows move both pending packing and product stock.
+    saved.stockPostings = await syncFinishedGoodsBioStock(client, saved);
     await postFinishedGoodsToPendingPacking(client, user.id, saved);
+    saved.productPostings = await syncFinishedGoodsProductStock(client, saved);
     await client.query(
       "INSERT INTO foliar_fertilizer.finished_goods_orders(id,document_no,document_date,payload,actor_id) VALUES($1,$2,$3,$4,$5)",
       [id, saved.documentNumber, saved.date, JSON.stringify(saved), user.id],
@@ -241,7 +229,7 @@ export async function createFinishedGoodsOrder(
     } catch {
       broken = true;
     }
-    if (error instanceof BioStockPostingError)
+    if (error instanceof FinishedGoodsStockError)
       throw new FinishedGoodsOrderError(409, error.message);
     if (error instanceof PendingPackingError)
       throw new FinishedGoodsOrderError(error.status, error.message);
@@ -251,12 +239,6 @@ export async function createFinishedGoodsOrder(
   }
 }
 
-function stockQueries(client: PoolClient) {
-  return {
-    query: async (sql: string, values?: readonly unknown[]) =>
-      (await client.query(sql, values ? [...values] : undefined)).rows,
-  } as Parameters<typeof postFinishedGoodsToBioStock>[0];
-}
 function documentId(value: unknown): string {
   if (
     typeof value !== "string" ||
@@ -267,7 +249,7 @@ function documentId(value: unknown): string {
     bad("รหัสเอกสารไม่ถูกต้อง");
   return value;
 }
-// Edit and delete lock the stored order, give back its earlier BIO stock posting, and (for edit) post the new one.
+// Edit and delete lock the stored order, undo what it moved in the stock pages, and (for edit) post the new amounts.
 // Everything commits or rolls back together. The document number and date stay as first issued.
 async function mutateFinishedGoodsOrder<T>(
   user: AuthenticatedFactoryUser,
@@ -295,11 +277,6 @@ async function mutateFinishedGoodsOrder<T>(
     );
     if (!rows[0]) throw new FinishedGoodsOrderError(404, "ไม่พบเอกสาร");
     const current = rows[0].payload;
-    if (current.stockPostings?.length)
-      await reverseFinishedGoodsBioPostings(
-        stockQueries(client),
-        current.stockPostings,
-      );
     const result = await work(client, current);
     await client.query("COMMIT");
     return result;
@@ -309,7 +286,7 @@ async function mutateFinishedGoodsOrder<T>(
     } catch {
       broken = true;
     }
-    if (error instanceof BioStockPostingError)
+    if (error instanceof FinishedGoodsStockError)
       throw new FinishedGoodsOrderError(409, error.message);
     if (error instanceof PendingPackingError)
       throw new FinishedGoodsOrderError(error.status, error.message);
@@ -357,15 +334,6 @@ export async function updateFinishedGoodsOrder(
         )
       )
         bad("สถานที่หรือหน่วยไม่ถูกต้อง");
-      const stockMode = draft.stock ? "stock" : draft.order ? "order" : null;
-      const bioItems = draft.items.filter((row) => !row.pendingItemId);
-      const stockPostings = stockMode && bioItems.length
-        ? await postFinishedGoodsToBioStock(stockQueries(client), {
-            date: draft.date,
-            mode: stockMode,
-            items: bioItems,
-          })
-        : [];
       const saved: FinishedGoodsOrder = {
         ...draft,
         id,
@@ -379,13 +347,22 @@ export async function updateFinishedGoodsOrder(
           .filter(Boolean)
           .join(" / "),
         createdAt: current.createdAt,
-        stockPostings,
       };
+      saved.stockPostings = await syncFinishedGoodsBioStock(
+        client,
+        saved,
+        current,
+      );
       await postFinishedGoodsToPendingPacking(
         client,
         user.id,
         saved,
-        current.items,
+        current,
+      );
+      saved.productPostings = await syncFinishedGoodsProductStock(
+        client,
+        saved,
+        current,
       );
       await client.query(
         "UPDATE foliar_fertilizer.finished_goods_orders SET payload=$2 WHERE id=$1",
@@ -401,8 +378,10 @@ export async function deleteFinishedGoodsOrder(
   connect: () => Promise<PoolClient> = () => getFactoryDatabasePool().connect(),
 ): Promise<{ id: string }> {
   const id = documentId(object(input).id);
-  return mutateFinishedGoodsOrder(user, id, connect, async (client) => {
+  return mutateFinishedGoodsOrder(user, id, connect, async (client, current) => {
+    await syncFinishedGoodsBioStock(client, null, current);
     await cancelFinishedGoodsPendingPacking(client, user.id, id);
+    await syncFinishedGoodsProductStock(client, null, current);
     await client.query(
       "DELETE FROM foliar_fertilizer.finished_goods_orders WHERE id=$1",
       [id],
