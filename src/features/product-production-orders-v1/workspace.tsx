@@ -10,7 +10,6 @@ import { DocumentEditBanner } from "@/src/components/factory/document-edit-banne
 import { DocumentHistoryActions } from "@/src/components/factory/row-action-menu";
 import ThaiBuddhistDatePicker from "@/src/components/ui/thai-buddhist-date-picker";
 import { formatThaiDate, todayInBangkok } from "@/src/lib/date/thai-date";
-import { Checkbox } from "@/src/components/ui/checkbox";
 import {
   Dialog,
   DialogClose,
@@ -54,6 +53,8 @@ import type { ProductionOrderV1 } from "./types";
 import { ProductionOrderPrint } from "./production-order-print";
 import { ProductionFormulaDocument } from "../production-flow/production-formula-sheet";
 import { MasterSelect } from "@/src/features/master-data/master-select";
+import { productionOrderV1Export } from "./production-order-export";
+import { useHistorySelection } from "@/src/components/factory/history-selection";
 
 type ManagedProductionOrder = ProductionOrderV1 & { revision?: string };
 
@@ -74,7 +75,6 @@ const signerFields: Array<{ key: keyof Signers; label: string }> = [
 
 
 const historyColumns = [
-  "#",
   "เลขที่เอกสาร",
   "โรงงานผลิต",
   "วันที่ผลิต",
@@ -241,6 +241,12 @@ export function ProductProductionOrdersV1Workspace() {
   );
   const historyPages = Math.max(1, Math.ceil(filtered.length / Number(pageSize)));
   const currentPage = Math.min(page, historyPages);
+  const visibleOrders = filtered.slice((currentPage - 1) * Number(pageSize), currentPage * Number(pageSize));
+  const historyPicker = useHistorySelection(
+    { ...productionOrderV1Export(data?.produced ?? {}), allRows: filtered },
+    visibleOrders,
+    (order) => order.id,
+  );
   const historyDateError = Boolean(historyFrom && historyTo && historyFrom > historyTo);
   const activeHistoryFilter = Boolean(historySearch || historyFrom || historyTo);
 
@@ -551,22 +557,24 @@ export function ProductProductionOrdersV1Workspace() {
               onToChange={(value) => { setHistoryTo(value); setPage(1); }}
               onPageSizeChange={(value) => { setPageSize(String(value)); setPage(1); }}
             />
+            {historyPicker.bar}
             <div className="min-w-0 overflow-hidden rounded-xl border bg-card shadow-sm">
               <Table className="w-full min-w-275 table-fixed text-foreground" containerProps={{ className: "rounded-lg border", role: "region", "aria-label": "ตารางประวัติใบสั่งผลิตสินค้า เลื่อนแนวนอนเพื่อดูข้อมูล", tabIndex: 0 }}>
                 <TableHeader variant="history">
                   <TableRow className="border-0">
+                    <TableHead className="w-10 px-2 py-3">{historyPicker.headerCheckbox}</TableHead>
+                    <TableHead className="w-10 px-2 py-3">#</TableHead>
                     {historyColumns.map((label, index) => (
-                      <TableHead key={label} className={`whitespace-nowrap px-4 py-3 ${index === 0 ? "w-20" : index === historyColumns.length - 1 ? "w-44" : ""}`}>
-                        {index === 0 ? <span className="flex items-center gap-3"><Checkbox disabled aria-label="เลือกทั้งหมด" />{label}</span> : label}
+                      <TableHead key={label} className={`whitespace-nowrap px-4 py-3 ${index === historyColumns.length - 1 ? "w-44" : ""}`}>
+                        {label}
                       </TableHead>
                     ))}
                   </TableRow>
                 </TableHeader>
                 <TableBody>
-                  {filtered.slice((currentPage - 1) * Number(pageSize), currentPage * Number(pageSize)).map((order, index) => {
+                  {visibleOrders.map((order) => {
                     const actual = data?.produced[order.id] ?? 0;
                     const values = [
-                      (currentPage - 1) * Number(pageSize) + index + 1,
                       order.documentNumber,
                       order.location,
                       order.date ? formatThaiDate(order.date) || order.date : "—",
@@ -580,10 +588,12 @@ export function ProductProductionOrdersV1Workspace() {
                       // order.signers.manager,
                     ];
                     return (
-                      <TableRow key={order.id} className="border-border/60 hover:bg-muted/40">
+                      <TableRow key={order.id} data-state={historyPicker.isSelected(order) ? "selected" : undefined} className="border-border/60 hover:bg-muted/40">
+                        <TableCell className="px-2 py-3 align-top">{historyPicker.rowCheckbox(order)}</TableCell>
+                        <TableCell className="px-2 py-3 align-top text-sm tabular-nums">{historyPicker.rowNumber(order)}</TableCell>
                         {values.map((value, columnIndex) => (
-                          <TableCell key={historyColumns[columnIndex]} className={`whitespace-normal wrap-break-word px-4 py-3 align-top text-sm ${columnIndex >= 5 ? "tabular-nums" : ""}`}>
-                            {columnIndex === 1 ? (
+                          <TableCell key={historyColumns[columnIndex]} className={`whitespace-normal wrap-break-word px-4 py-3 align-top text-sm ${columnIndex >= 4 ? "tabular-nums" : ""}`}>
+                            {columnIndex === 0 ? (
                               <Button type="button" variant="link" className="block h-auto w-full overflow-hidden text-ellipsis whitespace-nowrap p-0 text-left font-medium text-foreground" title={order.documentNumber} onClick={() => openOrderDetails(order)}>{order.documentNumber}</Button>
                             ) : value}
                           </TableCell>
@@ -613,7 +623,7 @@ export function ProductProductionOrdersV1Workspace() {
                     );
                   })}
                   {!filtered.length && (
-                    <TableRow><TableCell colSpan={historyColumns.length} className="py-12 text-center text-sm text-muted-foreground">
+                    <TableRow><TableCell colSpan={historyColumns.length + 2} className="py-12 text-center text-sm text-muted-foreground">
                       {loading ? "กำลังโหลดข้อมูล..." : historyDateError ? "กรุณาตรวจสอบช่วงวันที่" : "ไม่พบข้อมูลตามเงื่อนไข"}
                     </TableCell></TableRow>
                   )}

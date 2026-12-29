@@ -299,13 +299,13 @@ test("document and product table domain columns remain available", () => {
   ])
     assert.ok(products.includes(column), column);
 });
-test("Sales Hub table preserves fourteen standard columns", () => {
+test("Sales Hub table preserves its standard columns after the shared checkbox and # columns", () => {
   const list = read(
     "src/features/production-orders/production-order-list.tsx",
   ).split("export const datalinkColumns")[0];
   const labels = [...list.matchAll(/label: "([^"]+)"/g)].map((m) => m[1]);
+  assert.match(read("src/features/production-orders/production-order-list.tsx"), /selection=\{\{ \.\.\.productionOrderExport, allRows: rows/);
   assert.deepEqual(labels, [
-    "#",
     "เลขที่คำสั่งการผลิต",
     "บริษัทต้นทาง",
     "วันที่",

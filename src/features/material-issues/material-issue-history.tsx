@@ -28,6 +28,7 @@ import {
     type MaterialIssueHistoryFilters,
     type MaterialIssueRecord,
 } from "./material-issue-domain";
+import { materialIssueExport } from "./material-issue-export";
 
 type MaterialIssueHistoryProps = {
     records: MaterialIssueRecord[];
@@ -131,6 +132,7 @@ export function MaterialIssueHistory({
             {/* ตารางประวัติ */}
             <FactoryDataTable
                 variant="history"
+                selection={{ ...materialIssueExport, allRows: filteredRecords }}
                 rows={visibleRecords}
                 rowKey={(record) => record.id}
                 minWidth={1100}

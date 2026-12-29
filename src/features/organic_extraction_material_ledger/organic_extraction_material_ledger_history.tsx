@@ -27,6 +27,7 @@ import {
   type OrganicExtractionMaterialLedgerHistoryFilters,
   type OrganicExtractionMaterialLedgerSheet,
 } from "./organic_extraction_material_ledger_domain";
+import { organicExtractionMaterialLedgerExport } from "./organic_extraction_material_ledger_export";
 
 type Props = {
   records: readonly OrganicExtractionMaterialLedgerSheet[];
@@ -232,6 +233,7 @@ export function OrganicExtractionMaterialLedgerHistory({
       </div>
 
       <FactoryDataTable variant="history"
+        selection={{ ...organicExtractionMaterialLedgerExport, allRows: filteredRecords }}
         rows={paginated.items}
         rowKey={(sheet) => sheet.id}
         minWidth={1050}

@@ -26,6 +26,7 @@ import { todayInBangkok } from "@/src/lib/date/thai-date";
 import type { HubSnapshot } from "@/src/server/sales-hub/production";
 import { ProductionPurchasingFilter } from "./production-purchasing-filter";
 import { matchesProductionPurchasingFilters } from "./production-purchasing-filter-domain";
+import { productionOrderExport } from "./production-order-export";
 
 type Order = HubSnapshot["orders"][number];
 const delivery = {
@@ -210,6 +211,7 @@ export function FactoryHubOrders({
       <Card className="overflow-hidden rounded-2xl py-0">
         <FactoryDataTable
           variant="history"
+          selection={{ ...productionOrderExport, allRows: rows, barClassName: "px-4 pt-3" }}
           columns={columns}
           rowKey={(row) => row.id}
           rows={rows.slice(

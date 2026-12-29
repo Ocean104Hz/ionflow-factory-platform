@@ -11,10 +11,14 @@ import {
 } from "./production-pending-packing.ts";
 
 const SOURCE_TYPE = "FINISHED_GOODS_ORDER";
+// Migration 0041 may not be on this factory's database yet. BIO products must still be usable there.
+const TABLE_MISSING = "SELECT pg_catalog.to_regclass('foliar_fertilizer.production_pending_packing_items') IS NULL AS missing";
 
 // Read-only list of active pending-packing products (production_pending_packing) with their balance as of a date.
 // The balance follows readPendingPackingBalance: confirmed movements only, opening and received add, the rest subtract.
 export async function readPendingPackingMaterials(db: StockWriteQueries, asOfDate: string) {
+  const [table] = await db.query(TABLE_MISSING, []);
+  if (table?.missing === true) return [];
   const rows = await db.query(
     `SELECT i.id::text AS id, COALESCE(i.code_new, i.code_old) AS code, i.name, i.unit,
        trim_scale(COALESCE(SUM(CASE WHEN m.movement_type IN ('OPENING_BALANCE','RECEIVED') THEN m.quantity ELSE -m.quantity END), 0))::text AS remaining
@@ -84,5 +88,7 @@ export async function postFinishedGoodsToPendingPacking(client: PoolClient, acto
 
 /** Undoes everything the order added or cut. The movements stay as CANCELLED with their history. */
 export async function cancelFinishedGoodsPendingPacking(client: PoolClient, actorId: string, orderId: string, keepLineIds?: readonly string[]): Promise<void> {
+  // Without the table no order can have moved it, so there is nothing to undo.
+  if ((await client.query<{ missing: boolean }>(TABLE_MISSING)).rows[0]?.missing === true) return;
   await cancelPendingPackingSource(client, { sourceType: SOURCE_TYPE, sourceDocumentId: orderId, actorId, keepLineIds });
 }

@@ -26,6 +26,7 @@ import {
   type OrganicRawMaterialHistoryFilters,
   type OrganicRawMaterialReceivingSheet,
 } from "./organic_raw_material_receiving_domain";
+import { organicRawMaterialReceivingExport } from "./organic_raw_material_receiving_export";
 
 type Props = {
   records: OrganicRawMaterialReceivingSheet[];
@@ -208,6 +209,7 @@ export function OrganicRawMaterialReceivingHistory({
       </div>
 
       <FactoryDataTable variant="history"
+        selection={{ ...organicRawMaterialReceivingExport, allRows: filteredRecords }}
         rows={paginated.items}
         rowKey={(sheet) => sheet.id}
         minWidth={1080}

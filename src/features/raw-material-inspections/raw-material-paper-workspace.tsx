@@ -1333,7 +1333,11 @@ export function RawMaterialPaperWorkspace({
                   {
                     key: "select",
                     label: "เลือก",
-                    width: 64,
+                    width: 40,
+                    minWidth: 40,
+                    fixedWidth: true,
+                    headerClassName: "pl-2 pr-3",
+                    cellProps: () => ({ className: "px-2" }),
                     header: (
                       <Checkbox
                         aria-label="เลือกเอกสารทั้งหมดในหน้านี้"
@@ -1385,7 +1389,11 @@ export function RawMaterialPaperWorkspace({
                   {
                     key: "number",
                     label: "#",
-                    width: 64,
+                    width: 40,
+                    minWidth: 40,
+                    fixedWidth: true,
+                    headerClassName: "pl-2 pr-3",
+                    cellProps: () => ({ className: "px-2" }),
                     textOverflow: "wrap",
                     render: (record) =>
                       (currentPage - 1) * pageSize +

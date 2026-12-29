@@ -16,7 +16,6 @@ import { ConfirmDialog as DiscardDialog } from "@/src/components/factory/confirm
 import { Button } from "@/src/components/ui/button";
 import { Input } from "@/src/components/ui/input";
 import { Label } from "@/src/components/ui/label";
-import { Checkbox } from "@/src/components/ui/checkbox";
 import {
   Dialog,
   DialogContent,
@@ -64,6 +63,7 @@ import {
   MixingImportPreview,
 } from "./mixing-import-preview";
 import type { ReactNode } from "react";
+import { mixingExport } from "./mixing-export";
 
 // Same existing AlertDialog primitives; the shared demo ConfirmDialog appends
 // a misleading demo-only notice, so keep the real archive confirmation local.
@@ -146,8 +146,6 @@ export function MixingList() {
     setPanel(null);
     setActiveTab("form");
   }
-  const allChecked =
-    visible.length > 0 && visible.every((r) => selected.includes(r.id));
   async function act(action: () => Promise<void>, success: string): Promise<boolean> {
     if (blocked) return false;
     try {
@@ -166,42 +164,6 @@ export function MixingList() {
     );
   }
   const columns: Column<MixingReport>[] = [
-    {
-      key: "select",
-      label: "เลือกเพื่อพิมพ์",
-      header: (
-        <Checkbox
-          aria-label="เลือกทุกรายงานในหน้านี้เพื่อพิมพ์"
-          checked={
-            allChecked
-              ? true
-              : visible.some((r) => selected.includes(r.id))
-                ? "indeterminate"
-                : false
-          }
-          disabled={!visible.length}
-          onCheckedChange={(v) =>
-            setSelected((ids) =>
-              v === true
-                ? [...new Set([...ids, ...visible.map((r) => r.id)])]
-                : ids.filter((id) => !visible.some((r) => r.id === id)),
-            )
-          }
-        />
-      ),
-      render: (r) => (
-        <Checkbox
-          aria-label={`เลือกรายงาน ${r.doc_no} เพื่อพิมพ์`}
-          checked={selected.includes(r.id)}
-          onCheckedChange={(v) =>
-            setSelected((ids) =>
-              v === true ? [...ids, r.id] : ids.filter((id) => id !== r.id),
-            )
-          }
-        />
-      ),
-    },
-    { key: "number", label: "#", render: (_, i) => (currentPage - 1) * Number(pageSize) + i + 1 },
     {
       key: "doc",
       label: "เลขที่เอกสาร",
@@ -466,6 +428,7 @@ export function MixingList() {
       </p>
       <div className="[&_.factory-table_thead]:bg-primary! [&_.factory-table_thead_tr]:bg-primary! [&_.factory-table_thead_th]:text-primary-foreground! [&_.factory-table_td]:py-2!">
       <FactoryDataTable variant="history"
+        selection={{ ...mixingExport, allRows: filtered, selectedIds: selected, onSelectedIdsChange: setSelected }}
         rows={visible}
         columns={columns}
         rowKey={(r) => r.id}

@@ -29,6 +29,7 @@ import {
   type WipHistoryFilters,
   type WipReceivingIssuingSheet,
 } from "./wip_receiving_issuing_domain";
+import { wipReceivingIssuingExport } from "./wip_receiving_issuing_export";
 
 /* ---------------- types ---------------- */
 
@@ -228,6 +229,7 @@ export function WipReceivingIssuingHistory({
 
       {/* History Table */}
       <FactoryDataTable variant="history"
+        selection={{ ...wipReceivingIssuingExport, allRows: filteredRecords }}
         rows={paginated.items}
         rowKey={(sheet) => sheet.id}
         minWidth={1080}

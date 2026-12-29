@@ -34,6 +34,13 @@ test("expanded columns overflow horizontally and react to viewport changes", () 
   assert.deepEqual(fillColumnWidths(columns.slice(1), stored, 768), { user: 650, action: 150 });
 });
 
+test("fixed columns keep their width while the others share the spare space", () => {
+  const list = [{ key: "check", width: 40, minWidth: 40, fixedWidth: true }, { key: "a", width: 100 }, { key: "b", width: 300 }];
+  assert.deepEqual(fillColumnWidths(list, {}, 840), { check: 40, a: 200, b: 600 });
+  assert.deepEqual(fillColumnWidths(list, { check: 60 }, 860), { check: 60, a: 200, b: 600 });
+  assert.deepEqual(fillColumnWidths(list.slice(0, 1), {}, 840), { check: 40 });
+});
+
 test("only history tables use the shared fixed geometry and per-column overflow", () => {
   const source = readFileSync(new URL("../src/components/factory/patterns.tsx", import.meta.url), "utf8");
   assert.match(source, /new ResizeObserver\(measure\)/);

@@ -27,6 +27,7 @@ import {
   type QcProductWeightCheckDocument,
   type QcWeightHistoryFilters,
 } from "./qc_product_weight_check_domain";
+import { qcProductWeightCheckExport } from "./qc_product_weight_check_export";
 
 /* ---------------- types ---------------- */
 
@@ -162,7 +163,8 @@ export function QcProductWeightCheckHistory({
           onToChange={(value) => updateFilter("to", value)}
           onPageSizeChange={(value) => { setPageSize(value); setPage(1); }}
         />
-        <FactoryDataTable variant="history" rows={paginated.items} rowKey={(document) => document.id} minWidth={1100} emptyMessage={filterError
+        <FactoryDataTable variant="history"
+          selection={{ ...qcProductWeightCheckExport, allRows: filteredRecords }} rows={paginated.items} rowKey={(document) => document.id} minWidth={1100} emptyMessage={filterError
                     ? "กรุณาตรวจสอบช่วงวันที่"
                     : records.length
                       ? "ไม่พบข้อมูลตามตัวกรอง"

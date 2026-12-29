@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useState } from "react";
 import { useRepairs } from "./repair-store";
-import type { Repair } from "./repair-domain";
+import type { Equipment, Repair } from "./repair-domain";
 import {
   Button,
   MaintenanceHeader,
@@ -15,66 +15,61 @@ import {
   useEquipment,
   useTechnicians,
 } from "./repair-ui";
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/src/components/ui/table";
+import { FactoryDataTable } from "@/src/components/factory/patterns";
+import { repairExport } from "./repair-export";
 
 const activeStatuses = ["ASSIGNED", "IN_PROGRESS", "WAITING_PARTS", "PENDING_INSPECTION"];
 
 function WorkTable({
   requests,
-  equipmentName,
+  equipment,
   action,
   empty,
 }: {
   requests: Repair[];
-  equipmentName: (id: string) => string;
+  equipment: Equipment[];
   action: (request: Repair) => React.ReactNode;
   empty: string;
 }) {
   return (
-    <Table>
-      <TableHeader>
-        <TableRow>
-          <TableHead>เลขที่</TableHead>
-          <TableHead>อุปกรณ์ / อาการเสีย</TableHead>
-          <TableHead>ความเร่งด่วน</TableHead>
-          <TableHead>ผู้รับผิดชอบ</TableHead>
-          <TableHead>สถานะ</TableHead>
-          <TableHead>ดำเนินการ</TableHead>
-        </TableRow>
-      </TableHeader>
-      <TableBody>
-        {requests.map(request => (
-          <TableRow key={request.id}>
-            <TableCell>
-              <Link className="font-medium text-primary underline-offset-4 hover:underline" href={`/repair-requests/${request.id}`}>
-                {request.number}
+    <FactoryDataTable
+      variant="history"
+      selection={{ ...repairExport(equipment), allRows: requests }}
+      minWidth={960}
+      rows={requests}
+      rowKey={(row) => row.id}
+      emptyMessage={empty}
+      columns={[
+        {
+          key: "number",
+          label: "เลขที่",
+          render: (row) => (
+            <>
+              <Link className="font-medium text-primary underline-offset-4 hover:underline" href={`/repair-requests/${row.id}`}>
+                {row.number}
               </Link>
-              <p className="text-xs text-muted-foreground">{request.requestDate}</p>
-            </TableCell>
-            <TableCell className="max-w-80 whitespace-normal">
-              <p className="font-medium">{equipmentName(request.equipmentId)}</p>
-              <p className="break-words text-sm text-muted-foreground">{request.title}</p>
-            </TableCell>
-            <TableCell><PriorityBadge priority={request.priority} /></TableCell>
-            <TableCell>{request.technician || "ยังไม่มอบหมาย"}</TableCell>
-            <TableCell><RepairBadge status={request.status} /></TableCell>
-            <TableCell>{action(request)}</TableCell>
-          </TableRow>
-        ))}
-        {!requests.length && (
-          <TableRow>
-            <TableCell colSpan={6} className="py-10 text-center text-muted-foreground">{empty}</TableCell>
-          </TableRow>
-        )}
-      </TableBody>
-    </Table>
+              <p className="text-xs text-muted-foreground">{row.requestDate}</p>
+            </>
+          ),
+        },
+        {
+          key: "title",
+          label: "อุปกรณ์ / อาการเสีย",
+          width: 260,
+          textOverflow: "wrap",
+          render: (row) => (
+            <>
+              <p className="font-medium">{equipment.find((item) => item.id === row.equipmentId)?.name ?? "ไม่พบอุปกรณ์"}</p>
+              <p className="text-sm text-muted-foreground">{row.title}</p>
+            </>
+          ),
+        },
+        { key: "priority", label: "ความเร่งด่วน", render: (row) => <PriorityBadge priority={row.priority} /> },
+        { key: "technician", label: "ผู้รับผิดชอบ", render: (row) => row.technician || "ยังไม่มอบหมาย" },
+        { key: "status", label: "สถานะ", render: (row) => <RepairBadge status={row.status} /> },
+        { key: "actions", label: "ดำเนินการ", width: 190, minWidth: 180, render: action },
+      ]}
+    />
   );
 }
 
@@ -91,7 +86,6 @@ export function TechnicianWorkspace() {
     ? store.requests.filter(request => request.technician === selected.name && activeStatuses.includes(request.status))
     : [];
   const names = technicians.map(value => value.name);
-  const equipmentName = (id: string) => equipment.find(value => value.id === id)?.name ?? "ไม่พบอุปกรณ์";
 
   function run(message: string, work: () => void) {
     try {
@@ -166,10 +160,10 @@ export function TechnicianWorkspace() {
         ["รออะไหล่ / ตรวจรับ", myWork.filter(value => ["WAITING_PARTS", "PENDING_INSPECTION"].includes(value.status)).length],
       ]} />
       <SectionCard title="คิวงานส่วนกลาง" subtitle="ผู้ประสานงานส่งเข้าคิวและมอบหมายให้ช่างที่เลือก">
-        <WorkTable requests={queue} equipmentName={equipmentName} action={queueAction} empty="ไม่มีงานรอมอบหมาย" />
+        <WorkTable requests={queue} equipment={equipment} action={queueAction} empty="ไม่มีงานรอมอบหมาย" />
       </SectionCard>
       <SectionCard title={`งานของ ${selected?.name ?? "ผู้ซ่อม"}`} subtitle="รับงานก่อนเริ่มซ่อม และบันทึกผลซ่อมในรายละเอียดใบงาน">
-        <WorkTable requests={myWork} equipmentName={equipmentName} action={technicianAction} empty="ช่างที่เลือกยังไม่มีงานเปิด" />
+        <WorkTable requests={myWork} equipment={equipment} action={technicianAction} empty="ช่างที่เลือกยังไม่มีงานเปิด" />
       </SectionCard>
     </div>
   );

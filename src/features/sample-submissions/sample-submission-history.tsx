@@ -21,6 +21,7 @@ import {
   resultLabel,
   type SampleSubmission,
 } from "./sample-submission-domain";
+import { sampleSubmissionExport } from "./sample-submission-export";
 
 export function SampleSubmissionHistory({
   records,
@@ -114,6 +115,7 @@ export function SampleSubmissionHistory({
       </SectionCard>
       <FactoryDataTable
         variant="history"
+        selection={{ ...sampleSubmissionExport, allRows: rows }}
         emptyMessage={records.length ? "ไม่พบรายการที่ตรงกับตัวกรอง" : "ยังไม่มีใบส่งตัวอย่าง"}
         rows={paged.rows}
         rowKey={(r) => r.id}

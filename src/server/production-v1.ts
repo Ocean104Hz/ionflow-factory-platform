@@ -114,6 +114,11 @@ const stockSourceOrder: Record<StockIngredientSource, number> = {
 
 /** Active products of /production_pending_packing. The item id stays the same when a code or name is corrected. */
 async function loadPendingPackingOptions(client: PoolClient) {
+  // Migration 0041 may not be on this factory's database yet. The other sources must still open BOM.
+  const table = await client.query<{ missing: boolean }>(
+    "SELECT pg_catalog.to_regclass('foliar_fertilizer.production_pending_packing_items') IS NULL AS missing",
+  );
+  if (table.rows[0]?.missing) return [];
   const { rows } = await client.query<{
     id: string;
     code: string;
@@ -157,6 +162,8 @@ async function loadStockIngredientOptions(
     ORDER BY category_code, code
   `);
 
+  // source_data is json (not jsonb) and holds a month of daily values, so every
+  // operator on it parses the whole text again. Read the item once per line.
   const customerMaterials = await client.query<{
     code: string;
     name: string;
@@ -164,36 +171,40 @@ async function loadStockIngredientOptions(
     category: string;
     customer: string;
   }>(`
-    SELECT DISTINCT ON (
-      UPPER(BTRIM(COALESCE(l.source_data->'item'->>'code', ''))),
-      UPPER(BTRIM(COALESCE(l.source_data->'item'->>'description', '')))
+    WITH lines AS MATERIALIZED (
+      SELECT l.id, l.updated_at, d.document_date,
+        CASE WHEN json_typeof(l.source_data) = 'object'
+          THEN l.source_data->'item'
+        END AS item
+      FROM foliar_fertilizer.m_stock_documents d
+      JOIN foliar_fertilizer.r_stock_document_lines l ON l.document_id = d.id
+      WHERE d.document_type = 'SNAPSHOT'
+        AND d.status = 'CONFIRMED'
+        AND left(d.source_group_code, length('stock_customer_materials:')) = 'stock_customer_materials:'
+        AND d.customer_id IS NULL
+        AND l.item_id IS NULL
+        AND l.owner_kind = 'UNKNOWN'
+        AND l.owner_customer_id IS NULL
+    ), items AS MATERIALIZED (
+      SELECT id, updated_at, document_date,
+        BTRIM(COALESCE(item->>'code', '')) AS code,
+        BTRIM(COALESCE(item->>'description', '')) AS name,
+        BTRIM(COALESCE(item->>'unit', '')) AS unit,
+        BTRIM(COALESCE(item->>'material_type', '')) AS category,
+        BTRIM(COALESCE(item->>'sales_customer', '')) AS customer
+      FROM lines
+      WHERE json_typeof(item) = 'object'
     )
-      BTRIM(COALESCE(l.source_data->'item'->>'code', '')) AS code,
-      BTRIM(COALESCE(l.source_data->'item'->>'description', '')) AS name,
-      BTRIM(COALESCE(l.source_data->'item'->>'unit', '')) AS unit,
-      BTRIM(COALESCE(l.source_data->'item'->>'material_type', '')) AS category,
-      BTRIM(COALESCE(l.source_data->'item'->>'sales_customer', '')) AS customer
-    FROM foliar_fertilizer.m_stock_documents d
-    JOIN foliar_fertilizer.r_stock_document_lines l ON l.document_id = d.id
-    WHERE d.document_type = 'SNAPSHOT'
-      AND d.status = 'CONFIRMED'
-      AND left(d.source_group_code, length('stock_customer_materials:')) = 'stock_customer_materials:'
-      AND d.customer_id IS NULL
-      AND l.item_id IS NULL
-      AND l.owner_kind = 'UNKNOWN'
-      AND l.owner_customer_id IS NULL
-      AND json_typeof(l.source_data) = 'object'
-      AND json_typeof(l.source_data->'item') = 'object'
-      AND (
-        BTRIM(COALESCE(l.source_data->'item'->>'code', '')) <> ''
-        OR BTRIM(COALESCE(l.source_data->'item'->>'description', '')) <> ''
-      )
+    SELECT DISTINCT ON (UPPER(code), UPPER(name))
+      code, name, unit, category, customer
+    FROM items
+    WHERE code <> '' OR name <> ''
     ORDER BY
-      UPPER(BTRIM(COALESCE(l.source_data->'item'->>'code', ''))),
-      UPPER(BTRIM(COALESCE(l.source_data->'item'->>'description', ''))),
-      d.document_date DESC NULLS LAST,
-      l.updated_at DESC,
-      l.id DESC
+      UPPER(code),
+      UPPER(name),
+      document_date DESC NULLS LAST,
+      updated_at DESC,
+      id DESC
   `);
 
   const remainingMaterials = await client.query<{
@@ -344,36 +355,40 @@ async function loadStockMasterOptions(
     unit: string;
     category: string;
   }>(`
-    SELECT DISTINCT ON (
-      UPPER(BTRIM(COALESCE(l.source_data->'item'->'code'->>'text', ''))),
-      UPPER(BTRIM(COALESCE(l.source_data->'item'->'name'->>'text', '')))
+    WITH lines AS MATERIALIZED (
+      SELECT l.id, l.updated_at, d.document_date,
+        CASE WHEN json_typeof(l.source_data) = 'object'
+            AND l.source_data->>'kind' = 'stock'
+          THEN l.source_data->'item'
+        END AS item
+      FROM foliar_fertilizer.m_stock_documents d
+      JOIN foliar_fertilizer.r_stock_document_lines l ON l.document_id = d.id
+      WHERE d.document_type = 'SNAPSHOT'
+        AND d.status = 'CONFIRMED'
+        AND left(d.source_group_code, length('stock_products_bio:stock:')) = 'stock_products_bio:stock:'
+        AND d.customer_id IS NULL
+        AND l.item_id IS NULL
+        AND l.owner_kind = 'UNKNOWN'
+        AND l.owner_customer_id IS NULL
+    ), items AS MATERIALIZED (
+      SELECT id, updated_at, document_date,
+        BTRIM(COALESCE(item->'code'->>'text', '')) AS code,
+        BTRIM(COALESCE(item->'name'->>'text', '')) AS name,
+        BTRIM(COALESCE(item->'unit'->>'text', '')) AS unit,
+        BTRIM(COALESCE(item->'group'->>'text', '')) AS category
+      FROM lines
+      WHERE json_typeof(item) = 'object'
     )
-      BTRIM(COALESCE(l.source_data->'item'->'code'->>'text', '')) AS code,
-      BTRIM(COALESCE(l.source_data->'item'->'name'->>'text', '')) AS name,
-      BTRIM(COALESCE(l.source_data->'item'->'unit'->>'text', '')) AS unit,
-      BTRIM(COALESCE(l.source_data->'item'->'group'->>'text', '')) AS category
-    FROM foliar_fertilizer.m_stock_documents d
-    JOIN foliar_fertilizer.r_stock_document_lines l ON l.document_id = d.id
-    WHERE d.document_type = 'SNAPSHOT'
-      AND d.status = 'CONFIRMED'
-      AND left(d.source_group_code, length('stock_products_bio:stock:')) = 'stock_products_bio:stock:'
-      AND d.customer_id IS NULL
-      AND l.item_id IS NULL
-      AND l.owner_kind = 'UNKNOWN'
-      AND l.owner_customer_id IS NULL
-      AND json_typeof(l.source_data) = 'object'
-      AND l.source_data->>'kind' = 'stock'
-      AND json_typeof(l.source_data->'item') = 'object'
-      AND (
-        BTRIM(COALESCE(l.source_data->'item'->'code'->>'text', '')) <> ''
-        OR BTRIM(COALESCE(l.source_data->'item'->'name'->>'text', '')) <> ''
-      )
+    SELECT DISTINCT ON (UPPER(code), UPPER(name))
+      code, name, unit, category
+    FROM items
+    WHERE code <> '' OR name <> ''
     ORDER BY
-      UPPER(BTRIM(COALESCE(l.source_data->'item'->'code'->>'text', ''))),
-      UPPER(BTRIM(COALESCE(l.source_data->'item'->'name'->>'text', ''))),
-      d.document_date DESC NULLS LAST,
-      l.updated_at DESC,
-      l.id DESC
+      UPPER(code),
+      UPPER(name),
+      document_date DESC NULLS LAST,
+      updated_at DESC,
+      id DESC
   `);
 
   const wipItems = await client.query<{
@@ -382,56 +397,40 @@ async function loadStockMasterOptions(
     unit: string;
     code_old: string;
   }>(`
-    SELECT DISTINCT ON (
-      UPPER(BTRIM(COALESCE(i.item_code, ''))),
-      UPPER(BTRIM(COALESCE(
-        CASE WHEN json_typeof(l.source_data) = 'object'
-          THEN NULLIF(BTRIM(l.source_data->>'item_name'), '')
-        END,
-        i.name
-      )))
-    )
-      BTRIM(COALESCE(i.item_code, '')) AS code,
-      BTRIM(COALESCE(
-        CASE WHEN json_typeof(l.source_data) = 'object'
-          THEN NULLIF(BTRIM(l.source_data->>'item_name'), '')
-        END,
-        i.name
-      )) AS name,
-      BTRIM(COALESCE(i.stock_unit, '')) AS unit,
-      BTRIM(COALESCE(i.legacy_code, '')) AS code_old
-    FROM foliar_fertilizer.m_stock_documents d
-    JOIN foliar_fertilizer.r_stock_document_lines l ON l.document_id = d.id
-    JOIN foliar_fertilizer.m_stock_items i ON i.id = l.item_id
-    WHERE d.status = 'CONFIRMED'
-      AND i.item_type = 'WIP'
-      AND i.is_active = true
-      AND l.owner_kind = 'COMPANY'
-      AND (
-        (d.document_type = 'SNAPSHOT' AND d.source_group_code IN ('stock_wip_ff_year', 'stock_wip_ff_month'))
-        OR d.document_type = 'OPENING'
-      )
-      AND (
-        BTRIM(COALESCE(i.item_code, '')) <> ''
-        OR BTRIM(COALESCE(
+    WITH items AS MATERIALIZED (
+      SELECT l.id, l.updated_at, d.document_date,
+        BTRIM(COALESCE(i.item_code, '')) AS code,
+        BTRIM(COALESCE(
           CASE WHEN json_typeof(l.source_data) = 'object'
             THEN NULLIF(BTRIM(l.source_data->>'item_name'), '')
           END,
           i.name
-        )) <> ''
-      )
+        )) AS name,
+        BTRIM(COALESCE(i.stock_unit, '')) AS unit,
+        BTRIM(COALESCE(i.legacy_code, '')) AS code_old
+      FROM foliar_fertilizer.m_stock_documents d
+      JOIN foliar_fertilizer.r_stock_document_lines l ON l.document_id = d.id
+      JOIN foliar_fertilizer.m_stock_items i ON i.id = l.item_id
+      WHERE d.status = 'CONFIRMED'
+        AND i.item_type = 'WIP'
+        AND i.is_active = true
+        AND l.owner_kind = 'COMPANY'
+        AND (
+          (d.document_type = 'SNAPSHOT' AND d.source_group_code IN ('stock_wip_ff_year', 'stock_wip_ff_month'))
+          OR d.document_type = 'OPENING'
+        )
+    )
+    SELECT DISTINCT ON (UPPER(code), UPPER(name))
+      code, name, unit, code_old
+    FROM items
+    WHERE code <> '' OR name <> ''
     ORDER BY
-      UPPER(BTRIM(COALESCE(i.item_code, ''))),
-      UPPER(BTRIM(COALESCE(
-        CASE WHEN json_typeof(l.source_data) = 'object'
-          THEN NULLIF(BTRIM(l.source_data->>'item_name'), '')
-        END,
-        i.name
-      ))),
-      (BTRIM(COALESCE(i.stock_unit, '')) <> '') DESC,
-      d.document_date DESC NULLS LAST,
-      l.updated_at DESC,
-      l.id DESC
+      UPPER(code),
+      UPPER(name),
+      (unit <> '') DESC,
+      document_date DESC NULLS LAST,
+      updated_at DESC,
+      id DESC
   `);
 
   const rmItems = await client.query<{
@@ -439,52 +438,36 @@ async function loadStockMasterOptions(
     name: string;
     unit: string;
   }>(`
-    SELECT DISTINCT ON (
-      UPPER(BTRIM(COALESCE(i.item_code, ''))),
-      UPPER(BTRIM(COALESCE(
-        CASE WHEN json_typeof(l.source_data) = 'object'
-          THEN l.source_data->>'item_name'
-        END,
-        ''
-      )))
-    )
-      BTRIM(COALESCE(i.item_code, '')) AS code,
-      BTRIM(COALESCE(
-        CASE WHEN json_typeof(l.source_data) = 'object'
-          THEN l.source_data->>'item_name'
-        END,
-        ''
-      )) AS name,
-      BTRIM(COALESCE(i.stock_unit, '')) AS unit
-    FROM foliar_fertilizer.m_stock_documents d
-    JOIN foliar_fertilizer.r_stock_document_lines l ON l.document_id = d.id
-    JOIN foliar_fertilizer.m_stock_items i ON i.id = l.item_id
-    WHERE d.document_type = 'SNAPSHOT'
-      AND d.source_group_code IN ('stock_rm_ff_year', 'stock_rm_ff_month')
-      AND d.status = 'CONFIRMED'
-      AND i.item_type = 'RM'
-      AND i.is_active = true
-      AND l.owner_kind = 'COMPANY'
-      AND (
-        BTRIM(COALESCE(i.item_code, '')) <> ''
-        OR BTRIM(COALESCE(
+    WITH items AS MATERIALIZED (
+      SELECT l.id, l.updated_at, d.document_date,
+        BTRIM(COALESCE(i.item_code, '')) AS code,
+        BTRIM(COALESCE(
           CASE WHEN json_typeof(l.source_data) = 'object'
             THEN l.source_data->>'item_name'
           END,
           ''
-        )) <> ''
-      )
+        )) AS name,
+        BTRIM(COALESCE(i.stock_unit, '')) AS unit
+      FROM foliar_fertilizer.m_stock_documents d
+      JOIN foliar_fertilizer.r_stock_document_lines l ON l.document_id = d.id
+      JOIN foliar_fertilizer.m_stock_items i ON i.id = l.item_id
+      WHERE d.document_type = 'SNAPSHOT'
+        AND d.source_group_code IN ('stock_rm_ff_year', 'stock_rm_ff_month')
+        AND d.status = 'CONFIRMED'
+        AND i.item_type = 'RM'
+        AND i.is_active = true
+        AND l.owner_kind = 'COMPANY'
+    )
+    SELECT DISTINCT ON (UPPER(code), UPPER(name))
+      code, name, unit
+    FROM items
+    WHERE code <> '' OR name <> ''
     ORDER BY
-      UPPER(BTRIM(COALESCE(i.item_code, ''))),
-      UPPER(BTRIM(COALESCE(
-        CASE WHEN json_typeof(l.source_data) = 'object'
-          THEN l.source_data->>'item_name'
-        END,
-        ''
-      ))),
-      d.document_date DESC NULLS LAST,
-      l.updated_at DESC,
-      l.id DESC
+      UPPER(code),
+      UPPER(name),
+      document_date DESC NULLS LAST,
+      updated_at DESC,
+      id DESC
   `);
 
   const options: StockMasterOption[] = [
