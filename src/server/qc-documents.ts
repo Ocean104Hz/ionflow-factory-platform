@@ -265,9 +265,18 @@ export const qcKinds = {
   material_receiving_inspection: {
     ...inspectionDefinition,
     save(input: unknown, records: Document[], at: string): Document {
-      // Inspections saved before numbering have no document_no.
+      const raw = object(input);
+      const previous = records.find((row) => row.id === raw.id);
+      // Inspections saved before numbering or units have no document_no or quantity_unit.
+      // A page opened before the unit existed must not erase a saved one.
       return inspectionDefinition.save(
-        { document_no: "", ...object(input) },
+        {
+          document_no: "",
+          quantity_unit: previous
+            ? (object(previous).quantity_unit ?? "")
+            : "",
+          ...raw,
+        },
         records,
         at,
       );

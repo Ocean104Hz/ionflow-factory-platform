@@ -18,6 +18,7 @@ export const stockIngredientSources = {
   raw_material_code: "ทะเบียนรหัสวัตถุดิบ RM",
   customer_material: "วัสดุคงเหลือลูกค้า",
   remaining_material_ff: "วัสดุคงเหลือ",
+  pending_packing: "สินค้ารอบรรจุ",
 } as const;
 
 export type ProductType = keyof typeof productTypes;
@@ -38,6 +39,7 @@ export const stockMasterSources = {
   stock_products_bio: "สต๊อกสินค้า BIO",
   stock_wip_ff: "สต๊อก WIP",
   stock_rm_ff: "สต๊อก RM",
+  pending_packing: "สินค้ารอบรรจุ",
 } as const;
 
 export type StockMasterSource = keyof typeof stockMasterSources;
@@ -55,6 +57,7 @@ const stockIdPrefixes: Record<StockIngredientSource, string> = {
   raw_material_code: "rm-code:",
   customer_material: "cust-mat:",
   remaining_material_ff: "rem-mat:",
+  pending_packing: "pend-pack:",
 };
 
 export function isStockIngredientSource(
@@ -105,13 +108,18 @@ export function isStockIngredientComponent(item: Component): boolean {
   return Boolean(item.materialCode?.trim() || item.materialName?.trim());
 }
 
+/** The pending-packing balance of a product is the product itself, so its own formula may not use it. */
+export function isOwnPendingPacking(source: StockIngredientSource | undefined, code: string | undefined, master: Master | undefined): boolean {
+  return source === "pending_packing" && !!master && normal(code ?? "") === normal(master.code);
+}
+
 /** Stock lists each part of a formula may pick from. */
 export const componentSources: Record<
   "ingredients" | "packaging",
   readonly StockIngredientSource[]
 > = {
-  ingredients: ["raw_material_code", "customer_material", "remaining_material_ff"],
-  packaging: ["remaining_material_ff", "customer_material"],
+  ingredients: ["raw_material_code", "customer_material", "remaining_material_ff", "pending_packing"],
+  packaging: ["remaining_material_ff", "customer_material", "pending_packing"],
 };
 
 export type Formula = {
@@ -264,6 +272,7 @@ export function formulaErrors(
         componentSources[group].includes(item.materialSource!);
       if (
         item.materialId === row.masterId ||
+        isOwnPendingPacking(item.materialSource, item.materialCode, parent) ||
         (!validMaster && !validStockIngredient)
       )
         errors[key] =

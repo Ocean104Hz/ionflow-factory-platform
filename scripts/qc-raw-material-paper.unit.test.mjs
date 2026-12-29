@@ -52,11 +52,12 @@ test("rejects empty and partially filled rows, invalid results, excessive quanti
  assert.throws(()=>validatePaperInput({...document(),date:"2026-02-30"}));assert.throws(()=>validatePaperInput({...document(),number:" "}));assert.throws(()=>validatePaperInput(document([{...example(),lineNo:1},{...example(),lineNo:1}])));assert.throws(()=>validatePaperInput(document(Array.from({length:11},(_,i)=>({...example(),lineNo:i+1})))));
 });
 test("validates optimistic version identifiers",()=>{const id="aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";assert.deepEqual(validatePaperIdentity(id,"1"),{id,version:"1"});for(const v of ["0","-1","1.5","9223372036854775807",1])assert.throws(()=>validatePaperIdentity(id,v));assert.throws(()=>validatePaperIdentity("bad","1"));});
-test("approved form is default URL, real save, old history and controlled inputs are retained",()=>{
+test("history opens first without form-kind buttons, real save and controlled inputs are retained",()=>{
  const page=read("app/(factory)/qc_raw_material/page.tsx"),ui=read(`${base}raw-material-paper-workspace.tsx`),route=read("app/api/qc-raw-material-paper/route.ts"),repo=read("src/server/raw-material-inspections/paper-repository.ts"),sql=read("migrations/0011_qc_receiving_sheet.up.sql");
  assert.ok(page.includes("<RawMaterialPaperWorkspace>"));assert.ok(page.includes("<RawMaterialInspections />"));assert.doesNotMatch(page,/paper-preview|useSearchParams|Suspense/);
- for(const token of ['useState<"form" | "history">("form")','ส่วนหัวเอกสาร','วันที่ *','เอกสารเลขที่','รายการตรวจสอบ','รหัสวัตถุดิบ','รหัส Supplier','จำนวน','หน่วย','colSpan={4}','หมายเหตุ','รายชื่อผู้ลงนาม','ผู้ตรวจสอบคุณภาพ','รับทราบโดย','รอลงนาม','รอลำดับก่อนหน้า','buildPaperInput(date, number, rows)','/api/qc-raw-material-paper','เอกสารรูปแบบเดิม','PaperPrintPreview'])assert.ok(ui.includes(token),token);
+ for(const token of ['useState<"form" | "history">("history")','ส่วนหัวเอกสาร','วันที่ *','เอกสารเลขที่','รายการตรวจสอบ','รหัสวัตถุดิบ','รหัส Supplier','จำนวน','หน่วย','colSpan={4}','หมายเหตุ','รายชื่อผู้ลงนาม','ผู้ตรวจสอบคุณภาพ','รับทราบโดย','รอลงนาม','รอลำดับก่อนหน้า','buildPaperInput(date, number, rows)','/api/qc-raw-material-paper','PaperPrintPreview'])assert.ok(ui.includes(token),token);
  assert.doesNotMatch(ui,/paper-preview=1|localStorage|sessionStorage/);
+ assert.doesNotMatch(ui,/>ฟอร์มใหม่<|>เอกสารรูปแบบเดิม</);
  for(const token of ['requireFactoryModule(user, "qc_raw_material")','requireFactoryRole(user, "factory_admin")','assertCsrf(request)','assertTrustedAuthRequest(request)','validatePaperInput','validatePaperIdentity','GET()','POST(','PUT(','DELETE('])assert.ok(route.includes(token),token);
  for(const token of ['getDevelopmentDatabase().write','FOR UPDATE','version=version+1','await saveLines','await audit','archived_at=CURRENT_TIMESTAMP'])assert.ok(repo.includes(token),token);
  for(const token of ['line_no BETWEEN 1 AND 10',"'pass','acceptable','fail'",'PRIMARY KEY (sheet_id,line_no)','qc_receiving_reserve_legacy_number','qc_receiving_reserve_paper_number','SECURITY DEFINER','REVOKE ALL ON FUNCTION','FROM foliar_fertilizer.m_qc_raw_material'])assert.ok(sql.includes(token),token);
@@ -84,12 +85,10 @@ test("print includes every approved field, symbol and escaped notes without scri
  assert.doesNotMatch(scoped,/โรงงานกาญจนบุรี 2|บริษัท ไอออนิค จำกัด/);
  assert.ok(print.paperPrintPageStyle.includes("@page{size:228.6mm 139.7mm;margin:9mm 24.3mm}"));
  assert.match(print.paperPrintStyles,/width:180mm/);
- assert.match(print.paperPrintStyles,/transform:scaleX\(\.5\)/);
- assert.match(print.paperPrintStyles,/transform:scaleY\(\.5\)/);
+ assert.match(print.paperPrintStyles,/\.qc-print-sheet\{[^}]*border:0\.75pt solid #000/);
  assert.doesNotMatch(print.paperPrintStyles,/(?:width|height):200%/);
- assert.match(html, /<svg class="sheet-frame"/);
- assert.match(html, /stroke-width="0\.5"/);
- assert.match(print.paperPrintStyles,/border-top-style:dotted/);
+ assert.doesNotMatch(html, /sheet-frame/);
+ assert.match(print.paperPrintStyles,/tbody tr\+tr td\{border-top:0\.75pt dotted #000\}/);
  const preview=read(`${base}paper-print-preview.tsx`),workspace=read(`${base}raw-material-paper-workspace.tsx`);
  assert.match(preview,/useReactToPrint\(/);assert.match(preview,/contentRef,\s*pageStyle: paperPrintPageStyle/);assert.match(preview,/ignoreGlobalStyles: true/);
  assert.match(preview,/<PaperPrintSheet /);assert.match(workspace,/<PaperPrintRequest\s+key=\{printRecord.id\}\s+record=\{printRecord\}/);

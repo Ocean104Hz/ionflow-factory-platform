@@ -24,7 +24,7 @@ import {
 
 import { formatThaiDate } from "@/src/lib/date/thai-date";
 
-import type { FinishedGoodsOrder } from "./finished-goods-order-domain";
+import { FINISHED_GOODS_FIELD_LABEL, type FinishedGoodsOrder } from "./finished-goods-order-domain";
 
 const title = "ใบสั่งผลิตสินค้าสำเร็จรูป";
 const formNo = "FR-P2-04/Rev.00";
@@ -225,38 +225,38 @@ export function FinishedGoodsOrderViewDialog({
               />
             </div>
 
-            {/* Existing BIO stock information */}
-            {order.stockPostings &&
-              order.stockPostings.length > 0 && (
-                <div className="rounded-lg border p-3 text-sm">
+            {([
+              ["สต็อกสินค้า", order.productPostings],
+              ["สต็อกสินค้า BIO", order.stockPostings],
+            ] as const).map(([page, postings]) =>
+              postings?.length ? (
+                <div key={page} className="rounded-lg border p-3 text-sm">
                   <p className="mb-1 font-medium">
-                    ผลต่อสต็อกสินค้า BIO (
-                    {order.order
-                      ? "จ่ายลูกค้า"
-                      : "รับเข้า"}
-                    )
+                    ผลต่อ{page} ({FINISHED_GOODS_FIELD_LABEL[postings[0].field]})
                   </p>
-
                   <ul className="list-inside list-disc text-muted-foreground">
-                    {order.stockPostings.map(
-                      (posting) => (
-                        <li
-                          key={`${posting.code}-${posting.field}`}
-                        >
-                          {posting.code}:{" "}
-                          {order.order ? "−" : "+"}
-                          {posting.quantity}
-                          {" · คงเหลือ "}
-                          {posting.remainingBefore ||
-                            "0"}
-                          {" → "}
-                          {posting.remainingAfter}
-                        </li>
-                      ),
-                    )}
+                    {postings.map((posting, index) => (
+                      <li key={index}>
+                        {posting.code}: {posting.field === "received_in" ? "+" : "−"}
+                        {posting.quantity} · คงเหลือ {posting.remainingBefore || "0"} → {posting.remainingAfter}
+                        {posting.added && " · เพิ่มสินค้าใหม่ให้อัตโนมัติ"}
+                      </li>
+                    ))}
                   </ul>
                 </div>
-              )}
+              ) : null,
+            )}
+
+            {order.items.some((item) => item.pendingItemId) && (
+              <div className="rounded-lg border p-3 text-sm">
+                <p className="mb-1 font-medium">ผลต่อสินค้ารอบรรจุ ({order.stock ? "รับเข้า" : "บรรจุสินค้า"})</p>
+                <ul className="list-inside list-disc text-muted-foreground">
+                  {order.items.filter((item) => item.pendingItemId).map((item) => (
+                    <li key={item.id}>{item.code}: {order.stock ? "+" : "−"}{item.quantity} {order.unitNames[item.unit]}</li>
+                  ))}
+                </ul>
+              </div>
+            )}
 
             <DialogFooter className="shrink-0 gap-2">
               <Button

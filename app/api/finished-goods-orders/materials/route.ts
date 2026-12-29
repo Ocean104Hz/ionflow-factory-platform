@@ -4,11 +4,13 @@ import { FactoryAuthError, requireFactoryModule } from "@/src/server/auth/auth-s
 import { readCurrentFactoryUser } from "@/src/server/auth/server-auth.ts";
 import { isBioRow } from "@/src/features/stock_products_bio/stock_products_bio_client.ts";
 import { recalcStockRow } from "@/src/features/stock_products_bio/stock_products_bio_totals.ts";
+import { readPendingPackingMaterials } from "@/src/server/finished-goods-orders-pending-packing.ts";
+import { todayInBangkok } from "@/src/lib/date/thai-date.ts";
 import { withStockWriteTransaction } from "../../stock/_lib/stock-write-database.ts";
 
 const headers = { "Cache-Control": "no-store" };
 
-// Read-only list of finished goods from the stock_products_bio snapshots.
+// Read-only list of finished goods: pending-packing products, then the stock_products_bio snapshots.
 function str(value: unknown): string {
   return typeof value === "string" ? value.trim() : "";
 }
@@ -47,7 +49,7 @@ export async function GET(request: NextRequest) {
         seen.add(key);
         materials.push({ id: `bio-${String(row.id)}`, source: "bio" as const, period: String(row.period), code, name, unit: str(source.item.unit.text), remaining: str(source.summary.remaining_quantity.text) });
       }
-      return materials;
+      return [...await readPendingPackingMaterials(db, todayInBangkok()), ...materials];
     });
     return NextResponse.json({ ok: true, data }, { headers });
   } catch (error) {

@@ -11,6 +11,7 @@ import {
   componentSources,
   formulaErrors,
   formulaStatuses,
+  isOwnPendingPacking,
   isStockIngredientComponent,
   stockIngredientSources,
   BOMValidationError,
@@ -185,6 +186,7 @@ export function BOMFormulaForm({
     ? ingredientOptions.filter(
       (option) =>
         pickerSources.includes(option.source) &&
+        !isOwnPendingPacking(option.source, option.code, master) &&
         !groupRows.some(
           (other) =>
             other.editorId !== activeRow.editorId &&
@@ -254,8 +256,8 @@ export function BOMFormulaForm({
             <h3 className="font-bold text-primary">{title}</h3>
             <p className="mt-1 text-xs text-slate-500">
               {ingredient
-                ? "กดช่องรหัสวัตถุดิบหรือชื่อวัตถุดิบเพื่อเลือกจากทะเบียนรหัสวัตถุดิบ RM, วัสดุคงเหลือลูกค้า หรือวัสดุคงเหลือ"
-                : "กดช่องรหัสบรรจุภัณฑ์หรือชื่อบรรจุภัณฑ์เพื่อเลือกจากวัสดุคงเหลือ หรือวัสดุคงเหลือลูกค้า"}
+                ? "กดช่องรหัสวัตถุดิบหรือชื่อวัตถุดิบเพื่อเลือกจากทะเบียนรหัสวัตถุดิบ RM, วัสดุคงเหลือลูกค้า, วัสดุคงเหลือ หรือสินค้ารอบรรจุ"
+                : "กดช่องรหัสบรรจุภัณฑ์หรือชื่อบรรจุภัณฑ์เพื่อเลือกจากวัสดุคงเหลือ, วัสดุคงเหลือลูกค้า หรือสินค้ารอบรรจุ"}
             </p>
           </div>
           <button
@@ -627,8 +629,8 @@ export function BOMFormulaForm({
           title={`เลือก${pickerLabel} (ลำดับ ${activeIndex + 1})`}
           description={
             pickerGroup === "ingredients"
-              ? "ดึงข้อมูลจากทะเบียนรหัสวัตถุดิบ RM, วัสดุคงเหลือลูกค้า และวัสดุคงเหลือ (รายการจากทะเบียนรหัสวัตถุดิบ RM กรุณาเลือกหน่วยเองหลังเลือกรายการ)"
-              : "ดึงข้อมูลจากวัสดุคงเหลือ และวัสดุคงเหลือลูกค้า"
+              ? "ดึงข้อมูลจากทะเบียนรหัสวัตถุดิบ RM, วัสดุคงเหลือลูกค้า, วัสดุคงเหลือ และสินค้ารอบรรจุ (รายการจากทะเบียนรหัสวัตถุดิบ RM กรุณาเลือกหน่วยเองหลังเลือกรายการ)"
+              : "ดึงข้อมูลจากวัสดุคงเหลือ, วัสดุคงเหลือลูกค้า และสินค้ารอบรรจุ"
           }
           rows={pickerRows}
           selectedId={activeRow.materialId || undefined}

@@ -577,6 +577,8 @@ export async function cancelPendingPackingSource(
     sourceType: string;
     sourceDocumentId: string;
     actorId: string;
+    /** Lines the caller has just written for this document and wants to keep. */
+    keepLineIds?: readonly string[];
   },
 ): Promise<number> {
   const actorId = validateActorId(input.actorId);
@@ -602,10 +604,11 @@ export async function cancelPendingPackingSource(
         WHERE source_type = $1
           AND source_document_id = $2
           AND status = 'CONFIRMED'
+          AND NOT (source_line_id = ANY($3::text[]))
         ORDER BY id
         FOR UPDATE
       `,
-      [sourceType, sourceDocumentId],
+      [sourceType, sourceDocumentId, [...(input.keepLineIds ?? [])]],
     );
 
   const affectedItems = new Set<string>();

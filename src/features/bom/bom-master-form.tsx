@@ -25,6 +25,7 @@ const sourceOrder: StockMasterSource[] = [
   "stock_products_bio",
   "stock_wip_ff",
   "stock_rm_ff",
+  "pending_packing",
 ];
 
 export function BOMMasterForm({
@@ -146,7 +147,7 @@ export function BOMMasterForm({
                 disabled={saving}
                 aria-haspopup="dialog"
                 aria-label="ค้นหารหัสสินค้าจากคลัง"
-                title="เลือกจากสต๊อกสินค้า / BIO / WIP / RM"
+                title="เลือกจากสต๊อกสินค้า / BIO / WIP / RM / สินค้ารอบรรจุ"
                 onClick={openPicker}
                 className="absolute inset-y-1.5 right-1.5 flex w-9 cursor-pointer items-center justify-center rounded-lg border-l border-slate-200 text-slate-400 transition hover:bg-slate-50 hover:text-primary disabled:cursor-not-allowed disabled:opacity-50"
               >
@@ -172,7 +173,7 @@ export function BOMMasterForm({
                 disabled={saving}
                 aria-haspopup="dialog"
                 aria-label="ค้นหาชื่อรายการจากคลัง"
-                title="เลือกจากสต๊อกสินค้า / BIO / WIP / RM"
+                title="เลือกจากสต๊อกสินค้า / BIO / WIP / RM / สินค้ารอบรรจุ"
                 onClick={openPicker}
                 className="absolute inset-y-1.5 right-1.5 flex w-9 cursor-pointer items-center justify-center rounded-lg border-l border-slate-200 text-slate-400 transition hover:bg-slate-50 hover:text-primary disabled:cursor-not-allowed disabled:opacity-50"
               >
@@ -253,7 +254,7 @@ export function BOMMasterForm({
       {pickerOpen && (
         <PurchasingPickerDialog
           title="เลือกรายการหลักจากสต๊อก"
-          description="ดึงข้อมูลจากสต๊อกสินค้า, สต๊อกสินค้า BIO, สต๊อก WIP และสต๊อก RM (สามารถพิมพ์แก้ไขรหัสหรือชื่อเพิ่มเติมได้ภายหลัง)"
+          description="ดึงข้อมูลจากสต๊อกสินค้า, สต๊อกสินค้า BIO, สต๊อก WIP, สต๊อก RM และสินค้ารอบรรจุ (สามารถพิมพ์แก้ไขรหัสหรือชื่อเพิ่มเติมได้ภายหลัง)"
           rows={pickerRows}
           selectedId={selectedOption?.id}
           onClose={() => setPickerOpen(false)}
