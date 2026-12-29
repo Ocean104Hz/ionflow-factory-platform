@@ -1,5 +1,9 @@
 # ส่งต่องานสร้างโรงงาน
 
+**Part 4 • Platform 0003–0008 APPLIED / VERIFIED** [หลักฐาน 29 ธ.ค. 2026](../docs/release-verification.md) ยืนยัน COMMIT และ postflight จาก session ใหม่บน production แล้ว ห้ามใช้ preflight ฐาน 0002 หรือตัวรัน 0003–0008 ซ้ำ ผู้รับผิดชอบฐานข้อมูลถือสำเนา DPAPI นอก Git ตรวจ ACL และลบคลัสเตอร์ Local แล้ว
+
+**งานถัดไปของ BIO-01** ใช้ Job เดิม PENDING attempt 0, UID และ audit เดิม ห้ามสร้างซ้ำหรือกำหนด ACTIVE เอง ตรวจ [ผล Template 46/46](../docs/release-verification.md) แล้ว ไม่ประกาศ APPROVED จาก fixture ให้ผู้ดูแลองค์กรยืนยัน effective access ของเว็บ/build/Job ตาม [รายการ Secret](../docs/cloud-automation.md) และระบุโครงการ runtime แยก ผู้ใช้สั่งหยุดสร้าง Secret หากตรวจสิทธิ์องค์กรไม่ได้ ยังไม่มีการตั้งรหัสหรือสร้าง Secret ใด ห้ามเปิด Worker หรือ flags ไม่ Deploy
+
 ## Part 4 — Release A สำหรับ Foliar • 29 ธ.ค. 2026 • BLOCKED
 
 **รอตรวจทานเอกสารร่วม** ให้ทีม DEV และ Platform ตรวจ [สารบัญเก้าโมดูล](../docs/CODING-STANDARDS.md) และ [PR Checklist](../docs/PR-CHECKLIST.md) โดยเฉพาะข้อยกเว้น legacy และสิทธิ์ที่แตกต่างกัน ยังไม่ติดตั้ง automated guard หรือเปิดใช้เป็นมาตรฐานทีม งาน Release A ที่ค้างอยู่ด้านล่างยังคงเดิม

@@ -1,5 +1,19 @@
 # ประวัติการเปลี่ยนแปลง
 
+## 2026-12-29 — ตรวจความพร้อม BIO-01 หลัง Platform 0008
+
+ตรวจ Template 46 ไฟล์กับ generator และ PostgreSQL 18.7 จัดทำ [รายการเชื่อมต่อแยกเว็บและ Job](docs/cloud-automation.md) และ [ผลทดสอบ 45/45](docs/release-verification.md) คงการปิดระบบสร้างโรงงาน ยังไม่ได้สร้าง Secret เพราะยืนยันสิทธิ์ที่สืบทอดไม่ได้
+
+## 2026-12-29 — Platform 0003–0008 บน Production
+
+เพิ่มทางเลือก Logical Restore ที่ผู้รับผิดชอบอนุมัติเฉพาะชุดนี้ ซ้อมกู้ PostgreSQL 18.7 ในเครื่องแล้ว Apply ครบ 6 ไฟล์ใน transaction เดียว ตรวจ postflight และข้อมูลเดิมทั้งหมดผ่าน คง BIO-01 PENDING และ Foliar ACTIVE [ผลกู้คืน คำสั่งและข้อจำกัด](docs/release-verification.md) ยังไม่เปิด Worker หรือ Deploy
+
+## 2026-12-29 — ตรวจคิวก่อนอัปเกรด Platform
+
+ยืนยัน [Bootstrap Preflight บน production](docs/release-verification.md) ผ่าน psql แบบโต้ตอบ และเทียบประวัติ 0001–0002 กับ catalog จริง บันทึกการอนุญาตสิทธิ์เฉพาะที่กำหนดใน 0003–0008 ก่อน Apply
+
+รองรับ PENDING ที่ตรงกับ audit การสร้างและยังไม่เคยเริ่ม เพิ่มการล็อกคิวตลอด 0003–0008 และตรวจความครบถ้วนก่อน commit ซ้อมทั้ง rollback และ postflight บนฐานชั่วคราวก่อนใช้จริง
+
 ## รอตรวจทาน — มาตรฐานร่วมการพัฒนาโรงงาน
 
 เพิ่ม [สารบัญและกฎร่วม](docs/CODING-STANDARDS.md) คู่มือเก้าโมดูล กฎตาม directory และ [รายการตรวจ PR](docs/PR-CHECKLIST.md) แยกข้อกำหนดสำหรับระบบเดิมและโรงงานใหม่ อ้างอิงโค้ด main@5387fea และงาน Release A ใน working tree รอบนี้แก้เฉพาะ Markdown ไม่มีการเพิ่ม CI หรือเปลี่ยน Release Gate
