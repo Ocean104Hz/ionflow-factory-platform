@@ -57,6 +57,33 @@ export function updatePaperRow<K extends keyof PaperRow>(
   return rows.map((row, i) => (i === index ? { ...row, [key]: value } : row));
 }
 
+/** Rows that picked materials go to: the clicked row first, then rows without a material below it, then above it. */
+export function paperMaterialTargets(rows: PaperRow[], start: number): number[] {
+  const empty = rows.flatMap((row, index) =>
+    index === start || row.materialCode || row.materialName ? [] : [index],
+  );
+  return [
+    start,
+    ...empty.filter((index) => index > start),
+    ...empty.filter((index) => index < start),
+  ];
+}
+
+/** Only the material of a target row changes. A row that already has the picked code keeps its saved name. */
+export function fillPaperMaterials(
+  rows: PaperRow[],
+  start: number,
+  materials: readonly Pick<PaperRawMaterial, "code" | "name">[],
+): PaperRow[] {
+  const targets = paperMaterialTargets(rows, start);
+  return rows.map((row, index) => {
+    const material = materials[targets.indexOf(index)];
+    return !material || material.code === row.materialCode
+      ? row
+      : { ...row, materialCode: material.code, materialName: material.name };
+  });
+}
+
 export function formatPaperMaterial(
   materialCode: string,
   materialName?: string,
