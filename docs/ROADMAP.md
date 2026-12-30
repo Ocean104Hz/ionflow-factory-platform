@@ -61,7 +61,7 @@
 
 ## Part 4 — Production Readiness & Database Migration
 
-**BIO-01 หลัง 0008** [ผลล่าสุด](release-verification.md) ยืนยัน IAM ที่สืบทอดและปลายทาง Runtime Secret ตรวจสัญญา 0041 บน main 703ced5 ที่ไม่ตรงกับ Template และ Gateway ตรวจ login ของบัญชีงาน บริการจริงและ E2E ก่อนอนุมัติเปิดใช้
+**BIO-01 หลัง 0008** [ผลล่าสุด](release-verification.md) ยืนยัน IAM ที่สืบทอดและปลายทาง Runtime Secret แก้ความต่างระหว่าง 0041 แบบตารางเดียวกับบัญชีรับจ่ายสามตารางใน Template และ Finished Goods โดยรักษาประวัติเดิม ตรวจ login ของบัญชีงาน บริการจริงและ E2E ก่อนอนุมัติเปิดใช้
 
 **Platform 0003–0008 APPLIED / VERIFIED** [ผลกู้ Local 18.7 และตรวจ Production](release-verification.md) ปิดเฉพาะขั้น Migration ของ Registry ไม่รันซ้ำ คงเกณฑ์อนุมัติ Template, Job identity, บริการแยกโรงงาน และการตรวจจริงก่อนเปิด Worker ตามเดิม
 

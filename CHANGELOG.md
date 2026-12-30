@@ -1,5 +1,9 @@
 # ประวัติการเปลี่ยนแปลง
 
+## 2026-12-30 — คืนฟังก์ชันรับจ่ายสินค้ารอบรรจุ
+
+คืน `savePendingPackingMovement`, `cancelPendingPackingSource` และชนิดข้อมูลที่ใบสั่งสินค้าสำเร็จรูปเรียกใช้ คง API รายใบสั่งเดิม เพิ่มการทดสอบแก้และยกเลิกเอกสารเลขเดียวกันสองโรงงาน แก้การอ่าน path ที่มีช่องว่างของชุดทดสอบ Windows [ข้อจำกัดของ 0041](docs/release-verification.md)
+
 ## 2026-12-29 — ตรวจ IAM และ Runtime Secret สำหรับ BIO-01
 
 บันทึก [การตั้งค่าบนโครงการเดิม](docs/cloud-automation.md) และ [ผลตรวจ main 703ced5](docs/release-verification.md) ยังยืนยัน IAM ที่สืบทอดไม่ได้ พบปัญหา 0041 และ Gateway หลังรวมโค้ด ไม่มีการสร้าง Secret หรือเปิด Worker

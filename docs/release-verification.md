@@ -1,5 +1,20 @@
 # Part 4 — ผลตรวจและเงื่อนไขก่อนเปิดใช้งาน
 
+## 30 ธ.ค. 2026 • แก้ export ของ Pending Packing บน fd27c8b
+
+- **PASS** [service](../src/server/production-pending-packing.ts) คืนการบันทึกและยกเลิก movement จาก 93c3b28 พร้อมเว้นบรรทัดใหม่ระหว่างแก้ใบสั่ง ใช้ transaction และ client ของผู้เรียก ตรวจ import ด้วย Node, ตรวจ TypeScript เฉพาะ service และผู้เรียก 6 ไฟล์, focused ESLint และ `git diff --check` ผ่าน ยังไม่ได้รัน Production Build หลังแก้
+- **PASS 19/19** [Gateway](../scripts/factory-gateway.postgres.test.mjs) บน PostgreSQL 18.7 ชั่วคราวจาก snapshot ของ Template รวมกรณีแก้ใบสั่งแล้วลบซ้ำโรงงานเดียว ตรวจยอดและ audit แยกสองโรงงาน ตัวตนและการอ่าน Secret ใช้ตัวจำลอง
+- **FAIL 1** [Finished Goods](../scripts/finished-goods-pending-packing.postgres.test.mjs#L52) แก้การอ่าน path ที่มีช่องว่างแล้ว แต่ 0041 ของ main สร้างตารางเดียว คำสั่ง REVOKE ใน fixture จึงพบ `42P01` ขาด `production_pending_packing_items` ก่อนเริ่มกรณีย่อย การตรวจ API รายใบสั่งแยกด้วย `node --conditions=react-server --experimental-strip-types --input-type=module` ผ่าน 1/1 บน 0041 ปัจจุบัน ทดสอบบันทึกซ้ำ เบิก ยอด และการลบด้วย app role
+- **ผลเปรียบเทียบ 9/9** รันเฉพาะชุด Finished Goods ในสำเนาชั่วคราว ใช้ source หลังแก้กับ `git show 5387fea:migrations/0041_production_pending_packing.up.sql` (blob `9037c4c7b1945fba9b78617e19f69ac32285d78f`) เท่านั้น ผลนี้ใช้แทนผล 0041 ใน main ไม่ได้ ไม่มีการแก้ Migration หรือใช้ฐานจริง ห้ามปล่อยสองแหล่งยอดแยกกัน
+
+กำหนด PG18_BIN ชี้ binary 18.7 ในเครื่อง แล้วรันจาก root
+
+```powershell
+node --conditions=react-server --experimental-strip-types --experimental-test-module-mocks --test --test-concurrency=1 scripts/finished-goods-pending-packing.postgres.test.mjs scripts/factory-gateway.postgres.test.mjs
+node node_modules/eslint/bin/eslint.js src/server/production-pending-packing.ts scripts/factory-gateway.postgres.test.mjs scripts/finished-goods-pending-packing.postgres.test.mjs
+git diff --check
+```
+
 ## 29 ธ.ค. 2026 • main 703ced5 • BIO-01 ยัง BLOCKED
 
 - ฐาน production เดิมผ่าน Proxy ที่ตรวจแล้ว ตรวจ registry แบบ READ ONLY จบด้วย ROLLBACK โรงงานยัง PROVISIONING งาน PENDING attempt 0 ไม่เคยเริ่ม ไม่มี lease หรือ config มี audit ตรง Job ID และ UID ไม่ได้รัน Platform 0003–0008 ซ้ำ

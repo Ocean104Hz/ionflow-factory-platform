@@ -628,6 +628,50 @@ test("transactional provisioning on isolated PostgreSQL 18", async (t) => {
           });
         }
       });
+      await t.test("finished goods edits retain replacement lines and cancel only this factory's receipt", async () => {
+        const {postFinishedGoodsToPendingPacking, cancelFinishedGoodsPendingPacking} =
+          await import("../src/server/finished-goods-orders-pending-packing.ts");
+        const orderId = randomUUID();
+        for (const [i, id] of factories.entries()) {
+          await withBusinessSession(id, id, true, async ({pool}) => {
+            const db = await pool.connect();
+            try {
+              await db.query("BEGIN");
+              const itemId = (await packing.readPendingPackingItems(db))[0].id;
+              const receipt = quantity => ({
+                id: orderId, documentNumber: "FG-2612001", date, stock: true,
+                unitNames: {unit: "kg"},
+                items: [{pendingItemId: itemId, code: "OLD-1", unit: "unit", quantity}],
+              });
+              await postFinishedGoodsToPendingPacking(db, "1", receipt("1"));
+              await postFinishedGoodsToPendingPacking(db, "1", receipt("4"), receipt("1"));
+              await postFinishedGoodsToPendingPacking(db, "1", receipt("4"), receipt("4"));
+              assert.equal(await packing.readPendingPackingBalance(db, itemId, date), String(i + 6));
+              await db.query("COMMIT");
+            } finally { db.release(); }
+          });
+        }
+        await withBusinessSession(factories[0], factories[0], true, async ({pool}) => {
+          const db = await pool.connect();
+          try {
+            await db.query("BEGIN");
+            await cancelFinishedGoodsPendingPacking(db, "1", orderId);
+            await cancelFinishedGoodsPendingPacking(db, "1", orderId);
+            await db.query("COMMIT");
+          } finally { db.release(); }
+        });
+        for (const [i, id] of factories.entries()) {
+          await withBusinessSession(id, id, false, async ({pool}) => {
+            const itemId = (await packing.readPendingPackingItems(pool))[0].id;
+            assert.equal(await packing.readPendingPackingBalance(pool, itemId, date), i === 0 ? "2" : "7");
+            const audit = await pool.query(`SELECT h.action FROM foliar_fertilizer.production_pending_packing_history h
+              JOIN foliar_fertilizer.production_pending_packing_movements m ON m.id=h.movement_id
+              WHERE m.source_type='FINISHED_GOODS_ORDER' AND m.source_document_id=$1 ORDER BY h.action`, [orderId]);
+            assert.deepEqual(audit.rows.map(row => row.action), i === 0
+              ? ["CANCEL", "CANCEL", "CREATE", "CREATE"] : ["CANCEL", "CREATE", "CREATE"]);
+          });
+        }
+      });
       const saved=await Promise.all(factories.map(id=>withBusinessSession(id,id,true,async ({user})=>{
         const reserved=await reserveNumber(user,"finished_goods_movements",{date,prefix:"FGM",expected:documentNumber});
         assert.equal(reserved.documentNo,documentNumber);

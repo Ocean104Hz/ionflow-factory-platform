@@ -67,11 +67,10 @@ export type PendingPackingUsageInput = {
 // =========================================================
 
 export class PendingPackingError extends Error {
-  constructor(
-    message: string,
-    public readonly status = 400,
-  ) {
+  readonly status: number;
+  constructor(message: string, status = 400) {
     super(message);
+    this.status = status;
     this.name = "PendingPackingError";
   }
 }
@@ -158,18 +157,27 @@ function validateQuantity(
 
 // Write functions must be called inside a transaction.
 
-async function lockPendingPacking(
+export async function lockPendingPacking(
   client: PoolClient,
 ): Promise<void> {
   await client.query(
     "SELECT pg_advisory_xact_lock($1, $2)",
     [20261203, 35],
   );
+  // All writers take the original lock first, then the movement ledger lock.
+  await client.query("SELECT pg_catalog.pg_advisory_xact_lock(20261203, 41)");
 }
 
 // =========================================================
 // SQL fields
 // =========================================================
+
+// Existing legacy qualifier. The scoped business client maps it to the
+// authenticated factory schema before execution. Never accept a table from a request.
+const ORDER_TABLE = "foliar_fertilizer.production_pending_packing";
+const ITEMS_TABLE = `${ORDER_TABLE}_items`;
+const MOVEMENTS_TABLE = `${ORDER_TABLE}_movements`;
+const HISTORY_TABLE = `${ORDER_TABLE}_history`;
 
 const TOTAL_USAGE_SQL = `
   (
@@ -229,7 +237,7 @@ export async function readPendingPackingByOrder(
     await client.query<PendingPackingRecord>(
       `
         SELECT ${RECORD_FIELDS}
-        FROM foliar_fertilizer.production_pending_packing
+        FROM ${ORDER_TABLE}
         WHERE production_order_id = $1
       `,
       [orderId],
@@ -291,7 +299,7 @@ export async function savePendingPackingOrder(
     await client.query<PendingPackingRecord>(
       `
         INSERT INTO
-          foliar_fertilizer.production_pending_packing AS packing
+          ${ORDER_TABLE} AS packing
         (
           production_order_id,
           document_no,
@@ -449,7 +457,7 @@ export async function updatePendingPackingUsage(
     await client.query<PendingPackingRecord>(
       `
         UPDATE
-          foliar_fertilizer.production_pending_packing
+          ${ORDER_TABLE}
         SET
           used_for_production = $2::numeric,
           used_for_packaging = $3::numeric,
@@ -526,7 +534,7 @@ export async function deletePendingPackingOrder(
   const result = await client.query(
     `
       DELETE FROM
-        foliar_fertilizer.production_pending_packing
+        ${ORDER_TABLE}
       WHERE production_order_id = $1
         AND ${TOTAL_USAGE_SQL} = 0
       RETURNING id
@@ -555,7 +563,7 @@ export async function readPendingPackingRecords(
     await client.query<PendingPackingRecord>(
       `
         SELECT ${RECORD_FIELDS}
-        FROM foliar_fertilizer.production_pending_packing
+        FROM ${ORDER_TABLE}
         ORDER BY
           production_date DESC,
           document_no DESC,
@@ -572,12 +580,626 @@ export async function readPendingPackingRecords(
 
 export async function readPendingPackingBalance(
   client: PoolClient,
-  productionOrderId: string,
+  id: string,
+  asOfDate?: string,
 ): Promise<string> {
-  const record = await readPendingPackingByOrder(
-    client,
-    productionOrderId,
-  );
+  // The two-argument order API and the dated item ledger have different IDs.
+  if (asOfDate !== undefined) return readItemBalance(client, id, asOfDate);
+  const record = await readPendingPackingByOrder(client, id);
 
   return record?.closing_balance ?? "0";
+}
+
+// Finished goods use the original item ledger on the caller's scoped transaction.
+
+export const PENDING_PACKING_MOVEMENT_TYPES = [
+  "OPENING_BALANCE",
+  "RECEIVED",
+  "USED_FOR_PRODUCTION",
+  "USED_FOR_PACKAGING",
+  "OTHER_ISSUES",
+  "TRANSFER_KAN_1",
+  "TRANSFER_KAN_3",
+  "TRANSFER_ICO",
+  "TRANSFER_BIO",
+] as const;
+
+export type PendingPackingMovementType =
+  (typeof PENDING_PACKING_MOVEMENT_TYPES)[number];
+
+export type PendingPackingItem = {
+  id: string;
+  code_new: string | null;
+  code_old: string | null;
+  name: string;
+  unit: string;
+  is_active: boolean;
+};
+
+export type PendingPackingMovement = {
+  id: string;
+  item_id: string;
+  movement_date: string;
+  movement_type: PendingPackingMovementType;
+  quantity: string;
+  source_type: string;
+  source_document_id: string;
+  source_document_no: string | null;
+  source_line_id: string;
+  status: "CONFIRMED" | "CANCELLED";
+  remark: string;
+};
+
+export type PendingPackingItemInput = {
+  codeNew?: string | null;
+  codeOld?: string | null;
+  name: string;
+  unit: string;
+};
+
+export type PendingPackingMovementInput = {
+  item: PendingPackingItemInput;
+  movementDate: string;
+  movementType: PendingPackingMovementType;
+  quantity: string;
+  sourceType: string;
+  sourceDocumentId: string;
+  sourceDocumentNo?: string | null;
+  sourceLineId: string;
+  remark?: string;
+  actorId: string;
+};
+
+function validateActorId(value: string): string {
+  if (!/^[1-9]\d*$/.test(value)) {
+    throw new PendingPackingError(
+      "ไม่พบผู้ดำเนินการที่ถูกต้อง",
+    );
+  }
+
+  return value;
+}
+
+async function ensurePendingPackingItem(
+  client: PoolClient,
+  input: PendingPackingItemInput,
+): Promise<PendingPackingItem> {
+  const codeNew = input.codeNew?.trim().toUpperCase() || null;
+  const codeOld = input.codeOld?.trim().toUpperCase() || null;
+
+  if (!codeNew && !codeOld) {
+    throw new PendingPackingError("กรุณาระบุรหัสสินค้า");
+  }
+
+  const name = requiredText(input.name, "ชื่อสินค้า");
+  const unit = requiredText(input.unit, "หน่วยสินค้า");
+
+  // An order carries one product code. Historical orders may use either column.
+  const existing = codeNew
+    ? await client.query<PendingPackingItem>(
+        `
+          SELECT id, code_new, code_old, name, unit, is_active
+          FROM ${ITEMS_TABLE}
+          WHERE code_new = $1 OR code_old = $1
+             OR ($2::text IS NOT NULL AND code_new IS NULL AND code_old = $2)
+          FOR UPDATE
+        `,
+        [codeNew, codeOld],
+      )
+    : await client.query<PendingPackingItem>(
+        `
+          SELECT id, code_new, code_old, name, unit, is_active
+          FROM ${ITEMS_TABLE}
+          WHERE code_old = $1 OR code_new = $1
+          FOR UPDATE
+        `,
+        [codeOld],
+      );
+
+  const item = existing.rows[0];
+  if (existing.rows.length > 1 ||
+      (item && codeNew && (item.code_new !== codeNew ||
+        (codeOld && item.code_old && item.code_old !== codeOld)))) {
+    throw new PendingPackingError("กรุณาตรวจสอบการจับคู่รหัสสินค้าเดิมกับคลังก่อนบันทึก", 409);
+  }
+  const displayCode = codeNew ?? codeOld!;
+
+  if (item) {
+    if (!item.is_active) {
+      throw new PendingPackingError(
+        `สินค้า ${displayCode} ถูกปิดใช้งาน`,
+        409,
+      );
+    }
+
+    if (item.unit !== unit) {
+      throw new PendingPackingError(
+        `สินค้า ${displayCode} ใช้หน่วย ${item.unit} ไม่ใช่ ${unit}`,
+        409,
+      );
+    }
+
+    return item;
+  }
+
+  const created = await client.query<PendingPackingItem>(
+    `
+      INSERT INTO ${ITEMS_TABLE}
+      (
+        code_new,
+        code_old,
+        name,
+        unit
+      )
+      VALUES ($1, $2, $3, $4)
+      RETURNING id, code_new, code_old, name, unit, is_active
+    `,
+    [codeNew, codeOld, name, unit],
+  );
+
+  return created.rows[0];
+}
+
+
+// =========================================================
+// Movement history
+// =========================================================
+
+async function writePendingPackingHistory(
+  client: PoolClient,
+  movementId: string,
+  action: "CREATE" | "UPDATE" | "CANCEL",
+  before: PendingPackingMovement | null,
+  after: PendingPackingMovement,
+  actorId: string,
+): Promise<void> {
+  await client.query(
+    `
+      INSERT INTO
+        ${HISTORY_TABLE}
+      (
+        movement_id,
+        action,
+        before_data,
+        after_data,
+        changed_by
+      )
+      VALUES (
+        $1,
+        $2,
+        $3::jsonb,
+        $4::jsonb,
+        $5::bigint
+      )
+    `,
+    [
+      movementId,
+      action,
+      before ? JSON.stringify(before) : null,
+      JSON.stringify(after),
+      validateActorId(actorId),
+    ],
+  );
+}
+
+// =========================================================
+// Validate running balance
+// =========================================================
+
+async function assertNonNegativeBalance(
+  client: PoolClient,
+  itemId: string,
+): Promise<void> {
+  const result = await client.query<{
+    movement_date: string;
+    balance: string;
+  }>(
+    `
+      WITH daily_movements AS (
+        SELECT
+          movement_date,
+          SUM(
+            CASE
+              WHEN movement_type IN (
+                'OPENING_BALANCE',
+                'RECEIVED'
+              )
+              THEN quantity
+              ELSE -quantity
+            END
+          ) AS net_quantity
+        FROM
+          ${MOVEMENTS_TABLE}
+        WHERE item_id = $1
+          AND status = 'CONFIRMED'
+        GROUP BY movement_date
+      ),
+      running_balances AS (
+        SELECT
+          movement_date,
+          SUM(net_quantity) OVER (
+            ORDER BY movement_date
+            ROWS BETWEEN
+              UNBOUNDED PRECEDING
+              AND CURRENT ROW
+          ) AS balance
+        FROM daily_movements
+      )
+      SELECT
+        movement_date::text AS movement_date,
+        balance::text AS balance
+      FROM running_balances
+      WHERE balance < 0
+      ORDER BY movement_date
+      LIMIT 1
+    `,
+    [itemId],
+  );
+
+  const invalid = result.rows[0];
+
+  if (invalid) {
+    throw new PendingPackingError(
+      `Stock ติดลบ ณ วันที่ ${invalid.movement_date} จำนวน ${invalid.balance}`,
+      409,
+    );
+  }
+}
+
+// =========================================================
+// Movement fields
+// =========================================================
+
+const MOVEMENT_FIELDS = `
+  id,
+  item_id,
+  movement_date::text AS movement_date,
+  movement_type,
+  quantity::text AS quantity,
+  source_type,
+  source_document_id,
+  source_document_no,
+  source_line_id,
+  status,
+  remark
+`;
+
+// =========================================================
+// Create or update movement
+// =========================================================
+
+export async function savePendingPackingMovement(
+  client: PoolClient,
+  input: PendingPackingMovementInput,
+): Promise<PendingPackingMovement> {
+  const movementDate = validateDate(
+    input.movementDate,
+  );
+
+  if (
+    !PENDING_PACKING_MOVEMENT_TYPES.includes(
+      input.movementType,
+    )
+  ) {
+    throw new PendingPackingError(
+      "ประเภทการเคลื่อนไหวไม่ถูกต้อง",
+    );
+  }
+
+  if (
+    input.movementType === "OPENING_BALANCE" &&
+    movementDate !== PENDING_PACKING_OPENING_DATE
+  ) {
+    throw new PendingPackingError(
+      "ยอดเปิด Stock ต้องตรงกับวันเปิด Stock กลาง",
+    );
+  }
+
+  const quantity = validateQuantity(
+    input.quantity,
+    "จำนวนสินค้า",
+    input.movementType === "OPENING_BALANCE",
+  );
+
+  const actorId = validateActorId(input.actorId);
+
+  const sourceType = requiredText(
+    input.sourceType,
+    "ประเภทเอกสาร",
+  );
+
+  const sourceDocumentId = requiredText(
+    input.sourceDocumentId,
+    "รหัสเอกสาร",
+  );
+
+  const sourceLineId = requiredText(
+    input.sourceLineId,
+    "รหัสรายการเอกสาร",
+  );
+
+  const documentNo =
+    input.sourceDocumentNo?.trim() || null;
+
+  const remark = input.remark?.trim() || "";
+
+  await lockPendingPacking(client);
+
+  const item = await ensurePendingPackingItem(
+    client,
+    input.item,
+  );
+
+  const existing =
+    await client.query<PendingPackingMovement & { same_quantity: boolean }>(
+      `
+        SELECT ${MOVEMENT_FIELDS}, quantity = $5::numeric AS same_quantity
+        FROM
+          ${MOVEMENTS_TABLE}
+        WHERE source_type = $1
+          AND source_document_id = $2
+          AND source_line_id = $3
+          AND movement_type = $4
+        FOR UPDATE
+      `,
+      [
+        sourceType,
+        sourceDocumentId,
+        sourceLineId,
+        input.movementType,
+        quantity,
+      ],
+    );
+
+  const found = existing.rows[0];
+  if (found?.status === "CANCELLED") {
+    throw new PendingPackingError("รายการนี้ถูกยกเลิกแล้ว", 409);
+  }
+  const { same_quantity: sameQuantity, ...movement } = found ?? {};
+  const before = found ? (movement as PendingPackingMovement) : null;
+  if (before && sameQuantity && before.item_id === item.id &&
+      before.movement_date === movementDate && before.source_document_no === documentNo &&
+      before.remark === remark) {
+    return before;
+  }
+
+  const saved =
+    await client.query<PendingPackingMovement>(
+      `
+        INSERT INTO
+          ${MOVEMENTS_TABLE}
+        (
+          item_id,
+          movement_date,
+          movement_type,
+          quantity,
+          source_type,
+          source_document_id,
+          source_document_no,
+          source_line_id,
+          status,
+          remark
+        )
+        VALUES (
+          $1,
+          $2::date,
+          $3,
+          $4::numeric,
+          $5,
+          $6,
+          $7,
+          $8,
+          'CONFIRMED',
+          $9
+        )
+        ON CONFLICT (
+          source_type,
+          source_document_id,
+          source_line_id,
+          movement_type
+        )
+        DO UPDATE SET
+          item_id = EXCLUDED.item_id,
+          movement_date = EXCLUDED.movement_date,
+          quantity = EXCLUDED.quantity,
+          source_document_no =
+            EXCLUDED.source_document_no,
+          status = 'CONFIRMED',
+          remark = EXCLUDED.remark,
+          updated_at = clock_timestamp()
+        WHERE production_pending_packing_movements.status='CONFIRMED'
+        RETURNING ${MOVEMENT_FIELDS}
+      `,
+      [
+        item.id,
+        movementDate,
+        input.movementType,
+        quantity,
+        sourceType,
+        sourceDocumentId,
+        documentNo,
+        sourceLineId,
+        remark,
+      ],
+    );
+
+  const after = saved.rows[0];
+  if (!after) throw new PendingPackingError("รายการนี้ถูกยกเลิกแล้ว", 409);
+
+  await assertNonNegativeBalance(
+    client,
+    item.id,
+  );
+
+  if (
+    before &&
+    before.item_id !== item.id
+  ) {
+    await assertNonNegativeBalance(
+      client,
+      before.item_id,
+    );
+  }
+
+  await writePendingPackingHistory(
+    client,
+    after.id,
+    before ? "UPDATE" : "CREATE",
+    before,
+    after,
+    actorId,
+  );
+
+  return after;
+}
+
+// =========================================================
+// Cancel source document
+// =========================================================
+
+export async function cancelPendingPackingSource(
+  client: PoolClient,
+  input: {
+    sourceType: string;
+    sourceDocumentId: string;
+    actorId: string;
+    keepLineIds?: readonly string[];
+  },
+): Promise<number> {
+  const actorId = validateActorId(input.actorId);
+
+  const sourceType = requiredText(
+    input.sourceType,
+    "ประเภทเอกสาร",
+  );
+
+  const sourceDocumentId = requiredText(
+    input.sourceDocumentId,
+    "รหัสเอกสาร",
+  );
+
+  await lockPendingPacking(client);
+
+  const existing =
+    await client.query<PendingPackingMovement>(
+      `
+        SELECT ${MOVEMENT_FIELDS}
+        FROM
+          ${MOVEMENTS_TABLE}
+        WHERE source_type = $1
+          AND source_document_id = $2
+          AND status = 'CONFIRMED'
+          AND NOT (source_line_id = ANY($3::text[]))
+        ORDER BY id
+        FOR UPDATE
+      `,
+      [sourceType, sourceDocumentId, input.keepLineIds ?? []],
+    );
+
+  const affectedItems = new Set<string>();
+
+  for (const before of existing.rows) {
+    const updated =
+      await client.query<PendingPackingMovement>(
+        `
+          UPDATE
+            ${MOVEMENTS_TABLE}
+          SET
+            status = 'CANCELLED',
+            updated_at = clock_timestamp()
+          WHERE id = $1
+          RETURNING ${MOVEMENT_FIELDS}
+        `,
+        [before.id],
+      );
+
+    const after = updated.rows[0];
+
+    affectedItems.add(before.item_id);
+
+    await writePendingPackingHistory(
+      client,
+      before.id,
+      "CANCEL",
+      before,
+      after,
+      actorId,
+    );
+  }
+
+  for (const itemId of affectedItems) {
+    await assertNonNegativeBalance(
+      client,
+      itemId,
+    );
+  }
+
+  return existing.rows.length;
+}
+
+// =========================================================
+// Read item master
+// =========================================================
+
+export async function readPendingPackingItems(
+  client: PoolClient,
+): Promise<PendingPackingItem[]> {
+  const result =
+    await client.query<PendingPackingItem>(
+      `
+        SELECT
+          id,
+          code_new,
+          code_old,
+          name,
+          unit,
+          is_active
+        FROM
+          ${ITEMS_TABLE}
+        ORDER BY COALESCE(code_new, code_old), code_old
+      `,
+    );
+
+  return result.rows;
+}
+
+// =========================================================
+// Read stock balance
+// =========================================================
+
+async function readItemBalance(
+  client: PoolClient,
+  itemId: string,
+  asOfDate: string,
+): Promise<string> {
+  const date = validateDate(asOfDate);
+
+  const result = await client.query<{
+    balance: string;
+  }>(
+    `
+      SELECT
+        COALESCE(
+          SUM(
+            CASE
+              WHEN movement_type IN (
+                'OPENING_BALANCE',
+                'RECEIVED'
+              )
+              THEN quantity
+              ELSE -quantity
+            END
+          ),
+          0
+        )::text AS balance
+      FROM
+        ${MOVEMENTS_TABLE}
+      WHERE item_id = $1
+        AND status = 'CONFIRMED'
+        AND movement_date <= $2::date
+    `,
+    [itemId, date],
+  );
+
+  return result.rows[0].balance;
 }

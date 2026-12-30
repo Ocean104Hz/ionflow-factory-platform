@@ -1,5 +1,7 @@
 # ส่งต่องานสร้างโรงงาน
 
+**30 ธ.ค. 2026 • Pending Packing** [ผลตรวจหลังคืน export](../docs/release-verification.md) ยืนยันโครงสร้างและประวัติ 0041 ที่ใช้จริงก่อนแก้สัญญาระหว่าง API รายใบสั่งกับบัญชีรับจ่าย ห้ามนำยอดจากทั้งสองแบบมาบวกกันหรือรัน 0041 ทับ เมื่อแก้แล้วตรวจ Finished Goods, Gateway และ Build รุ่นเดียวกันอีกครั้งตามขอบเขตอนุมัติ คง BIO-01 และ Job เดิม
+
 **main 703ced5** [ผลตรวจล่าสุด](../docs/release-verification.md) ให้ผู้ดูแลองค์กร 674730188706 ตรวจ inherited access ตาม [รายการตั้งค่า](../docs/cloud-automation.md) พบ factory-provisioner อยู่แล้ว อย่าสร้างซ้ำ ผล Template 46/46 เดิมใช้ยืนยัน main นี้ไม่ได้เพราะ 0041 เปลี่ยน ตรวจสัญญา Pending Packing กับทีมที่ดูแลก่อนอนุมัติ Template ใช้ BIO-01 และ Job เดิมเท่านั้น
 
 **Part 4 • Platform 0003–0008 APPLIED / VERIFIED** [หลักฐาน 29 ธ.ค. 2026](../docs/release-verification.md) ยืนยัน COMMIT และ postflight จาก session ใหม่บน production แล้ว ห้ามใช้ preflight ฐาน 0002 หรือตัวรัน 0003–0008 ซ้ำ ผู้รับผิดชอบฐานข้อมูลถือสำเนา DPAPI นอก Git ตรวจ ACL และลบคลัสเตอร์ Local แล้ว

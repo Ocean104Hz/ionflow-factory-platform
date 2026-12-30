@@ -2,11 +2,12 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
 import { createJiti } from "jiti";
 import { scratchDatabase } from "./fixtures/factory-postgres.mjs";
 
 // The real order and pending-packing services on a private PostgreSQL fixture. Sign-in and number reservation are doubles.
-const root = new URL("..", import.meta.url).pathname.replace(/^\/([A-Z]:)/i, "$1");
+const root = fileURLToPath(new URL("..", import.meta.url));
 const jiti = createJiti(import.meta.url, { alias: { "@": root }, moduleCache: false, fsCache: false, virtualModules: {
   "server-only": {},
   "./auth/access-repository.ts": { getFactoryDatabasePool() { throw new Error("Unexpected live database access"); } },

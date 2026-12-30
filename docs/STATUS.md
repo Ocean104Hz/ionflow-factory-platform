@@ -1,5 +1,7 @@
 # สถานะ IonFlow Factory Platform
 
+**30 ธ.ค. 2026 • working tree จาก fd27c8b** [ตรวจ Pending Packing](release-verification.md) คืน export ที่หายไปแล้ว Gateway ผ่าน 19/19 บนฐานชั่วคราว แต่ชุด Finished Goods ใช้ 0041 ปัจจุบันแล้วขาดตาราง รายการนี้ยังขวางการปล่อยระบบ ทั้ง BIO-01 และการอนุมัติ Template ยัง BLOCKED
+
 **main 703ced5 • BIO-01 Login BLOCKED** [ผลล่าสุด](release-verification.md) พบ factory-provisioner แล้ว แต่ยังอ่าน policy ขององค์กรไม่ได้ หยุดก่อนสร้าง Secret [แนวทางใช้โครงการเดิม](cloud-automation.md) การสร้าง Template จาก 0041 และ Gateway สองโรงงานล้มเหลว ผล 45/45 ด้านล่างเป็นประวัติของโค้ดรุ่นก่อน
 
 **29 ธ.ค. 2026 • BIO-01 Login BLOCKED** [Template 46/46 และ focused tests 45/45 ผ่านในเครื่อง](release-verification.md) ยังไม่อนุมัติ Template จริง ยืนยัน IAM ระดับองค์กรไม่ได้จึงหยุดก่อนสร้าง Secret ทั้งสาม และยังไม่มีโครงการเก็บ Runtime Secret ที่อนุมัติ งานเดิมยังไม่เริ่ม
