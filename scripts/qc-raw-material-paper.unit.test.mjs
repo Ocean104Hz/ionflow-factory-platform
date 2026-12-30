@@ -7,7 +7,7 @@ const base="src/features/raw-material-inspections/";
 const transpile=source=>ts.transpileModule(source,{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.ESNext}}).outputText;
 const dataUrl=js=>`data:text/javascript;base64,${Buffer.from(js).toString("base64")}`;
 const domainUrl=dataUrl(transpile(read(`${base}paper-domain.ts`)));
-const {blankPaperRows,paperChecks,paperResults,updatePaperRow,buildPaperInput,validatePaperInput,validatePaperIdentity,rowsFromPaper,paperStatus,paperUnitNames,validatePaperUnitSelection,validatePaperMaterialSelection}=await import(domainUrl);
+const {blankPaperRows,paperChecks,paperResults,updatePaperRow,buildPaperInput,validatePaperInput,validatePaperIdentity,rowsFromPaper,paperStatus,paperUnitNames,validatePaperUnitSelection,validatePaperMaterialSelection,paperMaterialTargets,fillPaperMaterials}=await import(domainUrl);
 const example=()=>({materialCode:"RM9101",materialName:"",supplierCode:"SR9101",quantity:"135.25",unit:"kg",weight:"pass",contamination:"acceptable",physical:"pass",color:"fail",note:"Example"});
 const document=(lines=[{...example(),lineNo:1}])=>({date:"2026-10-27",number:"QA-0001",lines});
 test("QC uses only the local material register and preserves saved names",()=>{
@@ -41,6 +41,16 @@ test("QC master unit control is connected to paper rows and save validation",()=
 test("ten independent rows, three distinct symbols, four paper checks",()=>{
  const rows=blankPaperRows();assert.equal(rows.length,10);assert.equal(new Set(rows).size,10);assert.deepEqual(paperChecks.map(c=>c.key),["weight","contamination","physical","color"]);assert.deepEqual(paperResults.map(r=>[r.value,r.symbol]),[["pass","/"],["acceptable","O"],["fail","X"]]);
  const changed=updatePaperRow(rows,2,"weight","acceptable");assert.equal(changed[2].weight,"acceptable");assert.equal(rows[2].weight,"");assert.equal(changed[3],rows[3]);
+});
+test("picking several materials fills the clicked row, then rows without a material, and overwrites no other row",()=>{
+ const rows=blankPaperRows();rows[3]={...example(),materialName:"Saved name"};rows[5]={...example(),materialCode:"RM5"};rows[4].supplierCode="S4";
+ assert.deepEqual(paperMaterialTargets(rows,2),[2,4,6,7,8,9,0,1]);assert.deepEqual(paperMaterialTargets(rows,3)[0],3);
+ const pick=codes=>codes.map(code=>({code,name:`name ${code}`}));
+ const filled=fillPaperMaterials(rows,2,pick(["A","B","C"]));
+ assert.deepEqual(filled.map(r=>r.materialCode),["","","A","RM9101","B","RM5","C","","",""]);assert.equal(filled[4].supplierCode,"S4");assert.equal(filled[4].materialName,"name B");assert.equal(filled[3],rows[3]);assert.equal(rows[2].materialCode,"");
+ const kept=fillPaperMaterials(rows,3,pick(["RM9101","A"]));assert.equal(kept[3].materialName,"Saved name");assert.equal(kept[4].materialCode,"A");
+ const replaced=fillPaperMaterials(rows,3,pick(["Z"]));assert.deepEqual([replaced[3].materialCode,replaced[3].quantity],["Z","135.25"]);
+ assert.equal(fillPaperMaterials(rows,0,pick([..."abcdefghijkl"])).filter(r=>r.materialCode).length,10);
 });
 test("save preserves nonconsecutive line positions and data after round trip",()=>{
  const rows=blankPaperRows();rows[1]=example();rows[9]={...example(),color:"pass",note:""};const input=buildPaperInput("2026-10-27"," QA-0001 ",rows);assert.deepEqual(input.lines.map(l=>l.lineNo),[2,10]);assert.equal(input.number,"QA-0001");assert.deepEqual(rowsFromPaper({...input,id:"id",version:"1"}),rows);assert.equal(paperStatus(input.lines),"ไม่ผ่าน");assert.equal(paperStatus([input.lines[1]]),"ยอมรับได้");

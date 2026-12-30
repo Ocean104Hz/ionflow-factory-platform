@@ -50,7 +50,9 @@ import {
   buildPaperInput,
   rowsFromPaper,
   validatePaperInput,
+  fillPaperMaterials,
   formatPaperMaterial,
+  paperMaterialTargets,
   type PaperInput,
   type PaperRecord,
   type PaperField,
@@ -1517,11 +1519,9 @@ export function RawMaterialPaperWorkspace({
       {materialPickerRow !== null && (
         <PurchasingPickerDialog
           title={`เลือกรหัสวัตถุดิบ (แถว ${materialPickerRow + 1})`}
-          description="ดึงข้อมูลที่เปิดใช้งานจากทะเบียนรหัสวัตถุดิบ RM (stock_raw_material_codes)"
           rows={materialRows}
           loading={materialLoad.status === "loading"}
           error={materialLoad.status === "error" ? materialLoad.message : ""}
-          selectedId={rows[materialPickerRow]?.materialCode || undefined}
           onClose={() => setMaterialPickerRow(null)}
           onClear={() => {
             setRows((previous) =>
@@ -1533,19 +1533,16 @@ export function RawMaterialPaperWorkspace({
             );
             setMaterialPickerRow(null);
           }}
-          onSelect={(selected) => {
-            setRows((previous) =>
-              previous.map((item, index) =>
-                index === materialPickerRow
-                  ? {
-                      ...item,
-                      materialCode: selected.item.code,
-                      materialName: selected.item.name,
-                    }
-                  : item,
-              ),
-            );
-            setMaterialPickerRow(null);
+          clearLabel={`ล้างรหัสแถว ${materialPickerRow + 1}`}
+          multiple={{
+            max: paperMaterialTargets(rows, materialPickerRow).length,
+            initialIds: [rows[materialPickerRow]?.materialCode].filter(Boolean),
+            onConfirm: (selected) => {
+              setRows((previous) =>
+                fillPaperMaterials(previous, materialPickerRow, selected.map((row) => row.item)),
+              );
+              setMaterialPickerRow(null);
+            },
           }}
         />
       )}
