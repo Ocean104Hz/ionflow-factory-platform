@@ -33,12 +33,11 @@ async function checkProbe(id: string, request: Request) {
     async (client) =>
       (
         await client.query(
-          `SELECT f.code,f.name,j.current_step AS step,j.status='RUNNING' AS running
+          `SELECT f.code,f.name,'CONFIGURING_SALES_HUB' AS step,true AS running
  FROM platform_admin.factories f JOIN platform_admin.factory_provisioning_jobs j ON j.factory_id=f.id
- WHERE f.id=$1 AND j.id=$2 AND j.attempt=$3 AND f.status='PROVISIONING' AND
- ((j.status='RUNNING' AND j.lease_until>clock_timestamp() AND j.current_step IN ('CONFIGURING_SALES_HUB','VERIFYING'))
- OR (j.status='PENDING' AND j.retry_after='infinity' AND j.current_step='CONFIGURING_SALES_HUB'
- AND j.error_code='HUB_APPROVAL_REQUIRED'))`,
+ WHERE f.id=$1 AND j.id=$2 AND j.attempt=$3 AND f.status='ACTIVE'
+ AND j.status='COMPLETED' AND j.current_step='COMPLETED'
+ AND j.hub_status='CONNECTING' AND j.hub_lease_until>clock_timestamp()`,
           [id, jobId, attempt],
         )
       ).rows[0],
@@ -59,7 +58,7 @@ export async function receiveHub(
     if (action === "probe")
       return checkProbe(factoryId, request).catch(() => reply(403));
     const active = await activeFactory(factoryId);
-    if (!active) return reply(403);
+    if (!active?.hubConnected) return reply(403);
     if (action === "outbox:deliver")
       return reply(200, await flushFactoryOutbox(factoryId));
     if (!["products:upsert", "factory-orders:upsert"].includes(action))

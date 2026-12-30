@@ -1,4 +1,5 @@
-import { assertCloudJob } from "./cloud-resources.ts";
+import { randomUUID } from "node:crypto";
+import { assertCloudJob, checkServiceIdentities } from "./cloud-resources.ts";
 import "server-only";
 import { checkBucket, verifySpace } from "../../factory-runtime/storage.ts";
 import { callHub } from "../../factory-runtime/hub-client.ts";
@@ -53,50 +54,62 @@ async function binding(job: Binding, action: "bind" | "verify") {
 export const factoryServices: ProvisioningServices = {
   async assertReady() {
     assertCloudJob();
-    platformOrigins();
-    for (const direction of ["hf", "fh"] as const)
-      serviceEmail("00000000-0000-4000-8000-000000000000", direction);
     await checkBucket();
   },
   async ensureStorage(job) {
     await withAccessFence(job, () => verifySpace(job.factoryId, job.id, true));
   },
-  async ensureSalesHub(job) {
-    await withAccessFence(job, () => binding(job, "bind"));
-  },
   async verifyStorage(job) {
     await checkBucket();
     return verifySpace(job.factoryId, job.id);
   },
-  verifySalesHub: (job) => binding(job, "verify"),
 };
 
-export async function setApproval(job: Binding, action: "WAIT" | "RESUME") {
-  return withProvisioningTransaction(async (client) => {
-    const result = await client.query(
-      "SELECT platform_admin.factory_hub_approval($1,$2,$3,$4) AS ok",
-      [job.id, job.factoryId, job.attempt, action],
-    );
-    if (result.rows[0]?.ok !== true) throw new Error("JOB_FENCE_REJECTED");
-  }, "write");
-}
+// Explicit operator action after activation. Never claims or reopens provisioning.
+export async function connectFactoryHub(factoryId: string, jobId: string) {
+  assertCloudJob();
+  platformOrigins();
+  const hf = serviceEmail(factoryId, "hf");
+  const fh = serviceEmail(factoryId, "fh");
+  if (hf.split("@")[1] === fh.split("@")[1])
+    throw new Error("INVALID_SERVICE_IDENTITY");
+  const claim = randomUUID();
+  const transition = (action: "CLAIM" | "PIN" | "WAITING_APPROVAL" | "CONNECTED" | "FAILED", pin: string | null = null) =>
+    withProvisioningTransaction(async (client) => {
+      const { rows: [row] } = await client.query(
+        "SELECT platform_admin.factory_hub_link($1,$2,$3,$4,$5) AS link",
+        [jobId, factoryId, claim, action, pin],
+      );
+      const result = row?.link;
+      const expected = action === "PIN" ? "PINNED" : action;
+      if (action === "CLAIM"
+        ? !["CONNECTED", "CLAIMED"].includes(result?.status)
+        : result?.status !== expected) throw new Error("HUB_FENCE_REJECTED");
+      return result as {status: string; attempt: number; factoryCode: string; factoryName: string; identities: string | null};
+    }, "write");
 
-// Job-only entry point for the queue trigger after Hub admin approval.
-// A notification is a hint. Only a fresh authenticated handshake can wake a job.
-export async function resumeApprovedFactory(jobId?: string) {
-  const job = await withProvisioningTransaction(async (client) => {
-    const { rows } = await client.query<Binding>(
-      `SELECT j.id,j.factory_id AS "factoryId",j.attempt,f.code AS "factoryCode",f.name AS "factoryName"
- FROM platform_admin.factory_provisioning_jobs j JOIN platform_admin.factories f ON f.id=j.factory_id
- WHERE ($1::uuid IS NULL OR j.id=$1) AND j.status='PENDING' AND j.retry_after='infinity' AND j.error_code='HUB_APPROVAL_REQUIRED'
- AND f.status='PROVISIONING' AND j.current_step='CONFIGURING_SALES_HUB'
- ORDER BY random() LIMIT 1`,
-      [jobId ?? null],
-    );
-    return rows[0];
-  });
-  if (!job) return false;
-  await binding(job, "verify");
-  await setApproval(job, "RESUME");
-  return true;
+  const link = await transition("CLAIM");
+  if (link.status === "CONNECTED") return "CONNECTED";
+  const job = { id: jobId, factoryId, attempt: link.attempt,
+    factoryCode: link.factoryCode, factoryName: link.factoryName };
+  let pin: string | undefined;
+  try {
+    pin = await checkServiceIdentities(job, true, link.identities);
+    await transition("PIN", pin);
+    // bind is idempotent on the original job ID. An approval requires a fresh
+    // independent verification and confirmation that neither identity changed.
+    await binding(job, "bind");
+    await binding(job, "verify");
+    await checkServiceIdentities(job, false, pin);
+  } catch (error) {
+    if (error instanceof HubApprovalPending && pin) {
+      await transition("WAITING_APPROVAL", pin);
+      return "WAITING_APPROVAL";
+    }
+    await transition("FAILED");
+    throw error;
+  }
+  // Do not issue a competing failure after a lost COMMIT acknowledgement.
+  await transition("CONNECTED", pin);
+  return "CONNECTED";
 }

@@ -6,6 +6,63 @@
 
 ## BIO-01 • การเตรียมข้อมูลเชื่อมต่อหลัง 0008
 
+### 30 ธ.ค. 2026 • ผลต่อเนื่องและขอบเขตที่อนุมัติ
+
+**A DONE** เปิด `secretmanager.googleapis.com` เฉพาะ `ionflow-data-prod` (617077720920) แล้ว ตรวจหลังเปิดพบ 0 global secrets ในโครงการนี้ ไม่มีการสร้าง Secret, เพิ่ม version หรือเขียน IAM รอบนี้ กำหนดให้ชุด B/C รอเงื่อนไขด้านล่าง หลักฐานระบุว่า API ปิดในส่วนก่อนหน้าเป็นประวัติ
+
+```powershell
+gcloud help services enable
+gcloud help services list
+gcloud help secrets list
+gcloud services enable secretmanager.googleapis.com --project=ionflow-data-prod --quiet
+gcloud services list --project=ionflow-data-prod --enabled --filter='config.name=secretmanager.googleapis.com' --format='value(config.name)' --quiet
+gcloud secrets list --project=ionflow-data-prod --format='value(name)' --quiet
+```
+
+ตรวจ help ของแต่ละคำสั่งก่อนใช้ รายการเปิด API ข้างต้นเป็นหลักฐาน ห้ามรันซ้ำโดยไม่มีเหตุผล คำสั่งนี้ไม่มี dry-run ราคา [Secret Manager](https://cloud.google.com/secret-manager/pricing) คิดรวมทุก project ใน billing account เดียวกัน หากใช้ automatic replication มี 4 versions เดือนเต็ม (3 ค่าระบบและ 1 ค่า Bio) ค่าจัดเก็บเพิ่มประมาณ USD 0–0.24 ตามโควตาฟรี 6 versions และ USD 0.03 ต่อการอ่าน 10,000 ครั้งหลัง 10,000 ครั้งแรกต่อเดือน รุ่น disabled ยังคิดเงิน ไม่รวม Job, Logs, Storage หรือภาษี ตรวจข้อกำหนดถิ่นจัดเก็บก่อนใช้ automatic replication
+
+**B BLOCKED BY ACCESS** คำสั่ง `gcloud organizations get-iam-policy` ที่กรองเฉพาะ roles เกี่ยวข้องและ `gcloud asset analyze-iam-policy --organization=674730188706` ของ Provisioner ถูกปฏิเสธทั้งคู่ ให้ผู้ดูแลองค์กรตรวจเองและส่งผลแยกตามบัญชีทั้งสาม หรืออนุญาตผู้ตรวจอ่าน allow policy ด้วย `resourcemanager.organizations.getIamPolicy` เท่านั้น หากใช้ [Policy Analyzer](https://docs.cloud.google.com/policy-intelligence/docs/analyze-iam-policies) ให้ผู้มีสิทธิ์เดิมตรวจ analyzeIamPolicy, searchAllResources, searchAllIamPolicies ในกลุ่ม cloudasset.assets และการอ่าน role ที่เกี่ยวข้อง รวมกลุ่มและเงื่อนไข ตรวจ deny และสิทธิ์สวมบัญชีแยกด้วย ห้ามตีความผลที่ไม่ครบว่าไม่มีสิทธิ์
+
+- ตรวจว่าเว็บ, build, ผู้ใช้อื่น และบัญชีสืบทอดอ่านรหัส Job หรือสวมบัญชี Job ไม่ได้ ตรวจว่า Provisioner อ่าน Session Key ไม่ได้ รวมถึงเส้นทาง `iam.serviceAccounts.actAs` ร่วมกับสิทธิ์แก้ Run Job และการออก token ตรง หยุดหากยืนยันไม่ได้
+- เมื่อ B ผ่าน ให้ผูกเฉพาะ Provisioner กับ custom role `factoryProvisionerFirebaseLookup` ใน `ionflow-central-identity` ที่มี `includedPermissions: ["firebaseauth.users.get"]` เท่านั้น ขอบเขตผู้ใช้ทั้งโครงการ ห้ามใช้ role เว็บที่มี createSession คงการตรวจ enabled, verified email และ UID ของคำขอเดิมในแอป
+- ที่ `ionflow-data-prod` แยกสิทธิ์สร้าง Secret ระดับ parent จากสิทธิ์ราย Secret ตามข้อ 4–5 ด้านล่าง สำหรับ Bio ให้เจาะจงชื่อจาก UUID ใน registry ด้วยเงื่อนไขเท่ากับชื่อ Secret หรือขึ้นต้นด้วยชื่อเดียวกันตามด้วย `/versions/` เว็บใช้เฉพาะ access ของ version ห้ามเปิด prefix ทั้งหมดอัตโนมัติ ตรวจ API และสิทธิ์สร้าง custom role ก่อนเพิ่มจริง ไม่ได้อนุมัติเปิด API อื่นในชุด A ห้ามสร้าง Runtime Secret แทน Worker
+
+**C BLOCKED** ตรวจ session สอง login บน production แบบ READ ONLY และ ROLLBACK พบ 0 ทั้งคู่ ไม่มี pg_stat_statements ในฐานนี้ `gcloud logging read` ช่วง 30 วัน จำกัด 25 รายการต่อ login ไม่พบข้อความที่ตรงกับชื่อ ไม่ใช่หลักฐานว่ารหัสว่าง ให้ DBA ที่มีสิทธิ์เดิมตรวจเฉพาะสถานะด้านล่าง พร้อมยืนยันผู้ใช้จากระบบจัดการรหัสและการตั้งค่างานเดิม ห้ามขยายสิทธิ์เว็บ ถ้าอ่านไม่ได้ ขาดแถว มีรหัสอยู่ หรือไม่ทราบผู้ใช้งานให้หยุด
+
+```sql
+BEGIN READ ONLY;
+SELECT rolname, rolpassword IS NOT NULL AS password_set
+FROM pg_catalog.pg_authid
+WHERE rolname IN ('platform_provisioning_worker_login','platform_schema_provisioner_login');
+ROLLBACK;
+```
+
+เมื่อ B และ C ผ่านเท่านั้น ใช้ช่วงที่ไม่มีผู้ตั้งรหัสพร้อมกัน ตรวจซ้ำก่อนตั้งครั้งแรก แยกค่าจากตัวสุ่มปลอดภัยอย่างละ 32 ไบต์ รหัสสองตัวใช้ base64url คนละค่า Session ใช้ hex ตามตารางด้านล่าง ใช้ stdin แบบไม่เติม newline จาก process ที่ไม่บันทึกค่า ห้ามใช้ค่าใน argument, shell history, log, Git หรือ environment ของเว็บสำหรับรหัส Job ผูก accessor ระดับ Secret ทีละบัญชี พิสูจน์ allow/deny ก่อนใส่ค่า ใช้ช่องกรอกซ่อนค่าของผู้ดูแลสำหรับตั้งรหัส login ตรวจเลข version ที่เปิดจริงและทดสอบ SET LOCAL ROLE แล้ว ROLLBACK ไม่ claim งาน หากสร้างได้บางส่วนต้องตรวจ version และ login เดิมก่อนดำเนินการต่อ ห้ามสุ่มทับ
+
+**Storage BLOCKED** `gcloud storage buckets get-iam-policy` พบ objectUser ไม่มีเงื่อนไข 3 ราย คือ Runtime และบัญชีบุคคล 2 ราย ทั้งสองมี Run Developer และ Service Account User ที่ project ด้วย ไม่พบ audit config ของ Storage ระดับ project และ `gcloud logging read` 30 วัน จำกัด 300 รายการไม่พบ object events ที่มองเห็น ยืนยันเจ้าของงานและสิทธิ์ที่ใช้จริงก่อนเสมอ
+
+1. ตรวจงานเดิมและข้อมูลเก่าใน `warehouse-receipts/`, `sample-submission-log/` รวมทั้งการลบชดเชยเมื่อ transaction ล้มเหลวและการ list ที่จำเป็น ห้ามสรุปว่ามีเพียงสอง prefix จาก source
+2. เตรียมสิทธิ์แบบมีเงื่อนไขเฉพาะ object ที่ใช้ ทดสอบกับบัญชีที่ไม่มี grant กว้างซ้อนอยู่ก่อนเปลี่ยนจริง และเตรียมคืน binding เดิมเฉพาะราย ตรวจทั้ง Foliar ที่ต้องเข้าถึงได้และ Bio ที่ต้องถูกปฏิเสธ การเพิ่ม allow แบบแคบไม่หักล้าง allow เดิม การ list ที่ bucket ไม่แยกด้วย object prefix
+3. Job ต้องอ่าน bucket metadata และสร้าง/อ่านเฉพาะ `factories/<uuid>/.platform/owner.json` เว็บต้องตรวจ marker และอ่าน/เขียน object ที่ได้รับอนุญาตตาม context โดยใช้ token จำกัด object เดียวตาม [storage.ts](../src/server/factory-runtime/storage.ts) ห้ามถอน binding เก่าหรือเพิ่มสิทธิ์ Storage ในขอบเขต B/C
+
+**Hub เป็นขั้นตอนแยกหลัง ACTIVE เมื่อใช้ 0009** ดู [การอนุมัติและลองซ้ำ](factory-services.md) เงื่อนไขต่อไปนี้ใช้เฉพาะงานเชื่อม Hub ตรวจ `gcloud run services list` เฉพาะ public origins แล้วพบว่า HUB_FACTORY_ALLOWED_HOSTS ที่เผยแพร่ยังไม่มี hostname ของ FACTORY_APP_ORIGIN ต้องเพิ่มโดยรักษารายการเดิมและยืนยัน origins ฝั่ง Hub รวมถึงสอง caller projects, สิทธิ์สร้าง/ตรวจบัญชีเฉพาะทิศทางและ mint OIDC เฉพาะบัญชีที่ใช้ก่อนเปิดงาน ยังไม่ได้อนุมัติแก้ Hub หรือ IAM ส่วนนั้น ดู [วิธีเตรียม Job](DEPLOYMENT.md)
+
+### 30 ธ.ค. 2026 • ผลตรวจและการเปลี่ยน IAM ที่อนุมัติ
+
+**DONE** โครงการ `ionflow-data-prod` เปลี่ยนเฉพาะ binding โดยตรงของ `factory-provisioner@ionflow-foliar-fertilizer.iam.gserviceaccount.com` ใน `roles/cloudsql.client` จากไม่มีเงื่อนไขเป็น `FactoryProvisionerCloudSqlAccess` ใช้นิพจน์เดียวกับ `FactoryPlatformCloudSqlAccess` ของ Runtime เดิม
+
+```text
+resource.name == "projects/ionflow-data-prod/instances/ionflow-central-postgres"
+```
+
+ตรวจ `gcloud help` ก่อนใช้ CLI รุ่นนี้ไม่มี `--dry-run` สำหรับ `projects set-iam-policy` จึงเปรียบเทียบ policy v3 ในเครื่องก่อนเขียน ตรวจ etag และผลต่างสองรายการของบัญชีเดียว ลบ binding เดิมและเพิ่มแบบมีเงื่อนไขในการเขียนครั้งเดียว อ่านกลับแล้วตรงกับชุดที่จำลองทุก binding และฟิลด์อื่นคงเดิม ยืนยันเฉพาะ project policy ห้ามสรุปว่าไม่มีสิทธิ์ที่สืบทอด
+
+- `gcloud projects get-iam-policy ionflow-data-prod --project=ionflow-data-prod --format=json --quiet` ก่อนและหลัง `gcloud projects set-iam-policy ionflow-data-prod <temporary-policy.json> --project=ionflow-data-prod --quiet --format=none` ผล exit 0 ลบไฟล์ชั่วคราวแล้ว ห้ามใช้ policy เก่าทับการเปลี่ยนแปลงใหม่
+- `gcloud sql instances describe` และ `gcloud sql users list` ยืนยัน instance ใน asia-southeast3, POSTGRES_18_7 และสอง login แบบ BUILT_IN ตรวจ production ผ่าน Proxy ใน transaction READ ONLY แล้ว ROLLBACK ทั้งสองคู่มี SET เท่านั้น เว็บไม่เป็นสมาชิก Job เดิม PENDING attempt 0 ไม่มี lease, schema หรือ secret reference พบ audit ตรงกับ Job หนึ่งรายการ อีเมลตรงและมี UID ตามรูปแบบ ยังไม่ได้ตรวจตัวตนกับ Firebase จริง
+- **BLOCKED** `gcloud organizations get-iam-policy 674730188706 --billing-project=ionflow-foliar-fertilizer` ถูกปฏิเสธ บัญชีฐานเว็บไม่มีสิทธิ์ตรวจว่ารหัสตั้งไว้หรือไม่ผ่าน pg_authid หรือ pg_shadow ห้ามเดาหรือเขียนทับรหัส ไม่พบ Secret ทั้งสามในโครงการแอป Secret Manager API ฝั่งข้อมูลยังปิด ไม่พบ binding โดยตรงให้ Job อ่านผู้ใช้ใน ionflow-central-identity ห้ามใช้ role เว็บที่มี createSession แทน
+- **BLOCKED** `gcloud storage buckets describe` และ `get-iam-policy` ยืนยัน uniform access และป้องกัน public แต่สิทธิ์ storage.objectUser ไม่จำกัด prefix มีสามบัญชีรวม Runtime ไม่มี binding โดยตรงของ Job ที่ bucket เดิม ห้ามใช้ bucket เก็บ source แทน `gcloud run jobs list --project=ionflow-foliar-fertilizer --region=asia-southeast3` พบ 0 งาน
+- อนุมัติเฉพาะการจำกัด Cloud SQL ข้างต้น ไม่มีการเปิด API, สร้าง Secret, ตั้งรหัส, แก้ Runtime, เปลี่ยน Bucket, Deploy หรือ Execute Job
+
 ### ตั้งค่า Google Cloud โดยใช้โครงการเดิม
 
 ตรวจจาก main 703ced5 วันที่ 29 ธ.ค. 2026 องค์กร `674730188706` เป็น parent โดยตรงของทั้งสองโครงการ ใช้บัญชีบริการเดิมใน `ionflow-foliar-fertilizer` (290053598029) ดังนี้
@@ -13,12 +70,12 @@
 | บัญชี | สิทธิ์ที่ต้องตรวจ |
 | --- | --- |
 | `factory-platform-runtime@ionflow-foliar-fertilizer.iam.gserviceaccount.com` | เว็บอ่าน Session Key และ Runtime Secret ที่อนุญาต ห้ามอ่านรหัส Job |
-| `factory-provisioner@ionflow-foliar-fertilizer.iam.gserviceaccount.com` | Job อ่านรหัส Worker และ Provisioner ห้ามอ่าน Session Key มี Cloud SQL Client ใน ionflow-data-prod อยู่แล้วแบบไม่มีเงื่อนไข ให้ผู้ดูแลทบทวนการจำกัดเฉพาะ instance เดิมก่อนเปิด Job |
+| `factory-provisioner@ionflow-foliar-fertilizer.iam.gserviceaccount.com` | Job ต้องอ่านรหัส Worker และ Provisioner ห้ามอ่าน Session Key ปรับ Cloud SQL Client ระดับ project ให้มีเงื่อนไขเฉพาะ instance แล้วเมื่อ 30 ธ.ค. 2026 |
 | `factory-platform-build@ionflow-foliar-fertilizer.iam.gserviceaccount.com` | ห้ามอ่าน Secret ทั้งสามและ Runtime Secret ไม่ใช้แทน Job |
 
 1. ใน [IAM องค์กร](https://console.cloud.google.com/iam-admin/iam?organizationId=674730188706) ให้ผู้ดูแลองค์กรตรวจ allow, deny, กลุ่ม, เงื่อนไขและสิทธิ์สวมบัญชีของทั้งสามบัญชี ถ้าต้องการให้ผู้ตรวจอ่าน allow policy เอง ให้ผู้ดูแลกำหนดสิทธิ์อ่าน `resourcemanager.organizations.getIamPolicy` ที่ระดับองค์กรให้บัญชีผู้ตรวจเท่านั้น ไม่ต้องให้สิทธิ์นี้แก่เว็บ Build หรือ Worker สิทธิ์อ่านระดับ project ไม่ครอบคลุม parent ตาม [เอกสาร Resource Manager](https://docs.cloud.google.com/iam/docs/resource-hierarchy-access-control) หากใช้ [Policy Troubleshooter](https://docs.cloud.google.com/policy-intelligence/docs/troubleshoot-access) ให้ตรวจ `secretmanager.versions.access` ทีละคู่และหยุดเมื่อได้ UNKNOWN หรือข้อมูลไม่ครบ ไม่ต้องเปิด Troubleshooter เพื่ออ่าน policy โดยตรง
 2. เมื่อผ่านการตรวจองค์กรแล้วจึงสร้าง Secret ทั้งสามใน [Secret Manager ฝั่งแอป](https://console.cloud.google.com/security/secret-manager?project=ionflow-foliar-fertilizer) ตามตารางด้านล่าง จำกัด `roles/secretmanager.secretAccessor` ที่แต่ละ Secret แยกกันตามผู้ใช้จริง ห้ามให้ทั้ง project ยืนยันผลอ่านและผลปฏิเสธก่อนตั้งรหัส PostgreSQL ไม่ใช้ worker credentials ในเว็บหรือ .env.local ของเว็บ
-3. โครงการที่เสนอสำหรับ Runtime Secret คือ `ionflow-data-prod` (617077720920) แยกจากที่เก็บรหัสเว็บและ Job โดยใช้ Cloud SQL ตัวเดิม เมื่อได้รับอนุมัติให้เปิด [Secret Manager API](https://console.cloud.google.com/apis/library/secretmanager.googleapis.com?project=ionflow-data-prod) ในโครงการนี้ ตรวจข้อจำกัด data residency ของ automatic replication ก่อนใช้ ตั้ง `FACTORY_RUNTIME_SECRET_PROJECT_NUMBER=617077720920` ในเว็บและ Job เมื่อได้รับอนุมัติการใช้งานจริง ห้ามใช้หมายเลขของโครงการเว็บแทน
+3. เปิด [Secret Manager API](https://console.cloud.google.com/apis/library/secretmanager.googleapis.com?project=ionflow-data-prod) สำหรับ Runtime Secret ใน `ionflow-data-prod` (617077720920) แล้ว แยกจากที่เก็บรหัสเว็บและ Job โดยใช้ Cloud SQL ตัวเดิม ตรวจข้อจำกัด data residency ของ automatic replication ก่อนใช้ ตั้ง `FACTORY_RUNTIME_SECRET_PROJECT_NUMBER=617077720920` ในเว็บและ Job เมื่อผ่านเงื่อนไข ห้ามใช้หมายเลขของโครงการเว็บแทน
 4. ให้ผู้ดูแล [IAM ฝั่งข้อมูล](https://console.cloud.google.com/iam-admin/iam?project=ionflow-data-prod) ตรวจ custom role แยกสำหรับ `secretmanager.secrets.create` เฉพาะบัญชี Job บน project การสร้างตรวจที่ parent จึงจำกัดด้วย prefix ของ Secret ที่ยังไม่มีไม่ได้ หากมีงานอื่นใช้ Secret Manager ร่วมและรับขอบเขตนี้ไม่ได้ให้หยุด ส่วน `secretmanager.secrets.get`, `secretmanager.versions.list`, `secretmanager.versions.add` และ `secretmanager.versions.access` ให้ Job เฉพาะ Secret ของโรงงาน เว็บใช้เฉพาะ `secretmanager.versions.access` ไม่ให้สิทธิ์ลบหรือแก้ policy ดู [สิทธิ์ Secret Manager](https://docs.cloud.google.com/secret-manager/docs/access-control)
 5. เงื่อนไขสำหรับรายการที่ตรวจบน Secret หรือ SecretVersion ใช้ [resource.name ตามรูปแบบ Google Cloud](https://docs.cloud.google.com/iam/docs/conditions-resource-attributes) เลือกหมายเลขโครงการ ห้ามใช้รหัสโรงงาน สงวน prefix นี้ให้ Platform เท่านั้น ตัวอย่างสำหรับชุดโรงงานที่อนุมัติให้ใช้ prefix ร่วมกัน ต้องทดสอบทั้งผลอนุญาตและการปฏิเสธชื่ออื่นก่อนใช้งาน
 
@@ -46,7 +103,7 @@ gcloud projects get-ancestors-iam-policy ionflow-data-prod
 | Provisioning Job เท่านั้น | `PROVISIONING_DB_PASSWORD` ของ `platform_provisioning_worker_login` | เสนอ `ionflow-provisioning-db-password` ใน ionflow-foliar-fertilizer กำหนด ID และ version แบบตัวเลขที่เปิดใช้จริงใน [Job](../deploy/jobs/provisioning.job.json) |
 | Provisioning Job เท่านั้น | `SCHEMA_PROVISIONER_DB_PASSWORD` ของ `platform_schema_provisioner_login` | เสนอ `ionflow-schema-provisioner-db-password` ในโครงการเดียวกัน แยกรหัสและ version จาก Worker |
 | เว็บเท่านั้น | `FACTORY_SESSION_KEY` | เสนอ `ionflow-factory-session-key` ในโครงการเดียวกัน สุ่มอิสระ 32 ไบต์ เข้ารหัสเป็น hex 64 ตัว ไม่มี newline ใช้ version เดียวกันใน revision ที่รับ session เดียวกัน ห้ามส่งเข้า Job หรือ client |
-| เว็บและ Job ตามสิทธิ์ | `FACTORY_RUNTIME_SECRET_PROJECT_NUMBER` | ยังไม่มีโครงการเฉพาะที่อนุมัติ ต้องแยกจาก secret สามรายการข้างต้น ใช้ [cloud-resources.ts](../src/server/platform-admin/provisioning/cloud-resources.ts) ผูก UUID และ Job เดิม สร้าง version ผ่าน operation เดิมและเก็บเฉพาะ reference ที่ตรึง version ห้ามสร้างชื่อจากรหัส BIO-01 หรือตั้ง versions/latest |
+| เว็บและ Job ตามสิทธิ์ | `FACTORY_RUNTIME_SECRET_PROJECT_NUMBER` | 617077720920 หลังผ่าน gate B แยกจาก secret สามรายการข้างต้น ใช้ [cloud-resources.ts](../src/server/platform-admin/provisioning/cloud-resources.ts) ผูก UUID และ Job เดิม สร้าง version ผ่าน operation เดิมและเก็บเฉพาะ reference ที่ตรึง version ห้ามสร้างชื่อจากรหัส BIO-01 หรือตั้ง versions/latest |
 
 ก่อนสร้างค่าจริง ให้ผู้ดูแลองค์กรตรวจสิทธิ์ที่มีผลจริงรวมกลุ่มและเงื่อนไขบน resource เป้าหมาย ยืนยันว่าเว็บและ build อ่านสองรหัส Job ไม่ได้ บัญชี Job ต้องเป็นคนละตัวกับเว็บและอ่าน session key ไม่ได้ ตรวจสิทธิ์เข้าถึงเฉพาะรายการของแต่ละฝ่าย แยก IAM ของ Job ออกจาก PostgreSQL role ห้ามเปิดสิทธิ์ทั้งโครงการเพื่อลัดขั้นตอน หากตรวจการตั้งรหัสครั้งแรกไม่ได้ให้ผู้ดูแลฐานยืนยันก่อน ไม่เขียนทับรหัสเดิม ตรวจ login ทั้งสองและ `SET LOCAL ROLE` ผ่าน [job-identity.ts](../src/server/platform-admin/provisioning/job-identity.ts) ในธุรกรรมอ่านอย่างเดียวแล้ว ROLLBACK โดยไม่เรียก claim
 
@@ -76,12 +133,12 @@ gcloud projects get-ancestors-iam-policy ionflow-data-prod
 
 ## การสร้างและรับช่วงงาน
 
-- [Worker](../src/server/platform-admin/provisioning/provisioning-worker.ts) รับครั้งละหนึ่งงานจาก registry เดิม งานเว็บไม่มีสิทธิ์เรียกฟังก์ชันจัดเตรียม เช็กทั้งสอง flag, template และความพร้อมก่อนรับงาน ใช้ [ธุรกรรมเดิม](provisioning-job-recovery.md) ทั้ง 38 ไฟล์ เฉพาะฐานที่ยังไม่มี
+- [Worker](../src/server/platform-admin/provisioning/provisioning-worker.ts) รับครั้งละหนึ่งงานจาก registry เดิม งานเว็บไม่มีสิทธิ์เรียกฟังก์ชันจัดเตรียม เช็กทั้งสอง flag, template และความพร้อมก่อนรับงาน ใช้ [ธุรกรรมเดิม](provisioning-job-recovery.md) ตาม manifest เฉพาะฐานที่ยังไม่มี
 - [Cloud resources](../src/server/platform-admin/provisioning/cloud-resources.ts) ใช้ ADC และชื่อ secret `projects/<number>/secrets/ionflow-factory_<uuid32>-db` สร้างเฉพาะเมื่อไม่พบ ตรวจ label โรงงานและ job กับ automatic replication ไม่รับทรัพยากรของงานอื่น เก็บ password สุ่ม 32 ไบต์ใน Secret Manager พร้อม UUID และรหัสปฏิบัติการ ไม่มี plaintext ใน SQL ส่งเฉพาะ SCRAM verifier ตามวิธีเดิม ห้ามเปิดการบันทึก bind parameters
 - บันทึกคำขอด้วยคู่ job และ previous_ref ใน factory_cloud_operations แยก PREPARE, RESERVE, PIN และ PUBLISH ออกจากค่าลับ [addVersion](https://cloud.google.com/secret-manager/docs/reference/rest/v1/projects.secrets/addVersion) ทำครั้งเดียวหลัง commit การจอง หากคำตอบหาย ใช้ [รายการ version](https://cloud.google.com/secret-manager/docs/reference/rest/v1/projects.secrets.versions/list) หา candidate แล้วอ่านเลขรุ่นนั้นโดยตรงเพื่อตรวจ operation และ UUID ก่อน pin การใช้จริงอ่านเฉพาะ reference ในทะเบียน ปฏิเสธ latest, รุ่นศูนย์, project หรือ UUID ผิด และชื่อที่ response ส่งกลับไม่ตรง
 - หาก Worker หยุดหลังจองแต่ก่อนส่ง หรือไม่พบหลักฐานว่าการเพิ่ม version สำเร็จ ห้ามส่ง addVersion ซ้ำโดยเดา ระบบลองตรวจซ้ำตามเพดานงานแล้วหยุดอย่างปลอดภัย ให้ตรวจ audit ของ Secret Manager, operation และเวลาที่จอง ถ้าไม่พบ version ตรงกันให้หยุดและจัดทำ forward fix ที่ได้รับอนุมัติ ไม่มีการรีเซ็ตงานหรือสร้าง secret สำรองโดยพลการ
-- หลังตรวจ Firebase, login จริงและ membership ใช้ marker ใน private bucket พร้อมเงื่อนไขห้ามเขียนทับ สร้าง [service accounts](https://cloud.google.com/iam/docs/reference/rest/v1/projects.serviceAccounts/create) hf และ fh ตาม UUID เท่านั้น บัญชีที่มีอยู่ต้องตรง project, email, description และไม่ disabled ตรวจ uniqueId ทั้งคู่ก่อน bind และตรวจซ้ำก่อน ACTIVE หากบัญชีถูกสร้างใหม่แทนของเดิมจะหยุด
-- การรอ Hub เป็น PENDING กับ HUB_APPROVAL_REQUIRED ตรวจ handshake อีกครั้งก่อนรับงานต่อ ตรวจ marker, ความเป็นส่วนตัวของ bucket, สถานะการอนุมัติจริงใน Hub, ฐาน, secret, Firebase และสิทธิ์ผู้ดูแลก่อน commit สุดท้าย ใช้ job เดิม ไม่เริ่มสร้างฐานใหม่ การรออนุมัติในรอบสุดท้ายไม่มี attempt ที่สี่ ต้องตรวจ queue ก่อนถึงเพดาน
+- หลังตรวจ Firebase, login จริงและ membership ใช้ marker ใน private bucket พร้อมเงื่อนไขห้ามเขียนทับ หลัง ACTIVE และมีคำสั่งเชื่อม Hub จึงสร้าง [service accounts](https://cloud.google.com/iam/docs/reference/rest/v1/projects.serviceAccounts/create) hf และ fh ตาม UUID เท่านั้น บัญชีที่มีอยู่ต้องตรง project, email, description และไม่ disabled ตรวจ uniqueId ทั้งคู่ก่อน bind และตรวจซ้ำก่อน CONNECTED หากบัญชีถูกสร้างใหม่แทนของเดิมจะหยุด
+- ก่อน ACTIVE ต้องตรวจ marker, bucket, ฐาน, template, secret, Firebase และ membership จริง การรออนุมัติ Hub ไม่เพิ่ม attempt และไม่เปลี่ยนสถานะโรงงาน
 
 ## การหมุนรหัสผ่านแบบมีช่วงระงับ
 

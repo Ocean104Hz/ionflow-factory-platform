@@ -1,5 +1,13 @@
 # ส่งต่องานสร้างโรงงาน
 
+**Part 4 • ผู้ใช้อนุมัติให้แยก Activation จาก Hub แล้ว** [ขั้นตอนที่ใช้แทนของเดิม](../docs/factory-services.md) และ [ผลทดสอบกับข้อจำกัด 0009](../docs/release-verification.md) งานถัดไปคือยืนยันสิทธิ์ bootstrap และผลกู้คืนฐานรุ่น 0008 ก่อนใช้ 0009 เท่านั้น ตรวจ Job ID และ Admin UID เดิม ห้ามสร้าง BIO-01 อีกครั้ง ยังต้องผ่าน Template, IAM, Credential, Session, Firebase และ Storage ก่อนเปิด Worker ภายหลัง การเชื่อม Hub จึงค่อยใช้ caller projects และการอนุมัติแยก
+
+**30 ธ.ค. 2026 • ประวัติก่อนอนุมัติ 0009** [A DONE, B/C ได้รับอนุมัติเมื่อผ่านเงื่อนไข](../docs/cloud-automation.md) อย่าเปิด API ซ้ำ รอผลตรวจจากผู้ดูแลองค์กรและ DBA คง BIO-01 และ Job เดิม เงื่อนไข Hub เดิมถูกแทนด้วย 0009 ในโค้ดแล้ว [ตัวเตรียม Job](../scripts/release/provisioning-job.mjs) รอ digest ของ image งานจริง, version สองตัวส่วน caller projects สองฝั่งใช้เมื่อเชื่อม Hub [ขั้นตอนให้ผู้ใช้ทำเอง](../docs/DEPLOYMENT.md) ยังไม่มีการ deploy
+
+ตรวจ `node --conditions=react-server --experimental-strip-types --test --test-isolation=none --test-name-pattern="^(job socket|disabled or web|provisioning arguments|activation requires|worker accepts|provisioner accepts)" scripts/cloud-jobs.unit.test.mjs scripts/job-database.unit.test.mjs` ผ่าน 7/7 ในเครื่อง ไม่เรียก Cloud Run ตรวจ PowerShell เชิงจำลองได้ 17 arguments ตรวจ import แบบสถิตจาก entry point พบไฟล์ 30 รายการภายในขอบเขตที่ Dockerfile คัดลอก ไม่มี Docker ใน PATH จึงยังไม่มีผลทดสอบ image
+
+**30 ธ.ค. 2026 • BIO-01** [ผลตรวจ Cloud](../docs/cloud-automation.md) เปลี่ยนและตรวจ FactoryProvisionerCloudSqlAccess แล้ว ห้ามเพิ่ม binding ซ้ำ รอผู้ดูแลองค์กรตรวจ inherited access และ DBA ยืนยันว่ามีรหัสอยู่แล้วหรือไม่โดยไม่เผยค่า ผู้ใช้อนุมัติเฉพาะ Condition รอบนี้ คง Job เดิมและหยุดก่อนแก้สิทธิ์อื่นหรือสร้าง Secret
+
 **30 ธ.ค. 2026 • Pending Packing** [ผลตรวจหลังคืน export](../docs/release-verification.md) ยืนยันโครงสร้างและประวัติ 0041 ที่ใช้จริงก่อนแก้สัญญาระหว่าง API รายใบสั่งกับบัญชีรับจ่าย ห้ามนำยอดจากทั้งสองแบบมาบวกกันหรือรัน 0041 ทับ เมื่อแก้แล้วตรวจ Finished Goods, Gateway และ Build รุ่นเดียวกันอีกครั้งตามขอบเขตอนุมัติ คง BIO-01 และ Job เดิม
 
 **main 703ced5** [ผลตรวจล่าสุด](../docs/release-verification.md) ให้ผู้ดูแลองค์กร 674730188706 ตรวจ inherited access ตาม [รายการตั้งค่า](../docs/cloud-automation.md) พบ factory-provisioner อยู่แล้ว อย่าสร้างซ้ำ ผล Template 46/46 เดิมใช้ยืนยัน main นี้ไม่ได้เพราะ 0041 เปลี่ยน ตรวจสัญญา Pending Packing กับทีมที่ดูแลก่อนอนุมัติ Template ใช้ BIO-01 และ Job เดิมเท่านั้น

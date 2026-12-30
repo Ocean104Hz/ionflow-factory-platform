@@ -61,7 +61,7 @@ const doubles = asModule(`
     return work({ query: async (_, [code]) => ({ rowCount: code === factory.code ? 1 : 0, rows: [factory] }) });
   }
   export async function activeFactory(id) {
-    return id === factory.id ? { ...factory, ref: "private" } : null;
+    return id === factory.id ? { ...factory, ref: "private", hubConnected: state.hubConnected } : null;
   }
   export async function withRuntimeTransaction(id, ref, mode, work) {
     state.calls.push(["tenant", id, mode]);
@@ -229,11 +229,11 @@ const { POST: mutate } = await import(compile("app/api/production-v1/route.ts", 
   "@/src/server/auth/auth-service.ts": auth,
   "@/src/server/auth/server-auth.ts": mutationAuth,
   "@/src/server/production-v1.ts": mutationService,
-  "@/src/server/failure-reason.ts": new URL("../src/server/failure-reason.ts", import.meta.url).href,
   "@/src/server/document-number/service.ts": mutationService,
 }));
 
 const appOriginEnv = process.env.FACTORY_APP_ORIGIN;
+const servicesEnv = process.env.FACTORY_SERVICES_ENABLED;
 let warnings;
 beforeEach((t) => {
   process.env.NODE_ENV = "production";
@@ -241,9 +241,12 @@ beforeEach((t) => {
   warnings = t.mock.method(console, "warn", () => { });
   state.calls = [];
   state.verified = true;
+  state.hubConnected = false;
   state.user = null;
 });
 afterEach(() => {
+  if (servicesEnv === undefined) delete process.env.FACTORY_SERVICES_ENABLED;
+  else process.env.FACTORY_SERVICES_ENABLED = servicesEnv;
   if (nodeEnv === undefined) delete process.env.NODE_ENV;
   else process.env.NODE_ENV = nodeEnv;
   if (appOriginEnv === undefined) delete process.env.FACTORY_APP_ORIGIN;
@@ -475,6 +478,9 @@ test("login binds the tenant and dashboard rejects switched tabs, forged cookies
     assert.ok(!state.calls.some(call => Array.isArray(call) && call[0] === "rbac"));
     assert.equal((await orders(get(cookie.value, match))).status, 403);
     state.user.modules = ["production_orders"];
+    process.env.FACTORY_SERVICES_ENABLED = "true";
+    assert.equal((await orders(get(cookie.value, match))).status, 403);
+    state.hubConnected = true;
     assert.equal((await orders(get(cookie.value, "&factoryId=other"))).status, 403);
     const ordersResponse = await orders(get(cookie.value, match));
     assert.equal(ordersResponse.status, 200);
@@ -518,6 +524,13 @@ test("scoped order POST verifies origin, CSRF, exact factory and write permissio
     assert.equal((await post(path + "&factoryId=" + factory.id)).status,403);
     assert.equal((await post()).status,403);
     assert.equal(state.after,undefined);
+    state.user.canChangeOrders = true;
+    process.env.FACTORY_SERVICES_ENABLED = "true";
+    assert.equal((await post()).status,403);
+    assert.equal(state.after,undefined);
+    state.hubConnected = true;
+    state.user.canChangeOrders = false;
+    assert.equal((await post()).status,403);
     state.user.canChangeOrders = true;
     const response = await post();
     assert.equal(response.status,200);

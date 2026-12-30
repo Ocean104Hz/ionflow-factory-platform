@@ -1,4 +1,4 @@
-// One claim or one operator-authorized suspended factory rotation per execution.
+// One provisioning claim, Hub link or suspended factory rotation per execution.
 async function main() {
   if (
     process.env.FACTORY_PROVISIONING_ENABLED !== "true" ||
@@ -22,6 +22,17 @@ async function main() {
   );
   try {
     const args = process.argv.slice(2);
+    if (args[0] === "--connect-hub") {
+      if (args.length !== 3 || !args.slice(1).every(value =>
+        /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(value)))
+        throw new Error("INVALID_ARGUMENTS");
+      const { connectFactoryHub } = await import(
+        "../src/server/platform-admin/provisioning/factory-services.ts"
+      );
+      const status = await connectFactoryHub(args[1], args[2]);
+      console.log(JSON.stringify({ job: "factory-hub-link", factoryId: args[1], status }));
+      return;
+    }
     if (args.length) {
       if (
         args.length !== 3 ||
@@ -46,8 +57,7 @@ async function main() {
     console.log(JSON.stringify({ job: "factory-provisioning", ...result }));
     if (
       ["BLOCKED", "FAILED"].includes(result.status) ||
-      (result.status === "DEFERRED" &&
-        result.errorCode !== "HUB_APPROVAL_REQUIRED")
+      result.status === "DEFERRED"
     )
       process.exitCode = 1;
   } finally {

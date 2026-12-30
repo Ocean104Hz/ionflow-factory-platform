@@ -90,7 +90,7 @@ async function checkWorkerGrants(client: PoolClient) {
         'platform_admin.heartbeat_factory_job(uuid,uuid,integer,text)'::regprocedure,
         'platform_admin.cloud_operation(uuid,uuid,integer,text,text,text)'::regprocedure,
         'platform_admin.claim_factory_job()'::regprocedure,
-        'platform_admin.factory_hub_approval(uuid,uuid,integer,text)'::regprocedure,
+        'platform_admin.factory_hub_link(uuid,uuid,uuid,text,text)'::regprocedure,
         'platform_admin.lock_factory_access(uuid,uuid,integer,text,text,text)'::regprocedure,
         'platform_admin.transition_factory_job(uuid,uuid,integer,text,text,text,text)'::regprocedure)
     )

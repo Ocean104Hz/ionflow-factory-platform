@@ -1,6 +1,6 @@
 # Final Roadmap ของ IonFlow Factory Platform และ Sales Hub
 
-แผนหลักมี 5 Parts ตามลำดับ เป้าหมายคือให้ Super Admin สร้างโรงงานผ่านเว็บโดยใช้ codebase เดียว ระบบจัดเตรียม schema สิทธิ์ Storage และ Hub อัตโนมัติ โดยรักษา Foliar และ Sales Hub เดิม ดู [สถานะตามหลักฐาน](STATUS.md) และ [จุดทำงานต่อ](../handoffs/CURRENT.md)
+แผนหลักมี 5 Parts ตามลำดับ เป้าหมายคือให้ Super Admin สร้างโรงงานผ่านเว็บโดยใช้ codebase เดียว ระบบจัดเตรียม schema สิทธิ์และ Storage อัตโนมัติ แล้วเชื่อม Hub ภายหลังได้ โดยรักษา Foliar และ Sales Hub เดิม ดู [สถานะตามหลักฐาน](STATUS.md) และ [จุดทำงานต่อ](../handoffs/CURRENT.md)
 
 คง `FACTORY_PROVISIONING_ENABLED=false` และ `FACTORY_SERVICES_ENABLED=false` จนได้รับอนุมัติ ใช้ runner และ dependencies เดิม ตรวจเฉพาะส่วนที่เปลี่ยน ห้ามลดเกณฑ์ทดสอบหรือข้าม CI ทำงานที่ปลอดภัยต่อเมื่อส่วนอื่นติดขัด ผู้ใช้ดูแล deployment และการเปลี่ยน traffic การผ่านด้วยบริการจำลองไม่อนุมัติการเปิดระบบจริง
 
@@ -49,19 +49,21 @@
 **ขอบเขตและสิ่งที่ต้องมี** ใช้ registry, Worker และบริการที่ตรวจแล้ว จัดทำแผน IAM และรายการตั้งค่าครั้งแรกก่อนสร้างทรัพยากรจริง แยกตัวตนเว็บ runtime และ provisioning ห้ามให้เว็บเข้าถึง bootstrap หรือ provisioner ห้ามใช้ Owner/Editor เพื่อแก้ปัญหา หลีกเลี่ยงกุญแจถาวร ห้ามเก็บค่าลับใน Git, registry และ log
 
 - ออก runtime credential, Secret Manager และ reference อัตโนมัติ เลิกตรึง `versions/1` เตรียม version, rotation และกู้คืนเมื่อสำเร็จบางส่วน ทดสอบการลองซ้ำโดยไม่สร้างทรัพยากรซ้ำ
-- ใช้ private bucket และ UUID prefix ตรวจ IAM ขั้นต่ำ บัญชีรายโรงงานแยกทิศทางและ OIDC audience คงการอนุมัติจาก Hub ก่อน ACTIVE
+- ใช้ private bucket และ UUID prefix ตรวจ IAM ขั้นต่ำ บัญชีรายโรงงานแยกทิศทางและ OIDC audience [อนุมัติ Hub ก่อน CONNECTED](factory-services.md) แยกจาก ACTIVE
 - เตรียม [Cloud Run Job](DEPLOYMENT.md) และรอบ outbox ตรวจ timeout, heartbeat, lease 12 นาทีและเพดาน 3 ครั้งของ provisioning กับเวลาตอบกลับของบริการ
 
 **เกณฑ์รับงาน** เครื่องหมายผ่านจำกัดที่โค้ดและการทดสอบในเครื่อง ส่วนสิทธิ์และความพร้อมจริงตรวจใน Part 4
 
 - [x] ออก secret และ service identity แยกโรงงานอัตโนมัติ ไม่ต้องเตรียม secret รายแห่ง
-- [x] Retry ไม่สร้างซ้ำและฟื้นจากงานค้างได้ โรงงานไม่ ACTIVE ก่อนพร้อมและได้รับอนุมัติ
+- [x] Retry ไม่สร้างซ้ำและฟื้นจากงานค้างได้ โรงงานไม่ ACTIVE ก่อนผ่านการตรวจฐาน Template สิทธิ์และ Storage
 - [x] ตรวจ configuration และ runbook แล้ว ระบุการตั้งค่าคลาวด์ครั้งแรกและสิทธิ์จำเป็นชัดเจน
 - [ ] ทดสอบ IAM, Secret Manager, GCS, OIDC, Cloud Run และ Scheduler ใน environment ที่ได้รับอนุมัติก่อนเปิดใช้งาน
 
 ## Part 4 — Production Readiness & Database Migration
 
-**BIO-01 หลัง 0008** [ผลล่าสุด](release-verification.md) ยืนยัน IAM ที่สืบทอดและปลายทาง Runtime Secret แก้ความต่างระหว่าง 0041 แบบตารางเดียวกับบัญชีรับจ่ายสามตารางใน Template และ Finished Goods โดยรักษาประวัติเดิม ตรวจ login ของบัญชีงาน บริการจริงและ E2E ก่อนอนุมัติเปิดใช้
+[0009](release-verification.md) ผ่านการซ้อมในเครื่อง ยังรอสิทธิ์ bootstrap และหลักฐานกู้คืนฐานรุ่น 0008 ก่อนใช้งานจริง ตรวจการเปิดโรงงานแยกจากการเชื่อม Hub
+
+**BIO-01 หลัง 0008** [จำกัด Cloud SQL และเปิด Secret Manager API แล้ว](cloud-automation.md) รอยืนยันสิทธิ์ที่สืบทอด ผู้ใช้เดิม และการแยก Storage ก่อนใช้ชุด B/C ตามเงื่อนไข แก้ความต่างระหว่าง 0041 แบบตารางเดียวกับบัญชีรับจ่ายสามตารางใน Template และ Finished Goods โดยรักษาประวัติเดิม ตรวจ login ของบัญชีงานและ E2E โรงงานก่อนเปิดใช้งาน ตรวจการอนุมัติ Hub แยกก่อนใช้ฟังก์ชัน Hub
 
 **Platform 0003–0008 APPLIED / VERIFIED** [ผลกู้ Local 18.7 และตรวจ Production](release-verification.md) ปิดเฉพาะขั้น Migration ของ Registry ไม่รันซ้ำ คงเกณฑ์อนุมัติ Template, Job identity, บริการแยกโรงงาน และการตรวจจริงก่อนเปิด Worker ตามเดิม
 

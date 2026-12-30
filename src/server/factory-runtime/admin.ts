@@ -26,7 +26,7 @@ export async function activeFactory(factoryId: string) {
   const names = buildFactoryDatabaseNames(factoryId);
   return withPlatformTransaction(async (client) => {
     const result = await client.query(
-      `SELECT f.code,f.name,j.id AS job,c.secret_reference AS ref FROM platform_admin.factories f
+      `SELECT f.code,f.name,j.id AS job,to_jsonb(j)->>'hub_status' AS hub_status,c.secret_reference AS ref FROM platform_admin.factories f
     JOIN platform_admin.factory_database_configs c ON c.factory_id=f.id
     JOIN platform_admin.factory_provisioning_jobs j ON j.factory_id=f.id
     WHERE f.id=$1 AND f.status='ACTIVE' AND c.schema_name=$2 AND c.owner_role=$3 AND c.app_role=$4
@@ -48,6 +48,7 @@ export async function activeFactory(factoryId: string) {
           code: result.rows[0].code as string,
           name: result.rows[0].name as string,
           jobId: result.rows[0].job as string,
+          hubConnected: result.rows[0].hub_status === "CONNECTED",
         }
       : null;
   });

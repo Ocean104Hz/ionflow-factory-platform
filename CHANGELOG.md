@@ -1,5 +1,17 @@
 # ประวัติการเปลี่ยนแปลง
 
+## แยก Factory Activation ออกจาก Sales Hub
+
+เพิ่ม [0009](migrations/platform/0009_independent_hub_activation.up.sql) และปรับ Worker ให้ตรวจฐาน Template สิทธิ์และ Storage ก่อน ACTIVE เชื่อม Hub ภายหลังด้วย Job ID เดิม ใช้ lease แยกและตรวจสิทธิ์ก่อนเข้าถึงข้อมูล Hub ปรับการเตรียม Job และเพิ่มการทดสอบ [ผลตรวจในเครื่องและสถานะ Production](docs/release-verification.md)
+
+## 2026-12-30 — เตรียม Provisioning Job แบบปิดการทำงาน
+
+เปิด Secret Manager API ใน ionflow-data-prod ตามชุด A เพิ่ม [ตัวเตรียมคำสั่งในเครื่อง](scripts/release/provisioning-job.mjs) และ [ขั้นตอนสร้าง Job](docs/DEPLOYMENT.md) ทดสอบการแยก credential และยืนยันว่า Activation ยังบังคับ Sales Hub ไม่เปลี่ยน ACL หรือเปิด Worker
+
+## 2026-12-30 — จำกัด Cloud SQL Client ของ Provisioner
+
+บันทึก [ผลตรวจหลังเปลี่ยน IAM ของ ionflow-data-prod](docs/cloud-automation.md) เฉพาะบัญชีงานให้เข้าถึง instance ตามเงื่อนไขที่อนุมัติ ไม่เปลี่ยน binding ของเว็บ ไม่มีการสร้าง Secret หรือรัน Job
+
 ## 2026-12-30 — คืนฟังก์ชันรับจ่ายสินค้ารอบรรจุ
 
 คืน `savePendingPackingMovement`, `cancelPendingPackingSource` และชนิดข้อมูลที่ใบสั่งสินค้าสำเร็จรูปเรียกใช้ คง API รายใบสั่งเดิม เพิ่มการทดสอบแก้และยกเลิกเอกสารเลขเดียวกันสองโรงงาน แก้การอ่าน path ที่มีช่องว่างของชุดทดสอบ Windows [ข้อจำกัดของ 0041](docs/release-verification.md)

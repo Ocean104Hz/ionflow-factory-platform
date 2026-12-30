@@ -50,7 +50,7 @@ export async function flushFactoryOutbox(factoryId: string, orderId?: string) {
   const schema = buildFactoryDatabaseNames(factoryId).schemaName;
   const run: Run = async (work) => {
     const active = await activeFactory(factoryId);
-    if (!active) throw new Error("FACTORY_DISABLED");
+    if (!active?.hubConnected) throw new Error("FACTORY_DISABLED");
     return withRuntimeTransaction(factoryId, active.ref, "write", work);
   };
   return flush(
@@ -58,7 +58,7 @@ export async function flushFactoryOutbox(factoryId: string, orderId?: string) {
     schema,
     async (event) => {
       const active = await activeFactory(factoryId);
-      if (!active) throw new Error("FACTORY_DISABLED");
+      if (!active?.hubConnected) throw new Error("FACTORY_DISABLED");
       if (active.code !== event.factory_code) return null;
       return callHub(factoryId, "events", event.event_id, event);
     },

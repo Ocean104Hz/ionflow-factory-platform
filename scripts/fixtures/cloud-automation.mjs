@@ -26,7 +26,7 @@ export async function exerciseAutomation({
   const { receiveHub } = await import(
     "../../src/server/factory-runtime/hub-inbound.ts"
   );
-  const { resumeApprovedFactory } = await import(
+  const { connectFactoryHub } = await import(
     "../../src/server/platform-admin/provisioning/factory-services.ts"
   );
   Object.assign(process.env, {
@@ -71,6 +71,8 @@ export async function exerciseAutomation({
   assert.equal((await run()).status, "COMPLETED");
   assert.equal(resources.creates, creates + 1);
   assert.equal(resources.adds, adds + 1);
+  assert.equal(resources.accounts.size, accounts);
+  assert.equal(await connectFactoryHub(first.factory.id, first.jobId), "CONNECTED");
   assert.equal(resources.accounts.size, accounts + 2);
   const ref = (await state(first.jobId)).secret_reference;
   assert.ok(validRuntimeReference(id, ref));
@@ -82,18 +84,20 @@ export async function exerciseAutomation({
   const second = await enqueue();
   external.approved = false;
   resources.dropAccount = true;
-  assert.equal((await run()).status, "RETRY_SCHEDULED");
-  await due(second.jobId);
-  assert.equal((await run()).errorCode, "HUB_APPROVAL_REQUIRED");
+  assert.equal((await run()).status, "COMPLETED");
+  const reconnect = () => connectFactoryHub(second.factory.id, second.jobId);
+  await assert.rejects(reconnect(), /INTEGRATION_UNAVAILABLE/);
+  assert.equal(await reconnect(), "WAITING_APPROVAL");
   assert.equal(resources.accounts.size, accounts + 4);
-  assert.equal((await state(second.jobId)).factory_status, "PROVISIONING");
-  assert.equal((await state(second.jobId)).secret_reference, null);
+  assert.equal((await state(second.jobId)).factory_status, "ACTIVE");
+  const secondRef = (await state(second.jobId)).secret_reference;
+  assert.ok(secondRef);
   external.approved = true;
-  await resumeApprovedFactory(second.jobId);
   const account = resources.accounts.get(serviceEmail(second.factory.id, "hf"));
   account.uniqueId = "999999999999";
-  assert.equal((await run()).status, "FAILED");
-  assert.equal((await state(second.jobId)).secret_reference, null);
+  await assert.rejects(reconnect(), /CLOUD_IDENTITY_CONFLICT/);
+  assert.equal((await state(second.jobId)).secret_reference, secondRef);
+  assert.equal((await external.receive(second.factory.id,"outbox:deliver",{})).status,403);
   assert.equal(resources.accounts.size, accounts + 4);
   await assert.rejects(rotateRuntime(id, "1"), /ROTATION_NOT_SUSPENDED/);
   const change = async (suspended) => {
@@ -143,12 +147,13 @@ export async function exerciseAutomation({
   assert.equal(resources.adds, total);
   const revoked = await enqueue();
   external.approved = false;
-  assert.equal((await run()).errorCode, "HUB_APPROVAL_REQUIRED");
+  assert.equal((await run()).status, "COMPLETED");
+  assert.equal(await connectFactoryHub(revoked.factory.id,revoked.jobId),"WAITING_APPROVAL");
   external.approved = true;
   resources.accounts.get(serviceEmail(revoked.factory.id, "fh")).disabled =
     true;
-  assert.equal((await run()).status, "FAILED");
-  assert.equal((await state(revoked.jobId)).secret_reference, null);
+  await assert.rejects(connectFactoryHub(revoked.factory.id,revoked.jobId),/CLOUD_IDENTITY_CONFLICT/);
+  assert.equal((await state(revoked.jobId)).factory_status,"ACTIVE");
   const third = await enqueue();
   const job = await claim();
   assert.equal(job.id, third.jobId);

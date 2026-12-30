@@ -25,7 +25,7 @@ export async function GET(
     if (!(await signedCaller(request, platform, serviceEmail(factoryId, "hf"))))
       return deny(403);
     const active = await activeFactory(factoryId);
-    if (!active) return deny(403);
+    if (!active?.hubConnected) return deny(403);
     const params = new URL(request.url).searchParams;
     if (
       ["hubOrderId", "routeId", "factoryCode"].some(

@@ -1,5 +1,11 @@
 # สถานะ IonFlow Factory Platform
 
+**Part 4 • Activation แยกจาก Hub ในโค้ดแล้ว** [ผลซ้อม 0009 และทดสอบ 27/27](release-verification.md) บนฐานชั่วคราวกับบริการจำลองเท่านั้น Production ยังอยู่ที่ 0008 รอ session ของ bootstrap และหลักฐานกู้คืนปัจจุบัน BIO-01 ยัง PROVISIONING ไม่ได้เปิด Worker หรือทดสอบ Login จริง ทั้งสอง flags ยังคงปิด
+
+**30 ธ.ค. 2026 • BIO-01 ยัง BLOCKED** [ชุด A เปิด Secret Manager API แล้ว](cloud-automation.md) ชุด B/C อนุมัติแบบมีเงื่อนไข ยังไม่เปลี่ยน IAM หรือสร้าง Secret เพิ่ม ทดสอบการเตรียม Job, socket, Storage config และเงื่อนไข Activation ในเครื่อง 7/7 ไม่ได้ทดสอบ Cloud Job จริงหรือยืนยัน login
+
+**30 ธ.ค. 2026 • BIO-01 BLOCKED** [ยืนยัน Cloud SQL IAM ของ Provisioner](cloud-automation.md) ปรับเฉพาะ binding โดยตรงในโครงการข้อมูลแล้ว Runtime คงเดิม ยังติดสิทธิ์องค์กร การยืนยันรหัส Secret, Firebase, Storage และ Job โรงงานยัง PROVISIONING ไม่เปิด flags
+
 **30 ธ.ค. 2026 • working tree จาก fd27c8b** [ตรวจ Pending Packing](release-verification.md) คืน export ที่หายไปแล้ว Gateway ผ่าน 19/19 บนฐานชั่วคราว แต่ชุด Finished Goods ใช้ 0041 ปัจจุบันแล้วขาดตาราง รายการนี้ยังขวางการปล่อยระบบ ทั้ง BIO-01 และการอนุมัติ Template ยัง BLOCKED
 
 **main 703ced5 • BIO-01 Login BLOCKED** [ผลล่าสุด](release-verification.md) พบ factory-provisioner แล้ว แต่ยังอ่าน policy ขององค์กรไม่ได้ หยุดก่อนสร้าง Secret [แนวทางใช้โครงการเดิม](cloud-automation.md) การสร้าง Template จาก 0041 และ Gateway สองโรงงานล้มเหลว ผล 45/45 ด้านล่างเป็นประวัติของโค้ดรุ่นก่อน

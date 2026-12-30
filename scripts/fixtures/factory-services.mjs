@@ -158,6 +158,7 @@ export async function exerciseServices({
   token,
   record,
   claim,
+  withProvisioningTransaction,
 }) {
   const { serviceEmail } = await import(
     "../../src/server/factory-runtime/service-identity.ts"
@@ -165,7 +166,7 @@ export async function exerciseServices({
   const { receiveHub } = await import(
     "../../src/server/factory-runtime/hub-inbound.ts"
   );
-  const { resumeApprovedFactory } = await import(
+  const { connectFactoryHub } = await import(
     "../../src/server/platform-admin/provisioning/factory-services.ts"
   );
   const { verifySpace } = await import(
@@ -201,20 +202,62 @@ export async function exerciseServices({
   assert.equal((await run()).status, "BLOCKED");
   assert.equal((await state(jobId)).attempt, 0);
   external.unsafe = false;
-  const wait = await run();
-  assert.equal(wait.errorCode, "HUB_APPROVAL_REQUIRED");
+  const origins = ["FACTORY_PLATFORM_ORIGIN", "FACTORY_SALES_HUB_ORIGIN",
+    "FACTORY_HUB_CALLER_PROJECT", "FACTORY_EVENT_CALLER_PROJECT"];
+  const saved = origins.map(key => process.env[key]);
+  for (const key of origins) delete process.env[key];
+  const activated = await run();
+  assert.equal(activated.status, "COMPLETED");
+  assert.equal((await state(jobId)).factory_status, "ACTIVE");
+  const ref = (await state(jobId)).secret_reference;
+  assert.ok(ref);
+  const { resolveFactoryLogin } = await import("../../src/server/factory-runtime/routing.ts");
+  const login = () => resolveFactoryLogin(a.code, {
+    uid: record.uid, email: record.email, email_verified: true,
+  });
+  const offline = await login();
+  assert.equal(offline.factory.id, a.id);
+  assert.ok(offline.user.modules.includes("dashboard"));
+  assert.ok(offline.user.modules.includes("product_production_orders_v1"));
+  for (const key of ["production_orders","delivery_orders","invoices","products"])
+    assert.ok(!offline.user.modules.includes(key));
+  origins.forEach((key, i) => { process.env[key] = saved[i]; });
+  const hubStatus = async () => (await query("SELECT hub_status FROM platform_admin.factory_provisioning_jobs WHERE id=$1",[jobId])).rows[0].hub_status;
+  assert.equal(await hubStatus(), "DISCONNECTED");
+  assert.equal((await receive(a.id,"outbox:deliver",{})).status, 403);
+  await assert.rejects(connectFactoryHub(randomUUID(),jobId),/HUB_FACTORY_NOT_ACTIVE/);
+  const lease = randomUUID();
+  const link = (action, pin=null) => withProvisioningTransaction(
+    c => c.query("SELECT platform_admin.factory_hub_link($1,$2,$3,$4,$5)",[jobId,a.id,lease,action,pin]),"write");
+  await link("CLAIM");
+  assert.equal((await receive(a.id,"probe",{jobId,attempt:1})).status,403);
+  await assert.rejects(connectFactoryHub(a.id,jobId),/HUB_LINK_BUSY/);
+  await assert.rejects(link("CONNECTED","123456:654321"),/INVALID_HUB_TRANSITION/);
+  await query("UPDATE platform_admin.factory_provisioning_jobs SET hub_lease_until=now()-interval '1 second' WHERE id=$1",[jobId]);
+  assert.equal(await connectFactoryHub(a.id,jobId), "WAITING_APPROVAL");
+  await assert.rejects(link("FAILED"),/HUB_FENCE_REJECTED/);
+  assert.equal(await hubStatus(), "WAITING_APPROVAL");
   assert.equal(await claim(), null);
-  await assert.rejects(resumeApprovedFactory(jobId), /HUB_APPROVAL_REQUIRED/);
+  assert.equal((await receive(a.id,"products:upsert",{})).status,403);
+  assert.equal((await receive(a.id,"probe",{jobId,attempt:1})).status,403);
+  assert.equal(await connectFactoryHub(a.id,jobId), "WAITING_APPROVAL");
   assert.equal((await run()).status, "IDLE");
   assert.equal((await state(jobId)).attempt, 1);
-  assert.equal((await state(jobId)).secret_reference, null);
+  assert.equal((await state(jobId)).secret_reference, ref);
   external.approved = true;
-  assert.equal((await run()).status, "COMPLETED");
-  assert.equal(await resumeApprovedFactory(jobId), false);
+  assert.equal(await connectFactoryHub(a.id,jobId), "CONNECTED");
+  assert.equal(await connectFactoryHub(a.id,jobId), "CONNECTED");
+  assert.equal(await hubStatus(), "CONNECTED");
+  assert.equal((await state(jobId)).secret_reference, ref);
+  assert.equal((await state(jobId)).attempt, 1);
+  assert.equal((await query("SELECT count(*)::int AS n FROM platform_admin.factory_audit_logs WHERE factory_id=$1 AND action='FACTORY_HUB_CONNECTED'",[a.id])).rows[0].n,1);
+  assert.ok((await login()).user.modules.includes("production_orders"));
   await verifySpace(a.id, jobId, true);
   await assert.rejects(verifySpace(a.id, randomUUID(), true), /CONFLICT/);
-  const b = (await enqueue()).factory;
+  const second = await enqueue(), b = second.factory;
   assert.equal((await run()).status, "COMPLETED");
+  assert.equal((await receive(b.id,"outbox:deliver",{})).status,403);
+  assert.equal(await connectFactoryHub(b.id,second.jobId),"CONNECTED");
   const objectId = randomUUID();
   const file = (id, data, path = objectId) =>
     (data ? PUT : GET)(
@@ -545,6 +588,8 @@ export async function exerciseServices({
   }
   external.wrong = true;
   const wrong = await enqueue();
-  assert.equal((await run()).status, "FAILED");
-  assert.equal((await state(wrong.jobId)).secret_reference, null);
+  assert.equal((await run()).status, "COMPLETED");
+  await assert.rejects(connectFactoryHub(wrong.factory.id,wrong.jobId), /INVALID_HUB_BINDING/);
+  assert.equal((await state(wrong.jobId)).factory_status, "ACTIVE");
+  assert.equal((await receive(wrong.factory.id,"outbox:deliver",{})).status,403);
 }

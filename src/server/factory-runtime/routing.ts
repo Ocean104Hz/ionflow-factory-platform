@@ -47,6 +47,8 @@ async function withMember<T>(
     ? new FactoryAuthError("INVALID_CREDENTIALS", 401)
     : new FactoryAuthError("ACCESS_DENIED", 403);
   if (!active || (loginCode && active.code !== loginCode)) throw denied;
+  const connected = active.hubConnected && process.env.FACTORY_SERVICES_ENABLED === "true";
+  if (mode === "order-write" && !connected) throw denied;
   const factory = { id: factoryId, code: active.code, name: active.name };
 
   return withRuntimeTransaction(
@@ -79,6 +81,9 @@ async function withMember<T>(
       );
       if (result.rowCount !== 1) throw denied;
       const { canChangeOrders, ...user } = result.rows[0];
+      // Scope only Hub-backed pages. Local production V1, stock and master data remain available.
+      if (!connected) user.modules = user.modules.filter(key =>
+        !["production_orders", "invoices", "delivery_orders", "products"].includes(key));
       if (
         mode === "order-write" &&
         (canChangeOrders !== true ||
@@ -90,7 +95,7 @@ async function withMember<T>(
         user,
         client,
         schema,
-        canChangeOrders: canChangeOrders === true,
+        canChangeOrders: connected && canChangeOrders === true,
         jobId: active.jobId,
       });
     },

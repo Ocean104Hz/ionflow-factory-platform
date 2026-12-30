@@ -238,9 +238,9 @@ test("worker with real executor and isolated registry", async (t) => {
     const services = {
       assertReady: async () => {},
       ensureStorage: async (op) => calls.push(op),
-      ensureSalesHub: async (op) => calls.push(op),
+      ensureSalesHub: async () => assert.fail("Hub called during activation"),
       verifyStorage: evidence,
-      verifySalesHub: evidence,
+      verifySalesHub: async () => assert.fail("Hub called during verification"),
     };
     process.env.FACTORY_PROVISIONING_ENABLED = "false";
     assert.equal((await run(services)).errorCode, "PROVISIONING_DISABLED");
@@ -269,7 +269,7 @@ test("worker with real executor and isolated registry", async (t) => {
         assert.equal((await run(services)).status, "BLOCKED");
         process.env.FACTORY_RUNTIME_SECRET_PROJECT_NUMBER = "123456789012";
         assert.equal(
-          (await run({ ...services, verifySalesHub: null })).status,
+          (await run({ ...services, verifyStorage: null })).status,
           "BLOCKED",
         );
         assert.equal((await state(jobId)).attempt, 0);
@@ -310,7 +310,7 @@ test("worker with real executor and isolated registry", async (t) => {
         assert.equal(dbWrites, 2);
         assert.deepEqual(
           calls.map((op) => op.step),
-          ["CONFIGURING_STORAGE", "CONFIGURING_SALES_HUB"],
+          ["CONFIGURING_STORAGE"],
         );
         assert.equal((await run(services)).status, "IDLE");
       },
@@ -452,7 +452,7 @@ test("worker with real executor and isolated registry", async (t) => {
             }),
           },
           {
-            verifySalesHub: async (job) => ({
+            verifyStorage: async (job) => ({
               factoryId: job.factoryId,
               ready: false,
             }),
@@ -596,7 +596,7 @@ test("worker with real executor and isolated registry", async (t) => {
                     if (mode === "wrong") secretFault = "wrong";
                     else if(mode==="revoked")record.disabled = true;
                   },
-                  verifySalesHub:async job=>{
+                  verifyStorage:async job=>{
                     if(mode==="revoked-final")record.disabled=true;
                     return evidence(job);
                   },
@@ -605,7 +605,7 @@ test("worker with real executor and isolated registry", async (t) => {
               "FAILED",
             );
             const current = await state(jobId);
-            assert.equal(current.error_code, mode==="revoked" ? "CONFIGURING_SALES_HUB_FAILED" : "VERIFYING_FAILED");
+            assert.equal(current.error_code, "VERIFYING_FAILED");
             assert.equal(current.secret_reference, null);
           } finally {
             record = { ...identity };
@@ -814,7 +814,7 @@ test("worker with real executor and isolated registry", async (t) => {
       }
     });
     await t.test(
-      "default services isolate storage, pause for approval and scope live Hub SQL",
+      "default services activate offline, isolate storage and gate Hub SQL on approval",
       async () => {
         await cloud.exerciseServices({
           external,
@@ -825,6 +825,7 @@ test("worker with real executor and isolated registry", async (t) => {
           token,
           record,
           claim,
+          withProvisioningTransaction,
         });
       },
     );

@@ -128,6 +128,41 @@ export async function installTestIdentities(admin, connect) {
   await query(readFileSync(new URL("../../migrations/platform/0007_factory_suspension.up.sql",import.meta.url),"utf8"));
   await query(readFileSync(new URL("../../migrations/platform/0008_factory_cloud_operations.up.sql",import.meta.url),"utf8"));
   await query(postflight);
+  const activation = readFileSync(new URL("../../migrations/platform/0009_independent_hub_activation.up.sql",import.meta.url),"utf8");
+  await query("RESET SESSION AUTHORIZATION");
+  await assert.rejects(query(activation), /INVALID_ACTIVATION_TARGET/);
+  await query("ROLLBACK; SET SESSION AUTHORIZATION platform_bootstrap_admin");
+  // Rehearse the exact forward SQL, with a pending request and its original
+  // audit, then roll the entire rehearsal back on this disposable cluster.
+  await query(`BEGIN; SET LOCAL ROLE platform_admin_owner;
+    INSERT INTO platform_admin.platform_admins VALUES ('test-creator',true);
+    WITH f AS (
+      INSERT INTO platform_admin.factories(code,name,admin_email)
+        VALUES ('TEST-01','Test','admin@example.test') RETURNING *
+    ), j AS (
+      INSERT INTO platform_admin.factory_provisioning_jobs(factory_id) SELECT id FROM f RETURNING *
+    )
+    INSERT INTO platform_admin.factory_audit_logs(factory_id,actor_uid,action,details)
+      SELECT f.id,'test-creator','FACTORY_CREATED',jsonb_build_object(
+        'adminUid','test-member','adminEmail',f.admin_email,'jobId',j.id,
+        'status',f.status,'code',f.code,'name',f.name) FROM f,j`);
+  const snapshot = async () => (await query(`SELECT f.*,j.id AS job_id,j.attempt,
+      j.status AS job_status,a.details,r.admin_uid FROM platform_admin.factories f
+      JOIN platform_admin.factory_provisioning_jobs j ON j.factory_id=f.id
+      JOIN platform_admin.factory_audit_logs a ON a.factory_id=f.id
+      JOIN platform_admin.authorized_factory_jobs r ON r.id=j.id WHERE f.code='TEST-01'`)).rows;
+  const before = await snapshot();
+  assert.equal(before.length, 1);
+  assert.equal(before[0].admin_uid, "test-member");
+  await query("RESET ROLE");
+  assert.match(activation, /^BEGIN;[\s\S]+COMMIT;\s*$/);
+  await query(activation.replace(/^BEGIN;/, "").replace(/COMMIT;\s*$/, ""));
+  assert.deepEqual(await snapshot(), before);
+  assert.equal((await query("SELECT hub_status FROM platform_admin.factory_provisioning_jobs")).rows[0].hub_status, "DISCONNECTED");
+  await query("ROLLBACK");
+  assert.equal((await query(`SELECT FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
+    WHERE n.nspname='platform_admin' AND p.proname='factory_hub_link'`)).rowCount, 0);
+  await query(activation);
   assert.equal(await publicAcl(), initialAcl);
   assert.equal((await query("SELECT has_schema_privilege('platform_provisioning_worker','public','USAGE') AS lookup")).rows[0].lookup, true);
   await assert.rejects(query(preflight), /EXPECTED_0002_BASELINE/);

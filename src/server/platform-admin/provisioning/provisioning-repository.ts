@@ -6,7 +6,6 @@ export const steps = [
   "PROVISIONING_DATABASE",
   "CONFIGURING_ACCESS",
   "CONFIGURING_STORAGE",
-  "CONFIGURING_SALES_HUB",
   "VERIFYING",
 ] as const;
 export type ProvisioningStep = (typeof steps)[number];

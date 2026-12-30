@@ -1,16 +1,9 @@
 import "server-only";
-import {
-  factoryServices,
-  HubApprovalPending,
-  setApproval,
-  resumeApprovedFactory,
-} from "./factory-services.ts";
+import { factoryServices } from "./factory-services.ts";
 import { factoryDatabaseExecutor } from "./database-executor.ts";
-import { checkServiceIdentities } from "./cloud-resources.ts";
 import {
   ensureAccess,
   verifyAccess,
-  withAccessFence,
 } from "./runtime-access.ts";
 import { assertFactoryIdentityReady } from "../../auth/firebase-admin.ts";
 import { runtimeSecretName } from "../../factory-runtime/secret.ts";
@@ -35,7 +28,6 @@ type Operation = ProvisioningJob & { idempotencyKey: string };
 export type ProvisioningServices = FactoryVerification & {
   assertReady(): Promise<void>;
   ensureStorage(operation: Operation): Promise<void>;
-  ensureSalesHub(operation: Operation): Promise<void>;
 };
 
 type JobResult = { jobId: string; factoryId: string; attempt: number };
@@ -109,9 +101,7 @@ export async function runProvisioningWorker(
     ![
       services.assertReady,
       services.ensureStorage,
-      services.ensureSalesHub,
       services.verifyStorage,
-      services.verifySalesHub,
     ].every((fn) => typeof fn === "function")
   )
     return { status: "BLOCKED", errorCode: "INTEGRATIONS_NOT_READY" };
@@ -130,10 +120,7 @@ export async function runProvisioningWorker(
   let job: ProvisioningJob | null;
   try {
     job = await claimNextProvisioningJob();
-    if (!job && services === factoryServices && (await resumeApprovedFactory()))
-      job = await claimNextProvisioningJob();
   } catch (error) {
-    if (error instanceof HubApprovalPending) return { status: "IDLE" };
     return {
       status: "BLOCKED",
       errorCode:
@@ -172,10 +159,7 @@ export async function runProvisioningWorker(
       if (!alive) return deferred("JOB_FENCE_REJECTED");
       if (resume) {
         await verifyFactoryDatabase(job.factoryId);
-        if (
-          job.step === "CONFIGURING_STORAGE" ||
-          job.step === "CONFIGURING_SALES_HUB"
-        )
+        if (job.step === "CONFIGURING_STORAGE")
           await verifyAccess(job);
         resume = false;
       }
@@ -189,32 +173,11 @@ export async function runProvisioningWorker(
         case "CONFIGURING_STORAGE":
           await services.ensureStorage(operation);
           break;
-        case "CONFIGURING_SALES_HUB":
-          await withAccessFence(operation, (client) =>
-            checkServiceIdentities(operation, true, client),
-          );
-          await services.ensureSalesHub(operation);
-          break;
         case "VERIFYING":
-          await withAccessFence(operation, (client) =>
-            checkServiceIdentities(operation, false, client),
-          );
           await completeProvisioningJob(job, services);
           return { ...ids, status: "COMPLETED" };
       }
     } catch (error) {
-      if (
-        error instanceof HubApprovalPending &&
-        job.step === "CONFIGURING_SALES_HUB" &&
-        job.attempt < 3
-      ) {
-        try {
-          await setApproval(job, "WAIT");
-          return deferred("HUB_APPROVAL_REQUIRED");
-        } catch {
-          return deferred("JOB_CHECKPOINT_UNCONFIRMED");
-        }
-      }
       if (error instanceof JobCommitUncertain)
         return deferred(
           job.step === "VERIFYING"

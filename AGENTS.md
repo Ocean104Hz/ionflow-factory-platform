@@ -48,7 +48,7 @@ Keep the roles, schema, migrations, history and verification in one transaction.
 
 Keep platform_provisioning_worker and platform_schema_provisioner NOLOGIN. Use separate *_login roles with SET TRUE, INHERIT FALSE and ADMIN FALSE. Production remains blocked pending bootstrap preflight, backup recheck, 0003, separate secret provisioning and login verification. Never give job credentials or memberships to web. Verify PUBLIC access without changing shared grants automatically. CREATEROLE, database CREATE and indirect owner SET access remain privileged.
 
-Preserve the single database step and 0004 worker permission boundary. Require durable idempotency keys and stale-attempt handling in real external integrations. Test doubles belong only in scripts. Completion must fail closed until real runtime access, storage, Sales Hub and database verification succeed.
+Preserve the single database step and 0004 worker permission boundary. Require durable idempotency keys and stale-attempt handling in real external integrations. Test doubles belong only in scripts. After platform 0009, activation requires verified database, template, tenant isolation, admin identity and membership, runtime access and private storage. Keep [Sales Hub](docs/factory-services.md) disabled per factory until separately bound, approved and verified.
 
 ## Migration and release policy
 

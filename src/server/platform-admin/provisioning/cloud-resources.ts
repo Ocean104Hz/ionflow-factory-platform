@@ -187,9 +187,8 @@ type Account = {
 export async function checkServiceIdentities(
   job: CloudJob,
   create: boolean,
-  client: PoolClient,
+  identities: string | null,
 ) {
-  const op = await operation(client, job, "", "READ");
   const pins: string[] = [];
   for (const direction of ["hf", "fh"] as const) {
     const email = serviceEmail(job.factoryId, direction);
@@ -197,7 +196,7 @@ export async function checkServiceIdentities(
     const project = domain.split(".")[0];
     const url = iam + project + "/serviceAccounts";
     const description = `IonFlow ${direction} ${job.factoryId} job ${job.id}`;
-    const mayCreate = create && !op.identities;
+    const mayCreate = create && !identities;
     let account = await call<Account>(
       url + "/" + encodeURIComponent(email),
       undefined,
@@ -223,8 +222,8 @@ export async function checkServiceIdentities(
   const pin = pins.join(":");
   if (
     pins[0] === pins[1] ||
-    (op.identities !== pin && (!create || op.identities))
+    (identities !== pin && (!create || identities))
   )
     throw new Error("CLOUD_IDENTITY_CONFLICT");
-  if (!op.identities) await operation(client, job, "", "IDENTITIES", pin);
+  return pin;
 }

@@ -157,7 +157,7 @@ export async function withAccessFence<T>(
 
 export async function verifyAccess(job: ProvisioningJob) {
   if (
-    !["VERIFYING", "CONFIGURING_STORAGE", "CONFIGURING_SALES_HUB"].includes(
+    !["VERIFYING", "CONFIGURING_STORAGE"].includes(
       job.step,
     )
   )

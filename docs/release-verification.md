@@ -1,5 +1,18 @@
 # Part 4 — ผลตรวจและเงื่อนไขก่อนเปิดใช้งาน
 
+## Platform 0009 • แยกการเปิดโรงงานจากการอนุมัติ Hub
+
+- **Production BLOCKED** Cloud SQL Proxy ที่ 127.0.0.1 พอร์ต 5433 ไปยัง ionflow-data-prod / asia-southeast3 / ionflow-central-postgres ฐาน production PostgreSQL 18.7 ตรวจด้วย platform_admin_app ใน REPEATABLE READ READ ONLY แล้ว ROLLBACK พบ cloud_operation ของ 0008 ไม่พบ factory_hub_link หรือ hub_status ไม่มีตาราง migration ใน platform_admin อ้างหลักฐาน 0003–0008 ด้านล่างประกอบ พบ BIO-01 PROVISIONING มีงาน PENDING attempt 0 และ audit อ้างถึง Job ID กับ Admin UID หนึ่งรายการ ไม่พบงานที่กำลังทำหรือจบแล้ว
+- **ก่อนใช้จริง** บัญชีเว็บ SET ROLE platform_admin_owner ไม่ได้ ต้องมี session ของ platform_bootstrap_admin และผลกู้คืนที่ครอบคลุม registry, roles, ACL, audit และงานค้าง ณ 0008 สำเนา 0002 เดิมไม่ครอบคลุม ยืนยันช่วงหยุดคิวก่อนล็อกตารางงาน ACCESS EXCLUSIVE ตรวจสิทธิ์ owner ฟังก์ชันและ trigger ประวัติ งานค้างและข้อมูลเทียบกับสำเนาอีกครั้ง ใช้เฉพาะ [0009](../migrations/platform/0009_independent_hub_activation.up.sql) ด้วย psql -X -v ON_ERROR_STOP=1 -f ใน session ที่ตรวจแล้ว ห้ามรัน platform-upgrade.mjs รุ่น 0003–0008 ซ้ำ
+- **หลังใช้** ตรวจ session ใหม่เทียบ Job ID, UID, audit, attempt, สถานะ, config และสิทธิ์ Foliar กับ snapshot ก่อนหน้า ตรวจ hub_status เริ่ม DISCONNECTED และ API ใหม่ให้สิทธิ์เฉพาะ Worker ที่ SET ROLE ตรวจว่า API เก่าถูกถอนจาก Worker หากผิดก่อน commit ให้ rollback หากผล commit ไม่ชัดให้ตรวจ catalog จาก session ใหม่ก่อนแก้ต่อ คง Worker ปิดไว้และใช้ forward fix หลัง commit
+- **PASS ในเครื่อง** PostgreSQL 18.7 ชั่วคราว ทดสอบ DDL กับคิว PENDING จำลองและ audit ตรวจค่าเดิม ซ้อม rollback แล้ว apply/verify บนฐานชั่วคราว ทดสอบหลาย worker, stale lease, กู้คืน, admin login ก่อนเชื่อม Hub, ปฏิเสธข้ามโรงงาน และเชื่อมซ้ำหลังการอนุมัติ 17/17 อีก 10/10 สำหรับ Job config, Login, Foliar และ API ด้วยบริการจำลอง ยังไม่ทดสอบ Cloud จริง
+- คำสั่งทดสอบเมื่อ PG18_BIN ชี้ไปที่ bin ของ 18.7
+
+```powershell
+node --conditions=react-server --experimental-strip-types --experimental-test-module-mocks --test --test-concurrency=1 scripts/provisioning-worker.postgres.test.mjs
+node --conditions=react-server --experimental-strip-types --experimental-test-module-mocks --test --test-isolation=none --test-name-pattern="^(activation |provisioning arguments|login |scoped order POST|outbox GET|business module requests)" scripts/cloud-jobs.unit.test.mjs scripts/factory-login-boundary.unit.test.mjs
+```
+
 ## 30 ธ.ค. 2026 • แก้ export ของ Pending Packing บน fd27c8b
 
 - **PASS** [service](../src/server/production-pending-packing.ts) คืนการบันทึกและยกเลิก movement จาก 93c3b28 พร้อมเว้นบรรทัดใหม่ระหว่างแก้ใบสั่ง ใช้ transaction และ client ของผู้เรียก ตรวจ import ด้วย Node, ตรวจ TypeScript เฉพาะ service และผู้เรียก 6 ไฟล์, focused ESLint และ `git diff --check` ผ่าน ยังไม่ได้รัน Production Build หลังแก้

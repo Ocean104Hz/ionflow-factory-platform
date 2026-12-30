@@ -1,5 +1,9 @@
 # พื้นที่จัดเก็บและ Sales Hub สำหรับโรงงานใหม่
 
+**หลัง [0009](../migrations/platform/0009_independent_hub_activation.up.sql)** การเปิดโรงงานไม่ต้องมี Hub โรงงานใหม่เริ่มด้วย `hub_status=DISCONNECTED` บนงานเดิม ส่วน [ขั้นตอนเปิดโรงงาน](provisioning-job-recovery.md) ยังคงตรวจฐาน สิทธิ์ และ Storage ครบ
+
+เฉพาะเมื่อ CONNECTED และเปิดบริการที่ได้รับอนุมัติแล้วจึงใช้ production_orders, products ของ Hub, invoices, delivery_orders, callback ธุรกิจ, ไฟล์หลักฐานผ่าน Hub และ outbox ได้ ตรวจสมาชิกและสิทธิ์ทุกครั้งที่อ่านหรือเขียนจาก session ส่วนคำสั่งผลิต V1, Dashboard, ข้อมูลหลัก และคลังใช้ตามสิทธิ์ในโรงงาน ขั้นตอนนี้ไม่เปลี่ยนเส้นทาง Foliar เดิม
+
 **27 ธันวาคม 2026** ไฟล์แนบรับของและตัวอย่างใช้สิทธิ์เฉพาะ object ผูกกับ job และเอกสาร ใบส่งสินค้าและใบแจ้งหนี้ใช้ Hub V2 เมื่อผ่าน gate ดู [Part 2 และข้อจำกัด](multi-tenant-runtime.md) ผลก่อนหน้านี้เก็บไว้เป็นประวัติ
 
 ทดสอบเฉพาะในเครื่อง 26 ธันวาคม 2026 ดู [สถานะระบบ](STATUS.md) และ [สิทธิ์ผู้ดูแล](factory-runtime-access.md) ก่อนใช้งาน
@@ -18,11 +22,11 @@
 
 [provisioning-worker.ts](../src/server/platform-admin/provisioning/provisioning-worker.ts) ใช้ [factory-services.ts](../src/server/platform-admin/provisioning/factory-services.ts) เป็นค่าเริ่มต้น คงการตรวจฐานและ [ตรวจ lease กับ UID](../src/server/platform-admin/provisioning/runtime-access.ts) คร่อมการตั้งค่าบริการ การหยุดหลังเขียนภายนอกจะไม่ย้อนข้อมูลที่ปลายทาง
 
-1. Worker ใช้ [hub-client.ts](../src/server/factory-runtime/hub-client.ts) ส่ง bind ไปยัง `/api/internal/v1/platform-factories/{factoryId}/bind` ด้วยคีย์ `jobId:CONFIGURING_SALES_HUB` และเลข attempt แยกจากคีย์ Hub ใช้ [Google ID token](https://cloud.google.com/iam/docs/reference/credentials/rest/v1/projects.serviceAccounts/generateIdToken) อีกทิศตรวจกลับที่ `/api/internal/hub/v1/factories/{factoryId}/probe` ต้องตรง UUID, ชื่อ, รหัส, งานและรอบที่ยังทำงานอยู่
+1. หลังโรงงาน ACTIVE ผู้ดูแลระบุ `--connect-hub <factoryUuid> <jobUuid>` ผ่าน [Job เดิม](../scripts/run-provisioning.mjs) ใช้ [hub-client.ts](../src/server/factory-runtime/hub-client.ts) ส่ง bind ไปยัง `/api/internal/v1/platform-factories/{factoryId}/bind` ด้วยคีย์ `jobId:CONFIGURING_SALES_HUB` และเลข attempt แยกจากคีย์ Hub ใช้ [Google ID token](https://cloud.google.com/iam/docs/reference/credentials/rest/v1/projects.serviceAccounts/generateIdToken) อีกทิศตรวจกลับที่ `/api/internal/hub/v1/factories/{factoryId}/probe` ต้องตรง UUID, ชื่อ, รหัส, งานและรอบเดิมที่จบแล้ว ค่า `running=true` และ `step=CONFIGURING_SALES_HUB` ใน probe หมายถึงการเชื่อมต่อที่ยืนยันรหัสบัญชีทั้งสองและยังถือ lease อยู่เท่านั้น
 2. Hub สร้าง Factory และ FactoryConnection ที่ปิดไว้พร้อม audit ใน transaction เดียว ใช้ UUID โรงงานเดียวกันและ connection ID เท่ากับ job ID เวลามาตรฐาน Asia/Bangkok ตามสัญญา v5 ห้ามยึดรหัสเดิมหรือแก้ mapping เมื่อ retry
-3. เมื่อ Hub ตอบ 202 ให้ [0006](../migrations/platform/0006_factory_hub_approval.up.sql) พักงานเป็น PENDING พร้อม HUB_APPROVAL_REQUIRED และกำหนด retry_after เป็น infinity ผู้ดูแล Hub ตรวจข้อมูลและเปิดทั้ง Factory และ Connection ด้วยขั้นตอนเดิมของ Hub ซึ่งต้องมี validated_by_user_profile_id ห้ามส่งคำสั่งธุรกิจก่อนโรงงานเป็น ACTIVE ในแพลตฟอร์ม
-4. เมื่อคิวปกติว่าง Worker ตรวจงานที่รอหนึ่งรายการต่อการเรียก หรือเรียก `resumeApprovedFactory(jobId)` จาก Job เจาะจงงาน การรอไม่เพิ่ม attempt ยืนยันผ่าน verify แล้วจึงกลับเข้าคิวและรับ attempt ถัดไปตาม 0004 หากถึงรอบที่ 3 แล้วและยังต้องรอจะล้มเหลวเพื่อไม่รีเซ็ตเลขรอบ การ polling ต้องมีตัวเรียก Job ตามกำหนด
-5. ก่อนเปิดใช้งาน Worker ตรวจฐาน สิทธิ์จริง Storage และ Hub ซ้ำ ถ้าหลักฐานไม่ครบให้คงการปิดใช้งาน ตรวจ audit และสถานะจริงที่ปลายทางก่อนกู้คืน ห้ามลบหรือผูกโรงงานใหม่ทับรายการเดิม
+3. เมื่อ Hub ตอบ 202 บันทึก `WAITING_APPROVAL` แยกจากงานเดิม คง ACTIVE และ COMPLETED ผู้ดูแล Hub ต้องตรวจทั้ง Factory และ Connection รวมถึงสถานะ CONFIG_VALID วันตรวจและผู้อนุมัติ
+4. หลังอนุมัติ เรียกคำสั่งเดิมซ้ำโดยใช้ UUID ทั้งสองค่าเดิม [connectFactoryHub](../src/server/platform-admin/provisioning/factory-services.ts) ตรวจ bind และ verify รวมทั้งรหัสบัญชีบริการก่อนเผยแพร่ CONNECTED ตรวจ claim ใหม่เมื่อ retry และปฏิเสธผลจาก lease เก่า หากขาดการตอบกลับหลัง commit ให้ตรวจสถานะแล้วใช้คำสั่งเดิมโดยไม่เปิดคิวสร้างโรงงานซ้ำ
+5. ความล้มเหลวระหว่างเชื่อมต่อบันทึก FAILED หรือรอ lease หมดอายุหากธุรกรรมไม่ยืนยัน ข้อมูลเดิมยังอยู่ ห้ามเปลี่ยน mapping หรือบังคับสถานะเอง
 
 ## ข้อตกลงระหว่างสอง repository
 

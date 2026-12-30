@@ -12,7 +12,6 @@ import type { ProvisioningJob } from "./provisioning-repository.ts";
 type Evidence = { factoryId: string; ready: boolean };
 export type FactoryVerification = {
   verifyStorage(job: ProvisioningJob): Promise<Evidence>;
-  verifySalesHub(job: ProvisioningJob): Promise<Evidence>;
 };
 
 async function completionRecorded(job: ProvisioningJob, secret: string) {
@@ -51,10 +50,9 @@ export async function completeProvisioningJob(
   if (job.step !== "VERIFYING") throw new Error("INVALID_COMPLETION_STEP");
   await verifyFactoryDatabase(job.factoryId);
   const storage = await services.verifyStorage(job);
-  const hub = await services.verifySalesHub(job);
   const access = await verifyAccess(job);
   if (
-    ![access, storage, hub].every(
+    ![access, storage].every(
       (item) => item?.ready === true && item.factoryId === job.factoryId,
     ) ||
     typeof access.adminUid !== "string" ||
